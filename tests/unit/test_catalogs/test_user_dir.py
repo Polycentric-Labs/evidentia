@@ -938,34 +938,38 @@ def test_f2_linux_owned_directory_refusal_preserves_primary_and_closes(tmp_path,
     from evidentia_core.catalogs import user_dir
     from evidentia_core.models.open_corpora import NativeBudget
 
-    monkeypatch.setattr(user_dir.sys, "platform", "linux")
-    observed = tmp_path.stat()
-    transaction = user_dir.CatalogManifestTransaction(tmp_path)
-    closed, queried = [], []
-    primary = KeyboardInterrupt("query cancellation")
-    secondary = SystemExit("close interruption")
-    for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"):
-        monkeypatch.setattr(user_dir.os, flag, 0, raising=False)
-    monkeypatch.setattr(user_dir.os, "open", lambda *args, **kwargs: 901)
-    monkeypatch.setattr(user_dir.os, "fstat", lambda fd: observed)
-    monkeypatch.setattr(user_dir.os, "get_inheritable", lambda fd: False)
+    # user_dir.os is the process-wide os module, and pytest's fd capture calls
+    # os.fstat on its own capture file as soon as the test body returns, so
+    # the descriptor fakes are undone before then, not at fixture teardown.
+    with monkeypatch.context() as changes:
+        changes.setattr(user_dir.sys, "platform", "linux")
+        observed = tmp_path.stat()
+        transaction = user_dir.CatalogManifestTransaction(tmp_path)
+        closed, queried = [], []
+        primary = KeyboardInterrupt("query cancellation")
+        secondary = SystemExit("close interruption")
+        for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"):
+            changes.setattr(user_dir.os, flag, 0, raising=False)
+        changes.setattr(user_dir.os, "open", lambda *args, **kwargs: 901)
+        changes.setattr(user_dir.os, "fstat", lambda fd: observed)
+        changes.setattr(user_dir.os, "get_inheritable", lambda fd: False)
 
-    def query(fd, budget):
-        queried.append(fd)
-        raise primary
+        def query(fd, budget):
+            queried.append(fd)
+            raise primary
 
-    def close(fd):
-        closed.append(fd)
-        if failure == "primary_and_close":
-            raise secondary
+        def close(fd):
+            closed.append(fd)
+            if failure == "primary_and_close":
+                raise secondary
 
-    monkeypatch.setattr(user_dir, "_linux_filesystem_type", query)
-    monkeypatch.setattr(user_dir.os, "close", close)
-    if failure == "other_device":
-        transaction._storage_device = observed.st_dev + 1
-    expected = user_dir.CatalogStorageError if failure == "other_device" else KeyboardInterrupt
-    with pytest.raises(expected) as caught:
-        transaction._check_local_directory(tmp_path, NativeBudget())
+        changes.setattr(user_dir, "_linux_filesystem_type", query)
+        changes.setattr(user_dir.os, "close", close)
+        if failure == "other_device":
+            transaction._storage_device = observed.st_dev + 1
+        expected = user_dir.CatalogStorageError if failure == "other_device" else KeyboardInterrupt
+        with pytest.raises(expected) as caught:
+            transaction._check_local_directory(tmp_path, NativeBudget())
     assert closed == [901]
     assert transaction._descriptors == []
     assert queried == ([] if failure == "other_device" else [901])
@@ -985,8 +989,6 @@ def test_f2_linux_expiry_closes_owned_fd_without_new_path_traversal(tmp_path, mo
     observed = tmp_path.stat()
     budget = NativeBudget()
     closed, traversed = [], []
-    for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"):
-        monkeypatch.setattr(user_dir.os, flag, 0, raising=False)
 
     def open_directory(*args):
         if phase == "open":
@@ -998,13 +1000,18 @@ def test_f2_linux_expiry_closes_owned_fd_without_new_path_traversal(tmp_path, mo
         budget._deadline = time.monotonic() - 1
         return observed
 
-    monkeypatch.setattr(user_dir.os, "open", open_directory)
-    monkeypatch.setattr(user_dir.os, "fstat", fstat)
-    monkeypatch.setattr(user_dir.os, "close", closed.append)
-    monkeypatch.setattr(Path, "lstat", lambda self: traversed.append(self))
-    transaction = user_dir.CatalogManifestTransaction(tmp_path)
-    with pytest.raises(NativeSourceError, match="processing_deadline_exceeded"):
-        transaction._check_local_directory(tmp_path, budget)
+    # The strict fakes stay in place only for the call under test: pytest's fd
+    # capture calls os.fstat on its own capture file once the test body returns.
+    with monkeypatch.context() as changes:
+        for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"):
+            changes.setattr(user_dir.os, flag, 0, raising=False)
+        changes.setattr(user_dir.os, "open", open_directory)
+        changes.setattr(user_dir.os, "fstat", fstat)
+        changes.setattr(user_dir.os, "close", closed.append)
+        changes.setattr(Path, "lstat", lambda self: traversed.append(self))
+        transaction = user_dir.CatalogManifestTransaction(tmp_path)
+        with pytest.raises(NativeSourceError, match="processing_deadline_exceeded"):
+            transaction._check_local_directory(tmp_path, budget)
     assert closed == [901]
     assert traversed == []
     assert transaction._descriptors == []
@@ -1455,6 +1462,13 @@ def test_f2_generation_scan_close_preserves_primary_and_fixed_cleanup(tmp_path, 
 
 
 def _fake_darwin_storage(monkeypatch, *, flags=None, query_error=None, after_query=None, close_error=None):
+    """Install strict Darwin storage fakes that know only the descriptors they issue.
+
+    The os functions replaced here are process-wide, and pytest's fd capture
+    calls os.fstat on its own capture file as soon as a test body returns.
+    Pass a patcher from ``monkeypatch.context()`` that ends with the call
+    under test, never the function-scoped fixture.
+    """
     import ctypes
     import platform
     from pathlib import Path
@@ -1507,32 +1521,33 @@ def test_f2_darwin_admission_refuses_before_first_mutation(tmp_path, monkeypatch
     from evidentia_core.models.open_corpora import NativeBudget
 
     primary = OSError("synthetic native filesystem query")
-    calls, owned = _fake_darwin_storage(
-        monkeypatch,
-        flags=0 if failure == "remote" else None,
-        query_error=primary if failure == "query_error" else None,
-    )
-    if failure == "missing_query":
-        import ctypes
-        from types import SimpleNamespace
+    with monkeypatch.context() as changes:
+        calls, owned = _fake_darwin_storage(
+            changes,
+            flags=0 if failure == "remote" else None,
+            query_error=primary if failure == "query_error" else None,
+        )
+        if failure == "missing_query":
+            import ctypes
+            from types import SimpleNamespace
 
-        monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: SimpleNamespace())
-    elif failure == "unsupported_abi":
-        import platform
+            changes.setattr(ctypes, "CDLL", lambda *args, **kwargs: SimpleNamespace())
+        elif failure == "unsupported_abi":
+            import platform
 
-        monkeypatch.setattr(platform, "machine", lambda: "unsupported")
-    mutations = []
-    original_mkdir = Path.mkdir
+            changes.setattr(platform, "machine", lambda: "unsupported")
+        mutations = []
+        original_mkdir = Path.mkdir
 
-    def mkdir(path, *args, **kwargs):
-        mutations.append(path)
-        return original_mkdir(path, *args, **kwargs)
+        def mkdir(path, *args, **kwargs):
+            mutations.append(path)
+            return original_mkdir(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "mkdir", mkdir)
-    root = tmp_path / "new" / "catalogs"
-    transaction = module.CatalogManifestTransaction(root)
-    with pytest.raises((module.CatalogStorageError, OSError)) as caught:
-        transaction._storage_directory(root, NativeBudget(), create=True)
+        changes.setattr(Path, "mkdir", mkdir)
+        root = tmp_path / "new" / "catalogs"
+        transaction = module.CatalogManifestTransaction(root)
+        with pytest.raises((module.CatalogStorageError, OSError)) as caught:
+            transaction._storage_directory(root, NativeBudget(), create=True)
     if failure == "query_error":
         assert caught.value.__cause__ is primary
     else:
@@ -1548,10 +1563,11 @@ def test_f2_darwin_local_admission_checks_existing_and_new_components(tmp_path, 
     import evidentia_core.catalogs.user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget
 
-    calls, owned = _fake_darwin_storage(monkeypatch)
-    root = tmp_path / "new" / "catalogs"
-    transaction = module.CatalogManifestTransaction(root)
-    assert transaction._storage_directory(root, NativeBudget(), create=True) == root
+    with monkeypatch.context() as changes:
+        calls, owned = _fake_darwin_storage(changes)
+        root = tmp_path / "new" / "catalogs"
+        transaction = module.CatalogManifestTransaction(root)
+        assert transaction._storage_directory(root, NativeBudget(), create=True) == root
     assert [path for kind, path in calls if kind == "query"] == [tmp_path, root.parent, root]
     assert [path for kind, path in calls if kind == "close"] == [tmp_path, root.parent, root]
     assert owned == {} and transaction._descriptors == []
@@ -1579,12 +1595,13 @@ def test_f2_darwin_query_expiry_closes_without_mutation_and_keeps_primary(tmp_pa
         budget._deadline = time.monotonic() - 1
 
     cleanup = KeyboardInterrupt("synthetic descriptor close interruption")
-    calls, owned = _fake_darwin_storage(monkeypatch, after_query=expire, close_error=cleanup)
-    monkeypatch.setattr(NativeBudget, "check", check)
-    root = tmp_path / "new" / "catalogs"
-    transaction = module.CatalogManifestTransaction(root)
-    with pytest.raises(NativeSourceError, match="processing_deadline_exceeded") as caught:
-        transaction._storage_directory(root, budget, create=True)
+    with monkeypatch.context() as changes:
+        calls, owned = _fake_darwin_storage(changes, after_query=expire, close_error=cleanup)
+        changes.setattr(NativeBudget, "check", check)
+        root = tmp_path / "new" / "catalogs"
+        transaction = module.CatalogManifestTransaction(root)
+        with pytest.raises(NativeSourceError, match="processing_deadline_exceeded") as caught:
+            transaction._storage_directory(root, budget, create=True)
     assert caught.value is captured[0]
     assert caught.value.__cause__ is cleanup
     assert transaction._cleanup_failures == [("handle_close_failed", cleanup)]
