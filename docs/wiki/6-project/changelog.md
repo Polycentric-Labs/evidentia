@@ -61,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **oauthlib 4.0.1 (GHSA-3jp2-3mrg-2vxc / CVE-2026-49272, High 8.5), published 2026-10-27, and
+  dnspython 2.9.2 (GHSA-vvf4-9x63-8xvv / CVE-2026-128089, High 7.5), published 2026-11-13.**
+  The locked closure moves from 4.0.0 and 2.9.1. Both are transitive: oauthlib reaches the lock
+  through jira (requests-oauthlib) and dnspython through email-validator. Each advisory fails
+  the required osv-scanner SBOM gate on its own, so the two single-package Dependabot fixes
+  could not pass separately and every other open pull request failed the same gate; the two
+  move together here.
 - **Snowflake connector capped below 5.** `evidentia-collectors[snowflake]` declared
   `snowflake-connector-python>=3.10` with no upper bound, so a fresh install resolved to the 5.x
   line. Per the vendor, 5.x runs its networking in a Rust core rather than Python's HTTP stack, so
