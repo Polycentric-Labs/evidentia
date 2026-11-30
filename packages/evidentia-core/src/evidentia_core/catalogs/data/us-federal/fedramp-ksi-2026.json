@@ -1,8 +1,8 @@
 {
   "framework_id": "fedramp-ksi-2026",
   "framework_name": "FedRAMP Key Security Indicators (Consolidated Rules for 2026)",
-  "version": "2026.10.13.01 (CR26)",
-  "source": "FedRAMP — https://github.com/FedRAMP/rules @ a89d78477dde (fedramp-consolidated-rules.json)",
+  "version": "2026.11.02.01 (CR26)",
+  "source": "FedRAMP — https://github.com/FedRAMP/rules @ 64fa76951041 (fedramp-consolidated-rules.json)",
   "tier": "A",
   "category": "control",
   "placeholder": false,
@@ -274,7 +274,7 @@
     {
       "id": "KSI-SCR-MIT",
       "title": "Mitigating Supply Chain Risk",
-      "description": "Persistently identify, review, and mitigate potential supply chain risks.",
+      "description": "Potential supply chain risks are persistently identified, reviewed, and mitigated.",
       "family": "Supply Chain Risk",
       "guidance": "NIST SP 800-53 Rev 5 mapping (upstream `controls`, verbatim): ac-19, ac-20, ca-7.4, ra-3, ra-3.1, sa-10, sa-11, sa-11.1, sa-11.2, sa-15, sa-15.3, sa-16, sa-17, sa-21, sa-22, sa-4, sa-4.1, sa-4.2, sa-4.5, sa-4.9, sa-9, sa-9.1, sa-9.2, sa-9.5, sc-18, si-7.1, si-7.15, sr-2, sr-3, sr-5, sr-6.\n\nRelated FedRAMP terms: Persistently."
     },

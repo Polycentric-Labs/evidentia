@@ -20,7 +20,7 @@ directory also holds the schema that `SCRForm.to_scn_document` (in
 | File | Upstream fidelity |
 |------|-------------------|
 | `fedramp-security-decision-record-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-09-06 at schema 1.1.1) |
-| `fedramp-common-definitions-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-10-18 at schema 0.4.1) |
+| `fedramp-common-definitions-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-11-30 at schema 0.4.2) |
 | `fedramp-significant-change-notifications-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-10-18 at schema 0.1.3) |
 
 All three copies are verifiable against upstream by git blob SHA: `git
@@ -108,3 +108,54 @@ re-sync re-verified every pin together, per the procedure above:
   `$schemaVersion` string only). The SDR schema is unchanged at `1.1.1`. The
   advisor and assessor information schemas took MAJOR bumps to `2.0.0`;
   neither is vendored or emitted, so only their tracked versions moved.
+
+## History: the 2026-11-30 re-sync (rules 2026.11.02.01, schemas at c233f2ac)
+
+The weekly sentinel opened issue #426 on 2026-10-28 for the common-definitions
+patch and has reported MAJOR drift since 2026-11-04, after the rules release.
+Every pin was re-verified against live upstream on 2026-11-30:
+
+- `FedRAMP/rules` moved to dataset `2026.11.02.01` at commit
+  `64fa769510416fa75fd00a4689466094265b8083`, which upstream tagged as
+  release `2026.11.02.01`. The previous pin (`a89d7847`) is no longer an
+  ancestor of upstream `main`: the same file content (blob `4ed99953`) was
+  recommitted there as `0735135d` on 2026-11-01. The old SHA still resolves.
+- The KSI section keeps 10 families and 46 indicators, with no id added or
+  removed. One indicator moved the section hash: `KSI-SCR-MIT` now reads
+  "Potential supply chain risks are persistently identified, reviewed, and
+  mitigated." Upstream records this as a change of word order with no
+  material impact, and added an entry to the indicator's update history. The
+  800-53 crosswalk keeps its 393 rows; only its dataset version, date and
+  source commit changed.
+- `fedramp-frr-2026` keeps 179 rules across 15 families, with no id added or
+  removed. Regeneration carried five upstream edits into the catalog.
+  `FRC-CCL-UCC` now says the requirements to obtain the new FedRAMP
+  Certification must be met in advance. `MKT-CSO-PML` names the "Provider
+  Listing Request Form" correctly. `FRC-CLA-MFR` lists `SDR-CSX-KSI` among
+  the mandatory Class A rules. `FRC-CLA-RFR` no longer lists `CPO-CSF-CPM`.
+  Six rules gained the related term "Minimum Assessment Scope", which
+  upstream now defines as `FRD-MAS`.
+- Other upstream edits sit in fields the FRR generator does not project, so
+  the catalog does not show them: the plural `notes` list (a corrected note
+  on `FRC-CCL-DCC`, a new note on `FRC-CCL-UCC`), the notification metadata
+  (`IEC-CSO-IIR`, `IEC-CSO-OIR` and `IEC-CSO-FIR` now mark the Trust Center
+  update as `optional`), the `related` list, and the update history, whose
+  entries can now carry an `issue` URL.
+- The dataset's own JSON Schema added `g` and `G` to its certification class
+  enums, along with the optional `notification[].optional` and
+  `updated[].issue` fields. No rule or indicator carries a class `g` variant
+  at this revision, and both generators iterate over whichever class keys are
+  present, so no code changed.
+- `FedRAMP/schemas` moved to commit `c233f2ac7403b6ae88ac1b33c9795859b0c1bd73`.
+  Common-definitions went from `0.4.1` to `0.4.2` and was re-vendored
+  byte-identical: apart from the `$schemaVersion` string, only the `nRating`
+  description changed, and it now cites ratings N0 to N5 (the enum already
+  allowed `0`). The SDR schema (`1.1.1`) and the
+  significant-change-notifications schema (`0.1.3`) did not move. The
+  certification-package-overview schema went from `0.2.0` to `0.5.0` on
+  2026-11-30, adding optional `certificationPath` and `certificationClass`
+  fields to `serviceIdentification`. It is neither vendored nor emitted, so
+  only its tracked version moved.
+
+A fresh probe after the re-sync found no rules, tracked-schema or baseline
+drift.
