@@ -107,7 +107,12 @@ jobs:
       # checks something.
       - name: Install cue (v0.17.0, checksum-verified)
         run: |
-          curl -sSfL https://github.com/cue-lang/cue/releases/download/v0.17.0/cue_v0.17.0_linux_amd64.tar.gz \
+          # Bounded retries: on 2026-11-30 a one-off HTTP 618 from the release
+          # CDN failed this required check in the merge queue. --retry-all-errors
+          # is needed because curl's plain --retry skips non-standard codes.
+          # The sha256sum check below still gates whatever is downloaded.
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors \
+            https://github.com/cue-lang/cue/releases/download/v0.17.0/cue_v0.17.0_linux_amd64.tar.gz \
             -o /tmp/cue.tar.gz
           echo "e22219a1cb520ab3d660a486ed2222bb7b8e9cb9502a951ce6b8ac668695713f  /tmp/cue.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin"

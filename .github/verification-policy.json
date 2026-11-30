@@ -1145,7 +1145,7 @@
     ".github/workflows/codeql.yml": "d34635a43ec9cd49716a95c98bcd0ed2187379e9850f23177a4658925cb77f3c",
     ".github/workflows/codspeed.yml": "50c024be89486832f0a1c7f91f88dc90b5505819f083c226634c40ecb432ca34",
     ".github/workflows/consistency.yml": "fc68946b3345b1b7d9fb9140917181c8248c8beb013e7f628a06d2ca87766d2c",
-    ".github/workflows/container-build.yml": "611e5418b0e3499311ef7a9e1637f6028157bb07fd09887cde2c057e824ee15e",
+    ".github/workflows/container-build.yml": "1c370318fe51402e16319fce00d21ac6549616fe070440a318d61ec536f47e3e",
     ".github/workflows/dast.yml": "faa57061784176fa55ab634fb6c6a5b7f618b7557ca58e838f1a350b3cf20a00",
     ".github/workflows/dependency-review.yml": "01e2051de73e7368ff6e3b26936af51c7734c6e0d93b303945571cecc6527f90",
     ".github/workflows/evidentia.yml": "f4ad677a66bb3ea050ae2ac7d61c734c8a242ee7b891a19a187b9e45b19f6929",
@@ -1153,7 +1153,7 @@
     ".github/workflows/secret-scan.yml": "0c8829205f865881510189ea969fc21b1217d87c61f4e9dfdc4a70a99aa271fe",
     ".github/workflows/test.yml": "8b680b8628ce76b9318038e5635be0410feecd3e8e306a05dc97a33dbbb61f8e",
     ".github/workflows/verify-changelog.yml": "dd8e771086f84d213fb1987860fca5b28853b23d250c4a3d43ef35cc59eca732",
-    ".github/workflows/verify-osps-conformance.yml": "b2b3a8e3128ea126c32a6c8a1796d73c38880171e3b72c6bb09e957240e62263",
+    ".github/workflows/verify-osps-conformance.yml": "5c495ef00427c29de819e487e4e6ff33120ca8d73035a8580390c87925a2b3b0",
     ".github/workflows/verify-workflow-perms.yml": "ea791a9617beea513a6e45938cef10ce91756e8f17b7074a91501acef196a904",
     ".github/workflows/zizmor.yml": "1e14008031db40abc102e66e9d68b02a02f95ad51391c01b7a64a1b5821178bd"
   },

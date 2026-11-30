@@ -235,9 +235,12 @@ jobs:
       # to 1.106.6 otherwise hold at 3.32.7 through a filelock<4.0 cap (lifted
       # upstream in BerriAI/litellm#49137 on 2026-10-30, not yet released). With the
       # floor pip-compile backtracks litellm to the newest release without the cap
-      # (1.103.x) and takes the newest litellm again once the lift ships. The floor
-      # then stays inert; drop it together with the [tool.uv] filelock override or
-      # keep it as a security floor like urllib3.
+      # (1.103.x) and takes the newest litellm again once the lift ships. The
+      # workspace's [tool.uv] filelock override is already gone: with litellm at
+      # 1.108.3 or later the lock resolves filelock 4.2.6 on its own. This floor
+      # stays because docker/requirements.txt is regenerated from published
+      # wheels; drop it once a release publishes wheels whose litellm floor is
+      # 1.108.3 or later (or keep it as a security floor like urllib3).
       - name: Regenerate hash-pinned requirements.txt against PyPI
         if: steps.relevant.outputs.relevant == 'true'
         env:
