@@ -3,7 +3,7 @@
 
 # Evidentia roadmap
 
-**Last updated: 2026-10-21; v0.13.2 (day-N rebuild) prepared, tag pending.**
+**Last updated: 2026-11-30; v0.13.2 (day-N rebuild) is the latest release, tagged and published 2026-10-21.**
 
 > **Engineering practices**, how Evidentia is built, tested, and shipped (the
 > PR-flow + merge-queue gate, atomic releases, supply-chain integrity, and the
@@ -192,7 +192,7 @@ remains unverified. See the [collector design](https://github.com/Polycentric-La
 Parity discipline for the cycle: every coverable new CLI leaf lands `full`,
 and 100% GUI coverage is a per-cycle exit condition at the tag.
 
-### v0.13.2 - Second day-N rebuild: the certifi Critical and fresh bases - SHIPPED (tag pending)
+### v0.13.2 - Second day-N rebuild: the certifi Critical and fresh bases - SHIPPED (tagged 2026-10-21)
 
 One day after v0.13.1: PYSEC-2026-4320 (Critical 9.1) was published against certifi
 2026.7.22 after the v0.13.1 artifacts were built, and both pinned bases had moved
