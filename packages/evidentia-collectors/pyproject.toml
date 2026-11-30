@@ -27,9 +27,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-aws = ["boto3>=1.43.46"]
+# The boto3 floor and the exact botocore pin move together. litellm (a hard
+# dependency of evidentia-ai) requires boto3>=1.43.117 from 1.108.3 up, and
+# boto3 1.43.117 requires botocore>=1.43.117,<1.44.0, so 1.43.117 is the lowest
+# pair that resolves next to evidentia-ai.
+aws = ["boto3>=1.43.117"]
 # S3 signing uses the reviewed SDK helper contract; XML parsing stays optional.
-retention = ["botocore==1.43.98", "defusedxml>=0.7.1"]
+# The pin must equal SUPPORTED_BOTOCORE_VERSION in retention/_aws_signing.py.
+retention = ["botocore==1.43.117", "defusedxml>=0.7.1"]
 registries = ["defusedxml>=0.7.1", "signxml==5.2.0"]
 github = ["pygithub>=2.4"]
 okta = ["okta>=3.4.4"]
@@ -82,8 +87,8 @@ ocsf = ["py-ocsf-models>=0.9.0,<0.11.0"]
 # extra's operator-facing pattern (`pip install 'evidentia-collectors[scan]'`).
 scan = ["defusedxml>=0.7.1"]
 all = [
-    "boto3>=1.43.46",
-    "botocore==1.43.98",
+    "boto3>=1.43.117",
+    "botocore==1.43.117",
     "pygithub>=2.4",
     "okta>=3.4.4",
     "psycopg[binary]>=3.3.4",

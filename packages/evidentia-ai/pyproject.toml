@@ -42,7 +42,14 @@ dependencies = [
     # GHSA-v4p8-mg3p-g94g HIGH auth'd command exec via MCP stdio test
     # endpoints). Evidentia uses LiteLLM as a client library, not the
     # proxy server, so reachability is theoretical; bumped anyway.
-    "litellm>=1.96.2,<2.0",
+    # 2026-11-30: floor raised to 1.108.3, the first stable release above
+    # 1.107.0 whose metadata declares filelock<5. Releases 1.104.0 to 1.108.2
+    # declare filelock<4.0 (except 1.106.12), which holds filelock below the
+    # 4.2.1 fix for GHSA-v4x8-3wr5-3wq8. The floor also excludes 1.107.0, a
+    # malicious upload (GHSA-92x9-889m-jgmw) that PyPI has since removed.
+    # Every stable release from 1.108.3 up requires boto3>=1.43.117, which is
+    # why the exact botocore pin in evidentia-collectors moved with this floor.
+    "litellm>=1.108.3,<2.0",
     "instructor>=1.6",
     "httpx>=0.28.1,<1.0",
     "openai>=2.24.0,<3.0",
