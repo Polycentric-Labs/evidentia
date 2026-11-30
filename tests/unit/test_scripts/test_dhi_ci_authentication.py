@@ -33,7 +33,7 @@ def test_dhi_login_is_read_scoped_and_adjacent_to_the_build(name: str, build_ste
     assert names.count(LOGIN) == 1
     assert names.index(LOGIN) + 1 == names.index(build_step)
     login = steps[names.index(LOGIN)]
-    assert login["uses"] == "docker/login-action@dbcb813823bdd20940b903addbd779551569679f"
+    assert login["uses"] == "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550"
     assert login.get("if") == condition
     assert login.get("continue-on-error") in (None, "false")
     assert login["with"] == {

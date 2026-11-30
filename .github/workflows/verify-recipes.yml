@@ -53,13 +53,13 @@ jobs:
       # sync-heavy, and this job handles release artifacts (verification
       # only, but keep the artifact-adjacent-job convention: no shared cache).
       - name: Install uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           version: "latest"
           enable-cache: false
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
         with:
           # cosign >= 2.6 is required to DISCOVER the SLSA provenance
           # attestation that actions/attest-build-provenance stores via the
@@ -67,7 +67,8 @@ jobs:
           # signature fine but returns "no matching attestations" for the
           # referrer-stored attestation. gh attestation verify (any version)
           # also finds it; this recipe uses cosign, so pin a version that can.
-          cosign-release: 'v2.6.3'
+          # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
+          cosign-release: 'v2.6.5'
 
       # Same pinned scanner the osv gate / rescan use (version + SHA256).
       - name: Install osv-scanner (v2.4.0, checksum-verified)
