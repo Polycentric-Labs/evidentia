@@ -105,7 +105,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "3.10",
                 "PASSWORD",
                 "DUO",
-                True,
+                "YES",  # IS_SUCCESS is VARCHAR; the connector returns str
                 None,
                 None,
             ),
@@ -117,7 +117,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "Chrome",
                 "PASSWORD",
                 None,
-                False,
+                "NO",
                 "390100",
                 "Incorrect username or password.",
             ),
@@ -129,7 +129,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "alice",
                 "Alice Lastname",
                 "alice@example.com",
-                False,  # disabled
+                "false",  # disabled (VARIANT; the connector returns str)
                 True,  # has_mfa
                 False,  # has_password (key-pair only)
                 True,  # has_rsa
@@ -142,7 +142,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "bob",
                 "Bob Lastname",
                 "bob@example.com",
-                False,  # disabled
+                "false",  # disabled
                 False,  # has_mfa  ← MFA gap
                 True,  # has_password
                 False,  # has_rsa
@@ -155,7 +155,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "carol",
                 "Carol Lastname",
                 "carol@example.com",
-                True,  # disabled  ← disabled-account finding
+                "true",  # disabled  ← disabled-account finding
                 False,
                 True,
                 False,
@@ -168,7 +168,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "dave",
                 "Dave Lastname",
                 "dave@example.com",
-                False,
+                "false",  # disabled
                 True,
                 False,  # service user — no password
                 True,  # key-pair only
@@ -411,6 +411,96 @@ class TestLoginHistory:
         assert coverage.collected == 3
 
 
+# -- TestLoginOutcome ------------------------------------------------
+
+
+def _login_row(
+    user: str,
+    is_success: Any,
+    *,
+    error_code: Any = None,
+    error_message: Any = None,
+) -> tuple[Any, ...]:
+    """One LOGIN_HISTORY row in the collector's SELECT column order."""
+    return (
+        user,
+        datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        "192.0.2.10",
+        "PYTHON_DRIVER",
+        "4.8.1",
+        "PASSWORD",
+        None,
+        is_success,
+        error_code,
+        error_message,
+    )
+
+
+def _with_prefix(findings: list[Any], prefix: str) -> list[Any]:
+    return [f for f in findings if f.source_finding_id is not None and f.source_finding_id.startswith(prefix)]
+
+
+class TestLoginOutcome:
+    """IS_SUCCESS is a VARCHAR column in Snowflake's LOGIN_HISTORY and
+    the Python connector returns VARCHAR as ``str``, so the rows here
+    carry text, as a real account does. Any non-empty string is truthy
+    in Python, which is how a failed login used to be read as a success.
+    """
+
+    def test_text_no_is_reported_as_a_failed_login(self) -> None:
+        responses = _baseline_responses()
+        responses["LOGIN_HISTORY"] = [
+            _login_row("ALICE", "YES"),
+            _login_row(
+                "BOB",
+                "NO",
+                error_code=390100,
+                error_message="Incorrect username or password was specified.",
+            ),
+        ]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        failed = _with_prefix(findings, "login-failed:")
+        assert [f.resource_id for f in failed] == ["BOB"]
+        inventory = {f.resource_id: f.description for f in _with_prefix(findings, "login-history-inventory:")}
+        assert "Observed 1 successful + 0 failed login(s)" in inventory["ALICE"]
+        assert "Observed 0 successful + 1 failed login(s)" in inventory["BOB"]
+        assert manifest.is_complete is True
+
+    @pytest.mark.parametrize(
+        "unreadable",
+        ["MAYBE", "", None, 1, 0],
+        ids=["other-text", "empty-text", "null", "int-one", "int-zero"],
+    )
+    def test_unreadable_outcome_withholds_all_login_evidence(self, unreadable: Any) -> None:
+        """Fail closed: one row whose outcome cannot be read means the
+        collector asserts nothing about logins (no success count, no
+        failed-login finding) and the manifest says why."""
+        responses = _baseline_responses()
+        responses["LOGIN_HISTORY"] = [
+            _login_row("ALICE", "YES"),
+            _login_row("BOB", unreadable),
+        ]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        assert _with_prefix(findings, "login-") == []
+        assert manifest.is_complete is False
+        assert any(err.startswith("login_history:") and "LOGIN_HISTORY.IS_SUCCESS" in err for err in manifest.errors)
+        assert manifest.incomplete_reason is not None
+        assert "LOGIN_HISTORY.IS_SUCCESS" in manifest.incomplete_reason
+        # The other sources still report.
+        assert _with_prefix(findings, "user-inventory:")
+
+    def test_unreadable_outcome_is_not_echoed_into_the_manifest(self) -> None:
+        responses = _baseline_responses()
+        responses["LOGIN_HISTORY"] = [_login_row("BOB", "row-content-do-not-echo")]
+        _findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        assert manifest.is_complete is False
+        assert all("row-content-do-not-echo" not in err for err in manifest.errors)
+        assert "row-content-do-not-echo" not in (manifest.incomplete_reason or "")
+
+
 # ── TestUserInventory ──────────────────────────────────────────────
 
 
@@ -478,6 +568,134 @@ class TestUserInventory:
         # Carol never logged in but is disabled → suppressed.
         assert len(never_loggedin) == 1
         assert never_loggedin[0].resource_id == "DAVE"
+
+
+# -- TestUserFlags ---------------------------------------------------
+
+
+def _user_row(
+    name: str,
+    *,
+    disabled: Any = "false",
+    has_mfa: Any = True,
+    has_password: Any = False,
+    has_rsa: Any = True,
+    last_success_login: Any = None,
+) -> tuple[Any, ...]:
+    """One USERS row in the collector's SELECT column order."""
+    return (
+        name,
+        name.lower(),
+        f"{name.title()} Lastname",
+        f"{name.lower()}@example.com",
+        disabled,
+        has_mfa,
+        has_password,
+        has_rsa,
+        "ANALYST_ROLE",
+        last_success_login,
+        None,
+    )
+
+
+class TestUserFlags:
+    """USERS.DISABLED is a VARIANT column in Snowflake and the Python
+    connector returns VARIANT as ``str``, so an enabled user arrives as
+    the text ``"false"``, which is truthy in Python.
+    """
+
+    def test_text_false_disabled_is_not_reported_as_disabled(self) -> None:
+        responses = _baseline_responses()
+        responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [
+            _user_row("ERIN", disabled="false"),
+            _user_row("FRANK", disabled="true"),
+        ]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        assert [f.resource_id for f in _with_prefix(findings, "user-disabled:")] == ["FRANK"]
+        # Neither user has logged in; only the enabled one is reported
+        # as never-logged-in.
+        assert [f.resource_id for f in _with_prefix(findings, "user-never-logged-in:")] == ["ERIN"]
+        inventory = {f.resource_id: f.description for f in _with_prefix(findings, "user-inventory:")}
+        assert "Disabled: False." in inventory["ERIN"]
+        assert "Disabled: True." in inventory["FRANK"]
+        assert manifest.is_complete is True
+
+    @pytest.mark.parametrize(
+        "unreadable",
+        ["maybe", "", "null", 1],
+        ids=["other-text", "empty-text", "variant-null-text", "int-one"],
+    )
+    def test_unreadable_disabled_withholds_all_user_evidence(self, unreadable: Any) -> None:
+        """Fail closed: a DISABLED value that is neither true nor false
+        means no user finding is emitted and the manifest says why."""
+        responses = _baseline_responses()
+        responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [
+            _user_row("ERIN", disabled="false"),
+            _user_row("FRANK", disabled=unreadable),
+        ]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        for prefix in ("user-inventory:", "user-disabled:", "user-never-logged-in:", "mfa-disabled:"):
+            assert _with_prefix(findings, prefix) == []
+        assert manifest.is_complete is False
+        assert any(err.startswith("users:") and "USERS.DISABLED" in err for err in manifest.errors)
+        # The other sources still report.
+        assert _with_prefix(findings, "login-history-inventory:")
+
+    def test_text_on_a_boolean_column_is_read_by_value(self) -> None:
+        """HAS_MFA, HAS_PASSWORD and HAS_RSA_PUBLIC_KEY are documented
+        as BOOLEAN, which the connector returns as ``bool``. Should one
+        ever arrive as text, it is read by value, not by truthiness."""
+        responses = _baseline_responses()
+        responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [
+            _user_row("GRACE", has_mfa="false", has_password="true", has_rsa="false"),
+        ]
+        findings, _manifest = _make_collector(responses=responses).collect_v2()
+
+        assert [f.resource_id for f in _with_prefix(findings, "mfa-disabled:")] == ["GRACE"]
+        (inventory,) = _with_prefix(findings, "user-inventory:")
+        assert "MFA enabled: False." in inventory.description
+        assert "Password set: True." in inventory.description
+        assert "RSA public key set: False." in inventory.description
+
+    @pytest.mark.parametrize(
+        ("flag", "column"),
+        [
+            ("has_mfa", "USERS.HAS_MFA"),
+            ("has_password", "USERS.HAS_PASSWORD"),
+            ("has_rsa", "USERS.HAS_RSA_PUBLIC_KEY"),
+        ],
+    )
+    def test_unreadable_boolean_column_withholds_all_user_evidence(self, flag: str, column: str) -> None:
+        responses = _baseline_responses()
+        responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [_user_row("GRACE", **{flag: "maybe"})]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        assert _with_prefix(findings, "user-inventory:") == []
+        assert manifest.is_complete is False
+        assert any(err.startswith("users:") and column in err for err in manifest.errors)
+
+    def test_null_user_flags_still_read_as_false(self) -> None:
+        """Unchanged behaviour, pinned on purpose: a NULL flag in USERS
+        reads as False, as it did before. Whether NULL occurs in these
+        columns, and whether False is the right reading when it does, is
+        not settled; changing it should be a deliberate decision."""
+        responses = _baseline_responses()
+        responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [
+            _user_row("HEIDI", disabled=None, has_mfa=None, has_password=None, has_rsa=None),
+        ]
+        findings, manifest = _make_collector(responses=responses).collect_v2()
+
+        (inventory,) = _with_prefix(findings, "user-inventory:")
+        assert "MFA enabled: False." in inventory.description
+        assert "Password set: False." in inventory.description
+        assert "RSA public key set: False." in inventory.description
+        assert "Disabled: False." in inventory.description
+        assert _with_prefix(findings, "user-disabled:") == []
+        assert _with_prefix(findings, "mfa-disabled:") == []
+        assert [f.resource_id for f in _with_prefix(findings, "user-never-logged-in:")] == ["HEIDI"]
+        assert manifest.is_complete is True
 
 
 # ── TestGrantInventory ─────────────────────────────────────────────
