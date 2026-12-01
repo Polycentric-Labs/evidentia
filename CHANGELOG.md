@@ -7,10 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No changes yet on the v0.13.4 development branch._
+
+## [0.13.3] - 2026-12-01
+
+**Theme**: *Third day-N rebuild: the dependency sweep and cosign 2.6.5.* A rebuild patch in the v0.12.1 pattern. The weekly rescan of the published v0.13.2
+image fails on advisories published after it was built, and the base-freshness sentinel
+reports that the pinned runtime base digest has drifted (issue 411); this release refreshes
+both bases. Since v0.13.2 the locked
+closure has moved past advisories in filelock, oauthlib, dnspython, pyasn1, graphql-core,
+opentelemetry-api and setuptools; the container requirements are regenerated from the
+published wheels at tag time, and the image is rebuilt, smoke-tested, signed and attested.
+This is the first release signed with cosign v2.6.5, the fix release for GHSA-fx35-mq7g-6g98;
+v0.13.2 and earlier were signed with v2.4.1.
+
+The same tag corrects the Snowflake collector, which from v0.7.8 through v0.13.2 counted every
+failed login as a success because it applied `bool()` to the VARCHAR `IS_SUCCESS` column.
+Re-run Snowflake collection to replace evidence gathered with the affected versions. The tag
+also carries the 2026-11-30 FedRAMP upstream re-sync, the botocore 1.43.117 pin that lets
+LiteLLM update again, the Snowflake connector cap below 5, and bounded retries on the scanner
+downloads behind required checks.
+
 ### Changed
 
 - **FedRAMP upstream re-sync (2026-11-30).** The CR26 pins move to `FedRAMP/rules` dataset
-  2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`, which clears the
+  2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`. That clears the
   drift the weekly sentinel has reported since 2026-11-04. The KSI catalog keeps 10 families
   and 46 indicators: upstream reworded `KSI-SCR-MIT` and records the change as having no
   material impact, and the 800-53 crosswalk keeps its 393 rows. `fedramp-frr-2026` keeps 179
@@ -90,9 +111,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and has not been confirmed against a live account. Flags are now read by value: a real
   boolean, or one of the strings Snowflake itself converts to BOOLEAN. Any other value,
   including NULL in `IS_SUCCESS`, withholds that source's findings and marks the collection
-  manifest incomplete with the column name instead of guessing. NULL in the four `USERS`
-  flags keeps its earlier reading as false. Re-run Snowflake collection to replace evidence
-  gathered with the affected versions.
+  manifest incomplete with the column name instead of guessing. The `evidentia collect
+  snowflake` command and the REST collector route call the findings-only `collect()` and do
+  not surface that manifest: they log a `COLLECT_FAILED` warning and still exit 0 or return
+  200, so read the log when a run returns fewer findings than expected. NULL in the four
+  `USERS` flags keeps its earlier reading as false. Re-run Snowflake collection to replace
+  evidence gathered with the affected versions.
 - **Catalog storage tests under pytest 9.2 (clears the seven failures on Dependabot PR 482).**
   pytest 9.2.0 makes its fd capture call `os.fstat` on its own capture file when a test body
   returns. Seven tests in `tests/unit/test_catalogs/test_user_dir.py` left strict fakes of
@@ -106,7 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   required `verify-osps-conformance` check failed in the merge queue when its cue download
   returned HTTP 618, which evicted a pull request; the same check passed minutes later. The
   cue, osv-scanner (two workflows) and gitleaks downloads behind required checks now use
-  bounded retries (`--retry 5 --retry-delay 3 --retry-all-errors`). Every checksum
+  bounded retries (`--retry 5 --retry-delay 3 --retry-all-errors`), and so do the two
+  osv-scanner downloads in the release workflow. Every checksum
   verification is unchanged and still gates the downloaded file. The tracked workflow digests
   and `POLICY_SHA256` are re-recorded, and two workflow comments that tied the container's
   `filelock>=4.2.1` floor to the removed workspace override are corrected.
@@ -125,6 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Both pinned container bases move to their current digests**: the `dhi.io/python:3.13`
+  runtime (`207a4534…` to `0a2adb09…`, amd64 child `6dbcb4c6…`) and the `python:3.13-slim`
+  builder (`98ce6fb1…` to `168d3a5d…`, at its four pin sites: the `Dockerfile`,
+  `docker/Dockerfile.demo`, `container-build.yml` and `release.yml`). The DHI SBOM predicate
+  verifies strictly; the provenance predicate failed strict verification three times with the
+  signature absent from the transparency log and passed by Docker's published key, so the
+  public-key exception extends to the provenance predicate of this digest only
+  (`docs/dockerfile-pinning.md`).
+- **cross-spawn 7.1.2 in the UI lock (Dependabot alert 138, GHSA-ghv9-86vm-4v8m / CVE-2026-137199,
+  Critical).** The advisory, published 2026-12-01, covers command injection on Windows when
+  cross-spawn spawns a batch file. cross-spawn arrives in `packages/evidentia-ui/package-lock.json`
+  only as a development dependency of eslint, and the lock moves it from 7.0.6 to 7.1.2 with no
+  `package.json` change (eslint asks for `^7.0.6`). Its code reaches neither the wheels nor the
+  container image, which carry only the built UI bundle; the npm SBOM inside the evidentia-api
+  wheel lists the package and now records 7.1.2.
 - **filelock 4.3.2 (GHSA-jcf5-mpj4-xfg8, Medium; GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq and
   GHSA-386w-3w6q-9c53, Low).** The tox-dev/filelock repository published these advisories on
   2026-11-18 and 2026-11-22; all four cover filelock 4.2.6 and need a local attacker with write
