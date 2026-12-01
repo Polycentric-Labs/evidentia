@@ -61,7 +61,7 @@ Workspace (AI risk-statements, REST API, all collectors, MCP server):
 pip install 'evidentia[ai,api,collectors,mcp]'
 ```
 
-Container: `docker pull ghcr.io/polycentric-labs/evidentia:v0.13.2`
+Container: `docker pull ghcr.io/polycentric-labs/evidentia:v0.13.3`
 (cosign keyless OIDC + SLSA Provenance v1).
 
 [Getting Started](https://github.com/Polycentric-Labs/evidentia/wiki/Getting-Started) covers air-gapped install, virtualenv setup and all extras.
@@ -133,11 +133,11 @@ No install: a self-hosted [asciinema](https://asciinema.org/) recording of `doct
 
 ## Recent Releases
 
+**v0.13.3 (2026-12-01)** — *Third day-N rebuild: the dependency sweep and cosign 2.6.5*. **FedRAMP upstream re-sync (2026-11-30).** The CR26 pins move to `FedRAMP/rules` dataset 2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`.
+
 **v0.13.2 (2026-10-21)** — *Second day-N rebuild: the certifi Critical and fresh bases*. **OSCAL verify API error categories come from a closed vocabulary (CodeQL #203).** The v0.13.1 scrub returned a slice of the verifier message, which the taint analysis still treated as verifier text; the API now returns one literal from a fixed set of categories and `Verification error` for anything else.
 
 **v0.13.1 (2026-10-19)** — *Container rebuild on a fresh hardened base*. **OSCAL verify API returns error categories only (CodeQL #203, CWE-209).** `POST /api/oscal/verify` strips verifier detail (exception text, server paths) from each `errors` entry and returns the category, for example `DSSE verification failed`; the CLI keeps the full message.
-
-**v0.13.0 (2026-10-19)** — *Evidence provenance and native imports*. **Upstream release publication cadence (V13-28).** `collect release-cadence`, its API and the Collect screen observe the fixed public GitHub Releases profile.
 
 Full release history: [`CHANGELOG.md`](CHANGELOG.md) | [GitHub Releases](https://github.com/Polycentric-Labs/evidentia/releases)
 

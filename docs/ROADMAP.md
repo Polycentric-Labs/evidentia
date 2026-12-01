@@ -1,6 +1,6 @@
 # Evidentia roadmap
 
-**Last updated: 2026-11-30; v0.13.2 (day-N rebuild) is the latest release, tagged and published 2026-10-21.**
+**Last updated: 2026-12-01; v0.13.3 (third day-N rebuild) prepared and ready for tag approval.**
 
 > **Engineering practices**, how Evidentia is built, tested, and shipped (the
 > PR-flow + merge-queue gate, atomic releases, supply-chain integrity, and the
@@ -188,6 +188,16 @@ remains unverified. See the [collector design](designs/entra-m365-collector-desi
 
 Parity discipline for the cycle: every coverable new CLI leaf lands `full`,
 and 100% GUI coverage is a per-cycle exit condition at the tag.
+
+### v0.13.3 - Third day-N rebuild: the dependency sweep and cosign 2.6.5 - SHIPPED (tag pending)
+
+The weekly rescan of the published v0.13.2 image fails on advisories published after
+it was built, and the base-freshness sentinel reports runtime base drift (issue 411).
+The locked closure moves past the filelock, oauthlib, dnspython, pyasn1, graphql-core,
+opentelemetry-api and setuptools advisories, the image is rebuilt, re-signed and
+re-attested, and this is the first release signed with cosign v2.6.5. The tag also
+carries the Snowflake login-flag fix, the 2026-11-30 FedRAMP re-sync and the botocore
+1.43.117 pin. The release summary is prepared and ready for tag approval.
 
 ### v0.13.2 - Second day-N rebuild: the certifi Critical and fresh bases - SHIPPED (tagged 2026-10-21)
 

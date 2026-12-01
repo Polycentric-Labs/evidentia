@@ -10,10 +10,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No changes yet on the v0.13.4 development branch._
+
+## [0.13.3] - 2026-12-01
+
+**Theme**: *Third day-N rebuild: the dependency sweep and cosign 2.6.5.* A rebuild patch in the v0.12.1 pattern. The weekly rescan of the published v0.13.2
+image fails on advisories published after it was built, and the base-freshness sentinel
+reports that the pinned runtime base digest has drifted (issue 411). Since v0.13.2 the locked
+closure has moved past advisories in filelock, oauthlib, dnspython, pyasn1, graphql-core,
+opentelemetry-api and setuptools; the container requirements are regenerated from the
+published wheels at tag time, and the image is rebuilt, smoke-tested, signed and attested.
+This is the first release signed with cosign v2.6.5, the fix release for GHSA-fx35-mq7g-6g98;
+v0.13.2 and earlier were signed with v2.4.1.
+
+The same tag corrects the Snowflake collector, which from v0.7.8 through v0.13.2 counted every
+failed login as a success because it applied `bool()` to the VARCHAR `IS_SUCCESS` column.
+Re-run Snowflake collection to replace evidence gathered with the affected versions. The tag
+also carries the 2026-11-30 FedRAMP upstream re-sync, the botocore 1.43.117 pin that lets
+LiteLLM update again, the Snowflake connector cap below 5, and bounded retries on the scanner
+downloads behind required checks.
+
 ### Changed
 
 - **FedRAMP upstream re-sync (2026-11-30).** The CR26 pins move to `FedRAMP/rules` dataset
-  2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`, which clears the
+  2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`. That clears the
   drift the weekly sentinel has reported since 2026-11-04. The KSI catalog keeps 10 families
   and 46 indicators: upstream reworded `KSI-SCR-MIT` and records the change as having no
   material impact, and the 800-53 crosswalk keeps its 393 rows. `fedramp-frr-2026` keeps 179
