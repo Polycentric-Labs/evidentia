@@ -31,11 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change, the exclusion of W3C trace headers from SigV4 signing, and the signer never sets
   those headers. The `evidentia-ai` litellm floor rises to 1.108.3, the first stable release
   above the malicious 1.107.0 upload (GHSA-92x9-889m-jgmw) that declares `filelock<5`. With
-  that floor the lock resolves filelock 4.2.6 by itself, so the workspace
+  that floor the lock resolves filelock by itself, so the workspace
   `override-dependencies` entry described under Security below is removed. The lock moves
   litellm from 1.105.0 to 1.111.1 and boto3 and botocore from 1.43.98 to 1.43.117.
-  `docker/requirements.txt` is regenerated from published wheels and keeps its
-  `filelock>=4.2.1` floor until a release carries the new litellm floor.
+  `docker/requirements.txt` is regenerated from published wheels and keeps a filelock
+  floor, now `filelock>=4.3.0` (see Security below).
 - **CI action pins (supersedes Dependabot PR 487).** astral-sh/setup-uv 10.4.0,
   actions/setup-python 7.1.0, github/codeql-action 4.39.4, CodSpeedHQ/action 5.8.0,
   docker/login-action 4.8.0, actions/dependency-review-action 5.0.1, ossf/scorecard-action
@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **filelock 4.3.2 (GHSA-jcf5-mpj4-xfg8, Medium; GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq and
+  GHSA-386w-3w6q-9c53, Low).** The tox-dev/filelock repository published these advisories on
+  2026-11-18 and 2026-11-22; all four cover filelock 4.2.6 and need a local attacker with write
+  access to a shared lock directory. They are repository-only advisories, absent from the global
+  advisory database, so osv-scanner and Dependabot did not report them. The lock moves filelock
+  from 4.2.6 to 4.3.2 (it arrives through litellm, huggingface-hub, snowflake-connector-python and
+  torch), and the container regeneration floor rises from `filelock>=4.2.1` to `filelock>=4.3.0`.
 - **cosign v2.6.5 in the release and verify-recipes workflows (GHSA-fx35-mq7g-6g98, High).**
   `release.yml` installed cosign v2.4.1 and `verify-recipes.yml` v2.6.3; the advisory,
   published 2026-08-06, is fixed in v2.6.5 and v3.1.3. It covers `verify-blob` and
