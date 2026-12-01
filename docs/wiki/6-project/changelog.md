@@ -113,9 +113,12 @@ downloads behind required checks.
   and has not been confirmed against a live account. Flags are now read by value: a real
   boolean, or one of the strings Snowflake itself converts to BOOLEAN. Any other value,
   including NULL in `IS_SUCCESS`, withholds that source's findings and marks the collection
-  manifest incomplete with the column name instead of guessing. NULL in the four `USERS`
-  flags keeps its earlier reading as false. Re-run Snowflake collection to replace evidence
-  gathered with the affected versions.
+  manifest incomplete with the column name instead of guessing. The `evidentia collect
+  snowflake` command and the REST collector route call the findings-only `collect()` and do
+  not surface that manifest: they log a `COLLECT_FAILED` warning and still exit 0 or return
+  200, so read the log when a run returns fewer findings than expected. NULL in the four
+  `USERS` flags keeps its earlier reading as false. Re-run Snowflake collection to replace
+  evidence gathered with the affected versions.
 - **Catalog storage tests under pytest 9.2 (clears the seven failures on Dependabot PR 482).**
   pytest 9.2.0 makes its fd capture call `os.fstat` on its own capture file when a test body
   returns. Seven tests in `tests/unit/test_catalogs/test_user_dir.py` left strict fakes of
@@ -129,7 +132,8 @@ downloads behind required checks.
   required `verify-osps-conformance` check failed in the merge queue when its cue download
   returned HTTP 618, which evicted a pull request; the same check passed minutes later. The
   cue, osv-scanner (two workflows) and gitleaks downloads behind required checks now use
-  bounded retries (`--retry 5 --retry-delay 3 --retry-all-errors`). Every checksum
+  bounded retries (`--retry 5 --retry-delay 3 --retry-all-errors`), and so do the two
+  osv-scanner downloads in the release workflow. Every checksum
   verification is unchanged and still gates the downloaded file. The tracked workflow digests
   and `POLICY_SHA256` are re-recorded, and two workflow comments that tied the container's
   `filelock>=4.2.1` floor to the removed workspace override are corrected.

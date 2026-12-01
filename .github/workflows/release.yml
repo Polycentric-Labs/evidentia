@@ -123,7 +123,7 @@ jobs:
       - name: Install osv-scanner (v2.4.0, checksum-verified)
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
             -o "$HOME/.local/bin/osv-scanner"
           echo "15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0  $HOME/.local/bin/osv-scanner" | sha256sum -c -
           chmod +x "$HOME/.local/bin/osv-scanner"
@@ -378,7 +378,7 @@ jobs:
       - name: Install osv-scanner (v2.4.0, checksum-verified)
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
             -o "$HOME/.local/bin/osv-scanner"
           echo "15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0  $HOME/.local/bin/osv-scanner" | sha256sum -c -
           chmod +x "$HOME/.local/bin/osv-scanner"
