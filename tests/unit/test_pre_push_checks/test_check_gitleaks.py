@@ -42,7 +42,7 @@ jobs:
       - name: Install gitleaks (pinned binary, SHA256-verified)
         run: |
           VER=8.4.2
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
           echo "CHECKSUM  /tmp/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
@@ -307,6 +307,11 @@ def test_git_and_gitleaks_environment_cannot_redirect_scan(harness: Harness, mon
         ("sha256sum -c -", "sha256sum -c - || true"),
         ("1" * 64, "1" * 63),
         ("curl -sSfL", "curl -sSL"),
+        (" --retry-all-errors", ""),
+        ("--retry 5", "--retry 0"),
+        ("--retry-delay 3", "--retry-delay 30"),
+        ("--retry 5 --retry-delay 3 ", ""),
+        ("https://github.com/gitleaks", "https://example.com/gitleaks"),
         ("gitleaks version", "gitleaks version || true"),
         ("runs-on: ubuntu-latest", "runs-on: windows-latest"),
         ("Run gitleaks (scan git history)", "Scan a different scope"),
