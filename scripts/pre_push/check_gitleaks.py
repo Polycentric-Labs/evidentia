@@ -21,7 +21,8 @@ INSTALL_NAME = "Install gitleaks (pinned binary, SHA256-verified)"
 SCAN_NAME = "Run gitleaks (scan git history)"
 VERSION_PATTERN = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 DOWNLOAD_LINE = (
-    'curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/'
+    "curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors "
+    '"https://github.com/gitleaks/gitleaks/releases/download/v${VER}/'
     'gitleaks_${VER}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz'
 )
 

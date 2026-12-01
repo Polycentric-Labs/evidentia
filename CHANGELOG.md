@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **FedRAMP upstream re-sync (2026-11-30).** The CR26 pins move to `FedRAMP/rules` dataset
+  2026.11.02.01 (commit `64fa7695`) and `FedRAMP/schemas` at `c233f2ac`, which clears the
+  drift the weekly sentinel has reported since 2026-11-04. The KSI catalog keeps 10 families
+  and 46 indicators: upstream reworded `KSI-SCR-MIT` and records the change as having no
+  material impact, and the 800-53 crosswalk keeps its 393 rows. `fedramp-frr-2026` keeps 179
+  rules; the regenerated text picks up the reworded `FRC-CCL-UCC`, the corrected form name in
+  `MKT-CSO-PML`, `SDR-CSX-KSI` added to the mandatory Class A list (`FRC-CLA-MFR`),
+  `CPO-CSF-CPM` dropped from the recommended Class A list (`FRC-CLA-RFR`), and the new term
+  "Minimum Assessment Scope" on six rules. Common-definitions 0.4.2 is re-vendored
+  byte-identical; the SDR and significant-change-notification schemas did not move. No code
+  changed: no rule or indicator uses the class key `g` that upstream added to its dataset
+  schema. The FRR generator still does not project the plural `notes` list or the notification
+  metadata, so upstream edits to those fields do not appear in the catalog.
+- **LiteLLM can update again; botocore moves to 1.43.117.** Every stable litellm release from
+  1.106.3 on requires `boto3>=1.43.117`, which conflicted with the exact `botocore==1.43.98`
+  pin the retention collector's S3 signer enforces, so Dependabot could not resolve a litellm
+  update. The reviewed pin moves to botocore 1.43.117 (the `retention` and `all` extras and
+  `SUPPORTED_BOTOCORE_VERSION`), and the boto3 floor rises to 1.43.117 wherever it is
+  declared. A source diff of the signer's helper surface between the two versions found one
+  change, the exclusion of W3C trace headers from SigV4 signing, and the signer never sets
+  those headers. The `evidentia-ai` litellm floor rises to 1.108.3, the first stable release
+  above the malicious 1.107.0 upload (GHSA-92x9-889m-jgmw) that declares `filelock<5`. With
+  that floor the lock resolves filelock by itself, so the workspace
+  `override-dependencies` entry described under Security below is removed. The lock moves
+  litellm from 1.105.0 to 1.111.1 and boto3 and botocore from 1.43.98 to 1.43.117.
+  `docker/requirements.txt` is regenerated from published wheels and keeps a filelock
+  floor, now `filelock>=4.3.0` (see Security below).
+- **CI action pins (supersedes Dependabot PR 487).** astral-sh/setup-uv 10.4.0,
+  actions/setup-python 7.1.0, github/codeql-action 4.39.4, CodSpeedHQ/action 5.8.0,
+  docker/login-action 4.8.0, actions/dependency-review-action 5.0.1, ossf/scorecard-action
+  2.6.0, sigstore/cosign-installer 4.1.3, softprops/action-gh-release 3.0.4 and
+  zizmorcore/zizmor-action 0.9.2, each SHA-pinned to the commit its tag resolves to. The
+  tracked workflow source digests and `POLICY_SHA256` are re-recorded. zizmor itself stays
+  pinned at 1.26.1.
 - **signxml 5.2.0, after review (supersedes Dependabot PR 434).** The `registries` extra pins
   signxml exactly, and the InCommon verifier refuses any other installed version because it
   replaces SignXML's private `_c14n` hook to keep canonicalized source bytes out of the debug
@@ -45,6 +79,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Snowflake collector counted failed logins as successes.** The collector applied `bool()`
+  to fetched flag columns. `LOGIN_HISTORY.IS_SUCCESS` is documented as VARCHAR and holds `YES`
+  or `NO`, and any non-empty string is true in Python: from v0.7.8 through v0.13.2 every
+  failed login was counted as a success, the per-user login inventory reported zero failures,
+  and no `login-failed` finding (AC-7 and IR-4 evidence) was emitted. `USERS.DISABLED` is
+  documented as VARIANT, which the Python connector returns as text; on that reading the same
+  releases reported every user as disabled and emitted no `user-never-logged-in` finding. The
+  `DISABLED` behaviour follows from the documented type and the connector's conversion rules
+  and has not been confirmed against a live account. Flags are now read by value: a real
+  boolean, or one of the strings Snowflake itself converts to BOOLEAN. Any other value,
+  including NULL in `IS_SUCCESS`, withholds that source's findings and marks the collection
+  manifest incomplete with the column name instead of guessing. NULL in the four `USERS`
+  flags keeps its earlier reading as false. Re-run Snowflake collection to replace evidence
+  gathered with the affected versions.
+- **Catalog storage tests under pytest 9.2 (clears the seven failures on Dependabot PR 482).**
+  pytest 9.2.0 makes its fd capture call `os.fstat` on its own capture file when a test body
+  returns. Seven tests in `tests/unit/test_catalogs/test_user_dir.py` left strict fakes of
+  `os.open`, `os.fstat` and `os.close` on the shared `os` module until fixture teardown, so
+  pytest's call reached the fake. The fakes now go in through `monkeypatch.context()` and end
+  with the call under test. The assertions are unchanged, the catalog tests pass under pytest
+  9.1.1 and 9.2.0 on Windows, and no product code changed.
+- **FedRAMP KSI guide rule count.** `docs/fedramp-ksi.md` said the `fedramp-frr-2026` catalog
+  holds 180 provider-facing rules; it has held 179 since the 2026-10-18 re-sync.
+- **Required checks no longer fail on one transient download error.** On 2026-11-30 the
+  required `verify-osps-conformance` check failed in the merge queue when its cue download
+  returned HTTP 618, which evicted a pull request; the same check passed minutes later. The
+  cue, osv-scanner (two workflows) and gitleaks downloads behind required checks now use
+  bounded retries (`--retry 5 --retry-delay 3 --retry-all-errors`). Every checksum
+  verification is unchanged and still gates the downloaded file. The tracked workflow digests
+  and `POLICY_SHA256` are re-recorded, and two workflow comments that tied the container's
+  `filelock>=4.2.1` floor to the removed workspace override are corrected.
+- **Roadmap currency.** `docs/ROADMAP.md` still described v0.13.2 as "tag pending"; it was
+  tagged and published on 2026-10-21.
 - **`cmmc-l2-triennial` cadence citation.** The bundled CONMON cadence cited
   "48 CFR Part 204" for the CMMC program rule; the program rule is 32 CFR
   Part 170 (48 CFR carries the acquisition clauses). The `conmon` output and the
@@ -58,6 +125,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **filelock 4.3.2 (GHSA-jcf5-mpj4-xfg8, Medium; GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq and
+  GHSA-386w-3w6q-9c53, Low).** The tox-dev/filelock repository published these advisories on
+  2026-11-18 and 2026-11-22; all four cover filelock 4.2.6 and need a local attacker with write
+  access to a shared lock directory. They are repository-only advisories, absent from the global
+  advisory database, so osv-scanner and Dependabot did not report them. The lock moves filelock
+  from 4.2.6 to 4.3.2 (it arrives through litellm, huggingface-hub, snowflake-connector-python and
+  torch), and the container regeneration floor rises from `filelock>=4.2.1` to `filelock>=4.3.0`.
+- **cosign v2.6.5 in the release and verify-recipes workflows (GHSA-fx35-mq7g-6g98, High).**
+  `release.yml` installed cosign v2.4.1 and `verify-recipes.yml` v2.6.3; the advisory,
+  published 2026-08-06, is fixed in v2.6.5 and v3.1.3. It covers `verify-blob` and
+  `verify-blob-attestation` with a legacy bundle, which neither these workflows nor the
+  documented recipes call (they use `cosign sign`, `verify` and `verify-attestation` on image
+  references), so this is pin hygiene. The advisory is published on the cosign repository only
+  and is absent from the global advisory database, which is why no scanner reported the pins.
+- **UI lint toolchain moved to a patched minimatch (Dependabot alert 136, GHSA-g3hv-75wg-m249).**
+  eslint 10.15.0 and typescript-eslint 8.73.0 accept minimatch 11, so
+  `packages/evidentia-ui/package-lock.json` resolves minimatch 11.0.9 in place of 10.2.5
+  without an override. The advisory is a medium-severity denial of service and every changed
+  lockfile entry is a development dependency. The minimatch 5.1.9 copy under
+  `@redocly/openapi-core` is outside the affected range and stays.
 - **oauthlib 4.0.1 (GHSA-3jp2-3mrg-2vxc / CVE-2026-49272, High 8.5), published 2026-10-27, and
   dnspython 2.9.2 (GHSA-vvf4-9x63-8xvv / CVE-2026-128089, High 7.5), published 2026-11-13.**
   The locked closure moves from 4.0.0 and 2.9.1. Both are transitive: oauthlib reaches the lock

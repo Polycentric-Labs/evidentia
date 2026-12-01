@@ -91,7 +91,7 @@ requirements:                      # v0.12 — SDR-CSO-FRR (MUST); optional key,
   (exit 2). Indicators you have not addressed yet are reported as
   coverage, not errors.
 - **Requirement IDs** (`requirements:` keys) are checked against the
-  bundled `fedramp-frr-2026` catalog: the 180 CR26 rules whose upstream
+  bundled `fedramp-frr-2026` catalog: the 179 CR26 rules whose upstream
   `affects` names Providers, across 15 families, generated verbatim from
   the same consolidated-rules dataset. Rules addressed to FedRAMP itself,
   assessors, or agencies are deliberately excluded — an SDR is the

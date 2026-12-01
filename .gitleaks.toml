@@ -79,4 +79,9 @@ regexes = [
     # concurrency group was keyed by commit; same false-positive class, same
     # narrow match on the independently verified digest only.
     '''^0c8829205f865881510189ea969fc21b1217d87c61f4e9dfdc4a70a99aa271fe$''',
+    # 2026-11-30: the reviewed digest of secret-scan.yml moved again when its
+    # gitleaks download gained bounded retries. Same false-positive class, same
+    # narrow match: this is the SHA-256 of the committed workflow file
+    # (`git show HEAD:.github/workflows/secret-scan.yml | sha256sum`).
+    '''^480a6a649706c49a1e383651409ef2c6b6554efb54344b841f18f6f3e0ed3fbf$''',
 ]

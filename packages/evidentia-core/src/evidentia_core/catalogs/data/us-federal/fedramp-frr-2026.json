@@ -1,8 +1,8 @@
 {
   "framework_id": "fedramp-frr-2026",
   "framework_name": "FedRAMP Requirements — provider-facing rules (Consolidated Rules for 2026)",
-  "version": "2026.10.13.01 (CR26)",
-  "source": "FedRAMP — https://github.com/FedRAMP/rules @ a89d78477dde (fedramp-consolidated-rules.json)",
+  "version": "2026.11.02.01 (CR26)",
+  "source": "FedRAMP — https://github.com/FedRAMP/rules @ 64fa76951041 (fedramp-consolidated-rules.json)",
   "tier": "A",
   "category": "control",
   "placeholder": false,
@@ -281,7 +281,7 @@
       "title": "Public Service List",
       "description": "Providers MUST publicly share a detailed list of specific services and their security categories that are included in the cloud service offering using clear feature or service names that align with standard public marketing materials; this list MUST be complete enough for a potential customer to determine which services are and are not included in the FedRAMP Minimum Assessment Scope without requesting access to underlying FedRAMP Certification Data.",
       "family": "Certification Data Sharing",
-      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRelated FedRAMP terms: Certification Data, Cloud Service Offering, Security Category.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
+      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRelated FedRAMP terms: Certification Data, Cloud Service Offering, Minimum Assessment Scope, Security Category.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
     },
     {
       "id": "CDS-CSO-UTC",
@@ -393,7 +393,7 @@
       "title": "Overview of the Cloud Service Offering",
       "description": "Providers MUST supply a Certification Package Overview within their FedRAMP Certification Package, in both human-readable and JSON formats, that includes at least all of the information required by the following rules:",
       "family": "Certification Package Overview",
-      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- Certification Package Overview: CPO-CSO-MTD (Certification Package Overview Metadata)\n- Certification Data Sharing: CDS-CSO-PUB (Public Information)\n- Certification Data Sharing: CDS-CSO-SVC (Public Service List)\n- Certification Data Sharing: CDS-CSO-IRP (Include Relevant Policies)\n- Minimum Assessment Scope: MAS-CSO-IIR (Identify Information Resources)\n- Minimum Assessment Scope: MAS-CSO-FLO (Information Flows and Security Categories)\n- Minimum Assessment Scope: MAS-CSO-TPR (Third-Party Information Resources)\n- Using Cryptographic Modules: CMU-CSO-CMD (Cryptographic Module Documentation)\n- Independent Verification and Validation: IVV-CSO-ICP (Inclusion in Certification Package)\n\nRelated FedRAMP terms: Certification Class, Certification Data, Certification Package, Information Resource, Initial Incident Report (IIR), Security Category, Third-Party Information Resource, Validation, Verification.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
+      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- Certification Package Overview: CPO-CSO-MTD (Certification Package Overview Metadata)\n- Certification Data Sharing: CDS-CSO-PUB (Public Information)\n- Certification Data Sharing: CDS-CSO-SVC (Public Service List)\n- Certification Data Sharing: CDS-CSO-IRP (Include Relevant Policies)\n- Minimum Assessment Scope: MAS-CSO-IIR (Identify Information Resources)\n- Minimum Assessment Scope: MAS-CSO-FLO (Information Flows and Security Categories)\n- Minimum Assessment Scope: MAS-CSO-TPR (Third-Party Information Resources)\n- Using Cryptographic Modules: CMU-CSO-CMD (Cryptographic Module Documentation)\n- Independent Verification and Validation: IVV-CSO-ICP (Inclusion in Certification Package)\n\nRelated FedRAMP terms: Certification Class, Certification Data, Certification Package, Information Resource, Initial Incident Report (IIR), Minimum Assessment Scope, Security Category, Third-Party Information Resource, Validation, Verification.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
     },
     {
       "id": "CPO-CSX-CPM",
@@ -468,7 +468,7 @@
     {
       "id": "FRC-CCL-UCC",
       "title": "Upgrading Certification Class",
-      "description": "Providers MUST apply for a new FedRAMP Certification to upgrade their Certification Class; all applicable requirements MUST be met in advance.",
+      "description": "Providers MUST apply for a new FedRAMP Certification to upgrade their Certification Class; all applicable requirements to obtain the new FedRAMP Certification MUST be met in advance.",
       "family": "FedRAMP Certification",
       "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRelated FedRAMP terms: Certification Class."
     },
@@ -498,7 +498,7 @@
       "title": "Mandatory FedRAMP Rules for Class A",
       "description": "Providers seeking a Class A FedRAMP Certification MUST address all rules in this FedRAMP Class A Certification subset (FRC-CLA) AND the following additional FedRAMP Class A rules; the appropriate artifacts or information mapping for all rules MUST be supplied in the FedRAMP Certification Package.",
       "family": "FedRAMP Certification",
-      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- FedRAMP Certification: FRC-CSO-PKG (FedRAMP Certification Package)\n- FedRAMP Certification: FRC-CSO-JSN (FedRAMP JSON Schemas)\n- FedRAMP Certification: FRC-CSO-POP (Pick One Program Certification Type)\n- Minimum Assessment Scope: MAS-CSO-IIR (Identify Information Resources)\n- Certification Data Sharing: CDS-CSO-PUB (Public Information)\n- Certification Data Sharing: CDS-CSO-UTC (Use Trust Centers)\n- Certification Data Sharing: CDS-UTC-AAD (Agency Access Denial)\n- Addressing FedRAMP Communication: AFC-CSO-INB (Maintain a FedRAMP Security Inbox)\n- Addressing FedRAMP Communication: AFC-CSO-RCV (Receive Email Without Disruption)\n- Addressing FedRAMP Communication: AFC-CSO-CRA (Complete Required Actions)\n- Incident Evaluation and Communication: IEC-CSO-EFR (Evaluate FedRAMP Reportability)\n- Incident Evaluation and Communication: IEC-CSO-FIR (Final Incident Report)\n- Vulnerability Detection and Response: VDR-CSO-DET (Vulnerability Detection)\n- Collaborative Continuous Monitoring: CCM-OCR-AVL (Report Availability)\n- Collaborative Continuous Monitoring: CCM-OCR-NRD (Next Report Date)\n- Independent Verification and Validation: IVV-CSX-AIA (Annual Independent Assessments for 20x)\n- Key Security Indicators: KSI-CMT-LMC (Logging Changes)\n- Key Security Indicators: KSI-CNA-RNT (Restricting Network Traffic)\n- Key Security Indicators: KSI-CED-RAT (Reviewing All Training)\n- Key Security Indicators: KSI-IAM-AAM (Automating Account Management)\n- Key Security Indicators: KSI-IAM-APM (Adopting Passwordless Methods)\n- Key Security Indicators: KSI-INR-RIR (Reviewing Incident Response Procedures)\n- Key Security Indicators: KSI-SVC-SIN (Securing Information)\n\nRelated FedRAMP terms: Artifacts, Certification Data, Certification Package, Certification Path, Certification Type, FedRAMP Security Inbox, Final Incident Report (FIR), Incident, Information Resource, Initial Incident Report (IIR), Ongoing Certification Report (OCR), Trust Center, Validation, Verification, Vulnerability, Vulnerability Detection, Vulnerability Response."
+      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- FedRAMP Certification: FRC-CSO-PKG (FedRAMP Certification Package)\n- FedRAMP Certification: FRC-CSO-JSN (FedRAMP JSON Schemas)\n- FedRAMP Certification: FRC-CSO-POP (Pick One Program Certification Type)\n- Minimum Assessment Scope: MAS-CSO-IIR (Identify Information Resources)\n- Certification Data Sharing: CDS-CSO-PUB (Public Information)\n- Certification Data Sharing: CDS-CSO-UTC (Use Trust Centers)\n- Certification Data Sharing: CDS-UTC-AAD (Agency Access Denial)\n- Addressing FedRAMP Communication: AFC-CSO-INB (Maintain a FedRAMP Security Inbox)\n- Addressing FedRAMP Communication: AFC-CSO-RCV (Receive Email Without Disruption)\n- Addressing FedRAMP Communication: AFC-CSO-CRA (Complete Required Actions)\n- Incident Evaluation and Communication: IEC-CSO-EFR (Evaluate FedRAMP Reportability)\n- Incident Evaluation and Communication: IEC-CSO-FIR (Final Incident Report)\n- Vulnerability Detection and Response: VDR-CSO-DET (Vulnerability Detection)\n- Collaborative Continuous Monitoring: CCM-OCR-AVL (Report Availability)\n- Collaborative Continuous Monitoring: CCM-OCR-NRD (Next Report Date)\n- Independent Verification and Validation: IVV-CSX-AIA (Annual Independent Assessments for 20x)\n- Security Decision Record: SDR-CSX-KSI (Key Security Indicators)\n- Key Security Indicators: KSI-CMT-LMC (Logging Changes)\n- Key Security Indicators: KSI-CNA-RNT (Restricting Network Traffic)\n- Key Security Indicators: KSI-CED-RAT (Reviewing All Training)\n- Key Security Indicators: KSI-IAM-AAM (Automating Account Management)\n- Key Security Indicators: KSI-IAM-APM (Adopting Passwordless Methods)\n- Key Security Indicators: KSI-INR-RIR (Reviewing Incident Response Procedures)\n- Key Security Indicators: KSI-SVC-SIN (Securing Information)\n\nRelated FedRAMP terms: Artifacts, Certification Data, Certification Package, Certification Path, Certification Type, FedRAMP Security Inbox, Final Incident Report (FIR), Incident, Information Resource, Initial Incident Report (IIR), Minimum Assessment Scope, Ongoing Certification Report (OCR), Security Decision Record (SDR), Trust Center, Validation, Verification, Vulnerability, Vulnerability Detection, Vulnerability Response."
     },
     {
       "id": "FRC-CLA-OFR",
@@ -512,7 +512,7 @@
       "title": "Recommended FedRAMP Rules for Class A",
       "description": "Providers seeking a Class A FedRAMP Certification SHOULD address the following additional recommended FedRAMP Class A rules (if applicable):",
       "family": "FedRAMP Certification",
-      "guidance": "Force: SHOULD.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- Certification Data Sharing: CDS-CSO-AVR (Availability Reporting)\n- Certification Package Overview: CPO-CSF-CPM (Certification Package Maintenance for Rev5)\n- Certification Package Overview: CPO-CSX-CPM (Certification Package Maintenance for 20x)\n- Incident Evaluation and Communication: IEC-CSO-IIR (Initial Incident Report)\n- Incident Evaluation and Communication: IEC-CSO-OIR (Ongoing Incident Reports)\n- Vulnerability Detection and Response: VDR-TFR-MVX (Persistent Machine Verification and Validation for 20x)\n- Vulnerability Detection and Response: VDR-TFR-PCD (Persistently Complete Detection)\n- Vulnerability Detection and Response: VDR-TFR-PDD (Persistent Drift Detection)\n- Vulnerability Detection and Response: VDR-TFR-PSD (Persistent Sample Detection)\n- Vulnerability Detection and Response: VDR-TFR-PVR (Mitigation and Remediation Expectations)\n- Vulnerability Evaluation and Reporting: VER-TFR-EVU (Evaluate Vulnerabilities Quickly)\n\nRelated FedRAMP terms: Certification Data, Certification Package, Drift, Incident, Initial Incident Report (IIR), Ongoing Incident Report (OIR), Persistently, Validation, Verification, Vulnerability, Vulnerability Detection, Vulnerability Response."
+      "guidance": "Force: SHOULD.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- Certification Data Sharing: CDS-CSO-AVR (Availability Reporting)\n- Certification Package Overview: CPO-CSX-CPM (Certification Package Maintenance for 20x)\n- Incident Evaluation and Communication: IEC-CSO-IIR (Initial Incident Report)\n- Incident Evaluation and Communication: IEC-CSO-OIR (Ongoing Incident Reports)\n- Vulnerability Detection and Response: VDR-TFR-MVX (Persistent Machine Verification and Validation for 20x)\n- Vulnerability Detection and Response: VDR-TFR-PCD (Persistently Complete Detection)\n- Vulnerability Detection and Response: VDR-TFR-PDD (Persistent Drift Detection)\n- Vulnerability Detection and Response: VDR-TFR-PSD (Persistent Sample Detection)\n- Vulnerability Detection and Response: VDR-TFR-PVR (Mitigation and Remediation Expectations)\n- Vulnerability Evaluation and Reporting: VER-TFR-EVU (Evaluate Vulnerabilities Quickly)\n\nRelated FedRAMP terms: Certification Data, Certification Package, Drift, Incident, Initial Incident Report (IIR), Ongoing Incident Report (OIR), Persistently, Validation, Verification, Vulnerability, Vulnerability Detection, Vulnerability Response."
     },
     {
       "id": "FRC-CSF-ACP",
@@ -582,7 +582,7 @@
       "title": "Application within MAS",
       "description": "Providers SHOULD apply ALL Key Security Indicators to ALL aspects of their cloud service offering that are within the FedRAMP Minimum Assessment Scope.",
       "family": "FedRAMP Certification",
-      "guidance": "Force: SHOULD.\n\nApplies to FedRAMP 20x authorizations.\n\nRelated FedRAMP terms: Cloud Service Offering."
+      "guidance": "Force: SHOULD.\n\nApplies to FedRAMP 20x authorizations.\n\nRelated FedRAMP terms: Cloud Service Offering, Minimum Assessment Scope."
     },
     {
       "id": "FRC-CSX-VVK",
@@ -757,7 +757,7 @@
       "title": "Metadata Inclusion",
       "description": "Providers MUST include metadata (including metadata about federal customer data) in the Minimum Assessment Scope ONLY IF MAS-CSO-IIR (Identify Information Resources) APPLIES.",
       "family": "Minimum Assessment Scope",
-      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRelated FedRAMP terms: Federal Customer Data, Information Resource, Initial Incident Report (IIR)."
+      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRelated FedRAMP terms: Federal Customer Data, Information Resource, Initial Incident Report (IIR), Minimum Assessment Scope."
     },
     {
       "id": "MAS-CSO-SUP",
@@ -771,7 +771,7 @@
       "title": "Third-Party Information Resources",
       "description": "Providers MUST address the potential impact to federal customer data from third-party information resources used by the cloud service offering, ONLY IF MAS-CSO-IIR (Identify Information Resources) APPLIES, by documenting the following information about each applicable third-party information resource:",
       "family": "Minimum Assessment Scope",
-      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- General usage and configuration\n- Explanation or justification for use\n- Mitigation measures in place to reduce the potential impact to federal customer data\n- Compensating controls in place to reduce the potential impact to federal customer data\n\nRelated FedRAMP terms: Cloud Service Offering, Federal Customer Data, Information Resource, Initial Incident Report (IIR), Third-Party Information Resource.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
+      "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nRequired information (upstream `following_information`, verbatim):\n- General usage and configuration\n- Explanation or justification for use\n- Mitigation measures in place to reduce the potential impact to federal customer data\n- Compensating controls in place to reduce the potential impact to federal customer data\n\nRelated FedRAMP terms: Cloud Service Offering, Federal Customer Data, Information Resource, Initial Incident Report (IIR), Minimum Assessment Scope, Third-Party Information Resource.\n\nMachine-readable schema: https://fedramp.gov/schemas/fedramp-certification-package-overview-schema-2026-06-24.json"
     },
     {
       "id": "MKT-CSO-MLR",
@@ -783,7 +783,7 @@
     {
       "id": "MKT-CSO-PML",
       "title": "Provider Marketplace Listing Requests",
-      "description": "Providers MUST notify FedRAMP using the FedRAMP Marketplace Providing Listing Request Form to request a listing in the FedRAMP Marketplace.",
+      "description": "Providers MUST notify FedRAMP using the FedRAMP Marketplace Provider Listing Request Form to request a listing in the FedRAMP Marketplace.",
       "family": "Marketplace Listing",
       "guidance": "Force: MUST.\n\nApplies to all FedRAMP authorizations.\n\nUpstream note (verbatim): FedRAMP does not accept applications for a FedRAMP Marketplace Listing via email!"
     },

@@ -245,6 +245,58 @@ _PRIVILEGED_ROLES = frozenset(
 )
 
 
+# -- Flag columns ----------------------------------------------------
+
+
+# The strings Snowflake itself converts to BOOLEAN, matched without
+# regard to case; any other string "can't be converted to BOOLEAN
+# values": https://docs.snowflake.com/en/sql-reference/data-types-logical
+_TRUE_TEXT = frozenset({"true", "t", "yes", "y", "on", "1"})
+_FALSE_TEXT = frozenset({"false", "f", "no", "n", "off", "0"})
+
+
+def _read_flag(value: Any, *, column: str, null_as: bool | None = None) -> bool:
+    """Read one yes/no column value as the connector returns it.
+
+    Not every flag column is BOOLEAN in Snowflake. LOGIN_HISTORY's
+    IS_SUCCESS is VARCHAR (``YES`` / ``NO``) and USERS' DISABLED is
+    VARIANT, and snowflake-connector-python returns both types as
+    ``str``. ``bool()`` is True for every non-empty string, ``"NO"``
+    and ``"false"`` included, so it must never be applied to a fetched
+    column.
+
+    Accepted: a real ``bool`` (what the connector returns for a BOOLEAN
+    column) and the strings in Snowflake's own conversion table above.
+
+    Anything else (NULL, other text, a number) fails closed: this raises
+    ``SnowflakeQueryError`` naming the column. The calling sub-check
+    then emits no findings for its source and ``collect_v2`` marks the
+    manifest incomplete with the reason, which is the path a malformed
+    row already takes in this collector. Reading an unknown value as
+    either answer would put a false statement into evidence, so the
+    collector withholds that evidence and says why instead. The message
+    carries the value's type, never the value, in keeping with the
+    class-name-only errors the sub-checks raise.
+
+    ``null_as`` is the one exception: a caller that already had a
+    defined reading for NULL passes it here, and only NULL gets it.
+    """
+    if value is None and null_as is not None:
+        return null_as
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.lower()
+        if text in _TRUE_TEXT:
+            return True
+        if text in _FALSE_TEXT:
+            return False
+    raise SnowflakeQueryError(
+        f"{column} held a value of type {type(value).__name__} that reads as "
+        f"neither true nor false; findings from this source were withheld"
+    )
+
+
 # ── Collector ──────────────────────────────────────────────────────
 
 
@@ -501,7 +553,7 @@ class SnowflakeCollector:
             failures_by_user: dict[str, list[Any]] = {}
             for row in rows:
                 user_name = str(row[0]) if row[0] else "unknown"
-                is_success = bool(row[7])
+                is_success = _read_flag(row[7], column="LOGIN_HISTORY.IS_SUCCESS")
                 if is_success:
                     successful_by_user[user_name] = successful_by_user.get(user_name, 0) + 1
                 else:
@@ -596,6 +648,10 @@ class SnowflakeCollector:
                 message=f"snowflake login_history query failed: {e!r}",
                 error={"type": type(e).__name__, "message": str(e)},
             )
+            if isinstance(e, SnowflakeQueryError):
+                # An unreadable flag column: the reason is already
+                # specific and value-free, so keep it for the manifest.
+                raise
             raise SnowflakeQueryError(f"LOGIN_HISTORY query failed: {type(e).__name__}") from e
         finally:
             cur.close()
@@ -643,10 +699,13 @@ class SnowflakeCollector:
             scanned = len(rows)
             for row in rows:
                 user_name = str(row[0]) if row[0] else "unknown"
-                disabled = bool(row[4])
-                has_mfa = bool(row[5])
-                has_password = bool(row[6])
-                has_rsa = bool(row[7])
+                # DISABLED is VARIANT, so it arrives as the text "true" /
+                # "false"; the HAS_* columns are BOOLEAN. All four are
+                # read by value. NULL keeps its earlier reading (False).
+                disabled = _read_flag(row[4], column="USERS.DISABLED", null_as=False)
+                has_mfa = _read_flag(row[5], column="USERS.HAS_MFA", null_as=False)
+                has_password = _read_flag(row[6], column="USERS.HAS_PASSWORD", null_as=False)
+                has_rsa = _read_flag(row[7], column="USERS.HAS_RSA_PUBLIC_KEY", null_as=False)
                 default_role = str(row[8]) if row[8] else None
                 last_login = row[9]
 
@@ -790,6 +849,10 @@ class SnowflakeCollector:
                 message=f"snowflake users query failed: {e!r}",
                 error={"type": type(e).__name__, "message": str(e)},
             )
+            if isinstance(e, SnowflakeQueryError):
+                # An unreadable flag column: the reason is already
+                # specific and value-free, so keep it for the manifest.
+                raise
             raise SnowflakeQueryError(f"USERS query failed: {type(e).__name__}") from e
         finally:
             cur.close()
