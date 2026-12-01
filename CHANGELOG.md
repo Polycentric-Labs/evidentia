@@ -145,6 +145,13 @@ downloads behind required checks.
 
 ### Security
 
+- **cross-spawn 7.1.2 in the UI lock (Dependabot alert 138, GHSA-ghv9-86vm-4v8m / CVE-2026-137199,
+  Critical).** The advisory, published 2026-12-01, covers command injection on Windows when
+  cross-spawn spawns a batch file. cross-spawn arrives in `packages/evidentia-ui/package-lock.json`
+  only as a development dependency of eslint, and the lock moves it from 7.0.6 to 7.1.2 with no
+  `package.json` change (eslint asks for `^7.0.6`). Its code reaches neither the wheels nor the
+  container image, which carry only the built UI bundle; the npm SBOM inside the evidentia-api
+  wheel lists the package and now records 7.1.2.
 - **filelock 4.3.2 (GHSA-jcf5-mpj4-xfg8, Medium; GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq and
   GHSA-386w-3w6q-9c53, Low).** The tox-dev/filelock repository published these advisories on
   2026-11-18 and 2026-11-22; all four cover filelock 4.2.6 and need a local attacker with write
