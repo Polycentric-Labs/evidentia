@@ -55,6 +55,20 @@ claims), so no exception applies to this digest; the public-key path was run as
 well and agrees. The reviewed index manifest and the four outputs are kept with
 the release batch notes.
 
+On 2026-12-01 the v0.13.3 day-N rebuild refreshed the pin to index
+`0a2adb09556ce899dd34c7294b312381163ab72ba9fabc848e7236854f0a7954`
+(amd64 child `6dbcb4c67b81…`, arm64 child `9cea0c8007e2…`) and moved the
+`python:3.13-slim` builder to `168d3a5d10f2…` at its four pin sites. The SBOM
+predicate verifies strictly (`docker scout attest get --verify` found the
+signature in the transparency log and validated the cosign claims). The
+provenance predicate failed strict verification three times that day, with the
+signature absent from the transparency log; the public-key path
+(`--verify --skip-tlog`) passed, with the claims validated and the signature
+verified against Docker's published key, bound to the amd64 child. The reviewed
+index manifest and the outputs are kept with the release batch notes. The
+exception therefore extends to the provenance predicate of this digest only; the
+owner's decision is recorded in the v0.13.3 release pull request.
+
 Arm64 publisher verification remains unestablished. A matching metadata subject
 does not establish image-layer integrity, runtime compatibility or vulnerability
 status. Each base refresh requires fresh tag/index correspondence and the normal

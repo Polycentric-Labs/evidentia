@@ -197,7 +197,8 @@ and 100% GUI coverage is a per-cycle exit condition at the tag.
 The weekly rescan of the published v0.13.2 image fails on advisories published after
 it was built, and the base-freshness sentinel reports runtime base drift (issue 411).
 The locked closure moves past the filelock, oauthlib, dnspython, pyasn1, graphql-core,
-opentelemetry-api and setuptools advisories, the image is rebuilt, re-signed and
+opentelemetry-api and setuptools advisories, both bases move to their current
+digests (the DHI provenance verifies by public key only), the image is rebuilt, re-signed and
 re-attested, and this is the first release signed with cosign v2.6.5. The tag also
 carries the Snowflake login-flag fix, the 2026-11-30 FedRAMP re-sync and the botocore
 1.43.117 pin. The release summary is prepared and ready for tag approval.

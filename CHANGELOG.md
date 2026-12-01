@@ -13,7 +13,8 @@ _No changes yet on the v0.13.4 development branch._
 
 **Theme**: *Third day-N rebuild: the dependency sweep and cosign 2.6.5.* A rebuild patch in the v0.12.1 pattern. The weekly rescan of the published v0.13.2
 image fails on advisories published after it was built, and the base-freshness sentinel
-reports that the pinned runtime base digest has drifted (issue 411). Since v0.13.2 the locked
+reports that the pinned runtime base digest has drifted (issue 411); this release refreshes
+both bases. Since v0.13.2 the locked
 closure has moved past advisories in filelock, oauthlib, dnspython, pyasn1, graphql-core,
 opentelemetry-api and setuptools; the container requirements are regenerated from the
 published wheels at tag time, and the image is rebuilt, smoke-tested, signed and attested.
@@ -149,6 +150,14 @@ downloads behind required checks.
 
 ### Security
 
+- **Both pinned container bases move to their current digests**: the `dhi.io/python:3.13`
+  runtime (`207a4534…` to `0a2adb09…`, amd64 child `6dbcb4c6…`) and the `python:3.13-slim`
+  builder (`98ce6fb1…` to `168d3a5d…`, at its four pin sites: the `Dockerfile`,
+  `docker/Dockerfile.demo`, `container-build.yml` and `release.yml`). The DHI SBOM predicate
+  verifies strictly; the provenance predicate failed strict verification three times with the
+  signature absent from the transparency log and passed by Docker's published key, so the
+  public-key exception extends to the provenance predicate of this digest only
+  (`docs/dockerfile-pinning.md`).
 - **cross-spawn 7.1.2 in the UI lock (Dependabot alert 138, GHSA-ghv9-86vm-4v8m / CVE-2026-137199,
   Critical).** The advisory, published 2026-12-01, covers command injection on Windows when
   cross-spawn spawns a batch file. cross-spawn arrives in `packages/evidentia-ui/package-lock.json`
