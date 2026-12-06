@@ -192,6 +192,7 @@ anyio==4.15.1 \
     --hash=sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94
     # via
     #   httpx
+    #   litellm
     #   openai
     #   sse-starlette
     #   starlette
@@ -203,13 +204,13 @@ attrs==26.1.0 \
     #   aiohttp
     #   jsonschema
     #   referencing
-boto3==1.43.98 \
-    --hash=sha256:1ec732e023fb29c12dc8520f925b5bbbed29eeb36b5764b5a5c26052d7c721f7 \
-    --hash=sha256:7454f666a9e852a56db0a7fa23be33a899f64e27828930eac43c3edba7b34e17
+boto3==1.44.19 \
+    --hash=sha256:34e1d0fd923c25435c95131e9c2da4bef1c937d2fe2655d59f200601ab53f3fd \
+    --hash=sha256:44a0df026f03730a3b075c0aa21262d2d8361d1457d6d9c86a038548f7e4b537
     # via litellm
-botocore==1.43.98 \
-    --hash=sha256:6135dd639ea6d1b3b49381bc253c8a139d61f7d44cb5f7dae8e7cd1791758572 \
-    --hash=sha256:84b35b10402c2fc0c265f634fbf86336eecc6489ee23f55074b329924b2cfd6f
+botocore==1.44.19 \
+    --hash=sha256:52d58a57c30c460fd167c6548327636cb1c9f03e99a0a9194827589d5e843a57 \
+    --hash=sha256:9988f00452e58376f2836b27af8572747f14ac00a873b3f4132efeac9c0a12a0
     # via
     #   boto3
     #   s3transfer
@@ -219,6 +220,7 @@ certifi==2026.10.19 \
     # via
     #   httpcore
     #   httpx
+    #   litellm
     #   requests
 cffi==2.1.1 \
     --hash=sha256:046bfc24911b37851ee1b51aab8bffe713d89c68c6a057b09484ce9fd5f69b4e \
@@ -561,27 +563,27 @@ docstring-parser==0.18.0 \
     --hash=sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015 \
     --hash=sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b
     # via instructor
-evidentia[gui]==0.13.2 \
-    --hash=sha256:1b8c96c913854822a878287f40da04a5b7c89b07010034e37f4e30b4b7a5700e \
-    --hash=sha256:abe01cf37b489aea8ab5d9f00e9c7dfabaec41188cb917eb65a94da913f99d89
-    # via -r docker/requirements.in
-evidentia-ai==0.13.2 \
-    --hash=sha256:b2b92d55e077c26e94883779a4a31a2e9b2af5a8ec7d4a780f4be6ee144be9e7 \
-    --hash=sha256:e65890b945dc98992b56d7ba81a92796b2f3fb58887da24bc666ccccd89ccf23
+evidentia[gui]==0.13.3 \
+    --hash=sha256:7a10a02ac79371333b30d8eb2ebb6cfcba8e5053e42bf71b3f668b2e1d7e2cb5 \
+    --hash=sha256:dd2d01189eb26ba3968dbbcb311cea16fb270273831a3f59a5d83103a2fa7285
+    # via -r requirements.in
+evidentia-ai==0.13.3 \
+    --hash=sha256:4971d7f1299610a1636bc180239cac09ea6ede05fae5e6da711647ae4fc6ee93 \
+    --hash=sha256:e064b4d4e636afa7c0d6abadba0df4f8abc82cd935a63467d8fbb0c2750230de
     # via
     #   evidentia
     #   evidentia-api
-evidentia-api==0.13.2 \
-    --hash=sha256:9dba0bf47abc6a6fb34b68a9b7445222a497d94d9ff785844e56eb636ad53fb4 \
-    --hash=sha256:d9e601cc03f65de3f08d30a87358d1cda0e5b9092088ebf920588bf417ee808a
+evidentia-api==0.13.3 \
+    --hash=sha256:79e812feeb0e8b5177322fd0025dc0a01d39cb51fb70a266979514772e3bed42 \
+    --hash=sha256:9833dd90e1f46d45a984d408571fb12e1f0589134903e99a6dcf5f745b892b6e
     # via evidentia
-evidentia-collectors==0.13.2 \
-    --hash=sha256:6ca7f6aff8c381222040ea535fd76ac29c8fab4ce8e738bfc6ad830a2554188e \
-    --hash=sha256:fdc0a38c373b7c27bfe7f6737b5a64f124ca1686953d30f9cfb1240f294833bd
+evidentia-collectors==0.13.3 \
+    --hash=sha256:1851e42d609f6b58ab7c97a1b5eb519f8c33ad8e04228eeb38242d30401714d5 \
+    --hash=sha256:a5881127e3480a2480af328afb220747033048c7b095d1b8427b4285f61f577d
     # via evidentia
-evidentia-core==0.13.2 \
-    --hash=sha256:3492c472ac07c73869bc19922b3b0b811f8d0cdac4934df74c201625ca3b9ec1 \
-    --hash=sha256:937ffeaad2b8ed5739e3b61dcc8b9c827eafbeeefa8ebc081542abe5c5024ea0
+evidentia-core==0.13.3 \
+    --hash=sha256:90863f087ab6994fd5f57ad09ea64a8896da91e1219f5296599bf093d9c083a6 \
+    --hash=sha256:a932c363e918d761d038771f5a66f772e2e20bfaaa9186a004fb776ceb7cc5d2
     # via
     #   evidentia
     #   evidentia-ai
@@ -589,13 +591,13 @@ evidentia-core==0.13.2 \
     #   evidentia-collectors
     #   evidentia-eval
     #   evidentia-integrations
-evidentia-eval==0.13.2 \
-    --hash=sha256:4220f75a312d5c42af3f487f7def1ebf11727858ea0390f934ae05c56c8163e9 \
-    --hash=sha256:7c279b9e35e42fb9af6f550d9e1191096b168805376b77d9e56989defe9daaea
+evidentia-eval==0.13.3 \
+    --hash=sha256:2f9be18eb9e4748ca4aadc2800828c563d72dd82cea9b1aab24f0dd90b1d47ce \
+    --hash=sha256:d3e7d197ed5b9c35dd1e9794797f9d1ce6c9f06c33bfd47fd72a9ec7ed5acc6d
     # via evidentia
-evidentia-integrations==0.13.2 \
-    --hash=sha256:35f5f87e43a291c1f15e8c0e59521bb26d0c18306fdbd39f82c002852c9f1427 \
-    --hash=sha256:4fcbfb35a6a180266439ef9f3db7b65358c991fdf562fc00a7ac8d2e94124a4a
+evidentia-integrations==0.13.3 \
+    --hash=sha256:696e7ce8c4f2265955404b4aa2ef13b47f25e06c4829829809f224e0a2c0bd22 \
+    --hash=sha256:c24db1a568f67fe35931f4ed5ec3daeb175b84df1822240ade0b4ea104c3c45a
     # via evidentia
 fastapi==0.141.1 \
     --hash=sha256:bfb91aa2d334c61cb35ba9a116fc123b3d3df31640b801cf57a7a78ec3f603b3 \
@@ -681,12 +683,13 @@ fastuuid==0.14.0 \
     --hash=sha256:f54d5b36c56a2d5e1a31e73b950b28a0d83eb0c37b91d10408875a5a29494bad \
     --hash=sha256:f74631b8322d2780ebcf2d2d75d58045c3e9378625ec51865fe0b5620800c39d
     # via litellm
-filelock==4.2.6 \
-    --hash=sha256:ee7af8ede36dcaf12e1016d9f7c3a63ecd5497d46f85dab21b8c779b8f944e97 \
-    --hash=sha256:fd7d4fca497bf3e3d0945a13261f8e684f2aef12ce7cf76aef26e13bf7388b88
+filelock==4.3.0 \
+    --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
     # via
-    #   -r docker/requirements.in
+    #   -r requirements.in
     #   huggingface-hub
+    #   litellm
 frozenlist==1.8.0 \
     --hash=sha256:0325024fe97f94c41c08872db482cf8ac4800d80e79222c6b0b7b162d5b13686 \
     --hash=sha256:032efa2674356903cd0261c4317a561a6850f3ac864a63fc1583147fb05a79b0 \
@@ -831,6 +834,10 @@ h11==0.16.0 \
     # via
     #   httpcore
     #   uvicorn
+h2==4.4.1 \
+    --hash=sha256:0e25f1462b23c9cb82d9eb02e28bc706dac2a68cb457c6a0d74d63c8a2a5d0e6 \
+    --hash=sha256:4e866ffb1a869ae14dd9b5e6beb5c24a13da0495ad72b65925ded182521c1516
+    # via httpx
 hf-xet==1.6.0 \
     --hash=sha256:0e6e21fa3cdfcdcd76748564bf593870a5e013f47d97cf10aed63aa222cff5b7 \
     --hash=sha256:23379c2f9ec8696d952b16414a2bae72cad86a52df869b050698ba60f538c675 \
@@ -850,6 +857,10 @@ hf-xet==1.6.0 \
     --hash=sha256:f2f7278c05c22fd60cb436cda1269649b3e81db65ecdc8496e5e164aa4143e7b \
     --hash=sha256:fb4fadde1b2b70bf4c0c14a6dccbe7194b1c28947fefd5bbe3fed9d940676c3b
     # via huggingface-hub
+hpack==4.2.0 \
+    --hash=sha256:0895cfa3b5531fc65fe439c05eb65144f123bf7a394fcaa56aa423548d8e45c0 \
+    --hash=sha256:858ac0b02280fa582b5080d68db0899c62a80375e0e5413a74970c5e518b6986
+    # via h2
 httpcore==1.0.9 \
     --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55 \
     --hash=sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8
@@ -908,7 +919,7 @@ httptools==0.8.0 \
     --hash=sha256:f256d6ce930c52ca1cb2a960b7da03548c454e7d28b06059ad41bfe789036ce0 \
     --hash=sha256:fe2a4c95aeba2209434e7b31172da572846cae8ca0bf1e7013e61b99fbbf5e72
     # via uvicorn
-httpx==0.28.1 \
+httpx[http2]==0.28.1 \
     --hash=sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc \
     --hash=sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad
     # via
@@ -921,7 +932,13 @@ httpx==0.28.1 \
 huggingface-hub==1.30.0 \
     --hash=sha256:96ae0a8e99a234374a6fe43e989ebd21c04640b91ab2927e7e5773ba1131ca59 \
     --hash=sha256:e6a6120bc8c8e2723d03648434ee247088cceb55ba7067e7d34d692cad5fdb57
-    # via tokenizers
+    # via
+    #   litellm
+    #   tokenizers
+hyperframe==6.1.0 \
+    --hash=sha256:b03380493a519fce58ea5af42e4a42317bf9bd425596f7a0835ffce80f1a42e5 \
+    --hash=sha256:f630908a00854a7adeabd6382b43923a4c4cd4b821fcb527e6ab9e15382a3b08
+    # via h2
 idna==3.19 \
     --hash=sha256:5e0811a4383b21dc5838069f801c4fb62113b7447663d2530d2bd6e77b49bf15 \
     --hash=sha256:815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4
@@ -1074,15 +1091,15 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
-litellm==1.100.4 \
-    --hash=sha256:7228d4d12eb332e5e7b7dbfeb41a4182784ad2acf86f6b7eb806565e04912ada \
-    --hash=sha256:737c99748f9a37e74d4927ad9fe311e3f531a5379ea423eb0d1412d3310f1643 \
-    --hash=sha256:83342175eb948f146f405735b03c1cb1e5c332aeef6a98cfb31f59233d10426a \
-    --hash=sha256:aa8e8507678451b18c4369b69506d8948154b2ab4af211454dd062380597c1ce \
-    --hash=sha256:c031cbc63848be16403725594f6060fe002dc2e65f0866878285d72923ac27ab \
-    --hash=sha256:c86e2e3370674557547022eb9acd8ec842f802bddb2cfa97992332ad56309a53 \
-    --hash=sha256:ded14b15466163c76c9a7da0cd091663b4bebbff9aa56724a5905386a9d12532 \
-    --hash=sha256:eb12645456c19dd56f1fa5d7e165a2a76effb1501ace5d0a4df18efc0ac5c39a
+litellm==1.112.2 \
+    --hash=sha256:2f044ba69d72957e261953883beb2717c4777960eabaa988768b4af8c57070e6 \
+    --hash=sha256:3ba10411e3ddd416b2f4dd32bb8bb39df33f13ae1357b6e5495ad3c3d844079b \
+    --hash=sha256:7b2d7f68e0b4f3f64b0b4a9e8a4b4b022dffec385e6aaa83930fdde1a1b260fe \
+    --hash=sha256:8e5ec5f4e5904551bcd1406b8f1ca81c5693b8a3e19411389708aa2535469e57 \
+    --hash=sha256:9b10a3e3116f0a5e43029d7d84359b8407a352a139b9ad67137b2b00ae0162c2 \
+    --hash=sha256:af286c028f76c50550a044cffb5f80ca084971cd49cbefd76757bd643ebdf1bb \
+    --hash=sha256:b7ca69771c8af2f13f23a9b20a53b40b90d280c69042161549392608ea284231 \
+    --hash=sha256:b86333f058698cf1d04e114077d978bcf4a3073e4ccf72100f26eb9f4812b408
     # via evidentia-ai
 markdown-it-py==4.2.0 \
     --hash=sha256:04a21681d6fbb623de53f6f364d352309d4094dd4194040a10fd51833e418d49 \
@@ -1368,7 +1385,9 @@ openai==2.54.0 \
 packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
-    # via huggingface-hub
+    # via
+    #   huggingface-hub
+    #   litellm
 platformdirs==4.11.11 \
     --hash=sha256:972ea6b2b387155a536226a0750e46923d731d459a387c4a255c583ed2f64547 \
     --hash=sha256:b0befe8a90759e4a9a8b9820d434ae226a6549063210b596da0038a7a05aede4
@@ -1744,6 +1763,7 @@ pyyaml==6.0.3 \
     # via
     #   evidentia-core
     #   huggingface-hub
+    #   litellm
     #   uvicorn
 rapidfuzz==3.14.6 \
     --hash=sha256:07c7aa0b1e4b9999a54f9e73317d6743ff85442c8ef7b7fbbe6b190fd37d9e75 \
@@ -2263,16 +2283,13 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
-    #   aiohttp
-    #   aiosignal
     #   anyio
     #   fastapi
     #   huggingface-hub
+    #   litellm
     #   openai
     #   pydantic
     #   pydantic-core
-    #   referencing
-    #   starlette
     #   typing-inspection
 typing-inspection==0.4.4 \
     --hash=sha256:547274fa6b0a561ccf549cc9524b999a578e737d015d8709d021f9d0d13bea47 \
@@ -2285,7 +2302,7 @@ urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via
-    #   -r docker/requirements.in
+    #   -r requirements.in
     #   botocore
     #   instructor
     #   requests
