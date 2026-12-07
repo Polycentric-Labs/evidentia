@@ -731,7 +731,7 @@ jobs:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
           cosign-release: 'v2.6.5'
@@ -807,7 +807,7 @@ jobs:
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
 
       - name: Create the GitHub Release (wheels + container, full body)
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4 # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.4 # zizmor: ignore[superfluous-actions]
         with:
           body_path: release-body.md
           files: |
