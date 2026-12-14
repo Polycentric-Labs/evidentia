@@ -104,7 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.12.12"
           enable-cache: false
@@ -158,7 +158,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.12.12"
           enable-cache: false
@@ -170,7 +170,7 @@ jobs:
       # packages/evidentia-ui; the hatchling build hook drives `npm run build`
       # during `uv build`, so Node must be provisioned.
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
           # No npm cache in the release build (zizmor cache-poisoning hardening):
@@ -589,7 +589,7 @@ jobs:
       # cache-poisoning vector (zizmor cache-poisoning; same rationale as the
       # disabled docker type=gha cache above — a release builds from scratch).
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.12.12"
           enable-cache: false
@@ -731,7 +731,7 @@ jobs:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
           cosign-release: 'v2.6.5'
@@ -807,7 +807,7 @@ jobs:
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
 
       - name: Create the GitHub Release (wheels + container, full body)
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4 # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.4 # zizmor: ignore[superfluous-actions]
         with:
           body_path: release-body.md
           files: |
