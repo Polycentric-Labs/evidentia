@@ -74,9 +74,12 @@ the SDR schema takes from it. `FedRAMP/rules` did not move.
    same dataset, and the sentinel hashes only its KSI section, so a change to
    the requirements alone shows up there as nothing more than a new dataset
    version.
-5. Add the changelog entry, then run `scripts/wiki/sync_reference.py` and
-   `scripts/wiki/sync_mirrors.py`. They regenerate the wiki pages that show
-   the catalog versions and the changelog.
+5. If an indicator's force changed, update the class table in
+   `docs/fedramp-ksi.md`. No script generates that page, but the tests in
+   step 6 compare the table with the catalog. Add the changelog entry, then
+   run `scripts/wiki/sync_reference.py` and `scripts/wiki/sync_mirrors.py`.
+   They regenerate the wiki pages that show the catalog versions and the
+   changelog.
 6. Run the emitter round-trip tests (`tests/unit/test_fedramp/`) and the
    catalog tests (`tests/unit/test_catalogs/`), then
    `scripts/check_fedramp_upstream_drift.py`, which must report no drift.

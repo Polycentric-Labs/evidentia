@@ -14,13 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind the weekly sentinel's failures since 2026-12-09 (issue 496). The KSI catalog keeps 10
   families and 46 indicators with the same ids and descriptions, and the 800-53 crosswalk
   keeps its 393 rows. New is each indicator's force: three are MUST for every certification
-  class, and the other 43 are optional (MAY) for Class A, six of them for Class B too.
-  `fedramp-frr-2026` goes from 179 to 177 rules. Added: `CDS-TRC-NAA`, `CDS-TRC-NDA` and
-  `FRC-CLA-KSI`. Removed: `CDS-UTC-AAD`, `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and
-  `FRC-CLA-RFR`. **If a `conmon ksi` status file uses one of the five removed ids, delete that
-  entry**; the command now rejects it as an unknown requirement. The SDR schema is re-vendored
-  byte-identical at 1.1.2, which changes only the status values of the `securityControls`
-  block. Evidentia does not emit that block, so the emitter is unchanged.
+  class, and the other 43 are optional (MAY) for Class A, six of them for Class B too. The
+  guide, `docs/fedramp-ksi.md`, now has a table by class. `fedramp-frr-2026` goes from 179 to
+  177 rules. Added: `CDS-TRC-NAA`, `CDS-TRC-NDA` and `FRC-CLA-KSI`. Removed: `CDS-UTC-AAD`,
+  `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and `FRC-CLA-RFR`. **If a `conmon ksi` status
+  file uses one of the five removed ids, delete that entry**; the command now rejects it as an
+  unknown requirement. Also check the entries for rules you implement only in part:
+  `SDR-CSO-FRR` now asks for both how the rule is implemented and the reason and customer risk
+  for the part that is not. The SDR schema is re-vendored byte-identical at 1.1.2, which
+  changes only the status values of the `securityControls` block. Evidentia does not emit that
+  block, so the emitter is unchanged.
 - **The CR26 catalogs say which certification classes a rule applies to.** Upstream retired
   its lists of mandatory, recommended and optional Class A rules and records applicability on
   the rules themselves. Class A is now declared on 71 provider rules; before, 20 declared it

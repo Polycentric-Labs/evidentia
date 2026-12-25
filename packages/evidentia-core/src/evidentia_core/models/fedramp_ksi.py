@@ -158,11 +158,11 @@ class FrrRequirementEntry(EvidentiaModel):
     implementation: list[str] = Field(
         min_length=1,
         description=(
-            "Implementation statements — how the rule is followed, or the "
-            "reason and resulting customer risk for not following it "
-            "(SDR-CSO-FRR; Markdown allowed). At least one is required — "
-            "a requirement entry with no implementation statement says "
-            "nothing."
+            "Implementation statements (SDR-CSO-FRR; Markdown allowed): how "
+            "the rule is implemented or, if it is not, the reason and the "
+            "resulting risk to customers. A partial implementation needs both. "
+            "At least one is required: a requirement entry with no "
+            "implementation statement says nothing."
         ),
     )
     validation: list[str] = Field(

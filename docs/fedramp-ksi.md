@@ -12,13 +12,23 @@ providers MUST supply it in both human-readable and JSON forms
 (rule `SDR-CSO-FRR`), including per-KSI summaries of measures,
 persistence cycles, verification, and validation (`SDR-CSX-KSI`) and
 version/date/source metadata (`SDR-CSO-MTD`). This is in force for 20x
-certifications since 2026-07-04. How many Key Security Indicators you
-have to address depends on the certification class. Class A must address
-three (`KSI-CMT-LMC`, `KSI-CNA-RNT` and `KSI-SVC-SIN`) plus any five
-others (`FRC-CLA-KSI`). For Classes B, C and D, FedRAMP recommends
-applying ALL of them across the Minimum Assessment Scope (`FRC-CSX-MAS`,
-SHOULD). In the KSI catalog, the guidance for each indicator starts with
-its force for each class.
+certifications since 2026-07-04.
+
+Your certification class decides how many of the 46 Key Security
+Indicators you have to address:
+
+| Class | Required (MUST) | Optional (MAY) |
+|---|---|---|
+| A | 3 (`KSI-CMT-LMC`, `KSI-CNA-RNT`, `KSI-SVC-SIN`) | 43, of which any five are required too (`FRC-CLA-KSI`) |
+| B | 40 | 6 (`KSI-CNA-EIS`, `KSI-MLA-ALA`, `KSI-MLA-EVC`, `KSI-SVC-PRR`, `KSI-SVC-RUD`, `KSI-SVC-VCM`) |
+| C | 46 | 0 |
+| D | 46 | 0 |
+
+In the KSI catalog, the guidance for each indicator starts with its force
+for each class. `FRC-CSX-MAS` is a separate recommendation (SHOULD) for
+Classes B, C and D: apply all of the indicators to every part of the
+offering that is inside the Minimum Assessment Scope. It does not change
+the counts above.
 
 Evidentia assembles, validates, and reports — the compliance statements
 are the operator's own. It never invents prose.
@@ -46,9 +56,9 @@ Output: a Security Decision Record JSON document, validated offline
 against the vendored
 `fedramp-security-decision-record-schema-2026-06-24.json` before it is
 written (invalid output is a hard failure, never a file), plus two
-coverage summaries on the console: KSI (against `fedramp-ksi-2026`,
-`FRC-CSX-MAS` SHOULD) and FRR (against `fedramp-frr-2026`,
-`SDR-CSO-FRR` MUST).
+coverage summaries on the console: KSI (against `fedramp-ksi-2026`; the
+table above says which indicators your class requires) and FRR (against
+`fedramp-frr-2026`, `SDR-CSO-FRR` MUST).
 
 ## The status file
 
@@ -80,9 +90,12 @@ indicators:
 requirements:                      # v0.12 — SDR-CSO-FRR (MUST); optional key, but an SDR
   SDR-CSO-FRR:                     #   without it is schema-valid and rule-incomplete
     status: Implemented            # optional; same vocabulary as KSI status
-    implementation:                # >= 1 required; how the rule is followed, OR the
+    # implementation, >= 1 required: how the rule is implemented or, if it is not,
+    # the reason and the resulting risk to customers.
+    # A partial implementation needs both.
+    implementation:
       - "SDR emitted via `evidentia conmon ksi`; human-readable rendering via the console."
-    validation:                    #   reason + customer risk for not following it
+    validation:
       - "Schema round-trip on every emit."
     assessment:
       - "3PAO reviewed the emit pipeline 2026-08."
