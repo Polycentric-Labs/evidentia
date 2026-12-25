@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   strings follow upstream's new release names: `CR26.v33` instead of `2026.11.02.01 (CR26)`.
   Coverage in `conmon ksi` still counts the whole catalog, whatever class you are seeking.
 - **Workflow tools (supersedes Dependabot PR 505).** Eight action pins move, among them
-  setup-uv 10.4.2, setup-node 7.2.0, CodeQL 4.39.5 and cosign-installer 4.1.4. Every workflow
+  setup-uv 10.4.2, setup-node 7.2.0, CodeQL 4.39.7 and cosign-installer 4.1.4. Every workflow
   that installs uv now pins 0.13.17, except `uv-pilot-watch.yml`, which tests the newest
   release on purpose. The scanner downloads in the rescan and recipe workflows retry after a
   dropped connection.
@@ -133,7 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The published container check verifies the signature again.** With cosign 2.6.3 to 2.6.6
   and 3.0.2 to 3.1.5, our `cosign verify` command checked only the build provenance and still
   reported success (GHSA-8984-84r5-8mvx); cosign 3.1.6 rejects it. The new command needs
-  cosign 3.1.6 or newer and works for every published image, v0.9.1 to v0.13.3. The
+  cosign 3.1.6 or newer and works for every image at that address, v0.9.1 to v0.13.3. The
   documentation, the Release body and the weekly recipe check now ask for the type
   `cosign container image signature`; the weekly check had only counted payloads since July
   18, 2026. Anyone who ran the old command was still protected, because the provenance is
@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (high, a compromised certificate authority in the list that uv bundles),
   GHSA-2cv4-cqwr-gwf7 (medium, a wheel could write outside the environment on Windows) and
   GHSA-vjvj-3m3f-fgmm (low, a crafted ZIP file could unpack differently in uv and pip).
+- **The CodeQL action is past GHSA-r4rr-x8p7-qv2x** (high, fixed in 4.39.7). Tokens given to two
+  of its inputs could reach later steps or the Actions cache. No workflow here has used either
+  input.
 
 ## [0.13.3] - 2026-12-01
 
