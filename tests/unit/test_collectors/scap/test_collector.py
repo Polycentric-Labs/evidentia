@@ -266,7 +266,6 @@ def test_mutated_original_request_after_capture_does_not_replace_authority():
 def test_finalizer_is_consumed_at_entry_for_success_failure_and_baseexception(monkeypatch, outcome):
     original = collector._invoke_factory
     signal = KeyboardInterrupt("synthetic cancellation")
-    seen = []
 
     def intercept(finalize, inputs):
         if outcome == "failure":
@@ -278,15 +277,10 @@ def test_finalizer_is_consumed_at_entry_for_success_failure_and_baseexception(mo
 
             monkeypatch.setattr(collector, "build_result", cancelled)
         try:
-            result = original(finalize, inputs)
-        except BaseException as error:
-            seen.append(error)
-            result = None
-        with pytest.raises(ScapFailure):
-            original(finalize, inputs)
-        if outcome == "success":
-            return result
-        raise seen[0]
+            return original(finalize, inputs)
+        finally:
+            with pytest.raises(ScapFailure):
+                original(finalize, inputs)
 
     monkeypatch.setattr(collector, "_invoke_factory", intercept)
     if outcome == "success":

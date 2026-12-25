@@ -101,6 +101,7 @@ def test_catalog_loader_robustness(tmp_path: Path) -> None:
             try:
                 fn(path)
             except declared:
+                # A declared error is an accepted outcome; any other one fails the test.
                 pass
 
     _check()
@@ -132,10 +133,12 @@ def test_oscal_profile_robustness(tmp_path: Path) -> None:
         try:
             _load_oscal_json(path)
         except declared:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
         try:
             resolve_profile(path)
         except declared:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
 
     _check()
@@ -206,6 +209,7 @@ def test_ocsf_ingest_robustness() -> None:
         try:
             _convert_ocsf_payload(raw, source="hypothesis")
         except OCSFIngestError:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
 
     _check()
@@ -224,6 +228,7 @@ def test_gap_report_loader_robustness() -> None:
         try:
             GapAnalysisReport.model_validate_json(raw)
         except declared:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
 
     _check()
@@ -260,10 +265,12 @@ def test_tprm_questionnaire_robustness(tmp_path: Path) -> None:
         try:
             parse_completed_questionnaire(path)
         except declared:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
         try:
             sub(path)
         except declared:
+            # A declared error is an accepted outcome; any other one fails the test.
             pass
 
     _check()

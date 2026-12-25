@@ -50,6 +50,7 @@ def TestOneInput(data: bytes) -> None:
     try:
         _convert_ocsf_payload(raw, source="fuzz-input")
     except OCSFIngestError:
+        # Rejecting malformed input with a declared error is the contract.
         pass
 
 
