@@ -203,7 +203,7 @@
     ],
     "Meridian gap diff": [
       "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-      "Run astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
+      "Run astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",
       "Sync workspace (dogfood the local build, not pip)",
       "Analyze head",
       "Restore baseline",
@@ -616,7 +616,7 @@
       ],
       "steps": [
         "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "Run astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
+        "Run astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",
         "Sync workspace (dogfood the local build, not pip)",
         "Analyze head",
         "Restore baseline",
@@ -627,7 +627,7 @@
       ],
       "mandatory_steps": [
         "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "Run astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
+        "Run astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",
         "Sync workspace (dogfood the local build, not pip)",
         "Analyze head",
         "Restore baseline",
@@ -1140,21 +1140,21 @@
     }
   ],
   "workflow_sources": {
-    ".github/workflows/action-smoke-test.yml": "1c7fac3b65cab3f20e302be7f4a03d3e41d41620dc9e0bdbd3cf9975a2ccb4d5",
+    ".github/workflows/action-smoke-test.yml": "c2e89c37b760426bf7e2cb2d6657c7297da9b2e4c619b1b8dfe181f4a1051f10",
     ".github/workflows/cflite-pr.yml": "2b1c4503bbfcc6b30bd261fb0a42652cd7a08dea87a35adf9bc12df123472486",
-    ".github/workflows/codeql.yml": "d34635a43ec9cd49716a95c98bcd0ed2187379e9850f23177a4658925cb77f3c",
-    ".github/workflows/codspeed.yml": "50c024be89486832f0a1c7f91f88dc90b5505819f083c226634c40ecb432ca34",
-    ".github/workflows/consistency.yml": "fc68946b3345b1b7d9fb9140917181c8248c8beb013e7f628a06d2ca87766d2c",
+    ".github/workflows/codeql.yml": "4db39900ac3e75dba51902ccf5f047355df1c1adf4cc38889be8a919968e6895",
+    ".github/workflows/codspeed.yml": "4a23cda80e81bd60fff764c4e7aa027d307401a6c85d03b001ee87b2eb95f16b",
+    ".github/workflows/consistency.yml": "96e4c3c40169f348315a87047bb45dd17aedf5790ed16b34950587b44311bb75",
     ".github/workflows/container-build.yml": "d348ed1bd357d842c88b4760dc3da319ff4e6cc4577fa82838be1dab2b0f58e7",
-    ".github/workflows/dast.yml": "faa57061784176fa55ab634fb6c6a5b7f618b7557ca58e838f1a350b3cf20a00",
+    ".github/workflows/dast.yml": "accd7fa177f103f3d7ac7ecf5c9035a5d23dabf617395a70572ff1dba27032b6",
     ".github/workflows/dependency-review.yml": "01e2051de73e7368ff6e3b26936af51c7734c6e0d93b303945571cecc6527f90",
-    ".github/workflows/evidentia.yml": "f4ad677a66bb3ea050ae2ac7d61c734c8a242ee7b891a19a187b9e45b19f6929",
-    ".github/workflows/parity.yml": "dfa41c332b821645fafb61afb51b17ba6083d9b92847024ab3cde005325aeaa0",
+    ".github/workflows/evidentia.yml": "52280cd80bdb39202f5689da03b2474eedd24c43b12b2dcde9d1e6fdb3eec152",
+    ".github/workflows/parity.yml": "6b03ce7dd4c158429320e651f05e8b9c150513e73226010186bd4baaaa9f8cb8",
     ".github/workflows/secret-scan.yml": "480a6a649706c49a1e383651409ef2c6b6554efb54344b841f18f6f3e0ed3fbf",
-    ".github/workflows/test.yml": "74944d88de8cb54bdf4e962989410d5225ee558d82ce7b8b3bfb3cb4e38a87f7",
+    ".github/workflows/test.yml": "c8b88d90a58141081ba7b662c8a17167e115cc0310e6a55fae36b99b2b11ef08",
     ".github/workflows/verify-changelog.yml": "dd8e771086f84d213fb1987860fca5b28853b23d250c4a3d43ef35cc59eca732",
     ".github/workflows/verify-osps-conformance.yml": "5c495ef00427c29de819e487e4e6ff33120ca8d73035a8580390c87925a2b3b0",
-    ".github/workflows/verify-workflow-perms.yml": "ea791a9617beea513a6e45938cef10ce91756e8f17b7074a91501acef196a904",
+    ".github/workflows/verify-workflow-perms.yml": "1e0d0ca5fc6267bdc3979c2dc0d9fc6ace01baabe21f712cb37479d014fa5706",
     ".github/workflows/zizmor.yml": "1e14008031db40abc102e66e9d68b02a02f95ad51391c01b7a64a1b5821178bd"
   },
   "codspeed_linkage": {
