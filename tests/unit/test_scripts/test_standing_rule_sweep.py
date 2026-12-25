@@ -26,6 +26,19 @@ def _copy_source(root: Path, relative: str) -> Path:
     return destination
 
 
+def _patterns() -> list[str]:
+    block = _SCRIPT.read_text(encoding="utf-8").split("PATTERNS=(", 1)[1].split("\n)", 1)[0]
+    return re.findall(r'^\s*"([^"\n]+)"', block, flags=re.MULTILINE)
+
+
+def _replace_command(root: Path, name: str, body: str) -> None:
+    """Put a stand-in for one command in front of the PATH that _run uses."""
+    command = root / "bin" / name
+    command.parent.mkdir(exist_ok=True)
+    command.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8", newline="\n")
+    command.chmod(0o755)
+
+
 def _run(root: Path, paths: tuple[str, ...], *, script: Path = _SCRIPT, label: str = "scan") -> int:
     bash = shutil.which("bash")
     assert bash is not None, "Git Bash or Bash must be on PATH"
@@ -51,6 +64,7 @@ def _run(root: Path, paths: tuple[str, ...], *, script: Path = _SCRIPT, label: s
             "UV_PYTHON": sys.executable,
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PATH": f"{root / 'bin'}{os.pathsep}{environment['PATH']}",
         }
     )
     process = subprocess.run(
@@ -105,9 +119,7 @@ def test_added_rule_invalidates_finite_exception(tmp_path: Path) -> None:
 
 
 def test_all_rules_still_reject_other_public_files_and_commit_messages(tmp_path: Path) -> None:
-    source = _SCRIPT.read_text(encoding="utf-8")
-    block = source.split("PATTERNS=(", 1)[1].split("\n)", 1)[0]
-    patterns = re.findall(r'^\s*"([^"\n]+)"', block, flags=re.MULTILINE)
+    patterns = _patterns()
     assert len(patterns) == 21
     public = tmp_path / "public.txt"
     message = tmp_path / ".git" / "COMMIT_EDITMSG"
@@ -117,3 +129,19 @@ def test_all_rules_still_reject_other_public_files_and_commit_messages(tmp_path:
         message.write_text(pattern + "\n", encoding="utf-8")
         assert _run(tmp_path, (public.name,), label=f"public-{index}") != 0
         assert _run(tmp_path, (".git/COMMIT_EDITMSG",), label=f"message-{index}") != 0
+
+
+def test_a_file_that_cannot_be_scanned_blocks_the_commit(tmp_path: Path) -> None:
+    """grep exits 1 for no match and higher when it fails. An overloaded machine once made that pass as clean."""
+    (tmp_path / "public.txt").write_text(_patterns()[0] + "\n", encoding="utf-8")
+    _replace_command(tmp_path, "grep", "exit 2")
+    assert _run(tmp_path, ("public.txt",)) != 0
+    assert b"public.txt" in (tmp_path / "scan.stderr").read_bytes()
+
+
+def test_the_refusal_names_the_override_without_running_it(tmp_path: Path) -> None:
+    (tmp_path / "public.txt").write_text(_patterns()[0] + "\n", encoding="utf-8")
+    _replace_command(tmp_path, "git", 'echo "$*" >> git-calls.txt')
+    assert _run(tmp_path, ("public.txt",)) == 1
+    assert b"`git commit --no-verify`" in (tmp_path / "scan.stderr").read_bytes()
+    assert not (tmp_path / "git-calls.txt").exists()

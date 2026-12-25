@@ -76,6 +76,9 @@ SKIP_FILES=(
   "scripts/standing_rule_sweep.sh"
 )
 
+pattern_args=()
+for pattern in "${PATTERNS[@]}"; do pattern_args+=(-e "$pattern"); done
+
 found_hit=0
 for f in "$@"; do
   # Finite publisher-data approval: changed bytes, rules, or counts are refused.
@@ -177,12 +180,15 @@ EVIDENTIA_REVIEWED_PUBLISHER_BYTES
     *.claude/plans/*) continue ;;
   esac
 
-  # Build a per-line patterns file + use `grep -F -f -` to scan all
-  # 21 patterns in one pass. The previous attempt (`grep -F` with a
-  # multi-line string arg) treated the whole block as a single
-  # literal sequence — a known footgun. `printf '%s\n' "${arr[@]}"`
-  # piped to `-f -` is the canonical fix.
-  if matches=$(printf '%s\n' "${PATTERNS[@]}" | grep -n -i -F -f - "$f" 2>/dev/null); then
+  # Scan all 21 patterns in one pass, one `-e` each. grep is the only
+  # process here, so the status is its own: 1 means no match, and anything
+  # higher means that the file was not scanned, which must not pass as clean.
+  status=0
+  matches=$(grep -n -i -F "${pattern_args[@]}" -- "$f" 2>/dev/null) || status=$?
+  if [[ $status -gt 1 ]]; then
+    echo "::error::$f: the sweep could not scan this file (grep exit $status); run it again" >&2
+    exit 2
+  elif [[ $status -eq 0 ]]; then
     while IFS= read -r line; do
       echo "::error::$f:$line"
       found_hit=1
@@ -191,7 +197,8 @@ EVIDENTIA_REVIEWED_PUBLISHER_BYTES
 done
 
 if [[ $found_hit -eq 1 ]]; then
-  cat >&2 <<EOF
+  # Quoted: an unquoted delimiter makes bash run the command named below.
+  cat >&2 <<'EOF'
 
 ERROR: standing-rule keyword sweep found hits.
 
