@@ -1293,6 +1293,30 @@ class TestConmonKsiRequirements:
         assert "requirements addressed" in output
         assert "SDR-CSO-FRR" in output  # the MUST is cited
 
+    def test_a_missing_ksi_is_not_presented_as_optional(self, runner: CliRunner, tmp_path: Path) -> None:
+        """KSI-CMT-LMC is missing here and is a MUST for every certification class.
+
+        The hint cited FRC-CSX-MAS, a SHOULD about how much of the offering
+        the indicators cover, as if it were the force of each indicator.
+        """
+        code, output, _ = self._emit(runner, tmp_path, VALID_KSI_STATUS)
+        assert code == 0, output
+        text = _normalize(output)
+        hint = text[text.index("KSI coverage:") : text.index("FRR coverage:")]
+        assert "45 indicator(s) not yet addressed" in hint
+        assert "KSI-CMT-LMC" in hint
+        assert "SHOULD" not in hint
+        assert "FRC-CSX-MAS" not in hint
+        assert "certification class" in hint
+        assert "evidentia catalog show fedramp-ksi-2026 --control" in hint
+
+    def test_help_does_not_call_every_ksi_a_recommendation(self, runner: CliRunner) -> None:
+        result = runner.invoke(app, ["conmon", "ksi", "--help"])
+        assert result.exit_code == 0, result.output
+        text = _normalize(result.output)
+        assert "recommends" not in text
+        assert "depends on the certification class" in text
+
     def test_v011_status_file_without_requirements_still_emits(self, runner: CliRunner, tmp_path: Path) -> None:
         """Back-compat: an older file loads, emits [], and is told why that matters."""
         code, output, doc = self._emit(runner, tmp_path, VALID_KSI_STATUS)

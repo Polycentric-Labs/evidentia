@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fedramp-frr-2026` now shows the notes of all 28 such rules, for example what `VER-EVA-EIR`
   counts as internet-reachable. It also shows the warnings on `AFC-CSO-INB`, `IEC-CSO-AIR` and
   `VDR-CSO-DET`.
+- **`conmon ksi` no longer calls every missing indicator a recommendation.** The coverage hint
+  and the help text cited `FRC-CSX-MAS`, a SHOULD about how much of an offering the indicators
+  cover. Whether FedRAMP requires an indicator depends on the certification class. The hint
+  now says so and names the command that shows an indicator's force for each class.
 - **The FedRAMP drift sentinel names every generator to re-run.** Its finding for a rules
   release pointed only at the KSI generator, although the requirements catalog comes from the
   same dataset. The re-sync procedure next to the vendored schemas had the same gap.

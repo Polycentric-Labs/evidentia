@@ -36,7 +36,8 @@ Design decisions (v0.11 Wave 2 re-based spec, ratified 2026-07-14;
   catalog** (generated from the pinned ``FedRAMP/rules`` consolidated
   rules dataset — 10 families / 46 indicators). Unknown IDs are hard
   errors; catalog indicators the operator has not addressed are
-  reported as coverage, not errors (FRC-CSX-MAS is a SHOULD).
+  reported as coverage, not errors. Which ones are required depends on
+  the certification class, and the status file does not record it.
 """
 
 from __future__ import annotations
