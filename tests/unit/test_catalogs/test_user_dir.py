@@ -201,7 +201,7 @@ def test_f2_registration_checks_raw_cross_fields_before_stripping(field) -> None
 
 
 def test_f2_failed_manifest_serialization_preserves_exact_previous_bytes(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     previous = b"version: 1\nframeworks: []\n"
     target = tmp_path / "frameworks.yaml"
@@ -219,7 +219,7 @@ def test_f2_failed_manifest_serialization_preserves_exact_previous_bytes(tmp_pat
 
 
 def test_f2_manifest_save_replaces_one_complete_file(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     original = module.os.replace
     calls = []
@@ -256,7 +256,7 @@ def test_f2_manifest_rejects_duplicate_or_alias_state_without_rewrite(tmp_path, 
 
 
 def test_f2_transaction_consumes_an_intent_once_even_after_failure(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     transaction = module.CatalogManifestTransaction(tmp_path)
     with pytest.raises(ValueError):
@@ -269,7 +269,7 @@ def test_f2_transaction_consumes_an_intent_once_even_after_failure(tmp_path) -> 
 
 
 def _legacy_import(version="one"):
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     entry = FrameworkManifestEntry(id="local", name="Local", version=version, tier="C", path="ignored.json")
     raw = json.dumps(
@@ -281,7 +281,7 @@ def _legacy_import(version="one"):
 def test_f2_legacy_generations_retain_prior_and_remove_does_not_open_payload(tmp_path, monkeypatch) -> None:
     import hashlib
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     first, raw = _legacy_import()
     target = module.CatalogManifestTransaction(tmp_path).commit(first)
@@ -320,7 +320,7 @@ def test_f2_legacy_generations_retain_prior_and_remove_does_not_open_payload(tmp
 
 
 def test_f2_unregistered_flat_file_does_not_require_force(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     old = tmp_path / "local.json"
     old.write_bytes(b"unregistered old data")
@@ -339,7 +339,7 @@ def test_f2_unregistered_flat_file_does_not_require_force(tmp_path) -> None:
     ],
 )
 def test_f2_replace_exception_reports_exact_observed_state(tmp_path, monkeypatch, mode, state, readback, code) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     old = b"version: 1\nframeworks: []\n"
     (tmp_path / "frameworks.yaml").write_bytes(old)
@@ -379,7 +379,7 @@ def test_f2_replace_exception_reports_exact_observed_state(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("primary_type", [RuntimeError, KeyboardInterrupt])
 def test_f2_cleanup_cannot_replace_primary(tmp_path, monkeypatch, primary_type) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     primary = primary_type("synthetic primary")
     cleanup = SystemExit("synthetic cleanup")
@@ -403,7 +403,7 @@ def test_f2_cleanup_cannot_replace_primary(tmp_path, monkeypatch, primary_type) 
 
 
 def test_f2_success_path_cleanup_failure_is_visible_after_commit(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     primary = RuntimeError("synthetic close failure")
     original_close = module._NativeLock.close
@@ -423,8 +423,8 @@ def test_f2_success_path_cleanup_failure_is_visible_after_commit(tmp_path, monke
 
 
 def test_f2_expiry_after_replace_does_no_new_read_or_path_cleanup(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
-    import evidentia_core.models.open_corpora as models
+    from evidentia_core.catalogs import user_dir as module
+    from evidentia_core.models import open_corpora as models
 
     clock = [100.0]
     monkeypatch.setattr(models.time, "monotonic", lambda: clock[0])
@@ -456,8 +456,8 @@ def test_f2_expiry_after_replace_does_no_new_read_or_path_cleanup(tmp_path, monk
 
 
 def test_f2_expired_ambient_budget_is_never_reset(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
-    import evidentia_core.models.open_corpora as models
+    from evidentia_core.catalogs import user_dir as module
+    from evidentia_core.models import open_corpora as models
 
     clock = [100.0]
     monkeypatch.setattr(models.time, "monotonic", lambda: clock[0])
@@ -477,7 +477,7 @@ def test_f2_expired_ambient_budget_is_never_reset(tmp_path, monkeypatch) -> None
 
 
 def test_f2_stable_lock_busy_is_one_nonblocking_attempt(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import native_operation
 
     first = module._NativeLock(tmp_path)
@@ -495,7 +495,7 @@ def test_f2_stable_lock_busy_is_one_nonblocking_attempt(tmp_path) -> None:
 
 
 def test_f2_invalid_manifest_is_not_repaired(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     raw = b"version: 1\nversion: 2\nframeworks: []\n"
     (tmp_path / "frameworks.yaml").write_bytes(raw)
@@ -598,7 +598,7 @@ def test_f2_linux_unknown_abi_refuses_before_any_storage_write(tmp_path, monkeyp
 
 
 def test_f2_remove_can_unregister_a_missing_or_escaping_payload(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     entry = FrameworkManifestEntry(id="bad", name="bad", version="one", tier="C", path="../../missing.json")
     save_user_manifest(FrameworkManifest(version=1, frameworks=[entry]), tmp_path)
@@ -615,7 +615,7 @@ def test_f2_remove_can_unregister_a_missing_or_escaping_payload(tmp_path, monkey
 
 
 def test_f2_fresh_manifest_preserves_a_writer_before_lock_acquisition(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     original = module.CatalogManifestTransaction._stage
     injected = False
@@ -636,7 +636,7 @@ def test_f2_fresh_manifest_preserves_a_writer_before_lock_acquisition(tmp_path, 
 
 
 def test_f2_captured_entry_cannot_change_during_storage_preparation(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     original = module.CatalogManifestTransaction._stage
     intent, _ = _legacy_import()
@@ -655,7 +655,7 @@ def test_f2_captured_entry_cannot_change_during_storage_preparation(tmp_path, mo
 
 @pytest.mark.parametrize("phase", ["fsync", "write"])
 def test_f2_prepublication_io_failures_preserve_primary_and_prior(tmp_path, monkeypatch, phase) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     prior = b"version: 1\nframeworks: []\n"
     (tmp_path / "frameworks.yaml").write_bytes(prior)
@@ -676,8 +676,8 @@ def test_f2_prepublication_io_failures_preserve_primary_and_prior(tmp_path, monk
 
 
 def test_f2_expired_cleanup_retains_temp_without_path_visit(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
-    import evidentia_core.models.open_corpora as models
+    from evidentia_core.catalogs import user_dir as module
+    from evidentia_core.models import open_corpora as models
 
     clock = [100.0]
     monkeypatch.setattr(models.time, "monotonic", lambda: clock[0])
@@ -700,7 +700,7 @@ def test_f2_expired_cleanup_retains_temp_without_path_visit(tmp_path, monkeypatc
 
 
 def test_f2_terminal_diagnostic_failure_never_replaces_primary(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     primary = RuntimeError("synthetic missing entry")
     diagnostic = SystemExit("synthetic diagnostic failure")
@@ -724,7 +724,7 @@ def test_f2_same_transaction_concurrent_begin_is_refused(tmp_path, monkeypatch) 
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     entered, release = Event(), Event()
     original = module.CatalogManifestTransaction._prepare
@@ -751,7 +751,7 @@ def test_f2_same_transaction_concurrent_begin_is_refused(tmp_path, monkeypatch) 
 def test_f2_nonempty_and_hardlinked_lock_targets_are_refused(tmp_path) -> None:
     import os
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     lock = tmp_path / "frameworks.yaml.lock"
     lock.write_bytes(b"nonempty")
@@ -766,7 +766,7 @@ def test_f2_nonempty_and_hardlinked_lock_targets_are_refused(tmp_path) -> None:
 
 
 def test_f2_closed_generation_enumeration_propagates_errors(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import native_operation
 
     primary = PermissionError("synthetic unreadable directory")
@@ -1041,7 +1041,7 @@ def test_f2_process_contention_and_native_owner_cleanup(tmp_path, termination, r
     from queue import Queue
     from threading import Thread
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     process = subprocess.Popen(
         [sys.executable, "-I", "-B", "-c", _LOCK_CHILD, str(Path(module.__file__).parents[2]), str(tmp_path)],
@@ -1112,7 +1112,7 @@ def test_f2_process_contention_and_native_owner_cleanup(tmp_path, termination, r
 
 
 def test_f2_capacity_manifest_exact_bytes_and_plus_one(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     prefix = (
         b"version: 1\nframeworks:\n- id: local\n  name: Local\n  version: one\n  tier: C\n"
@@ -1139,7 +1139,7 @@ def test_f2_capacity_manifest_exact_bytes_and_plus_one(tmp_path) -> None:
 
 
 def test_f2_capacity_manifest_entry_count(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     entries = [
         FrameworkManifestEntry(id=f"synthetic-{index}", name="Synthetic", version="one", tier="C", path="old.json")
@@ -1159,7 +1159,7 @@ def test_f2_capacity_manifest_entry_count(tmp_path) -> None:
 def test_f2_capacity_legacy_exact_bytes_and_plus_one(tmp_path) -> None:
     import hashlib
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     prefix = (
         b'{"framework_id":"local","framework_name":"Local","version":"one","source":"synthetic","controls":[],"notes":"'
@@ -1182,7 +1182,7 @@ def test_f2_capacity_legacy_exact_bytes_and_plus_one(tmp_path) -> None:
 def test_f2_expired_closed_generation_does_no_directory_or_scandir_io(tmp_path, monkeypatch) -> None:
     import time
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget, NativeSourceError
 
     budget = NativeBudget()
@@ -1204,7 +1204,7 @@ def test_f2_windows_remote_drive_refuses_before_storage_creation(tmp_path, monke
     import ctypes
     import sys
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     if sys.platform != "win32":
         pytest.skip("Native Windows drive admission is exercised on Windows")
@@ -1226,7 +1226,7 @@ def test_f2_windows_remote_drive_refuses_before_storage_creation(tmp_path, monke
 
 
 def test_f2_success_returns_captured_path_without_post_transaction_resolution(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     def unexpected(*args):
         pytest.fail("Completed transaction must not resolve a new storage path")
@@ -1238,7 +1238,7 @@ def test_f2_success_returns_captured_path_without_post_transaction_resolution(tm
 @pytest.mark.parametrize("boundary", ["manifest", "confirmation"])
 @pytest.mark.parametrize("mutation", ["parent_extra", "nested_extra"])
 def test_f2_native_storage_egress_retains_forged_field_evidence(tmp_path, boundary, mutation) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     manifest = FrameworkManifest(version=1, frameworks=[FrameworkManifestEntry.model_validate(_native_entry_data())])
     entry = manifest.frameworks[0]
@@ -1276,7 +1276,7 @@ def test_f2_windows_lock_expiry_only_releases_owned_handles(tmp_path, monkeypatc
     import time
     from collections import Counter
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget, NativeSourceError
 
     if sys.platform != "win32":
@@ -1366,7 +1366,7 @@ def test_f2_posix_lock_expiry_only_releases_owned_descriptors(tmp_path, monkeypa
     from collections import Counter
     from types import SimpleNamespace
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget, NativeSourceError
 
     budget = NativeBudget()
@@ -1420,7 +1420,7 @@ def test_f2_posix_lock_expiry_only_releases_owned_descriptors(tmp_path, monkeypa
 
 
 def test_f2_generation_scan_close_preserves_primary_and_fixed_cleanup(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     primary = KeyboardInterrupt()
     secondary = RuntimeError("synthetic iterator close failure")
@@ -1474,7 +1474,7 @@ def _fake_darwin_storage(monkeypatch, *, flags=None, query_error=None, after_que
     from pathlib import Path
     from types import SimpleNamespace
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     synthetic_local_flag = 0x1000
     calls = []
@@ -1517,7 +1517,7 @@ def _fake_darwin_storage(monkeypatch, *, flags=None, query_error=None, after_que
 def test_f2_darwin_admission_refuses_before_first_mutation(tmp_path, monkeypatch, failure) -> None:
     from pathlib import Path
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget
 
     primary = OSError("synthetic native filesystem query")
@@ -1560,7 +1560,7 @@ def test_f2_darwin_admission_refuses_before_first_mutation(tmp_path, monkeypatch
 
 
 def test_f2_darwin_local_admission_checks_existing_and_new_components(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget
 
     with monkeypatch.context() as changes:
@@ -1577,7 +1577,7 @@ def test_f2_darwin_local_admission_checks_existing_and_new_components(tmp_path, 
 def test_f2_darwin_query_expiry_closes_without_mutation_and_keeps_primary(tmp_path, monkeypatch) -> None:
     import time
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget, NativeSourceError
 
     budget = NativeBudget()
@@ -1636,7 +1636,7 @@ def test_f2_each_owned_io_boundary_preserves_primary(tmp_path, monkeypatch, boun
     import os
     from pathlib import Path
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     prior = b"version: 1\nframeworks: []\n"
     manifest = tmp_path / "frameworks.yaml"
@@ -1792,7 +1792,7 @@ def test_f2_each_owned_io_boundary_preserves_primary(tmp_path, monkeypatch, boun
 
 
 def _f2_named_legacy_intent(identifier):
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     entry = FrameworkManifestEntry(id=identifier, name=identifier, version="one", tier="C", path="ignored.json")
     raw = json.dumps(
@@ -1809,7 +1809,7 @@ def _f2_named_legacy_intent(identifier):
 
 @pytest.mark.parametrize("intervening", ["import", "remove"])
 def test_f2_actual_import_remove_interleaving_uses_fresh_manifest(tmp_path, monkeypatch, intervening) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     initial, initial_raw = _f2_named_legacy_intent("initial")
     initial_path = module.CatalogManifestTransaction(tmp_path).commit(initial)
@@ -1844,7 +1844,7 @@ def test_f2_actual_import_remove_interleaving_uses_fresh_manifest(tmp_path, monk
 
 
 def test_f2_remove_confirmation_rechecks_after_actual_force_import(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     first, first_raw = _legacy_import("one")
     first_path = module.CatalogManifestTransaction(tmp_path).commit(first)
@@ -1891,7 +1891,7 @@ def test_f2_absent_readback_preserves_exact_prior_presence(
 ) -> None:
     import hashlib
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     manifest = tmp_path / "frameworks.yaml"
     previous = b"version: 1\nframeworks: []\n"
@@ -1930,7 +1930,7 @@ def test_f2_absent_readback_preserves_exact_prior_presence(
 def test_f2_returned_replace_with_other_readback_retains_known_commit(tmp_path, monkeypatch) -> None:
     import hashlib
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     manifest = tmp_path / "frameworks.yaml"
     previous = b"version: 1\nframeworks: []\n"
@@ -1955,7 +1955,7 @@ def test_f2_returned_replace_with_other_readback_retains_known_commit(tmp_path, 
 
 
 def test_f2_reader_spanning_replace_keeps_complete_old_manifest_and_payload(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.catalogs.loader import load_any_catalog
 
     first, first_raw = _legacy_import("one")
@@ -1988,7 +1988,7 @@ def test_f2_reader_spanning_replace_keeps_complete_old_manifest_and_payload(tmp_
 
 
 def test_f2_manifest_depth_refusal_preserves_exact_authoritative_bytes(tmp_path, monkeypatch) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     # The mapping already contributes one level; 65 nested arrays exceed 64.
     raw = b"version: 1\nframeworks: []\nextra: " + b"[" * 65 + b"0" + b"]" * 65 + b"\n"
@@ -2011,7 +2011,7 @@ def test_f2_manifest_depth_refusal_preserves_exact_authoritative_bytes(tmp_path,
 
 
 def test_f2_invalid_force_import_preserves_registration_and_payload(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     initial, raw = _legacy_import()
     target = module.CatalogManifestTransaction(tmp_path).commit(initial)
@@ -2027,7 +2027,7 @@ def test_f2_invalid_force_import_preserves_registration_and_payload(tmp_path) ->
 
 
 def test_f2_actual_remove_restores_bundled_fallback_and_retains_user_bytes(tmp_path) -> None:
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     bundled = load_manifest()
     intent, raw = _f2_named_legacy_intent("nist-800-53-mod")
@@ -2049,7 +2049,7 @@ def test_f2_unrelated_and_colliding_temporary_paths_are_never_adopted_or_deleted
 ) -> None:
     from types import SimpleNamespace
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     stage = tmp_path / (".catalog-stage-" + "a" * 32)
     stage.mkdir()
@@ -2086,7 +2086,7 @@ def test_f2_generation_move_failure_preserves_primary_and_retained_generation(
 ) -> None:
     import hashlib
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     previous = b"version: 1\nframeworks: []\n"
     (tmp_path / "frameworks.yaml").write_bytes(previous)
@@ -2135,7 +2135,7 @@ def test_f2_actual_temporary_cleanup_failure_cannot_replace_primary(
 ) -> None:
     from pathlib import Path
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     primary = primary_type("synthetic before publication")
     secondary = _F2BoundaryAbort("distinct owned temporary cleanup")
@@ -2208,7 +2208,7 @@ def test_f2_lock_is_not_inherited_and_repeated_cleanup_keeps_stable_object(tmp_p
     from queue import Queue
     from threading import Thread
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget
 
     owner = module._NativeLock(tmp_path)
@@ -2219,13 +2219,13 @@ def test_f2_lock_is_not_inherited_and_repeated_cleanup_keeps_stable_object(tmp_p
     try:
         if os.name == "nt":
             import ctypes
-            from ctypes import wintypes
+            import ctypes.wintypes
 
             query = ctypes.WinDLL("kernel32", use_last_error=True).GetHandleInformation
-            query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-            query.restype = wintypes.BOOL
+            query.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(ctypes.wintypes.DWORD)]
+            query.restype = ctypes.wintypes.BOOL
             for handle in (owner.handle, owner.parent_handle):
-                flags = wintypes.DWORD()
+                flags = ctypes.wintypes.DWORD()
                 assert query(handle, ctypes.byref(flags))
                 assert flags.value & 1 == 0
         else:
@@ -2284,7 +2284,7 @@ def test_f2_windows_lock_refusal_is_not_mislabeled_as_contention(tmp_path, monke
     import sys
     from collections import Counter
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     if sys.platform != "win32":
         pytest.skip("Win32 metadata mutation controls run on Windows")
@@ -2371,7 +2371,7 @@ def test_f2_posix_lock_refuses_nonordinary_targets_and_distinguishes_io(tmp_path
     import sys
     from types import SimpleNamespace
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
     from evidentia_core.models.open_corpora import NativeBudget
 
     owner = module._NativeLock(tmp_path)
@@ -2441,7 +2441,7 @@ def test_f2_two_actual_transactions_contend_through_independent_handles(tmp_path
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    import evidentia_core.catalogs.user_dir as module
+    from evidentia_core.catalogs import user_dir as module
 
     acquired, release = Event(), Event()
     original = module._NativeLock.acquire

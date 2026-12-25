@@ -235,8 +235,6 @@ class TestLocalCollection:
 def test_unrelated_output_symlink_is_refused_before_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_graph: None
 ) -> None:
-    import evidentia_collectors.entra_m365 as feature
-
     constructor = Mock(side_effect=AssertionError("unexpected collector construction"))
     monkeypatch.setattr(feature, "EntraM365Collector", constructor)
     target = tmp_path / "existing.json"

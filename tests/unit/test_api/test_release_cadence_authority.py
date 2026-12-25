@@ -47,7 +47,7 @@ def request_value(*, persist=False, series=False):
 
 
 def make_app(monkeypatch, *, policy=None, provider=True, load_fail=False):
-    import evidentia_core.rbac as rbac
+    from evidentia_core import rbac
 
     monkeypatch.delenv("EVIDENTIA_RBAC_POLICY_FILE", raising=False)
     if policy is not None or load_fail:

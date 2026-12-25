@@ -171,7 +171,6 @@ def test_raw_model_key_type_is_checked_before_key_comparison():
 
 
 def test_fresh_core_imports_do_not_need_collectors_or_perform_io():
-    import json
     import subprocess
     import sys
     from pathlib import Path
