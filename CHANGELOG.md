@@ -130,11 +130,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The published container check verifies the signature again.** With cosign 2.6.3 to 2.6.6
   and 3.0.2 to 3.1.5, our `cosign verify` command checked only the build provenance and still
   reported success (GHSA-8984-84r5-8mvx); cosign 3.1.6 rejects it. The new command needs
-  cosign 3.1.6 or newer and works for every image at that address, v0.9.1 to v0.13.3. The
-  documentation, the Release body and the weekly recipe check now ask for the type
-  `cosign container image signature`; the weekly check had only counted payloads since July
-  18, 2026. Anyone who ran the old command was still protected, because the provenance is
-  signed by the same release workflow for the same digest.
+  cosign 3.1.6 or newer and works for every image at `ghcr.io/polycentric-labs/evidentia`,
+  v0.9.1 to v0.13.3. The documentation, the Release body and the weekly recipe check now ask
+  for the type `cosign container image signature`; the weekly check had only counted payloads
+  since July 18, 2026. Anyone who ran the old command was still protected, because the
+  provenance is signed by the same release workflow for the same digest.
 - **The workflows no longer use uv 0.12.12.** That version falls under GHSA-hq85-5cpj-mr62
   (high, a compromised certificate authority in the list that uv bundles),
   GHSA-2cv4-cqwr-gwf7 (medium, a wheel could write outside the environment on Windows) and
