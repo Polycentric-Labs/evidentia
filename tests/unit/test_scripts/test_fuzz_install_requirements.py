@@ -39,17 +39,28 @@ def fixed_metadata(monkeypatch, script):
     return metadata
 
 
-def _pip(monkeypatch, script, *, without_release: tuple[str, ...] = (), install_status: int = 1) -> list[list[str]]:
-    """Replace pip: the install returns the given status, and probes know which requirements have no release."""
+def _pip(
+    monkeypatch, script, *, without_release: tuple[str, ...] = (), index_down: bool = False, install_status: int = 1
+) -> list[list[str]]:
+    """Replace pip: the install returns the given status, and a probe prints what pip prints in that case."""
     calls: list[list[str]] = []
 
     def run(command, **_options):
         calls.append(command)
         if "--dry-run" not in command:
             return subprocess.CompletedProcess(command, install_status)
-        missing = command[-1] in without_release
-        stderr = f"ERROR: No matching distribution found for {command[-1]}\n" if missing else ""
-        return subprocess.CompletedProcess(command, int(missing), "", stderr)
+        requirement = command[-1]
+        errors = []
+        if requirement in without_release:
+            skipped = "2026.12.2 Requires-Python >=3.12"
+            errors.append(f"Ignored the following versions that require a different python version: {skipped}")
+        if requirement in without_release or index_down:
+            errors.append(
+                f"Could not find a version that satisfies the requirement {requirement} (from versions: none)"
+            )
+            errors.append(f"No matching distribution found for {requirement}")
+        stderr = "".join(f"ERROR: {error}\n" for error in errors)
+        return subprocess.CompletedProcess(command, int(bool(errors)), "", stderr)
 
     monkeypatch.setattr(script.subprocess, "run", run)
     return calls
@@ -95,8 +106,10 @@ def test_a_requirement_without_a_release_is_named(monkeypatch, script, fixed_met
     assert "jsonschema" not in message
 
 
-def test_another_failure_blames_no_requirement(monkeypatch, script, fixed_metadata, capsys):
-    _pip(monkeypatch, script)
+@pytest.mark.parametrize("index_down", [False, True], ids=["index-answers", "index-down"])
+def test_another_failure_blames_no_requirement(monkeypatch, script, fixed_metadata, capsys, index_down):
+    """Without an index pip finds no release of anything, which says nothing about the Python version."""
+    _pip(monkeypatch, script, index_down=index_down)
     assert script.main(PACKAGES) == 1
     message = capsys.readouterr().err
     assert "Its output is above" in message

@@ -48,15 +48,18 @@ def third_party_requirements(packages: list[str]) -> list[str]:
     return sorted(found)
 
 
-def has_release(requirement: str) -> bool:
-    """Return whether pip finds a release of this requirement for this Python."""
+def lacks_release(requirement: str) -> bool:
+    """Return whether this requirement has releases, but none that fits this Python."""
     probe = subprocess.run(
         [*PIP_INSTALL, "--dry-run", "--no-deps", "--ignore-installed", requirement],
         capture_output=True,
         text=True,
         check=False,
     )
-    return "No matching distribution found" not in probe.stderr
+    # pip also finds no match when the package index does not answer. Only the
+    # second message says that it skipped a release because of its Python version.
+    messages = ("No matching distribution found", "require a different python version")
+    return all(message in probe.stderr for message in messages)
 
 
 def main(packages: list[str]) -> int:
@@ -66,7 +69,7 @@ def main(packages: list[str]) -> int:
     if status == 0:
         return 0
     python = f"{sys.version_info.major}.{sys.version_info.minor}"
-    missing = [requirement for requirement in requirements if not has_release(requirement)]
+    missing = [requirement for requirement in requirements if lacks_release(requirement)]
     if missing:
         print(f"ERROR: pip finds no release for Python {python} of:", *missing, sep="\n  ", file=sys.stderr)
         print(
