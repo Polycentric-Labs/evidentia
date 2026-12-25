@@ -659,7 +659,7 @@ introduced this practice retroactively.
       that PyPA's publish action uploads alongside each wheel/sdist:
       ```bash
       uvx pypi-attestations verify pypi \
-          --repository https://github.com/polycentric-labs/evidentia \
+          --repository https://github.com/Polycentric-Labs/evidentia \
           "pypi:evidentia_core-X.Y.Z-py3-none-any.whl"
       ```
       Repeat for the other seven wheels and the source distributions.

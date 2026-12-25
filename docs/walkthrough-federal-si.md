@@ -28,8 +28,7 @@ integrity):
 #    Substitute the release you are authorizing for X.Y.Z:
 pypi-attestations verify pypi \
   --repository https://github.com/Polycentric-Labs/evidentia \
-  $(pip download evidentia==X.Y.Z --no-deps -d ./tmp_verify/ \
-      && ls ./tmp_verify/)
+  "pypi:evidentia-X.Y.Z-py3-none-any.whl"
 
 # 2. Container image signature (cosign keyless OIDC; cosign 3.1.6 or
 #    newer). The JSON must contain

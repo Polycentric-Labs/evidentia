@@ -257,10 +257,10 @@ After deploying, verify the end-to-end posture:
 ```bash
 # Replace X.Y.Z with the release you run, 0.9.1 or later
 
-# Verify the installed wheels
-pypi-attestations verify pypi --repository \
-  https://github.com/polycentric-labs/evidentia \
-  "pypi:evidentia-0.8.0-py3-none-any.whl"
+# Verify the published wheels (repeat for each package you installed)
+pypi-attestations verify pypi \
+  --repository https://github.com/Polycentric-Labs/evidentia \
+  "pypi:evidentia-X.Y.Z-py3-none-any.whl"
 
 # Verify the container image signature (cosign 3.1.6 or newer).
 # The JSON must contain "type":"cosign container image signature"
