@@ -31,15 +31,25 @@ pypi-attestations verify pypi \
   $(pip download evidentia==X.Y.Z --no-deps -d ./tmp_verify/ \
       && ls ./tmp_verify/)
 
-# 2. Container image (cosign keyless OIDC + SLSA Provenance v1):
+# 2. Container image signature (cosign keyless OIDC; cosign 3.1.6 or
+#    newer). The JSON must contain
+#    "type":"cosign container image signature":
 cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
-  --certificate-identity-regexp \
-    "https://github.com/Polycentric-Labs/evidentia" \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+#    SLSA Provenance v1 for the same image, a separate check:
+gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
+  -R Polycentric-Labs/evidentia
 
 # 3. CycloneDX SBOM attached to the GitHub Release (ingestible by
 #    your SBOM aggregator: Dependency-Track / Trivy / etc.).
 ```
+
+If cosign prints the type `https://slsa.dev/provenance/v1`, it checked the
+provenance and not the signature. The [verification guide](verification.md)
+explains why.
 
 All three artifacts serve the FedRAMP machine-readable direction
 (NTC-0009, published March 25 2026: comprehensive machine-readable
