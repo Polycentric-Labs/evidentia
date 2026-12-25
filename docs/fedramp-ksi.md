@@ -12,17 +12,20 @@ providers MUST supply it in both human-readable and JSON forms
 (rule `SDR-CSO-FRR`), including per-KSI summaries of measures,
 persistence cycles, verification, and validation (`SDR-CSX-KSI`) and
 version/date/source metadata (`SDR-CSO-MTD`). This is in force for 20x
-certifications since 2026-07-04; a 2026-07-14 rules update extends the
-KSI obligation to Rev 5-path Class A certifications (`FRC-CLA-MFR`).
-FedRAMP recommends applying ALL Key Security Indicators across the
-Minimum Assessment Scope (`FRC-CSX-MAS`, SHOULD).
+certifications since 2026-07-04. How many Key Security Indicators you
+have to address depends on the certification class. Class A must address
+three (`KSI-CMT-LMC`, `KSI-CNA-RNT` and `KSI-SVC-SIN`) plus any five
+others (`FRC-CLA-KSI`). For Classes B, C and D, FedRAMP recommends
+applying ALL of them across the Minimum Assessment Scope (`FRC-CSX-MAS`,
+SHOULD). In the KSI catalog, the guidance for each indicator starts with
+its force for each class.
 
 Evidentia assembles, validates, and reports — the compliance statements
 are the operator's own. It never invents prose.
 
 > **v0.12 note on rule-completeness.** `SDR-CSO-FRR` is a MUST: the SDR
-> "MUST include at least" an explanation, verification, validation, and
-> related statements *for each applicable FedRAMP rule*. Through v0.11.x
+> has to carry an explanation *for each applicable FedRAMP rule* and, for
+> Classes B, C and D, verification and validation too. Through v0.11.x
 > the emitter wrote `fedRampRequirements: []`, which satisfies the
 > *schema* (the array is required, its contents are not) but not the
 > *rule*. v0.12 adds the `requirements` block below so the SDR can carry
@@ -91,15 +94,21 @@ requirements:                      # v0.12 — SDR-CSO-FRR (MUST); optional key,
   (exit 2). Indicators you have not addressed yet are reported as
   coverage, not errors.
 - **Requirement IDs** (`requirements:` keys) are checked against the
-  bundled `fedramp-frr-2026` catalog: the 179 CR26 rules whose upstream
+  bundled `fedramp-frr-2026` catalog: the 177 CR26 rules whose upstream
   `affects` names Providers, across 15 families, generated verbatim from
   the same consolidated-rules dataset. Rules addressed to FedRAMP itself,
   assessors, or agencies are deliberately excluded — an SDR is the
-  provider's record. Each catalog entry carries the rule's force (MUST /
-  SHOULD / MAY) and applicability (all / 20x / rev5) in its guidance, so
-  `evidentia catalog show fedramp-frr-2026` is the prioritised to-do list.
-  Unknown IDs are hard errors (exit 2); unaddressed rules are reported
-  as coverage.
+  provider's record. Each entry's guidance gives the rule's force (MUST /
+  SHOULD / MAY) and the certification types, paths and classes it applies
+  to, for example "Applies to FedRAMP 20x authorizations: Program path,
+  Class A." Run `evidentia catalog show fedramp-frr-2026 --control <ID>`
+  to read one. The catalog leaves out upstream's control lists, impact
+  ratings and deadlines; read those in the dataset itself. Unknown IDs are
+  hard errors (exit 2); unaddressed rules are reported as coverage.
+- **Coverage counts the whole catalog**, for KSIs and requirements alike.
+  It does not know your certification class, so a rule that does not apply
+  to you, or an indicator that is optional for your class, still shows as
+  not yet addressed.
 - **`persistence_cycles`** references the same CONMON cadence calendar
   as the rest of `evidentia conmon` (see the
   [CONMON runbook](conmon-runbook.md)). With `--state-file` (the same

@@ -7,7 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No changes yet on the v0.13.4 development branch._
+### Changed
+
+- **FedRAMP upstream re-sync (2026-12-25).** The CR26 pins move to `FedRAMP/rules` release
+  CR26.v33 (commit `43e916b3`) and `FedRAMP/schemas` at `5ab5b8a9`. That clears the drift
+  behind the weekly sentinel's failures since 2026-12-09 (issue 496). The KSI catalog keeps 10
+  families and 46 indicators with the same ids and descriptions, and the 800-53 crosswalk
+  keeps its 393 rows. New is each indicator's force: three are MUST for every certification
+  class, and the other 43 are optional (MAY) for Class A, six of them for Class B too.
+  `fedramp-frr-2026` goes from 179 to 177 rules. Added: `CDS-TRC-NAA`, `CDS-TRC-NDA` and
+  `FRC-CLA-KSI`. Removed: `CDS-UTC-AAD`, `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and
+  `FRC-CLA-RFR`. **If a `conmon ksi` status file uses one of the five removed ids, delete that
+  entry**; the command now rejects it as an unknown requirement. The SDR schema is re-vendored
+  byte-identical at 1.1.2, which changes only the status values of the `securityControls`
+  block. Evidentia does not emit that block, so the emitter is unchanged.
+- **The CR26 catalogs say which certification classes a rule applies to.** Upstream retired
+  its lists of mandatory, recommended and optional Class A rules and records applicability on
+  the rules themselves. Class A is now declared on 71 provider rules; before, 20 declared it
+  and the lists named 31 more. Guidance in `fedramp-frr-2026` therefore names the
+  certification types, paths and classes, for example "Applies to FedRAMP 20x authorizations:
+  Program path, Class A.", and both CR26 catalogs give the force by class. The catalog version
+  strings follow upstream's new release names: `CR26.v33` instead of `2026.11.02.01 (CR26)`.
+  Coverage in `conmon ksi` still counts the whole catalog, whatever class you are seeking.
+
+### Fixed
+
+- **Requirements that vary by class were missing text.** `fedramp-frr-2026` dropped the lists
+  and notes that upstream records only per class. `IEC-CSO-IIR` and `IEC-CSO-OIR` ended in
+  "for each item:" with nothing after it, `SDR-CSX-KMT` lacked its Class B and Class C lists,
+  and `CDS-CSO-AVR` lacked its notes. The guidance now carries the statement, list and note
+  for each group of classes. Rules that upstream limits to some classes, such as
+  `FRC-CLA-ASF` for Class A, also no longer claim to apply to all FedRAMP authorizations. The
+  catalog still leaves out control lists, impact ratings and deadlines, so `FRC-CSF-BSL`,
+  `IVV-CSF-AIA`, `VER-EVA-EPA` and `VDR-TFR-PVR` end in a colon as before.
+- **The FedRAMP drift sentinel names every generator to re-run.** Its finding for a rules
+  release pointed only at the KSI generator, although the requirements catalog comes from the
+  same dataset. The re-sync procedure next to the vendored schemas had the same gap.
 
 ## [0.13.3] - 2026-12-01
 

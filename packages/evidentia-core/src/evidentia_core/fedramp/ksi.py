@@ -14,9 +14,9 @@ Design decisions (v0.11 Wave 2 re-based spec, ratified 2026-07-14;
 - **Full-document emit.** The SDR schema's document-level ``required``
   is ``certificationPackageOverviewUri`` + ``fedRampRequirements``.
   v0.11 emitted the latter as an empty array: schema-valid, but
-  ``SDR-CSO-FRR`` (MUST) says the SDR "MUST include at least" an
-  explanation, verification, and validation *for each applicable
-  FedRAMP rule*, so the document was rule-incomplete. v0.12 emits the
+  ``SDR-CSO-FRR`` (MUST) asks for an explanation *for each applicable
+  FedRAMP rule* and, for every class but A, verification and validation
+  too, so the document was rule-incomplete. v0.12 emits the
   block from the status file's ``requirements`` map, with IDs checked
   against the bundled ``fedramp-frr-2026`` catalog (provider-facing
   rules only) and coverage reported — the same pattern as the KSI

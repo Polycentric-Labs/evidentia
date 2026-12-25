@@ -9,9 +9,9 @@ provenance pins there).
 Obligation anchor (FedRAMP Consolidated Rules for 2026, ``FedRAMP/rules``):
 
 - **SDR-CSO-FRR** (MUST): the SDR is supplied in both human-readable and
-  JSON forms, per the published schema, and "MUST include at least" an
-  explanation, verification, validation, and related statements *for
-  each applicable FedRAMP rule*. v0.12 added the ``requirements`` block
+  JSON forms, per the published schema, and carries an explanation *for
+  each applicable FedRAMP rule* and, for every class but A, verification
+  and validation too. v0.12 added the ``requirements`` block
   below so the emitted ``fedRampRequirements`` array can carry them;
   through v0.11.x it was emitted empty, which satisfied the schema but
   not this rule.

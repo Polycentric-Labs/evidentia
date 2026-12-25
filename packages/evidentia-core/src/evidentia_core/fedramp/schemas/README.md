@@ -19,7 +19,7 @@ directory also holds the schema that `SCRForm.to_scn_document` (in
 
 | File | Upstream fidelity |
 |------|-------------------|
-| `fedramp-security-decision-record-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-09-06 at schema 1.1.1) |
+| `fedramp-security-decision-record-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-12-25 at schema 1.1.2) |
 | `fedramp-common-definitions-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-11-30 at schema 0.4.2) |
 | `fedramp-significant-change-notifications-schema-2026-06-24.json` | Byte-identical to upstream (re-vendored 2026-10-18 at schema 0.1.3) |
 
@@ -60,12 +60,26 @@ the SDR schema takes from it. `FedRAMP/rules` did not move.
 
 ## Re-sync procedure
 
-1. Fetch the current files from `FedRAMP/schemas@main`; note the commit SHA.
-2. Diff against these copies; review the CHANGELOG / `$schemaVersion` bumps.
-3. Re-apply (or drop, per above) the `$ref` fragment fix; update the schemas,
-   `UPSTREAM.json` pins, and — if the KSI catalog content moved — re-run
-   `scripts/catalogs/gen_fedramp_ksi.py` + `scripts/catalogs/regenerate_manifest.py`.
-4. Run the emitter round-trip tests (`tests/unit/test_fedramp/`).
+1. Fetch the current files from `FedRAMP/schemas@main` and the dataset from
+   `FedRAMP/rules`, taking a release tag when one covers `main`. Note both
+   commit SHAs.
+2. Diff against these copies; review both changelogs and the
+   `$schemaVersion` bumps.
+3. Re-apply (or drop, per above) the `$ref` fragment fix; update the schemas
+   and the `UPSTREAM.json` pins.
+4. If the rules pin moved, run these in order, even when no KSI changed:
+   `scripts/catalogs/gen_fedramp_ksi.py`,
+   `scripts/catalogs/gen_fedramp_frr.py`, then
+   `scripts/catalogs/regenerate_manifest.py`. Both catalogs come from the
+   same dataset, and the sentinel hashes only its KSI section, so a change to
+   the requirements alone shows up there as nothing more than a new dataset
+   version.
+5. Add the changelog entry, then run `scripts/wiki/sync_reference.py` and
+   `scripts/wiki/sync_mirrors.py`. They regenerate the wiki pages that show
+   the catalog versions and the changelog.
+6. Run the emitter round-trip tests (`tests/unit/test_fedramp/`) and the
+   catalog tests (`tests/unit/test_catalogs/`), then
+   `scripts/check_fedramp_upstream_drift.py`, which must report no drift.
 
 The `2026-06-24` date in the filenames identifies the CR26 ruleset; upstream
 policy (their README) is that a future ruleset (CR27) cuts NEW dated files and
@@ -156,6 +170,83 @@ Every pin was re-verified against live upstream on 2026-11-30:
   2026-11-30, adding optional `certificationPath` and `certificationClass`
   fields to `serviceIdentification`. It is neither vendored nor emitted, so
   only its tracked version moved.
+
+A fresh probe after the re-sync found no rules, tracked-schema or baseline
+drift.
+
+## History: the 2026-12-25 re-sync (rules CR26.v33, schemas at 5ab5b8a9)
+
+The weekly sentinel opened issue #496 on 2026-12-02 for the SDR schema patch
+and has reported MAJOR drift since 2026-12-09, after the rules release. Every
+pin was re-verified against live upstream on 2026-12-25:
+
+- `FedRAMP/rules` moved to commit `43e916b3ad2c2a82b1bc682df894ec10de25f195`,
+  which upstream tagged as release `CR26.v33`. It is the one commit after the
+  previous pin. Upstream now numbers its releases: the dataset's
+  `info.version` is `33`, and the release name joins it to
+  `info.meta.baseline`. `UPSTREAM.json` records `33`, because the sentinel
+  compares that field literally; the catalogs and the crosswalk carry the
+  release name.
+- The KSI section keeps 10 families and 46 indicators. No id, name or
+  `controls` list changed, and no statement was reworded. The hash moved
+  because every indicator now records its force. Three are MUST for every
+  class (`KSI-CMT-LMC`, `KSI-CNA-RNT`, `KSI-SVC-SIN`). The other 43 are MAY
+  for Class A, and six of those are MAY for Class B as well: the five whose
+  Class B text used to open with "**Optional:**", plus `KSI-MLA-EVC`, which
+  is newly optional there. The 800-53 crosswalk keeps its 393 rows; only its
+  version, date and source changed. `KSI-PIY-RES` still declares
+  `controls: []`, so it remains the one indicator without a published 800-53
+  mapping.
+- `fedramp-frr-2026` goes from 179 to 177 rules across the same 15 families.
+  Upstream added `CDS-TRC-NAA` and `CDS-TRC-NDA` (trust centers should not
+  make agencies, and must not make FedRAMP, accept an agreement to see
+  certification data) and `FRC-CLA-KSI` (Class A addresses the three required
+  indicators plus any five others). It removed `CDS-UTC-AAD`, so providers no
+  longer report a denied agency access request, and four Class A rules: the
+  mandatory, recommended and optional lists (`FRC-CLA-MFR`, `FRC-CLA-RFR`,
+  `FRC-CLA-OFR`) and the rule on optional independent verification
+  (`FRC-CLA-IVV`). A status file that still uses a removed id is rejected as
+  an unknown requirement.
+- Those lists used to say which rules apply to Class A. Each rule's own
+  applicability says it now. Class A is declared on 71 provider rules; before,
+  20 declared it and the three lists named 31 more. Of the 174 provider rules
+  present in both releases, 60 changed the classes, types or paths they apply
+  to. Statements no longer repeat the class, so "Providers seeking a FedRAMP
+  Class A Certification MUST" became "Providers MUST".
+- Several rules changed in substance. `SDR-CSO-FRR` asks Class A only for the
+  explanation and direct links to supporting documents, and asks every class
+  to explain both sides of a partial implementation. Class A also gets
+  shorter lists in `CCM-OCR-AVL`, `CDS-CSO-PUB` and `CPO-CSO-OVR`.
+  `CDS-CSO-HAD` and `CDS-CSO-UTC` are now MAY for Class A and MUST for the
+  other classes. `MKT-IIP-DLA` wants an application or a scheduled
+  assessment within two years of listing.
+- The generators had to change with the data. A `varies_by_class` entry is now
+  a set of field overrides: it replaces only the fields it contains, and the
+  rest come from the common content. Both generators expected a statement in
+  every entry and stopped with a `KeyError`. They now resolve each class's
+  text, state the force by class, and print the types, paths and classes a
+  rule applies to, where the FRR catalog used to say only all, 20x or Rev 5.
+- They also print the lists and notes that upstream records only by class.
+  The FRR catalog had been dropping those before this release: `IEC-CSO-IIR`
+  and `IEC-CSO-OIR` ended in "for each item:" with nothing after it,
+  `SDR-CSX-KMT` lacked its Class B and Class C lists, and `CDS-CSO-AVR`
+  lacked its notes.
+- Still not projected: the plural `notes` list, `danger`, `examples`,
+  `corrective_actions`, `controls`, `related`, `reference`, artifacts,
+  notification metadata, timeframes, Rev 5 control lists and
+  `following_information_bullets`. Upstream edited several of these in this
+  release, and the catalog does not show it. Four statements introduce one of
+  the last three, so they still end in a colon: `FRC-CSF-BSL`, `IVV-CSF-AIA`,
+  `VDR-TFR-PVR` and `VER-EVA-EPA`.
+- `FedRAMP/schemas` moved to commit
+  `5ab5b8a9ba00dcf0b630d2414ffd33b83c78251a`, also the one commit after its
+  previous pin. The SDR schema went from `1.1.1` to `1.1.2` and was
+  re-vendored byte-identical. One enum changed, `controlImplementationStatus`
+  under `securityControls`: it gains `Planned`, `Alternative Implementation`
+  and `Not Applicable`, and loses `Not Implemented`. `evidentia conmon ksi`
+  never writes `securityControls`, and the status enums it does use did not
+  change, so neither did the emitter. The other ten tracked schemas did not
+  move.
 
 A fresh probe after the re-sync found no rules, tracked-schema or baseline
 drift.

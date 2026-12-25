@@ -1173,8 +1173,7 @@ def conmon_ksi(
             f"across the Minimum Assessment Scope — SHOULD). First few: "
             f"{', '.join(coverage.missing[:5])}"
         )
-    # SDR-CSO-FRR is a MUST: the SDR "MUST include at least" an
-    # explanation, verification, and validation for each applicable rule.
+    # SDR-CSO-FRR is a MUST: the SDR has to explain each applicable rule.
     # An empty block is schema-valid and rule-incomplete, so the gap is
     # always reported — and more loudly than the KSI SHOULD above.
     console.print(
