@@ -151,12 +151,12 @@ def detect_current_version() -> str:
     """Read evidentia-core's pyproject.toml as the source of truth."""
     p = Path("packages/evidentia-core/pyproject.toml")
     if not p.exists():
-        sys.exit("Cannot detect current version: packages/evidentia-core/pyproject.toml missing")
+        raise SystemExit("Cannot detect current version: packages/evidentia-core/pyproject.toml missing")
     for line in p.read_text(encoding="utf-8").splitlines():
         m = re.match(r'\s*version\s*=\s*"(\d+\.\d+\.\d+)"', line)
         if m:
             return m.group(1)
-    sys.exit("Cannot find version field in evidentia-core/pyproject.toml")
+    raise SystemExit("Cannot find version field in evidentia-core/pyproject.toml")
 
 
 def cur_parts_str(version: str) -> str:

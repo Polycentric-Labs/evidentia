@@ -753,7 +753,8 @@ def parse_crosswalk(
 class CatalogIdResolver(Protocol):
     """Lookup interface shared by runtime and bundled-only catalog resolvers."""
 
-    def control_ids_for(self, framework_id: str) -> frozenset[str] | None: ...
+    def control_ids_for(self, framework_id: str) -> frozenset[str] | None:
+        """Return the framework's control IDs, or None if it is not available."""
 
 
 def collect_crosswalks(
