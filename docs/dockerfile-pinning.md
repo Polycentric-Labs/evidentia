@@ -168,6 +168,27 @@ subsequent releases. The recurring alert pattern
 re-fire because the Dockerfile line no longer matches the
 alert pattern's regex.
 
+### Refreshing the committed preview
+
+Nothing in the release path reads the committed `docker/requirements.txt`, but
+`docker build .` from a checkout installs it and GitHub scans it, so it should not
+be left behind. One command rewrites it for the last published release:
+
+```bash
+uv run python scripts/check_requirements_drift.py --refresh
+```
+
+It resolves `docker/requirements.in` inside the builder image the Dockerfile pins,
+with the versions in `uv.lock` as constraints. The container pins are then the
+versions the test suite ran against, and the script's comparison reports no drift.
+It needs Docker and network access.
+
+Without `--refresh` the script only compares the two files. Pull requests run it in
+warning mode, because Dependabot moves `uv.lock` every week and cannot regenerate
+this file. The weekly post-publish rescan fails when a committed pin has a known
+advisory; the refresh is the fix. Until December 2026 the comparison covered nine
+named packages, and 31 advisories in two others went unreported by it.
+
 ### Local regeneration (operator-facing)
 
 The `bump_version.py --regenerate-requirements` script (v0.7.14
