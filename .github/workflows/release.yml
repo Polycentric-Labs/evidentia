@@ -776,28 +776,32 @@ jobs:
           - `ghcr.io/polycentric-labs/evidentia:latest`
           - Digest: `__DIGEST__`
 
-          **Verify (cosign keyless OIDC):**
+          **Verify the signature (cosign 3.1.6 or newer):**
 
           ```bash
           cosign verify ghcr.io/polycentric-labs/evidentia:__TAG__ \
-            --certificate-identity-regexp 'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+            --new-bundle-format=false \
+            --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/__TAG__' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
           ```
 
-          **Verify (SLSA build provenance):**
+          The JSON output must contain `"type":"cosign container image signature"`.
+          The type `https://slsa.dev/provenance/v1` means that cosign checked the
+          build provenance and not the signature.
+
+          **Verify the build provenance (SLSA):**
 
           ```bash
           gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:__TAG__ \
             -R Polycentric-Labs/evidentia
           ```
 
-          See [docs/sigstore-quickstart.md](https://github.com/polycentric-labs/evidentia/blob/main/docs/sigstore-quickstart.md)
-          for the full verification narrative.
+          See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
+          for every recipe and what its output means.
           STANZA
-          # __TAG__/__DIGEST__ are the only substitutions — the quoted heredoc
-          # kept the backticks + cert-identity regex literal, and the YAML
-          # literal block already stripped the base indent so the stanza is
-          # flush-left.
+          # __TAG__/__DIGEST__ are the only substitutions. The quoted heredoc
+          # kept the backticks literal, and the YAML literal block already
+          # stripped the base indent so the stanza is flush-left.
           sed -i "s|__TAG__|${STEPS_VERSION_OUTPUTS_TAG}|g; s|__DIGEST__|${STEPS_PUSH_OUTPUTS_DIGEST}|g" release-body.md
           echo "---- assembled release-body.md ----"
           cat release-body.md
