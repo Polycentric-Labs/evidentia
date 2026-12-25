@@ -7,7 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No changes yet on the v0.13.4 development branch._
+### Changed
+
+- **Dependency sweep (supersedes Dependabot PRs 448, 466, 484, 488, 497, 499 to 501 and 509
+  to 515).** The Python lock moves 47 packages, among them pydantic 2.14.4, FastAPI 0.165.0,
+  httpx 0.29.0, litellm 1.113.4, huggingface-hub 2.8.0, sigstore 4.6.0, securesystemslib
+  1.6.0, databricks-sdk 0.176.0, paramiko 5.1.0 and pytest 9.2.0. The console moves to vite
+  8.4.4, vitest 5.1.2, eslint 10.16.0 and current TanStack, Tailwind and Playwright releases.
+  The reviewed exact pins (boto3, botocore, signxml, httpcore) and the MCP, Snowflake, typer
+  and rich caps do not move.
+- **The container pin check covers every package and can fix what it finds.**
+  `scripts/check_requirements_drift.py` compared nine named packages, so
+  `docker/requirements.txt` gathered 31 open advisories in two others while the check passed.
+  It now compares every third-party package that both files pin, reads names with extras and
+  dots, and treats an empty comparison as an error. `--refresh` regenerates the file inside
+  the pinned builder image with `uv.lock` as constraints. Drift stays a warning on pull
+  requests. The release and container workflows are unaffected: they already regenerate the
+  file before they build an image.
+
+### Removed
+
+- **Nine console packages that nothing imported**: `@hookform/resolvers`, `react-hook-form`,
+  `recharts`, `@tanstack/react-virtual` and the Radix dialog, dropdown-menu, select, toast and
+  tooltip packages. The npm lock drops from 448 packages to 365, es-toolkit and its open
+  advisory among them.
+
+### Security
+
+- **All 38 open dependency alerts are cleared.** They concern the workspace lock, the
+  console's build tools and the committed container preview. The weekly rescan of the
+  published v0.13.3 packages and image was green through 2026-12-21.
+  - orjson has three advisories and no fixed release: GHSA-x24x-6cph-g679 (critical),
+    GHSA-8w9h-qcf8-jg86 (high) and GHSA-xx49-6mph-j9xm (medium). Only compliance-trestle, a
+    test dependency, brought it in. Its maintainers have removed orjson since their 5.2.2
+    release, so the workspace lock builds that upstream commit, fixed by commit and
+    SHA-256, until a release carries the change. No published Evidentia package depends on
+    either one.
+  - transformers moves to 5.25.0 (GHSA-p9cj-vqc4-6qf6, high).
+  - In the console's build tools, vite moves past GHSA-p4f5-76q4-ffq7 (critical) and minimatch
+    past GHSA-3924-r96c-gp9w; es-toolkit (GHSA-mc5p-3gj7-h877, high) is gone. parse5 and
+    semver also move past advisories that osv-scanner reported and Dependabot had not.
+  - The committed container pins take filelock 4.3.2 (30 alerts) and litellm 1.113.4
+    (GHSA-237m-2qxv-ww7c, high).
 
 ## [0.13.3] - 2026-12-01
 
