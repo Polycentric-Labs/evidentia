@@ -106,8 +106,10 @@ def _render_conmon_daemon_gauges() -> str:
             age_seconds = (datetime.now(tz=UTC) - last_poll_at).total_seconds()
             lines.extend(
                 [
-                    "# HELP evidentia_conmon_daemon_last_poll_age_seconds "
-                    "Seconds since the daemon's last poll cycle completed.",
+                    (
+                        "# HELP evidentia_conmon_daemon_last_poll_age_seconds "
+                        "Seconds since the daemon's last poll cycle completed."
+                    ),
                     "# TYPE evidentia_conmon_daemon_last_poll_age_seconds gauge",
                     f"evidentia_conmon_daemon_last_poll_age_seconds {age_seconds:.6f}",
                 ]
@@ -130,8 +132,10 @@ def _render_conmon_daemon_gauges() -> str:
     if isinstance(recognized, int):
         lines.extend(
             [
-                "# HELP evidentia_conmon_daemon_recognized_cadence_count "
-                "Number of state-file slugs with a registered cadence.",
+                (
+                    "# HELP evidentia_conmon_daemon_recognized_cadence_count "
+                    "Number of state-file slugs with a registered cadence."
+                ),
                 "# TYPE evidentia_conmon_daemon_recognized_cadence_count gauge",
                 f"evidentia_conmon_daemon_recognized_cadence_count {recognized}",
             ]
@@ -141,8 +145,10 @@ def _render_conmon_daemon_gauges() -> str:
     if isinstance(unknown, int):
         lines.extend(
             [
-                "# HELP evidentia_conmon_daemon_unknown_cadence_count "
-                "Number of state-file slugs without a registered cadence.",
+                (
+                    "# HELP evidentia_conmon_daemon_unknown_cadence_count "
+                    "Number of state-file slugs without a registered cadence."
+                ),
                 "# TYPE evidentia_conmon_daemon_unknown_cadence_count gauge",
                 f"evidentia_conmon_daemon_unknown_cadence_count {unknown}",
             ]
