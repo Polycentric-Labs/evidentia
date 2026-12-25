@@ -10,8 +10,9 @@ carries the documented fragment fix).
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from evidentia_core.fedramp import (
@@ -20,7 +21,13 @@ from evidentia_core.fedramp import (
     load_ksi_catalog,
     validate_sdr_document,
 )
-from evidentia_core.models.fedramp_ksi import KsiStatusDocument
+from evidentia_core.fedramp.ksi import SDR_SCHEMA_PATH
+from evidentia_core.models.fedramp_ksi import (
+    FrrImplementationStatus,
+    KsiEvidenceType,
+    KsiImplementationStatus,
+    KsiStatusDocument,
+)
 from pydantic import ValidationError
 
 LAST_UPDATED = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
@@ -196,6 +203,22 @@ class TestValidateSdrDocument:
 
 
 class TestModels:
+    def test_vocabularies_match_the_vendored_schema(self) -> None:
+        """A re-vendored schema that moves one of these enums must move the model too.
+
+        SDR schema 1.1.2 changed the status enum of ``securityControls``, a
+        block the emitter does not write. The same edit to an enum below
+        would leave the model accepting values the schema rejects.
+        """
+        schema = json.loads(SDR_SCHEMA_PATH.read_text(encoding="utf-8"))
+        blocks = schema["properties"]
+        ksi = blocks["keySecurityIndicators"]["items"]["properties"]["ksiImplementationStatus"]
+        frr = blocks["fedRampRequirements"]["items"]["properties"]["frrImplementationStatus"]
+        evidence = schema["$defs"]["evidence"]["properties"]["evidenceType"]
+        assert set(get_args(KsiImplementationStatus)) == set(ksi["enum"])
+        assert set(get_args(FrrImplementationStatus)) == set(frr["enum"])
+        assert set(get_args(KsiEvidenceType)) == set(evidence["enum"])
+
     def test_empty_implementation_rejected(self) -> None:
         with pytest.raises(ValidationError):
             _status({"KSI-CED-RAT": {"implementation": []}})
