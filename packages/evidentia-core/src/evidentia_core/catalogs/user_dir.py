@@ -302,7 +302,7 @@ def _darwin_filesystem_flags(descriptor: int, budget: NativeBudget) -> int:
 def _windows_local_drive(path: Path, budget: NativeBudget) -> None:
     """Refuse mapped remote or unsupported drives before creating storage."""
     import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes as wintypes
 
     budget.check()
     if sys.platform != "win32":
@@ -525,7 +525,7 @@ class _NativeLock:
 
     def _windows_acquire(self, budget: NativeBudget) -> None:
         import ctypes
-        from ctypes import wintypes
+        import ctypes.wintypes as wintypes
 
         if sys.platform != "win32":
             raise CatalogStorageError("catalog_storage_unsupported")
