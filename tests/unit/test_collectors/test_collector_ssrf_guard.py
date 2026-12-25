@@ -186,12 +186,9 @@ class TestGitHubSSRF:
 
         resolver = Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))])
         monkeypatch.setattr(socket, "getaddrinfo", resolver)
-        client = GitHubClient(token="t")  # default BASE_URL
-        try:
+        with GitHubClient(token="t") as client:  # default BASE_URL
             assert client is not None
             resolver.assert_called_once_with("api.github.com", None)
-        finally:
-            client.close()
 
 
 # ── SQL collectors (postgres / mysql / mssql / oracle) ──────────────

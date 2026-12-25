@@ -352,20 +352,24 @@ def main() -> int:
         return 0
 
     lines = [
-        "FedRAMP upstream drift against the pins in "
-        "`packages/evidentia-core/src/evidentia_core/fedramp/schemas/"
-        "UPSTREAM.json` and `scripts/catalogs/upstream/fedramp-rev5-baselines.json` "
-        "(weekly `fedramp-schema-watch` sentinel):",
+        (
+            "FedRAMP upstream drift against the pins in "
+            "`packages/evidentia-core/src/evidentia_core/fedramp/schemas/"
+            "UPSTREAM.json` and `scripts/catalogs/upstream/fedramp-rev5-baselines.json` "
+            "(weekly `fedramp-schema-watch` sentinel):"
+        ),
         "",
     ]
     lines.extend(f"- **{severity}**: {text}" for severity, text in findings)
     lines += [
         "",
-        "Re-sync procedure: `evidentia_core/fedramp/schemas/README.md` for the schema "
-        "pins, `scripts/catalogs/build_fedramp_baselines.py` "
-        "(`--allow-upstream-change`, then review the diff) for the baseline pins. "
-        "MAJOR findings red the sentinel run until the pins are deliberately "
-        "re-verified and bumped.",
+        (
+            "Re-sync procedure: `evidentia_core/fedramp/schemas/README.md` for the schema "
+            "pins, `scripts/catalogs/build_fedramp_baselines.py` "
+            "(`--allow-upstream-change`, then review the diff) for the baseline pins. "
+            "MAJOR findings red the sentinel run until the pins are deliberately "
+            "re-verified and bumped."
+        ),
     ]
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for severity, text in findings:

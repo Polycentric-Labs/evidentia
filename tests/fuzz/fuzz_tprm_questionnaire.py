@@ -74,15 +74,18 @@ def TestOneInput(data: bytes) -> None:
         try:
             parse_completed_questionnaire(path)
         except _EXPECTED:
+            # Rejecting malformed input with a declared error is the contract.
             pass
         try:
             sub_parser(path)
         except _EXPECTED:
+            # Rejecting malformed input with a declared error is the contract.
             pass
     finally:
         try:
             os.unlink(path_str)
         except OSError:
+            # A failed temp-file removal is not a parser finding.
             pass
 
 

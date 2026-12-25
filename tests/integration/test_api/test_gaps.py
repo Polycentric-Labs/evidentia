@@ -164,8 +164,6 @@ class TestGapExport:
         assert cd.startswith("attachment;")
         assert cd.endswith('.json"')
         # The exported JSON parses back to a report with the same id.
-        import json
-
         exported = json.loads(r.content)
         assert exported["id"] == report["id"]
         assert exported["organization"] == report["organization"]
@@ -179,7 +177,6 @@ class TestGapExport:
         assert r.status_code == 200, r.text
         assert r.headers["content-type"].startswith("application/sarif+json")
         assert r.headers["content-disposition"].endswith('.sarif"')
-        import json
 
         sarif = json.loads(r.content)
         assert sarif.get("version") == "2.1.0"

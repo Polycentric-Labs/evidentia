@@ -560,8 +560,6 @@ def test_final_verification_reserve_keeps_original_deadline(monkeypatch):
 
 @pytest.mark.parametrize("text", ["", "plain", '"\\\b\f\n\r\t\x00', "é", "\U0001f600", " \r\n "])
 def test_canonical_string_size_matches_independent_stdlib(text):
-    import json
-
     from evidentia_core.models.open_corpora import _json_string_bytes
 
     assert _json_string_bytes(text) == len(json.dumps(text, ensure_ascii=True).encode("ascii"))
@@ -631,8 +629,6 @@ def test_closed_directory_preserves_primary_interruption_during_cleanup(tmp_path
 
 
 def test_native_catalog_serializer_returns_capture_without_later_live_read(monkeypatch):
-    import json
-
     from evidentia_core.catalogs import open_corpora as source
     from evidentia_core.models.catalog import ControlCatalog
 
@@ -680,8 +676,6 @@ def test_native_compact_clears_owned_mapping_on_encoder_interruption(monkeypatch
 
 @pytest.mark.parametrize("codepoint", [0x00A0, 0x202F, 0x00AD])
 def test_native_source_keeps_protected_publisher_characters_exact(codepoint):
-    import json
-
     from evidentia_core.models.open_corpora import SourceDocument, native_value
 
     text = "left" + chr(codepoint) + "right"
@@ -754,8 +748,6 @@ def test_source_parser_exact_key_and_numeric_lexeme_limits(kind, limit):
 def test_disjoint_resource_counter_exact_and_one_over(component, limit):
     # Isolate the byte counter with actual canonical JSON. These are not valid
     # source-derived catalog models; complete pinned profiles are tested separately.
-    import json
-
     from evidentia_core.catalogs.open_corpora import _measure
     from evidentia_core.models.open_corpora import NativeBudget
 
@@ -787,8 +779,6 @@ def test_disjoint_resource_counter_exact_and_one_over(component, limit):
 
 
 def test_wire_parser_and_preflight_exact_whole_byte_limit():
-    import json
-
     from evidentia_core.models.open_corpora import _preflight
 
     # Only declared raw_utf8 owner slots can carry these large strings.
@@ -812,8 +802,6 @@ def test_native_bundle_counter_exact_and_one_over():
     # The actual closed model encoder and bundle guard are exercised here.
     # Deliberately constructed NativeData bypasses pinned-source correspondence,
     # so this is a byte-boundary proof, not an admitted complete catalog.
-    import json
-
     from evidentia_core.models.open_corpora import NativeBundle, NativeData, SourceDocument
 
     def compact(value):
@@ -876,8 +864,6 @@ def test_native_bundle_counter_exact_and_one_over():
 @pytest.mark.parametrize("value", [None, False, {}])
 @pytest.mark.parametrize("entry", ["central", "evidentia", "catalog", "any", "oscal", "non_control"])
 def test_legacy_entry_points_refuse_presence_of_native_markers(tmp_path, marker, value, entry):
-    import json
-
     from evidentia_core.catalogs import loader
 
     source = tmp_path / "legacy.json"
@@ -1052,8 +1038,6 @@ def test_captured_wire_is_detached_and_rejects_byte_subclass_callbacks():
 
 @pytest.mark.parametrize("dimension", ["key", "integer", "text", "raw-text", "members", "depth", "nodes", "elements"])
 def test_captured_wire_exact_structural_bounds_and_one_over(dimension):
-    import json
-
     from evidentia_core.catalogs.loader import _restore_catalog_capture
 
     if dimension == "key":
@@ -1208,8 +1192,6 @@ def test_native_serialization_schema_resolves_every_local_reference():
 
 
 def test_captured_wire_whole_byte_bound_precedes_decode(monkeypatch):
-    import json
-
     from evidentia_core.catalogs import loader
 
     data = {"a": {"raw_utf8": ""}, "b": {"raw_utf8": ""}}

@@ -258,7 +258,6 @@ class TestImport:
         self, cat_client: TestClient, tmp_path: Path, existing: bool, fmt: str
     ) -> None:
         user_dir = tmp_path / "user-catalogs"
-        catalog_path = user_dir / "acme-internal.json"
         manifest_path = user_dir / "frameworks.yaml"
         if existing:
             assert cat_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
@@ -343,7 +342,6 @@ class TestImport:
         if existing:
             assert cat_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
         user_dir = tmp_path / "user-catalogs"
-        catalog_path = user_dir / "acme-internal.json"
         manifest_path = user_dir / "frameworks.yaml"
         catalog_path = _stored_catalog_path(tmp_path)
         catalog_before = catalog_path.read_bytes() if existing else None
@@ -435,7 +433,6 @@ class TestImport:
     ) -> None:
         assert cat_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
         user_dir = tmp_path / "user-catalogs"
-        catalog_path = user_dir / "acme-internal.json"
         manifest_path = user_dir / "frameworks.yaml"
         catalog_path = _stored_catalog_path(tmp_path)
         catalog_before = catalog_path.read_bytes()

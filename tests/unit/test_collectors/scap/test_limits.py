@@ -27,6 +27,9 @@ def test_unknown_failure_does_not_invoke_a_value_protocol():
         def __hash__(self):
             raise AssertionError("Unknown failures must not be hashed")
 
+        def __eq__(self, other):
+            raise AssertionError("Unknown failures must not be compared")
+
     assert ScapFailure(Unknown()).as_dict() == ScapFailure().as_dict()
 
 

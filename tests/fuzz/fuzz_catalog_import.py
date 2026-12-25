@@ -77,6 +77,7 @@ def TestOneInput(data: bytes) -> None:
         try:
             _load_catalog_data(path)
         except _EXPECTED:
+            # Rejecting malformed input with a declared error is the contract.
             pass
         # Downstream typed loaders build Pydantic models from the dict.
         for loader in (
@@ -87,6 +88,7 @@ def TestOneInput(data: bytes) -> None:
             try:
                 loader(path)
             except _EXPECTED:
+                # Rejecting malformed input with a declared error is the contract.
                 pass
     except BaseException:
         primary_failed = True
@@ -95,6 +97,7 @@ def TestOneInput(data: bytes) -> None:
         try:
             os.unlink(path_str)
         except FileNotFoundError:
+            # Already gone, so there is nothing to clean up.
             pass
         except OSError:
             if not primary_failed:

@@ -7,7 +7,7 @@ NERC includes headings and factual publication notices only, pending text permis
 
 from __future__ import annotations
 
-from _generators import emit_control_catalog  # type: ignore[import-not-found]
+from _generators import DATA_ROOT, emit_control_catalog  # type: ignore[import-not-found]
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +380,6 @@ emit_control_catalog(
 
 
 if __name__ == "__main__":
-    import _generators as catalog_helpers
     from gen_cjis_companion import main as generate_cjis_companion
     from gen_cms_ars import main as generate_cms_ars
 
@@ -388,7 +387,7 @@ if __name__ == "__main__":
         (generate_cms_ars, "cms-ars-5.2.json"),
         (generate_cjis_companion, "cjis-v6.1.json"),
     ):
-        output = catalog_helpers.DATA_ROOT / "us-federal" / filename
+        output = DATA_ROOT / "us-federal" / filename
         if generate(["--output", str(output)]) != 0:
             raise SystemExit(1)
     print("Generated US regulatory catalogs.")

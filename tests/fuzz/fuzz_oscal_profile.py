@@ -68,10 +68,12 @@ def TestOneInput(data: bytes) -> None:
         try:
             _load_oscal_json(path)
         except _EXPECTED:
+            # Rejecting malformed input with a declared error is the contract.
             pass
         try:
             resolve_profile(path)
         except _EXPECTED:
+            # Rejecting malformed input with a declared error is the contract.
             pass
     except BaseException:
         primary_failed = True
@@ -80,6 +82,7 @@ def TestOneInput(data: bytes) -> None:
         try:
             os.unlink(path_str)
         except FileNotFoundError:
+            # Already gone, so there is nothing to clean up.
             pass
         except OSError:
             if not primary_failed:

@@ -48,6 +48,7 @@ def TestOneInput(data: bytes) -> None:
     try:
         GapAnalysisReport.model_validate_json(raw)
     except _EXPECTED:
+        # Rejecting malformed input with a declared error is the contract.
         pass
 
 

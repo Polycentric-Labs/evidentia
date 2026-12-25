@@ -18,10 +18,12 @@ def TestOneInput(data: bytes) -> None:
     try:
         dsse.parse_envelope(text)
     except dsse.DSSEError:
+        # Rejecting malformed input with a declared error is the contract.
         pass
     try:
         dsse.decode_b64(text)
     except dsse.DSSEError:
+        # Rejecting malformed input with a declared error is the contract.
         pass
 
 
