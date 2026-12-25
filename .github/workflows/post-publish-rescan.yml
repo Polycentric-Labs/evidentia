@@ -23,14 +23,17 @@
 #      permanently red on day-N "No fix available" distro CVEs — the project's
 #      own chronically-red anti-pattern (docs/engineering-practices.md, "Fail
 #      closed" + lesson #2). Surface reduction (a minimal glibc base + a
-#      scheduled rebuild) is the companion roadmap item.
+#      scheduled rebuild) is the companion roadmap item;
+#   3. osv-scans the committed docker/requirements.txt. release.yml regenerates
+#      that file before it builds an image, so the release path never scans this
+#      copy, but `docker build .` from a checkout installs it.
 #
-# For the PyPI-closure job (1), an un-allowlisted advisory turns the run RED so a
-# maintainer is notified — the project's own continuous-attestation thesis,
-# applied to its OWN shipped artifacts. workflow_dispatch allows an on-demand
-# rescan of any version.
+# For the PyPI closure (1) and the committed pins (3), an un-allowlisted advisory
+# turns the run RED so a maintainer is notified. That is the project's own
+# continuous-attestation thesis, applied to its OWN shipped artifacts.
+# workflow_dispatch allows an on-demand rescan of any published version.
 #
-# A third job, sentinel-liveness, independently guards the base-freshness
+# A fourth job, sentinel-liveness, independently guards the base-freshness
 # sentinel itself: it goes RED if that workflow has not produced a run in 14
 # days, so a silently auto-disabled or broken sentinel schedule is caught here
 # rather than staying an invisible coverage gap.
@@ -238,6 +241,36 @@ jobs:
           python scripts/check_osv_fixable.py rescan.json \
             --image "${IMAGE}" \
             --summary-file "$GITHUB_STEP_SUMMARY"
+
+  # Its own job, so that a failed install or scan of the published artifacts
+  # cannot skip it. The fix for a finding is
+  # `uv run python scripts/check_requirements_drift.py --refresh`.
+  committed-pins-rescan:
+    name: Rescan committed container pins (osv)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (for docker/requirements.txt + osv-scanner.toml)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install osv-scanner (v2.4.0, checksum-verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
+            -o "$HOME/.local/bin/osv-scanner"
+          echo "15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0  $HOME/.local/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$HOME/.local/bin/osv-scanner"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Exit 1 (advisories found) and a scanner error both fail the job.
+      - name: osv-scan the committed container requirements
+        run: |
+          # tool-check: ok osv-scanner  (installed by the prior curl step "Install osv-scanner" in this job)
+          osv-scanner scan source \
+            --config osv-scanner.toml \
+            --lockfile docker/requirements.txt
 
   # Sentinel self-liveness (G10 companion): the liveness detector's HOST must
   # not be its own blind spot. This independent weekly job goes RED if the
