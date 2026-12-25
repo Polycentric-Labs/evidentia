@@ -101,10 +101,12 @@ requirements:                      # v0.12 — SDR-CSO-FRR (MUST); optional key,
   provider's record. Each entry's guidance gives the rule's force (MUST /
   SHOULD / MAY) and the certification types, paths and classes it applies
   to, for example "Applies to FedRAMP 20x authorizations: Program path,
-  Class A." Run `evidentia catalog show fedramp-frr-2026 --control <ID>`
-  to read one. The catalog leaves out upstream's control lists, impact
-  ratings and deadlines; read those in the dataset itself. Unknown IDs are
-  hard errors (exit 2); unaddressed rules are reported as coverage.
+  Class A." Upstream's notes and warnings are there too. Run
+  `evidentia catalog show fedramp-frr-2026 --control <ID>` to read one.
+  Other upstream fields are left out, mainly control lists, impact ratings,
+  deadlines, examples and the artifacts a rule asks for; read those in the
+  dataset itself. Unknown IDs are hard errors (exit 2); unaddressed rules
+  are reported as coverage.
 - **Coverage counts the whole catalog**, for KSIs and requirements alike.
   It does not know your certification class, so a rule that does not apply
   to you, or an indicator that is optional for your class, still shows as

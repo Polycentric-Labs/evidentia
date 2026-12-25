@@ -120,3 +120,14 @@ def test_class_variant_rules_preserve_every_variant() -> None:
     marker = "(upstream `varies_by_class`, verbatim)"
     assert f"Variant for Class B {marker}: Providers SHOULD host a synchronous Quarterly Review" in guidance
     assert f"Variant for Classes C and D {marker}: Providers MUST host a synchronous Quarterly Review" in guidance
+
+
+def test_guidance_carries_every_note_and_warning() -> None:
+    """Upstream spells them ``note`` (one), ``notes`` (two or more) and ``danger``."""
+    guidance = {c.id: c.guidance or "" for c in load_catalog(CATALOG_ID).controls}
+    assert sum("Upstream note (verbatim): " in text for text in guidance.values()) == 37
+    assert sum("Upstream notes (verbatim):\n- " in text for text in guidance.values()) == 28
+    warned = {rule_id for rule_id, text in guidance.items() if "Upstream warning (verbatim): " in text}
+    assert warned == {"AFC-CSO-INB", "IEC-CSO-AIR", "VDR-CSO-DET"}
+    # This limits what a provider owes. CR26.v33 moved it from ``note`` to ``notes``.
+    assert "Historical snapshots do not need to be reconstructed" in guidance["CDS-CSO-HAD"]

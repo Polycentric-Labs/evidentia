@@ -29,12 +29,13 @@ class where the classes differ) and the certification types, paths and
 classes the rule applies to, so the operator can prioritize.
 
 An entry carries the rule's name, statement, force, applicability,
-``following_information`` list, ``note``, terms and schema URL. Every other
-upstream field is left out, so an edit to one does not show in the catalog:
-``notes``, ``danger``, ``examples``, ``corrective_actions``, ``controls``,
-``related``, ``reference``, artifacts, notification metadata, timeframes,
-Rev 5 control lists and ``following_information_bullets``. A statement that
-introduces one of the last three ends in a colon with nothing after it.
+``following_information`` list, ``danger`` warning, ``note`` or ``notes``,
+terms and schema URL. Every other upstream field is left out, so an edit to
+one does not show in the catalog: ``examples``, ``corrective_actions``,
+``controls``, ``related``, ``reference``, ``updated``, artifacts,
+notification metadata, timeframes, Rev 5 control lists and
+``following_information_bullets``. A statement that introduces one of the
+last three ends in a colon with nothing after it.
 
 The upstream pin is the shared one in
 ``packages/evidentia-core/src/evidentia_core/fedramp/schemas/UPSTREAM.json``

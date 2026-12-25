@@ -42,7 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for each group of classes. Rules that upstream limits to some classes, such as
   `FRC-CLA-ASF` for Class A, also no longer claim to apply to all FedRAMP authorizations. The
   catalog still leaves out control lists, impact ratings and deadlines, so `FRC-CSF-BSL`,
-  `IVV-CSF-AIA`, `VER-EVA-EPA` and `VDR-TFR-PVR` end in a colon as before.
+  `IVV-CSF-AIA`, `VER-EVA-EPA` and `VDR-TFR-PVR` end in a colon as before. It also leaves out
+  examples and the artifacts a rule asks for.
+- **Rules with more than one note were missing all of them.** Upstream keeps a single note in
+  one field and two or more in another, and the generator read only the first. The guidance in
+  `fedramp-frr-2026` now shows the notes of all 28 such rules, for example what `VER-EVA-EIR`
+  counts as internet-reachable. It also shows the warnings on `AFC-CSO-INB`, `IEC-CSO-AIR` and
+  `VDR-CSO-DET`.
 - **The FedRAMP drift sentinel names every generator to re-run.** Its finding for a rules
   release pointed only at the KSI generator, although the requirements catalog comes from the
   same dataset. The re-sync procedure next to the vendored schemas had the same gap.

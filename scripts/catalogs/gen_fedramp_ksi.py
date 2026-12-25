@@ -218,13 +218,19 @@ def describe_force(resolved: dict[str, dict[str, Any]]) -> str:
 
 
 def describe_class_content(resolved: dict[str, dict[str, Any]]) -> list[str]:
-    """Render the required-information list and the note, verbatim.
+    """Render the required-information list, the warning and the notes, verbatim.
 
     They print once when every class has the same text. Otherwise each group
-    of classes gets its own statement, list and note in full, so a reader
-    never has to work out which parts a class inherits.
+    of classes gets its own statement, list, warning and notes in full, so a
+    reader never has to work out which parts a class inherits.
+
+    Upstream's schema has ``note`` for a single note and ``notes`` for two or
+    more, so a rule moves from one field to the other when it gains a note.
+    Both are read, or a second note would remove the first from the catalog.
     """
-    groups = group_classes(resolved, "statement", "following_information", "note")
+    groups = group_classes(
+        resolved, "statement", "following_information", "danger", "note", "notes"
+    )
     parts: list[str] = []
     for members, content in groups:
         if len(groups) > 1:
@@ -238,8 +244,15 @@ def describe_class_content(resolved: dict[str, dict[str, Any]]) -> list[str]:
                 "Required information (upstream `following_information`, "
                 "verbatim):\n" + "\n".join(f"- {item}" for item in following)
             )
+        if content.get("danger"):
+            parts.append(f"Upstream warning (verbatim): {content['danger']}")
         if content.get("note"):
             parts.append(f"Upstream note (verbatim): {content['note']}")
+        if content.get("notes"):
+            parts.append(
+                "Upstream notes (verbatim):\n"
+                + "\n".join(f"- {note}" for note in content["notes"])
+            )
     return parts
 
 

@@ -231,9 +231,17 @@ pin was re-verified against live upstream on 2026-12-25:
   and `IEC-CSO-OIR` ended in "for each item:" with nothing after it,
   `SDR-CSX-KMT` lacked its Class B and Class C lists, and `CDS-CSO-AVR`
   lacked its notes.
-- Still not projected: the plural `notes` list, `danger`, `examples`,
-  `corrective_actions`, `controls`, `related`, `reference`, artifacts,
-  notification metadata, timeframes, Rev 5 control lists and
+- Both generators now read `notes` and `danger` too. Upstream's schema has
+  `note` for a single note and `notes` for two or more. Only `note` was read
+  before, so the notes of 25 rules were missing. In this release a second
+  note moved `CDS-CSO-HAD` from one field to the other, which would have
+  removed the sentence that older snapshots do not need to be reconstructed.
+  The catalog now shows the notes of all 28 rules that have several, and the
+  warnings on `AFC-CSO-INB`, `IEC-CSO-AIR` and `VDR-CSO-DET`. No indicator
+  has either field.
+- Still not projected: `examples`, `corrective_actions`, `controls`,
+  `related`, `reference`, `updated`, artifacts, notification metadata,
+  timeframes, Rev 5 control lists and
   `following_information_bullets`. Upstream edited several of these in this
   release, and the catalog does not show it. Four statements introduce one of
   the last three, so they still end in a colon: `FRC-CSF-BSL`, `IVV-CSF-AIA`,

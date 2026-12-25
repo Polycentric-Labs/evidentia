@@ -298,6 +298,33 @@ def test_a_note_that_differs_by_class_is_shown_with_its_class(frr: Any) -> None:
     assert "Upstream note (verbatim): For the others." in others and "For class A." not in others
 
 
+def test_a_rule_with_several_notes_prints_all_of_them(frr: Any) -> None:
+    """Upstream writes one note as ``note`` and two or more as ``notes``.
+
+    CR26.v33 gave CDS-CSO-HAD a second note. Reading only ``note`` then lost the first one too.
+    """
+    rule = {"statement": "Providers MUST.", "force": "MUST", "notes": ["The first.", "The second."]}
+    guidance = _only_control(frr, _frr_dataset(rule))["guidance"]
+    assert guidance.count("Upstream notes (verbatim):\n- The first.\n- The second.") == 1
+    assert "Variant for" not in guidance
+
+
+def test_notes_that_only_one_class_has_are_shown_with_that_class(frr: Any) -> None:
+    varies = {"a": {"notes": ["The first.", "The second."]}}
+    rule = {"statement": "Supply it.", "force": "MUST", "varies_by_class": varies}
+    guidance = _only_control(frr, _frr_dataset(rule))["guidance"]
+    assert "Variant for Class A" in guidance
+    class_a, others = guidance.split("Variant for Classes B, C, and D")
+    assert "Upstream notes (verbatim):\n- The first.\n- The second." in class_a
+    assert "Upstream notes" not in others
+
+
+def test_a_warning_is_printed_ahead_of_the_notes(frr: Any) -> None:
+    rule = {"statement": "Providers MUST.", "force": "MUST", "notes": ["One.", "Two."], "danger": "Be careful."}
+    guidance = _only_control(frr, _frr_dataset(rule))["guidance"]
+    assert "Upstream warning (verbatim): Be careful.\n\nUpstream notes (verbatim):\n- One.\n- Two." in guidance
+
+
 def test_identical_text_under_every_class_key_is_not_repeated(frr: Any) -> None:
     varies = {cls: {"statement": "Providers MUST.", "force": "MUST"} for cls in "abcd"}
     control = _only_control(frr, _frr_dataset({"varies_by_class": varies}))
