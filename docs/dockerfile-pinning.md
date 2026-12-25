@@ -185,9 +185,18 @@ It needs Docker and network access.
 
 Without `--refresh` the script only compares the two files. Pull requests run it in
 warning mode, because Dependabot moves `uv.lock` every week and cannot regenerate
-this file. The weekly post-publish rescan fails when a committed pin has a known
-advisory; the refresh is the fix. Until December 2026 the comparison covered nine
-named packages, and 31 advisories in two others went unreported by it.
+this file. Until December 2026 the comparison covered nine named packages, and 31
+advisories in two others went unreported by it.
+
+The weekly post-publish rescan fails when a committed pin has a known advisory. A
+refresh alone does not fix that: it takes its versions from `uv.lock`, so the pin
+stays where it is while the lock still names the affected release. Move the package
+in the lock first, either by merging the Dependabot pull request that updates it or
+with this command, and then run the refresh above:
+
+```bash
+uv lock --upgrade-package <package>
+```
 
 ### Local regeneration (operator-facing)
 

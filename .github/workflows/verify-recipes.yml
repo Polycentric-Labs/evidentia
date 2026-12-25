@@ -97,7 +97,9 @@ jobs:
       # Recipe-drift guard: this workflow re-states the doc's commands (with
       # the version substituted), so the doc must still publish the same
       # command shapes. A doc edit that changes a recipe without updating
-      # this workflow — or vice versa — fails here, loudly.
+      # this workflow, or vice versa, fails here, loudly. For the cosign
+      # commands, tests/unit/test_scripts/test_verify_recipes.py compares every
+      # argument, in Bash and in PowerShell.
       - name: Assert docs still publish the recipes this workflow tests
         run: |
           set -euo pipefail
@@ -113,7 +115,10 @@ jobs:
           require docs/verification.md "pypi-attestations verify pypi"
           require docs/verification.md "--repository https://github.com/Polycentric-Labs/evidentia"
           require docs/verification.md "cosign verify ghcr.io/polycentric-labs/evidentia"
-          require docs/verification.md "--new-bundle-format=false"
+          # The prose names this flag as well. With the line ending of its shell,
+          # the token matches only the command: Bash first, then PowerShell.
+          require docs/verification.md "--new-bundle-format=false \\"
+          require docs/verification.md '--new-bundle-format=false `'
           require docs/verification.md "--certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v"
           require docs/verification.md "--certificate-oidc-issuer"
           require docs/verification.md "cosign container image signature"
