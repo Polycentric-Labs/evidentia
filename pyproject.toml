@@ -25,19 +25,19 @@ requires-python = ">=3.12,<3.15"
 description = "Workspace root for the Evidentia GRC tool monorepo"
 
 [tool.uv]
-# Security version-floor for a TRANSITIVE dependency — the transitive analog of the
-# direct-dep CVE floors in packages/*/pyproject.toml (e.g. litellm>=1.83.7, the
-# evidentia-api >=0.0.26 floor). joserfc reaches the workspace ONLY via moto[all]
-# (the AWS-mock test library, dev group); it is not imported in any src/ and is in no
-# shipped wheel or the container image. constraint-dependencies are resolution/lock
-# ONLY — they do NOT propagate into published wheel/sdist metadata, and a constraint
-# never *adds* a package (it is inert if moto ever stops pulling joserfc). This floors
-# joserfc out of GHSA-wphv-vfrh-23q5 / CVE-2026-48990 (affects >=1.3.4,<1.6.7; Medium
-# 5.3, b64=false RFC7797 JWS payload-size bypass; published 2026-06-26). Fail-closed: a
-# future re-lock that would select joserfc<1.6.7 errors out instead of silently
-# regressing. REMOVAL TRIGGER: moto raises its own joserfc floor to >=1.6.7 (it
-# currently caps only >=0.9.0), or the advisory is withdrawn. Re-validate by 2026-12-26.
-constraint-dependencies = ["joserfc>=1.6.7"]
+# Security floor for a transitive dependency that the lock no longer contains. joserfc
+# came in through moto[all]; the dev group now asks for moto[s3,sts], so nothing resolves
+# it and this line is inert. It stays because a constraint never adds a package and never
+# reaches published wheel metadata, while a later test that mocks another AWS service
+# could bring joserfc back. A re-lock that would then select an older release fails
+# instead of regressing. (The direct-dependency floors live in packages/*/pyproject.toml.)
+#
+# The floor is the newest fix across the published advisories: GHSA-wphv-vfrh-23q5 /
+# CVE-2026-48990 (fixed in 1.6.7), GHSA-gg9x-qcx2-xmrh (1.6.8), GHSA-jpxq-7h8p-2q76
+# (1.7.5) and GHSA-9pg5-8c7x-5hfx (1.7.6). Checked 2026-12-25: moto 5.2.7 still asks only
+# for joserfc>=0.9.0. REMOVAL TRIGGER: moto raises its own floor to 1.7.6 or later.
+# Re-validate by 2027-06-25.
+constraint-dependencies = ["joserfc>=1.7.6"]
 
 [tool.uv.workspace]
 members = [
@@ -92,11 +92,11 @@ dev = [
     # GDPR-purge tests, STS for the AWS-collector connection test; the
     # Config/SecurityHub collector tests use unittest.mock, not moto).
     # moto[all] pulled the auth-service extras (cognitoidp etc.), which
-    # is how joserfc — and its day-N CVE GHSA-wphv-vfrh-23q5 — entered the
-    # dev closure. Dropping those extras removes that exposure at the
-    # source; the [tool.uv] joserfc constraint above is now belt-and-
-    # suspenders (inert unless a dep re-introduces joserfc). If a new test
-    # mocks another AWS service, add its extra here (NOT moto[all]).
+    # is how joserfc and its day-N CVE GHSA-wphv-vfrh-23q5 entered the
+    # dev closure. Dropping those extras removed that exposure at the
+    # source; the [tool.uv] joserfc constraint above only matters if a
+    # dependency brings joserfc back. If a new test mocks another AWS
+    # service, add its extra here (NOT moto[all]).
     "moto[s3,sts]>=5.2.2",
     # v0.7.12 P0: cloud-WORM backend SDKs (gated as evidentia[worm-X]
     # extras for end-users; in dev-deps so the dev/CI venv runs the
@@ -206,6 +206,22 @@ evidentia = { workspace = true }
 evidentia-api = { workspace = true }
 evidentia-mcp = { workspace = true }
 evidentia-eval = { workspace = true }
+# TEMPORARY source pin, development environment only (2026-12-25). compliance-trestle is a
+# test dependency: the OSCAL conformance tests load our output through it. Its 5.2.2
+# release requires orjson, and orjson has three open advisories with no fixed release:
+# GHSA-x24x-6cph-g679 / CVE-2026-120506 (critical), GHSA-8w9h-qcf8-jg86 / CVE-2026-111182
+# (high) and GHSA-xx49-6mph-j9xm / CVE-2026-111189 (medium). Upstream removed the
+# dependency in this commit (oscal-compass/compliance-trestle#2479, 13 commits after the
+# 5.2.2 tag), so the lock builds that commit and orjson leaves the environment.
+#
+# The archive URL names a full commit and uv.lock records its SHA-256, so the content
+# cannot move. A git source would record no hash and would clone the upstream test
+# submodules. This table is read only for this workspace: it never reaches the metadata
+# of a published wheel, and no shipped package depends on compliance-trestle.
+# REMOVAL TRIGGER: the first compliance-trestle release after 5.2.2 that does not require
+# orjson. Delete the line, raise the dev floor to that release and re-lock.
+# Re-validate by 2027-01-31.
+compliance-trestle = { url = "https://github.com/oscal-compass/compliance-trestle/archive/43d36ecb8cc2bddeae8ebca136d02316a4b3b1bd.tar.gz" }
 
 [tool.ruff]
 target-version = "py312"
