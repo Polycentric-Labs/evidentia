@@ -282,8 +282,9 @@ class HttpAttempt:
                 primary = owned.primary
         if primary is not None and not isinstance(primary, Exception):
             raise primary
-        if self._cleanup_cancellation is not None:
-            raise self._cleanup_cancellation
+        cancellation = self._cleanup_cancellation
+        if cancellation is not None:
+            raise cancellation
         if primary is not None:
             raise primary
         if fixed_error is not None:

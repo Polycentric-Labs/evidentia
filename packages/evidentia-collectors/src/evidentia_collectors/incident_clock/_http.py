@@ -83,8 +83,11 @@ class HTTPReceipt:
 
 
 class _Stream(Protocol):
-    def recv(self, size: int) -> bytes: ...
-    def settimeout(self, timeout: float) -> None: ...
+    def recv(self, size: int) -> bytes:
+        """Return at most ``size`` bytes; an empty result means the peer closed the stream."""
+
+    def settimeout(self, timeout: float) -> None:
+        """Make a later ``recv`` raise ``TimeoutError`` after ``timeout`` seconds without data."""
 
 
 def _valid_deadline(value: object) -> bool:

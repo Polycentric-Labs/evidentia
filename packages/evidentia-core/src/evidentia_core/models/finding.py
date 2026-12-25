@@ -312,7 +312,8 @@ class SecurityFinding(EvidentiaModel):
             *,
             control_ids: list[str] | None = None,
             **kwargs: Any,
-        ) -> None: ...
+        ) -> None:
+            """Take the declared fields; legacy ``control_ids`` become NIST SP 800-53 Rev 5 ``control_mappings``."""
 
 
 # v0.10.1 rename — ``Finding`` is the new canonical class name,

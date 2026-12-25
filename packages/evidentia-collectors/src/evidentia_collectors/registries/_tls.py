@@ -302,8 +302,9 @@ class TLSAttempt:
             self._close(raw)
         if primary is not None and not isinstance(primary, Exception):
             raise primary
-        if self._cleanup_cancellation is not None:
-            raise self._cleanup_cancellation
+        cancellation = self._cleanup_cancellation
+        if cancellation is not None:
+            raise cancellation
         if primary is not None:
             raise primary
         if failure is not None:

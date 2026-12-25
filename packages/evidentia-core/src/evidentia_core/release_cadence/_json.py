@@ -276,8 +276,7 @@ def canonical_bytes(
         _discard(snapshot)
         return raw
     finally:
-        snapshot = None
-        raw = None
+        del snapshot, raw
 
 
 def preflight(
@@ -452,5 +451,5 @@ def load_json(
     except BaseException:
         with suppress(BaseException):
             _discard(result)
-        result = None
+        del result
         raise

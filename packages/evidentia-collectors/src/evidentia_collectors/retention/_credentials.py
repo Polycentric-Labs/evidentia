@@ -103,7 +103,8 @@ class CredentialResolution:
 
 
 class StorageCredentialProvider(Protocol):
-    def resolve(self, provider: Literal["s3", "azure", "gcs"]) -> CredentialResolution: ...
+    def resolve(self, provider: Literal["s3", "azure", "gcs"]) -> CredentialResolution:
+        """Return the provider's material or a diagnostic; an exception becomes ``credential_unavailable``."""
 
 
 def _environment_value(name: str) -> str | None:

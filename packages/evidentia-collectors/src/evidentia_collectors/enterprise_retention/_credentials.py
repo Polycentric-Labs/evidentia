@@ -126,7 +126,8 @@ def validated_material(value: object, *, provider: ProviderName, now: datetime) 
 
 
 class CredentialResolver(Protocol):
-    def resolve(self, profile: FrozenProfile) -> CredentialMaterial: ...
+    def resolve(self, profile: FrozenProfile) -> CredentialMaterial:
+        """Return the selected profile's material, or raise ``CredentialError`` with the code to report."""
 
 
 def _environment_value(reference: str) -> str | None:

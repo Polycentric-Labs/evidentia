@@ -69,17 +69,14 @@ class WORMBackend(ABC):
         metadata: RetentionMetadata,
     ) -> None:
         """Write a new record + its retention metadata."""
-        ...
 
     @abstractmethod
     def get(self, record_id: str) -> bytes:
         """Read a record by ID. Raises if missing."""
-        ...
 
     @abstractmethod
     def get_metadata(self, record_id: str) -> RetentionMetadata:
         """Read a record's retention metadata."""
-        ...
 
     @abstractmethod
     def delete(self, record_id: str, today: date | None = None) -> None:
@@ -90,7 +87,6 @@ class WORMBackend(ABC):
           - The record is under legal hold
           - The record's lifecycle stage is not EXPIRED
         """
-        ...
 
     @abstractmethod
     def extend_retention(self, record_id: str, new_lock_until: date) -> RetentionMetadata:
@@ -99,7 +95,6 @@ class WORMBackend(ABC):
         Raises :class:`WORMBackendError` if ``new_lock_until`` is
         earlier than the current ``lock_until``.
         """
-        ...
 
     def purge_immediately(
         self,

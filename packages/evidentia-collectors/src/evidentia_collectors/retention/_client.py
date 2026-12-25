@@ -334,7 +334,8 @@ class ComponentResponse:
 
 
 class ComponentProjector(Protocol):
-    def __call__(self, response: ComponentResponse, target: StorageTarget) -> ProjectedComponent: ...
+    def __call__(self, response: ComponentResponse, target: StorageTarget) -> ProjectedComponent:
+        """Select the component's source fields, or raise ``ClientFault`` for a body it cannot use."""
 
 
 @dataclass

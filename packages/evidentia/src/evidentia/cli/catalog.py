@@ -634,7 +634,6 @@ def _manifest_entry(
 
 def _catalog_failure(transaction: CatalogManifestTransaction, exc: BaseException) -> NoReturn:
     """Report terminal facts without replacing the primary interruption."""
-    # Reporting must not replace the primary exception, including interruption.
     try:
         observation = transaction.observation
         code = observation.error_code if observation is not None else "catalog_storage_failed"
@@ -644,6 +643,7 @@ def _catalog_failure(transaction: CatalogManifestTransaction, exc: BaseException
         if type(exc) is ValueError and exc.args == ("Framework is already registered; use force to replace it",):
             console.print("Use --force to replace an existing user catalog.", markup=False)
     except BaseException:
+        # Reporting must not replace the primary exception, including interruption.
         pass
     if not isinstance(exc, Exception):
         raise exc
