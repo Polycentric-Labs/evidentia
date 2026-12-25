@@ -87,7 +87,8 @@ class CycleHandler(Protocol):
     daemon).
     """
 
-    def __call__(self, obs: CycleObservation) -> None: ...
+    def __call__(self, obs: CycleObservation) -> None:
+        """Handle one cycle that the current poll found due soon or overdue."""
 
 
 @dataclass(frozen=True)

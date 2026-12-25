@@ -108,7 +108,6 @@ class ContinuousEvidenceSource(Protocol):
                 implementation should NOT retry internally (the
                 daemon's poll interval IS the retry).
         """
-        ...
 
     def health_check(self) -> bool:
         """Quick reachability + credential check.
@@ -124,7 +123,6 @@ class ContinuousEvidenceSource(Protocol):
         endpoint (e.g., the API's ``/whoami`` or equivalent), not
         a full data-fetch.
         """
-        ...
 
 
 # ── reference implementation ──────────────────────────────────────

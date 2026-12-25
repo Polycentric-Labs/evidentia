@@ -35,26 +35,40 @@ class _Request(Protocol):
 
 
 class _Signer(Protocol):
-    def _modify_request_before_signing(self, request: _Request) -> None: ...
-    def canonical_request(self, request: _Request) -> str: ...
-    def string_to_sign(self, request: _Request, canonical_request: str) -> str: ...
-    def signature(self, string_to_sign: str, request: _Request) -> str: ...
-    def _inject_signature_to_request(self, request: _Request, signature: str) -> object: ...
+    def _modify_request_before_signing(self, request: _Request) -> None:
+        """Set the date, session token and payload hash headers that the signature covers."""
+
+    def canonical_request(self, request: _Request) -> str:
+        """Return the normalized request text whose digest is signed."""
+
+    def string_to_sign(self, request: _Request, canonical_request: str) -> str:
+        """Join the algorithm, timestamp, credential scope and canonical request digest."""
+
+    def signature(self, string_to_sign: str, request: _Request) -> str:
+        """Return the hex HMAC made with the key derived for the date, region and service."""
+
+    def _inject_signature_to_request(self, request: _Request, signature: str) -> object:
+        """Write the signature into the request's ``Authorization`` header."""
 
 
 class _AuthModule(Protocol):
     SIGV4_TIMESTAMP: str
 
-    def get_current_datetime(self) -> datetime: ...
-    def S3SigV4Auth(self, credentials: object, service_name: str, region_name: str) -> _Signer: ...
+    def get_current_datetime(self) -> datetime:
+        """Return the current UTC time as a naive datetime."""
+
+    def S3SigV4Auth(self, credentials: object, service_name: str, region_name: str) -> _Signer:
+        """Build a signer for one credential, service and region."""
 
 
 class _RequestsModule(Protocol):
-    def AWSRequest(self, *, method: str, url: str, headers: dict[str, str], data: bytes) -> _Request: ...
+    def AWSRequest(self, *, method: str, url: str, headers: dict[str, str], data: bytes) -> _Request:
+        """Build the mutable request whose headers the signer completes."""
 
 
 class _CredentialsModule(Protocol):
-    def Credentials(self, access_key: str, secret_key: str, token: str | None) -> object: ...
+    def Credentials(self, access_key: str, secret_key: str, token: str | None) -> object:
+        """Hold an explicit key pair and optional session token, without a lookup chain."""
 
 
 def _load_sdk() -> tuple[_AuthModule, _RequestsModule, _CredentialsModule]:
