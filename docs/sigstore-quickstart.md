@@ -235,9 +235,9 @@ spec. The relevant fields:
 
 ## Verifying the published container image
 
-Since v0.9.1, Evidentia ships a signed container image to
-`ghcr.io/polycentric-labs/evidentia` on every release tag. Two independent
-verification paths cover the image: the cosign keyless signature
+Every release since v0.9.1 has a signed container image at
+`ghcr.io/polycentric-labs/evidentia`, except v0.10.12, which went to PyPI only.
+Two independent verification paths cover the image: the cosign keyless signature
 (PEP 740-equivalent for OCI artifacts) and the SLSA build provenance.
 This mirrors the dual-path coverage on the published wheels.
 
