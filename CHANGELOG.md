@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The weekly rescan reads the committed container pins.** `post-publish-rescan.yml` has a
+  separate job that runs osv-scanner on `docker/requirements.txt` and fails on a known
+  advisory. The drift script and `docs/dockerfile-pinning.md` already described this check,
+  but no workflow ran it.
+- **ESLint runs in CI.** The frontend job now runs the console's lint script, and the
+  verification policy lists the step as mandatory.
+
 ### Changed
 
 - **Dependency sweep (supersedes Dependabot PRs 448, 466, 484, 488, 497, 499 to 501 and 509
@@ -47,6 +56,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Program path, Class A.", and both CR26 catalogs give the force by class. The catalog version
   strings follow upstream's new release names: `CR26.v33` instead of `2026.11.02.01 (CR26)`.
   Coverage in `conmon ksi` still counts the whole catalog, whatever class you are seeking.
+- **Workflow tools (supersedes Dependabot PR 505).** Eight action pins move, among them
+  setup-uv 10.4.2, setup-node 7.2.0, CodeQL 4.39.5 and cosign-installer 4.1.4. Every workflow
+  that installs uv now pins 0.13.17, except `uv-pilot-watch.yml`, which tests the newest
+  release on purpose. The scanner downloads in the rescan and recipe workflows retry after a
+  dropped connection.
+- **188 of the 343 findings of GitHub's code quality scan are resolved**, in the packages, the
+  tests, the scripts and the console. Behavior stays the same. The test doubles for untrusted
+  values now also refuse `!=`, so a guard that compares such a value before it checks the type
+  fails its test. The other 155 findings are kept on purpose. Most of them are assignments that
+  release a value as soon as it is no longer needed, and handlers that catch every exception so
+  that cleanup also runs when a collection is cancelled.
 
 ### Removed
 
@@ -78,6 +98,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The FedRAMP drift sentinel names every generator to re-run.** Its finding for a rules
   release pointed only at the KSI generator, although the requirements catalog comes from the
   same dataset. The re-sync procedure next to the vendored schemas had the same gap.
+- **The wheel check in the Release body and on three pages works.** `pypi-attestations` takes
+  a file name such as `pypi:evidentia-0.13.3-py3-none-any.whl` and compares the repository
+  name case-sensitively. The old commands passed a requirement, a lower-case owner or the
+  output of `pip download`. The Release pages up to v0.13.3 still show the old command.
+- **The fuzz build no longer breaks when a dependency drops Python 3.11.** pip applied
+  `--ignore-requires-python` to every dependency and picked an rpds-py release that has no
+  wheel for 3.11. The build now uses that flag for our own packages only, and it names any
+  direct requirement that has no release left for 3.11.
+- **The keyword sweep in the commit hook blocks the commit when it cannot scan a file.** A
+  failed `grep` used to count as "no match". The refusal text also ran the command that it
+  mentions, because its heredoc was not quoted.
 
 ### Security
 
@@ -96,6 +127,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     semver also move past advisories that osv-scanner reported and Dependabot had not.
   - The committed container pins take filelock 4.3.2 (30 alerts) and litellm 1.113.4
     (GHSA-237m-2qxv-ww7c, high).
+- **The published container check verifies the signature again.** With cosign 2.6.3 to 2.6.6
+  and 3.0.2 to 3.1.5, our `cosign verify` command checked only the build provenance and still
+  reported success (GHSA-8984-84r5-8mvx); cosign 3.1.6 rejects it. The new command needs
+  cosign 3.1.6 or newer and works for every published image, v0.9.1 to v0.13.3. The
+  documentation, the Release body and the weekly recipe check now ask for the type
+  `cosign container image signature`; the weekly check had only counted payloads since July
+  18, 2026. Anyone who ran the old command was still protected, because the provenance is
+  signed by the same release workflow for the same digest.
+- **The workflows no longer use uv 0.12.12.** That version falls under GHSA-hq85-5cpj-mr62
+  (high, a compromised certificate authority in the list that uv bundles),
+  GHSA-2cv4-cqwr-gwf7 (medium, a wheel could write outside the environment on Windows) and
+  GHSA-vjvj-3m3f-fgmm (low, a crafted ZIP file could unpack differently in uv and pip).
 
 ## [0.13.3] - 2026-12-01
 
