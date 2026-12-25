@@ -312,6 +312,12 @@ def test_second_series_source_changes_cannot_use_cached_validation(tmp_path, mon
             callbacks.append("path hash")
             raise AssertionError("untrusted hash")
 
+        def __eq__(self, other):
+            callbacks.append("path equality")
+            raise AssertionError("untrusted equality")
+
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+
     def observed(*args, **kwargs):
         nonlocal validations
         validations += 1
@@ -458,6 +464,12 @@ def test_discovery_parent_guard_refuses_forged_record_capture(tmp_path, monkeypa
             callback_calls.append("path hash")
             raise AssertionError("Foreign path hash")
 
+        def __eq__(self, other):
+            callback_calls.append("path equality")
+            raise AssertionError("Foreign path equality")
+
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+
     def inventory(*args, **kwargs):
         result = original(*args, **kwargs)
         calls.append(True)
@@ -509,6 +521,12 @@ def test_series_parent_guard_refuses_forged_raw_binding(tmp_path, monkeypatch, s
         def __hash__(self):
             callbacks.append("path hash")
             raise AssertionError("Foreign hash")
+
+        def __eq__(self, other):
+            callbacks.append("path equality")
+            raise AssertionError("Foreign equality")
+
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
 
     def reconstruct(*args, **kwargs):
         result = original(*args, **kwargs)
