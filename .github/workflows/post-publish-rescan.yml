@@ -243,8 +243,10 @@ jobs:
             --summary-file "$GITHUB_STEP_SUMMARY"
 
   # Its own job, so that a failed install or scan of the published artifacts
-  # cannot skip it. The fix for a finding is
-  # `uv run python scripts/check_requirements_drift.py --refresh`.
+  # cannot skip it. A finding takes two commands to fix, in this order, because
+  # the refresh pins the versions that uv.lock names:
+  #   uv lock --upgrade-package <package>
+  #   uv run python scripts/check_requirements_drift.py --refresh
   committed-pins-rescan:
     name: Rescan committed container pins (osv)
     runs-on: ubuntu-latest
