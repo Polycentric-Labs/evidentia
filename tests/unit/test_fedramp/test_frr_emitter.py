@@ -1,8 +1,8 @@
 """Unit tests for the SDR ``fedRampRequirements`` block (v0.12).
 
 ``SDR-CSO-FRR`` is a MUST in the FedRAMP Consolidated Rules: a Security
-Decision Record "MUST include at least" an explanation, verification,
-validation, and related statements *for each applicable FedRAMP rule*.
+Decision Record has to carry an explanation *for each applicable FedRAMP
+rule* and, for every class but A, verification and validation too.
 Through v0.11.x the emitter shipped ``fedRampRequirements: []`` — which
 satisfies the *schema* (the array is required, its contents are not)
 but not the *rule*. An emitted SDR was schema-valid and rule-incomplete.

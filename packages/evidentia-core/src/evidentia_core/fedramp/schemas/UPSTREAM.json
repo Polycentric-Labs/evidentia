@@ -1,20 +1,20 @@
 {
-  "comment": "Provenance pins for the vendored FedRAMP CR26 artifacts. Single source of truth for scripts/check_fedramp_upstream_drift.py (the fedramp-schema-watch sentinel baseline) and for scripts/catalogs/gen_fedramp_ksi.py (the KSI catalog generator pin). Update ONLY via a deliberate re-sync: re-vendor, re-verify, and re-run the generator together. See README.md in this directory.",
-  "verified_at": "2026-11-30",
+  "comment": "Provenance pins for the vendored FedRAMP CR26 artifacts. Single source of truth for scripts/check_fedramp_upstream_drift.py (the fedramp-schema-watch sentinel baseline) and for both catalog generators, scripts/catalogs/gen_fedramp_ksi.py and gen_fedramp_frr.py. Update ONLY via a deliberate re-sync: re-vendor, re-verify, and re-run both generators together. See README.md in this directory.",
+  "verified_at": "2026-12-25",
   "rules": {
     "repo": "FedRAMP/rules",
-    "commit": "64fa769510416fa75fd00a4689466094265b8083",
+    "commit": "43e916b3ad2c2a82b1bc682df894ec10de25f195",
     "file": "fedramp-consolidated-rules.json",
-    "dataset_version": "2026.11.02.01",
-    "blob_sha": "0e98c7dfc99f7ddfafce0e0aea195f8fc71ecf7e",
-    "sha256": "782faecae3eee4aa2aa9d32cdb0de4c929524f2e41dc1f3d143a94a9ca64c4e3",
-    "ksi_section_sha256": "21ce3f20d3a29e96896305a35e9f5ef43d8b30ee6a2de060a6327acd3e076a4b",
+    "dataset_version": "33",
+    "blob_sha": "d9951bb0b85f00f000342b2553a050b2977cd4d5",
+    "sha256": "f3f4efc9a25ce2610e6a5469c43b7ee77afb8029601272f01a688b89f83e8de4",
+    "ksi_section_sha256": "47e627a54d57cd68a56759eb228e78efccbcce28b8dfc54849c73320f5192416",
     "ksi_families": 10,
     "ksi_indicators": 46
   },
   "schemas": {
     "repo": "FedRAMP/schemas",
-    "commit": "c233f2ac7403b6ae88ac1b33c9795859b0c1bd73",
+    "commit": "5ab5b8a9ba00dcf0b630d2414ffd33b83c78251a",
     "ruleset_date": "2026-06-24",
     "schema_versions": {
       "fedramp-accepted-vulnerability-info-schema-2026-06-24.json": "0.1.1",
@@ -25,14 +25,14 @@
       "fedramp-historical-ver-activity-schema-2026-06-24.json": "0.1.1",
       "fedramp-incident-report-schema-2026-06-24.json": "0.2.1",
       "fedramp-ongoing-certification-report-schema-2026-06-24.json": "0.2.1",
-      "fedramp-security-decision-record-schema-2026-06-24.json": "1.1.1",
+      "fedramp-security-decision-record-schema-2026-06-24.json": "1.1.2",
       "fedramp-significant-change-notifications-schema-2026-06-24.json": "0.1.3",
       "fedramp-vulnerability-detail-report-schema-2026-06-24.json": "0.1.1"
     },
     "vendored": {
       "fedramp-security-decision-record-schema-2026-06-24.json": {
-        "blob_sha": "4e5b5f30788cde6e541896cc70fddde124222e27",
-        "sha256_upstream": "94580404e8d4276ee3ced2a3c39cce5cc6565df6ae38a91f60f26cb96d833188",
+        "blob_sha": "a9ccf3ada8bf2da21483927a1aef114da413c1dc",
+        "sha256_upstream": "82320461f328674ece4d9e62e6b8f726f18253b6949d4f36ac3df5731f46dbab",
         "local_delta": null
       },
       "fedramp-common-definitions-schema-2026-06-24.json": {

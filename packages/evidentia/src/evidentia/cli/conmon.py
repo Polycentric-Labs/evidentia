@@ -1037,8 +1037,9 @@ def conmon_ksi(
     ``fedramp-security-decision-record-schema-2026-06-24.json`` and
     validates it offline against the vendored schema before writing
     (SDR-CSO-FRR / SDR-CSX-KSI / SDR-CSO-MTD). Reports bundled-catalog
-    coverage — FedRAMP recommends addressing all Key Security
-    Indicators across the Minimum Assessment Scope (FRC-CSX-MAS).
+    coverage. Which Key Security Indicators are required depends on the
+    certification class: the guidance of each fedramp-ksi-2026 entry gives
+    its force for each class.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
     from evidentia_core.fedramp import (
@@ -1169,14 +1170,14 @@ def conmon_ksi(
     if not coverage.complete:
         console.print(
             f"  [yellow]{len(coverage.missing)} indicator(s) not yet "
-            f"addressed[/yellow] (FedRAMP FRC-CSX-MAS: apply ALL KSIs "
-            f"across the Minimum Assessment Scope — SHOULD). First few: "
+            f"addressed[/yellow] (which ones are required depends on your "
+            f"certification class: `evidentia catalog show fedramp-ksi-2026 "
+            f"--control <ID>` gives the force for each class). First few: "
             f"{', '.join(coverage.missing[:5])}"
         )
-    # SDR-CSO-FRR is a MUST: the SDR "MUST include at least" an
-    # explanation, verification, and validation for each applicable rule.
-    # An empty block is schema-valid and rule-incomplete, so the gap is
-    # always reported — and more loudly than the KSI SHOULD above.
+    # SDR-CSO-FRR is a MUST for every class: the SDR has to explain each
+    # applicable rule. An empty block is schema-valid and rule-incomplete,
+    # so the gap is always reported, and the hint cites the rule.
     console.print(
         f"  FRR coverage: {requirements.addressed}/{requirements.total} provider-facing requirements addressed."
     )
