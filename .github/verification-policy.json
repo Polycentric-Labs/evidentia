@@ -1145,7 +1145,7 @@
   "workflow_sources": {
     ".github/workflows/action-smoke-test.yml": "81dffef0ba376375f641a10018e284ec5a77c6bfce9b90c6ea6076d379094513",
     ".github/workflows/cflite-pr.yml": "2b1c4503bbfcc6b30bd261fb0a42652cd7a08dea87a35adf9bc12df123472486",
-    ".github/workflows/codeql.yml": "4db39900ac3e75dba51902ccf5f047355df1c1adf4cc38889be8a919968e6895",
+    ".github/workflows/codeql.yml": "7c0f9fd4f653f29efc0a720fb2bf28f460c9d6ee00ed15c40f7469dbed7aaa14",
     ".github/workflows/codspeed.yml": "b05a8f9dbd8f5e513c0328710b0feb4ab6c39a1878fb6e25ba5cea6adb484c17",
     ".github/workflows/consistency.yml": "9894e26741db677c69ca30973b4963131c904c6e3e55c27dd57ae3222c3aeb20",
     ".github/workflows/container-build.yml": "d348ed1bd357d842c88b4760dc3da319ff4e6cc4577fa82838be1dab2b0f58e7",
