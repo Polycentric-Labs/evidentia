@@ -503,6 +503,11 @@ jobs:
         working-directory: packages/evidentia-ui
         run: npm run typecheck
 
+      # A rule set to `error` in eslint.config.js fails the job, a `warn` rule does not.
+      - name: ESLint
+        working-directory: packages/evidentia-ui
+        run: npm run lint
+
       - name: Vitest unit tests
         working-directory: packages/evidentia-ui
         run: npm run test -- --run
