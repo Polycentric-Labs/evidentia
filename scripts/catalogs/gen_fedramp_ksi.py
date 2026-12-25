@@ -50,6 +50,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,9 @@ CATALOG_ID = "fedramp-ksi-2026"
 TARGET_FRAMEWORK = "nist-800-53-rev5"
 CATALOG_PATH = DATA_ROOT / "us-federal" / f"{CATALOG_ID}.json"
 CROSSWALK_PATH = DATA_ROOT / "mappings" / f"{CATALOG_ID}_to_{TARGET_FRAMEWORK}.json"
+
+#: Certification classes, spelled the way ``varies_by_class`` spells its keys.
+CERTIFICATION_CLASSES = ("a", "b", "c", "d")
 
 
 def load_pin() -> dict[str, Any]:
@@ -125,6 +129,120 @@ def fetch_dataset(pin: dict[str, Any]) -> dict[str, Any]:
     return dataset
 
 
+def release_name(dataset: dict[str, Any]) -> str:
+    """Name the dataset the way upstream names its releases (``CR26.v33``).
+
+    The rule comes from upstream's README: join ``info.meta.baseline`` and
+    ``info.version`` with ``.v``. Since 2026-12-03 the version alone is just
+    a number ("33"), which would say too little in a catalog listing.
+    """
+    info = dataset["info"]
+    return f"{info['meta']['baseline']}.v{info['version']}"
+
+
+def class_label(classes: Sequence[str]) -> str:
+    """Name certification classes in prose, e.g. ``Classes B, C, and D``."""
+    names = [cls.upper() for cls in classes]
+    if len(names) == 1:
+        return f"Class {names[0]}"
+    separator = ", and " if len(names) > 2 else " and "
+    return f"Classes {', '.join(names[:-1])}{separator}{names[-1]}"
+
+
+def resolve_classes(
+    item_id: str, item: dict[str, Any], classes: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Resolve an indicator's or rule's effective content for each class.
+
+    Upstream's contract since release CR26.v33 (2026-12-03): a class entry
+    replaces only the fields it contains, and it replaces each one whole, so
+    lists are never merged. Every other field keeps its common value. A field
+    missing from both stays missing; another class's value is never used.
+    """
+    common = {key: value for key, value in item.items() if key != "varies_by_class"}
+    variants = item.get("varies_by_class") or {}
+    unknown = sorted(set(variants) - set(CERTIFICATION_CLASSES))
+    if unknown:
+        # Its text would otherwise be dropped without a trace.
+        sys.exit(
+            f"{item_id}: `varies_by_class` holds unknown class keys {unknown}. "
+            f"Re-verify before regenerating."
+        )
+    resolved = {cls: {**common, **variants.get(cls, {})} for cls in classes}
+    for cls, content in resolved.items():
+        missing = [field for field in ("statement", "force") if not content.get(field)]
+        if missing:
+            sys.exit(
+                f"{item_id}: no effective {' or '.join(missing)} for "
+                f"{class_label([cls])} in the upstream dataset. The shape "
+                f"moved; re-verify before regenerating."
+            )
+    return resolved
+
+
+def group_classes(
+    resolved: dict[str, dict[str, Any]], *fields: str
+) -> list[tuple[list[str], dict[str, Any]]]:
+    """Group the classes whose effective ``fields`` are equal, in class order."""
+    groups: list[tuple[list[str], dict[str, Any]]] = []
+    for cls, content in resolved.items():
+        for members, shared in groups:
+            if all(content.get(field) == shared.get(field) for field in fields):
+                members.append(cls)
+                break
+        else:
+            groups.append(([cls], content))
+    return groups
+
+
+def canonical_statement(resolved: dict[str, dict[str, Any]]) -> str:
+    """Pick the statement that becomes the catalog entry's description.
+
+    That is class C's, or the first class's when the item does not apply to
+    class C. Nothing is lost by the choice: where statements differ, the
+    guidance carries every one of them.
+    """
+    statement: str = (resolved.get("c") or next(iter(resolved.values())))["statement"]
+    return statement
+
+
+def describe_force(resolved: dict[str, dict[str, Any]]) -> str:
+    """Render the force, broken down by class where the classes differ."""
+    groups = group_classes(resolved, "force")
+    if len(groups) == 1:
+        return f"Force: {groups[0][1]['force']}."
+    by_class = "; ".join(
+        f"{content['force']} for {class_label(members)}" for members, content in groups
+    )
+    return f"Force: {by_class}."
+
+
+def describe_class_content(resolved: dict[str, dict[str, Any]]) -> list[str]:
+    """Render the required-information list and the note, verbatim.
+
+    They print once when every class has the same text. Otherwise each group
+    of classes gets its own statement, list and note in full, so a reader
+    never has to work out which parts a class inherits.
+    """
+    groups = group_classes(resolved, "statement", "following_information", "note")
+    parts: list[str] = []
+    for members, content in groups:
+        if len(groups) > 1:
+            parts.append(
+                f"Variant for {class_label(members)} (upstream "
+                f"`varies_by_class`, verbatim): {content['statement']}"
+            )
+        following = content.get("following_information")
+        if following:
+            parts.append(
+                "Required information (upstream `following_information`, "
+                "verbatim):\n" + "\n".join(f"- {item}" for item in following)
+            )
+        if content.get("note"):
+            parts.append(f"Upstream note (verbatim): {content['note']}")
+    return parts
+
+
 def _split_control_ref(ref: str) -> tuple[str, str | None]:
     """Split an upstream control ref into (BASE-ID, enhancement or None).
 
@@ -147,49 +265,31 @@ def build_catalog_controls(
     for family in dataset["KSI"].values():
         families.append(family["name"])
         for ksi_id, indicator in family["indicators"].items():
-            # Five indicators carry no base statement — upstream defines
-            # them only per certification class (`varies_by_class`), where
-            # class C holds the canonical unprefixed text and class B marks
-            # it "**Optional:**". Use the class-C statement as the
-            # description; every class variant is preserved verbatim in
-            # guidance below.
-            statement = indicator.get("statement")
-            if statement is None:
-                variants = indicator.get("varies_by_class", {})
-                if "c" in variants:
-                    statement = variants["c"]["statement"]
-                elif variants:
-                    statement = next(iter(variants.values()))["statement"]
-                else:
-                    sys.exit(
-                        f"{ksi_id}: no `statement` and no `varies_by_class` "
-                        f"in the upstream dataset — the KSI shape moved; "
-                        f"re-verify before regenerating."
-                    )
+            # An indicator's class entries never change whether it applies,
+            # only its content, so all four classes are resolved. The force
+            # is what tells a provider whether the indicator is optional.
+            resolved = resolve_classes(ksi_id, indicator, CERTIFICATION_CLASSES)
+            guidance_parts = [describe_force(resolved)]
             if indicator["controls"]:
-                guidance_parts = [
+                guidance_parts.append(
                     "NIST SP 800-53 Rev 5 mapping (upstream `controls`, "
                     "verbatim): " + ", ".join(indicator["controls"]) + "."
-                ]
+                )
             else:
-                guidance_parts = [
+                guidance_parts.append(
                     "No NIST SP 800-53 Rev 5 mapping declared upstream "
                     "(`controls: []` at the pinned revision)."
-                ]
+                )
             if indicator.get("terms"):
                 guidance_parts.append(
                     "Related FedRAMP terms: " + ", ".join(indicator["terms"]) + "."
                 )
-            for cls, variant in indicator.get("varies_by_class", {}).items():
-                guidance_parts.append(
-                    f"Class-{cls.upper()} variant statement (upstream "
-                    f"`varies_by_class`, verbatim): {variant['statement']}"
-                )
+            guidance_parts.extend(describe_class_content(resolved))
             controls.append(
                 {
                     "id": ksi_id,
                     "title": indicator["name"],
-                    "description": statement,
+                    "description": canonical_statement(resolved),
                     "family": family["name"],
                     "guidance": "\n\n".join(guidance_parts),
                 }
@@ -238,14 +338,15 @@ def build_crosswalk(
         )
 
     rules = pin["rules"]
+    release = release_name(dataset)
     return {
         "source_framework": CATALOG_ID,
         "target_framework": TARGET_FRAMEWORK,
-        "version": f"FedRAMP Consolidated Rules {rules['dataset_version']} / NIST 800-53 Rev 5",
+        "version": f"FedRAMP Consolidated Rules {release} / NIST 800-53 Rev 5",
         "generated_at": dataset["info"]["last_updated"],
         "source": (
             f"https://github.com/{rules['repo']} @ {rules['commit'][:12]} "
-            f"({rules['file']}, dataset version {rules['dataset_version']})"
+            f"({rules['file']}, release {release})"
         ),
         "verification": "self-attested-via-upstream",
         "verification_note": (
@@ -269,9 +370,9 @@ def generate(pin: dict[str, Any], dataset: dict[str, Any]) -> dict[Path, str]:
         "framework_name": (
             "FedRAMP Key Security Indicators (Consolidated Rules for 2026)"
         ),
-        "version": f"{rules['dataset_version']} (CR26)",
+        "version": release_name(dataset),
         "source": (
-            f"FedRAMP — https://github.com/{rules['repo']} @ "
+            f"FedRAMP: https://github.com/{rules['repo']} @ "
             f"{rules['commit'][:12]} ({rules['file']})"
         ),
         "tier": "A",
