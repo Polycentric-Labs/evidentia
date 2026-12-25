@@ -490,7 +490,8 @@ def test_f2_stable_lock_busy_is_one_nonblocking_attempt(tmp_path) -> None:
             assert transaction.observation.publication_state == "not_attempted"
             assert not (tmp_path / "frameworks.yaml").exists()
         finally:
-            assert first.close() == []
+            close_errors = first.close()
+            assert close_errors == []
     assert (tmp_path / "frameworks.yaml.lock").read_bytes() == b""
 
 
@@ -1412,7 +1413,8 @@ def test_f2_posix_lock_expiry_only_releases_owned_descriptors(tmp_path, monkeypa
                 owner._posix_acquire(budget)
         finally:
             changes.setattr(module.os, "name", "posix")
-            assert owner.close() == []
+            close_errors = owner.close()
+            assert close_errors == []
     assert expired
     assert set(after_expiry) <= {"unlock"}
     assert sorted(closed) == ([101] if counts["open"] == 1 else [101, 102])
@@ -2254,8 +2256,10 @@ def test_f2_lock_is_not_inherited_and_repeated_cleanup_keeps_stable_object(tmp_p
         assert ready.get(timeout=15) == "BLOCKED\n"
         reader.join(timeout=15)
         assert not reader.is_alive() and process.poll() is None
-        assert owner.close() == []
-        assert owner.close() == []
+        first_close = owner.close()
+        second_close = owner.close()
+        assert first_close == []
+        assert second_close == []
         assert identity == (lock.stat().st_dev, lock.stat().st_ino)
         output, error = process.communicate("x", timeout=15)
         assert process.returncode == 0 and output == "ACQUIRED\n" and error == ""
@@ -2264,7 +2268,8 @@ def test_f2_lock_is_not_inherited_and_repeated_cleanup_keeps_stable_object(tmp_p
         assert lock.read_bytes() == b"" and not (tmp_path / "frameworks.yaml").exists()
         assert identity == (lock.stat().st_dev, lock.stat().st_ino)
     finally:
-        assert owner.close() == []
+        close_errors = owner.close()
+        assert close_errors == []
         if process is not None:
             if process.poll() is None:
                 process.kill()
@@ -2429,8 +2434,10 @@ def test_f2_posix_lock_refuses_nonordinary_targets_and_distinguishes_io(tmp_path
                 )
         finally:
             changes.setattr(module.os, "name", "posix")
-            assert owner.close() == []
-            assert owner.close() == []
+            first_close = owner.close()
+            second_close = owner.close()
+            assert first_close == []
+            assert second_close == []
     assert closed == list(reversed(opened))
     assert locks == ([6] if refusal in ("lock_error", "busy") else [])
     assert owner.descriptor is None and owner.directory_fd is None and not owner.locked
