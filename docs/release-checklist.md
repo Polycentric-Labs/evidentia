@@ -659,7 +659,7 @@ introduced this practice retroactively.
       that PyPA's publish action uploads alongside each wheel/sdist:
       ```bash
       uvx pypi-attestations verify pypi \
-          --repository https://github.com/polycentric-labs/evidentia \
+          --repository https://github.com/Polycentric-Labs/evidentia \
           "pypi:evidentia_core-X.Y.Z-py3-none-any.whl"
       ```
       Repeat for the other seven wheels and the source distributions.
@@ -711,21 +711,27 @@ introduced this practice retroactively.
       inherit public visibility. Only re-check if the org is
       recreated or the package is deleted and re-pushed.
 - [ ] **(v0.7.5+) Verify cosign keyless signature on the image** -
-      validates the OIDC identity binding (release.yml@refs/tags/v*):
+      validates the OIDC identity binding (release.yml at this tag).
+      Needs cosign 3.1.6 or newer:
       ```bash
       cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
-          --certificate-identity-regexp \
-          'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' \
+          --new-bundle-format=false \
+          --certificate-identity \
+          'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
           --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
       ```
-      Expect "Verified OK" + the certificate identity URL printed.
+      Expect `"type":"cosign container image signature"` in the JSON. The
+      type `https://slsa.dev/provenance/v1` is a FAIL for this item: cosign
+      checked the provenance and not the signature (see
+      [`verification.md`](verification.md#verifying-the-cosign-signed-container)).
 - [ ] **(v0.7.5+) Verify SLSA build provenance on the image digest**
       - independent of cosign, validates the build-provenance predicate:
       ```bash
       gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
           -R Polycentric-Labs/evidentia
       ```
-      Expect "verified" + the workflow run id matching the release.
+      Expect "Verification succeeded!" and the signer workflow
+      `release.yml@refs/tags/vX.Y.Z`.
 - [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** - sanity
       check the rolling-pointer is up to date:
       ```bash

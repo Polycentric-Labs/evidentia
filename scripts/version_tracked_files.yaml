@@ -432,16 +432,18 @@ anchors:
   - path: "docs/verification.md"
     line_contains: "evidentia:v"
     desc: >-
-      The two `cosign verify ... ghcr.io/polycentric-labs/evidentia:vX.Y.Z`
-      container lines (verify + verify-attestation). Single in-family literal
-      each. The "container image at `...evidentia`" prose line (no `:v` tag) is
-      NOT matched. LIVE container-verification recipes.
+      The `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` lines of the container
+      recipes (cosign verify + verify-attestation in both shells, and gh
+      attestation verify). Single in-family literal each. The "container image
+      at `...evidentia`" prose line (no `:v` tag) is NOT matched. LIVE
+      container-verification recipes.
   - path: "docs/verification.md"
     line_contains: "@refs/tags/v"
     desc: >-
-      The two `--certificate-identity-regexp "...release.yml@refs/tags/vX.Y.Z"`
-      lines — the cosign identity regex must name the current tag. Single
-      in-family literal each.
+      The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines: the
+      signer must be the release workflow at the tag being verified. The recipes
+      use the exact-match flag and not `-regexp`, because this overlay cannot
+      see a version whose dots are escaped. Single in-family literal each.
   - path: "docs/verification.md"
     line_contains: "gh release download v"
     desc: >-
@@ -462,9 +464,13 @@ anchors:
   - path: "docs/wiki/1-getting-started/quickstart.md"
     line_contains: "evidentia:v"
     desc: >-
-      The `cosign verify ... evidentia:vX.Y.Z` container line. Single literal.
-      (The adjacent `--certificate-identity-regexp '...@refs/tags/v.*'` line
-      uses a wildcard `v.*` — no in-family literal — so it is NOT matched.)
+      The `cosign verify ... evidentia:vX.Y.Z` container lines (both shells).
+      Single literal each.
+  - path: "docs/wiki/1-getting-started/quickstart.md"
+    line_contains: "@refs/tags/v"
+    desc: >-
+      The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines next
+      to them, which must name the same tag. Single in-family literal each.
 
   # ── docs/wiki/1-getting-started/installation.md (canonical wiki page) ──
   - path: "docs/wiki/1-getting-started/installation.md"
@@ -483,6 +489,12 @@ anchors:
       carries TWO in-family literals and is `evidentia-core>` (not `evidentia:v`)
       — it is intentionally NOT matched and stays frozen as a historical pin
       illustration.
+  - path: "docs/wiki/1-getting-started/installation.md"
+    line_contains: "@refs/tags/v"
+    desc: >-
+      The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines of the
+      cosign verify recipe, which must name the same tag as the image. Single
+      in-family literal each.
 
   # ── docs/wiki/2-guides/air-gapped-install.md (canonical wiki page) ─────
   #   The tarball filename was reworded version-agnostic (`evidentia.tar`) so the

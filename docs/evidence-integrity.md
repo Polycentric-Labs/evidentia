@@ -167,14 +167,24 @@ attestation:
 
 `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` is signed via cosign
 keyless OIDC. The signature binds to the same GitHub
-identity as the SLSA provenance. Operators verifying the
-image:
+identity as the SLSA provenance, but the two are verified
+separately. To verify the signature, use cosign 3.1.6 or
+newer and replace `vX.Y.Z` with the release you run (v0.9.1
+is the oldest image at this address):
 
 ```bash
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.8.0 \
-  --certificate-identity-regexp='^https://github.com/Polycentric-Labs/evidentia/' \
-  --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+The JSON output must contain
+`"type":"cosign container image signature"`. The type
+`https://slsa.dev/provenance/v1` means that cosign checked
+only the provenance. The
+[verification guide](verification.md#verifying-the-cosign-signed-container)
+explains why that can happen.
 
 A forged image (or a tampered image distributed via a
 compromised registry mirror) fails verification.
@@ -245,15 +255,23 @@ compromised registry mirror) fails verification.
 After deploying, verify the end-to-end posture:
 
 ```bash
-# Verify the installed wheels
-pypi-attestations verify pypi --repository \
-  https://github.com/polycentric-labs/evidentia \
-  "pypi:evidentia-0.8.0-py3-none-any.whl"
+# Replace X.Y.Z with the release you run, 0.9.1 or later
 
-# Verify the container image
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.8.0 \
-  --certificate-identity-regexp='^https://github.com/Polycentric-Labs/evidentia/' \
-  --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+# Verify the published wheels (repeat for each package you installed)
+pypi-attestations verify pypi \
+  --repository https://github.com/Polycentric-Labs/evidentia \
+  "pypi:evidentia-X.Y.Z-py3-none-any.whl"
+
+# Verify the container image signature (cosign 3.1.6 or newer).
+# The JSON must contain "type":"cosign container image signature"
+cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the container image's build provenance
+gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
+  -R Polycentric-Labs/evidentia
 
 # Verify a Sigstore-signed AR
 evidentia oscal verify path/to/assessment-results.json

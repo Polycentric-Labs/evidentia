@@ -233,39 +233,46 @@ spec. The relevant fields:
 
 ---
 
-## Verifying the published container image (v0.7.5+)
+## Verifying the published container image
 
-Evidentia v0.7.5+ ships a signed container image to
+Since v0.9.1, Evidentia ships a signed container image to
 `ghcr.io/polycentric-labs/evidentia` on every release tag. Two independent
-verification paths cover the image — cosign keyless (PEP 740-equivalent
-for OCI artifacts) and SLSA L3 build provenance — mirroring the
-dual-path coverage on the published wheels.
+verification paths cover the image: the cosign keyless signature
+(PEP 740-equivalent for OCI artifacts) and the SLSA build provenance.
+This mirrors the dual-path coverage on the published wheels.
 
 ### Cosign keyless verification
 
-Verifies the signature against the OIDC identity binding the GitHub
-Actions workflow used to sign:
+Verifies the signature, and that the release workflow made it at the tag you
+name. Use cosign 3.1.6 or newer, and replace `vX.Y.Z` with the release you want
+to check:
 
 ```bash
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.7.5 \
-  --certificate-identity-regexp 'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' \
-  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-A successful verification prints the certificate identity URL
-(matching the regexp above) and the Rekor transparency-log entry
-URL. Pin to a specific version for reproducibility (the example
-above is `v0.7.5`); use `:latest` only for development.
+The JSON output must contain `"type":"cosign container image signature"`. If
+the type is `https://slsa.dev/provenance/v1`, cosign checked the build
+provenance and not the signature.
+[`docs/verification.md`](verification.md#verifying-the-cosign-signed-container)
+explains when that happens and why the command needs
+`--new-bundle-format=false`. It also has the commands for PowerShell.
+
+Pin to a specific version for reproducibility; use `:latest` only for
+development.
 
 ### SLSA build provenance verification
 
-Independent of cosign, the same image carries an
-`actions/attest-build-provenance@v2` SLSA L3 attestation stored under
+Independent of cosign, the same image carries SLSA build provenance
+from `actions/attest-build-provenance`, stored under
 `https://github.com/polycentric-labs/evidentia/attestations` and resolvable
 via:
 
 ```bash
-gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:v0.7.5 \
+gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
   -R Polycentric-Labs/evidentia
 ```
 
@@ -280,7 +287,7 @@ Tags are mutable; digests are not. For production GitOps / k8s
 manifests, pin to the digest emitted in the GitHub Release notes:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:v0.7.5
+docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z
 # prints sha256:<64-hex>; copy it into your k8s manifest like so:
 #   image: ghcr.io/polycentric-labs/evidentia@sha256:abc123...
 ```
@@ -309,6 +316,6 @@ binding is digest-based, not tag-based.
 
 ---
 
-*Last reviewed: v0.7.5 cycle. Container-image verification sections
-added in v0.7.5. Tested against Sigstore SDK 4.x + cosign 2.4.x +
-Fulcio v1 + Rekor v1.*
+*Last reviewed: v0.7.5 cycle, against Sigstore SDK 4.x + Fulcio v1 +
+Rekor v1. The container-image commands were tested again on December 25,
+2026, with cosign 3.1.6 and gh 2.89.0.*

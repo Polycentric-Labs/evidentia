@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check_requirements_drift.py"
@@ -193,3 +194,18 @@ def test_refresh_uses_the_pip_tools_release_that_ci_uses(drift):
     workflow = (REPO_ROOT / ".github" / "workflows" / "container-build.yml").read_text(encoding="utf-8")
     in_ci = set(re.findall(r"pip install -q pip-tools==([0-9.]+)", workflow))
     assert in_ci == {drift.PIP_TOOLS_VERSION}
+
+
+def test_the_weekly_rescan_fails_on_an_advisory_in_the_committed_pins():
+    """The script and docs/dockerfile-pinning.md name this scan as the check that fails."""
+    path = REPO_ROOT / ".github" / "workflows" / "post-publish-rescan.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values()
+    [job] = [job for job in jobs if any("--lockfile docker/requirements.txt" in s.get("run", "") for s in job["steps"])]
+    *before, scan = job["steps"]
+    command = " ".join(line.rstrip("\\") for line in scan["run"].splitlines() if not line.startswith("#"))
+    assert " ".join(command.split()) == (
+        "osv-scanner scan source --config osv-scanner.toml --lockfile docker/requirements.txt"
+    )
+    # No other step's failure can skip the scan, and nothing swallows its result.
+    assert [step["name"].split(" (")[0] for step in before] == ["Checkout", "Install osv-scanner"]
+    assert {"needs", "if", "continue-on-error"}.isdisjoint(job.keys() | scan.keys())
