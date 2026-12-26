@@ -205,11 +205,13 @@ cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
 [Sign and verify evidence](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/sign-and-verify-evidence.md).
 
 There are three results. `PASS` means that at least one check ran and every
-check passed. `FAIL` means that a digest or a signature did not pass, or that a
-required signature is missing. `NOT VERIFIED` is never a pass: there was nothing
-to check, or a check could not run. Checks that were left out, such as the
-digest of evidence that is linked and not embedded, are listed as skipped.
-The [exit code](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md) tells a script which of these happened.
+check passed. `FAIL` means that a digest or a signature did not pass, that a
+required signature is missing, or that the document says something about the
+completeness of its evidence that the evidence does not show. `NOT VERIFIED` is
+never a pass: there was nothing to check, or a check could not run. Checks that
+were left out, such as the digest of evidence that is linked and not embedded,
+are listed as skipped. The [exit code](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md) tells a script which of
+these happened.
 
 ### Two sets of identifiers
 

@@ -249,7 +249,7 @@ export function RiskGeneratePage() {
                     className={cn("select-row", reportKey === r.key && "on")}
                   >
                     <span className="text-xs">
-                      <span className="font-medium">{reportName(r)}</span> —{" "}
+                      <span className="font-medium">{reportName(r)}</span>:{" "}
                       <span className="muted">
                         {r.total_gaps} gaps, {r.frameworks_analyzed.join(", ")}
                       </span>

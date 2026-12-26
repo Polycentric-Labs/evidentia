@@ -32,9 +32,8 @@ from evidentia_core.oscal.collection_runs import (
     whole_result_completeness,
 )
 from evidentia_core.oscal.digest import digest_bytes
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
 
-# ``ns`` of the properties that Evidentia writes. A later release writes the second one.
-_NAMESPACES = ("https://evidentia.dev/oscal", "https://evidentiagrc.com/oscal")
 _STATEMENT = "collection-completeness"
 _RUN_NAME = "collection-run-id"
 
@@ -154,7 +153,7 @@ def property_values(holder: dict[str, Any], name: str) -> list[Any]:
     return [
         prop.get("value")
         for prop in _objects(holder.get("props"))
-        if prop.get("name") == name and prop.get("ns") in _NAMESPACES
+        if prop.get("name") == name and prop.get("ns") in OSCAL_PROPERTY_NS
     ]
 
 
