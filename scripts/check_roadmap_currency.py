@@ -69,6 +69,10 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_version
+
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
 ROADMAP_PATH = REPO_ROOT / "docs" / "ROADMAP.md"
@@ -79,9 +83,10 @@ DOCS_DIR = REPO_ROOT / "docs"
 # `## v1.1+`, `### v0.10.5`. The lookahead requires whitespace/EOL after the
 # token so `v0.10.x` is one token (never `v0.10` + trailing `.x`) and a heading
 # like `## version notes` cannot half-match.
-_HEADING_RE = re.compile(r"^(?P<hashes>#{2,3})\s+v(?P<version>\d+\.\d+(?:\.(?:\d+|x))?\+?)(?=\s|$)")
+_HEADING_RE = re.compile(rf"^(?P<hashes>#{{2,3}})\s+v(?P<version>{release_version.ROADMAP})(?=\s|$)")
 _STATUS_RE = re.compile(r"\b(SHIPPED|PLANNED|RESERVED)\b")
-_CHANGELOG_VERSION_RE = re.compile(r"^## \[(\d+\.\d+\.\d+(?:\.\d+)?)\]", re.MULTILINE)
+# Final releases only: a cycle has not shipped while its candidates are out.
+_CHANGELOG_VERSION_RE = re.compile(rf"^## \[({release_version.RELEASED})\]", re.MULTILINE)
 # A markdown link target of the form `releases/plans/v<...>.md` (hrefs in the
 # ROADMAP are docs/-relative).
 _PLAN_LINK_RE = re.compile(r"\(((?:\./)?releases/plans/v[0-9][\w.+-]*\.md)\)")

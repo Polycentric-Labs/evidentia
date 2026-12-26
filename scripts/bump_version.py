@@ -1,51 +1,33 @@
 #!/usr/bin/env python3
-"""Atomically bump version + inter-package pin ranges across the Evidentia monorepo.
+"""Move the Evidentia version across the monorepo: every file of a release, or none of them.
 
-Replaces the deprecated scripts/_bump_version.py (which was hardcoded
-0.5 -> 0.6). This one is general: pass --from X.Y.Z --to A.B.C (or just
---to A.B.C and it auto-detects current).
+    python scripts/bump_version.py --to 1.2.0rc1          a release candidate
+    python scripts/bump_version.py --to 1.2.0             the final release
+    python scripts/bump_version.py --to 1.2.0 --dry-run   only list what would change
 
-**v0.10.7 Phase E3**: the set of files to update + the replacement to make
-in each is now driven by the declarative manifest
-``scripts/version_tracked_files.yaml`` (the ``tracked:`` section) rather
-than a hardcoded list. The same manifest is read by
-``scripts/check_version_consistency.py`` so the bumper and the
-"never-skip-a-version-reference" gate can never drift. Each manifest entry
-carries a ``kind`` that selects one of the replacement strategies below:
+A bump to a release candidate moves whatever follows the current build: the packages and the pins
+between them, uv.lock, the console's package.json and openapi.json, and the changelog. A bump to a
+final release also moves every line that names the release a reader should install, writes the
+README's release list and turns the headings in docs/ROADMAP.md. Both renew the wiki mirrors of the
+files they change. docs/release-checklist.md describes the whole path.
 
-  - python_version       version = "X.Y.Z"            (pyproject.toml / TOML)
-  - json_version         "version": "X.Y.Z"           (package.json)
-  - pip_extra_pin        evidentia[gui]==X.Y.Z        (Dockerfile / requirements.in)
-  - workspace_pins       >=X.Y.Z,<X.(Y+1).0           (inter-package pins;
-                                                       workspace members only —
-                                                       the F-V100-M1 guard)
-  - cff_version          version: X.Y.Z               (CITATION.cff, YAML)
-  - cff_date             date-released: 'YYYY-MM-DD'  (CITATION.cff; set to the
-                                                       bump date, UTC)
-  - readme_container_tag ghcr.io/.../evidentia:vX.Y.Z (README container line)
+``scripts/version_tracked_files.yaml`` lists the files and says which of the two versions each one
+follows. ``check_version_consistency.py`` reads the same list, so the two cannot drift apart. The
+``kind`` of a ``tracked`` entry selects its replacement:
 
-**v0.10.7 anchors overlay**: the manifest also supports an optional
-``anchors:`` list. Each anchor force-sets the project-version literal on a
-SPECIFIC line (identified by a literal ``line_contains`` substring) inside an
-otherwise-``frozen`` file, leaving that file's historical literals alone. The
-force-set runs even when ``current == target`` (so a drifted "Latest release"
-line is fixable on any invocation), preserves a leading ``v``, and touches
-ONLY the X.Y.Z(.W) numeric on the anchored line. See
-``scripts/version_tracked_files.yaml`` for the schema + semantics.
+  - python_version       version = "X.Y.Z"            (pyproject.toml)
+  - json_version         "version": "X.Y.Z"           (package.json, openapi.json)
+  - pip_extra_pin        evidentia[gui]==X.Y.Z        (Dockerfile, requirements.in)
+  - workspace_pins       >=X.Y.Z,<X.(Y+1).0           (pins between workspace members, and no others)
+  - cff_version          version: X.Y.Z               (CITATION.cff)
+  - cff_date             date-released: 'YYYY-MM-DD'  (CITATION.cff; the UTC date of the bump)
+  - readme_container_tag ghcr.io/.../evidentia:vX.Y.Z (the container line of the README)
 
-Skips lockfiles (uv.lock, package-lock.json) - those are regenerated
-by `uv sync --all-packages` after running this script. (Lockfiles are
-also listed in the manifest's ``frozen:`` section.)
+An ``anchors`` entry sets the version on one line of a file whose other versions are history.
 
-Usage:
-  ./scripts/bump_version.py --to 0.8.0
-  ./scripts/bump_version.py --from 0.7.0 --to 0.7.1
-  ./scripts/bump_version.py --to 0.7.1 --dry-run  # show what would change
-
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only edits files. Use git status
-afterward + commit explicitly. Tag creation requires explicit user
-approval per the global protocol.
+Every edit is computed before the first file is written. The script stops without changing
+anything when the tree is not clean, when the version cannot follow the current one, or when an
+edit cannot be made. It never commits, tags, pushes or publishes.
 """
 
 from __future__ import annotations
@@ -53,7 +35,9 @@ from __future__ import annotations
 import argparse
 import datetime
 import fnmatch
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -61,28 +45,39 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 
-# Matches X.Y.Z and X.Y.Z.W (hot-fix versions per the v0.7.4 / v0.7.7.1
-# precedent: same-day patches that need to ride atop a tagged minor +
-# don't earn a fresh patch number).
-VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:\.\d+)?")
-
-# Anchor overlay (v0.10.7): the project-version literal AS IT APPEARS on an
-# anchored line, capturing an optional leading ``v`` so it can be preserved
-# on rewrite. Deliberately mirrors the project-version family +
-# boundary guards in check_version_consistency.PROJECT_VERSION_RE (minor >= 7,
-# optional 4th hot-fix segment, ``(?<![\w.])`` / ``(?![\w])`` guards) so the
-# bumper's force-set and the gate's coverage check see the EXACT same set of
-# literals. Group ``v`` holds the optional ``v`` prefix; the numeric body is
-# everything after it. Used to FORCE-SET (not cur->target match) the version
-# on an anchored line regardless of its prior value.
-ANCHOR_VERSION_RE = re.compile(r"(?<![\w.])(?P<v>v?)0\.(?:[7-9]|[1-9][0-9])\.\d+(?:\.\d+)?(?![\w])")
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "wiki"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bump_edits
+import check_docs_health
+import check_roadmap_currency
+import extract_changelog_block
+import gen_readme_releases
+import release_version
+import sync_mirrors
+from release_version import Version
 
 # The declarative manifest that lists every file carrying the project
 # version (the ``tracked:`` section the bumper drives off) plus the
 # allowlist of intentionally-historical literals (``frozen:``). Lives next
 # to this script. v0.10.7 Phase E2/E3.
 MANIFEST_PATH = Path(__file__).resolve().parent / "version_tracked_files.yaml"
+
+CHANGELOG = Path("CHANGELOG.md")
+LOCK = Path("uv.lock")
+README = Path("README.md")
+ROADMAP = Path("docs/ROADMAP.md")
+
+# What verify-changelog.yml and release.yml ask of the text of a release page.
+RELEASE_BODY_MIN_BYTES = 1500
+
+# The kinds that stand exactly once in each file they name. A pin may be absent: evidentia-core
+# depends on no sibling, and the Dockerfile names no version.
+_ONCE_PER_FILE = frozenset({"python_version", "json_version", "cff_version", "cff_date", "readme_container_tag"})
 
 
 def builder_base_image(dockerfile: Path | None = None) -> str:
@@ -147,22 +142,37 @@ def tracked_files() -> list[Path]:
     return [Path(p) for p in out.splitlines() if p]
 
 
+def uncommitted_changes() -> list[str]:
+    """The lines of ``git status``. An untracked file counts, because the bump would not see it."""
+    return subprocess.run(
+        ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+
+
 def detect_current_version() -> str:
     """Read evidentia-core's pyproject.toml as the source of truth."""
     p = Path("packages/evidentia-core/pyproject.toml")
     if not p.exists():
         raise SystemExit("Cannot detect current version: packages/evidentia-core/pyproject.toml missing")
-    for line in p.read_text(encoding="utf-8").splitlines():
-        m = re.match(r'\s*version\s*=\s*"(\d+\.\d+\.\d+)"', line)
-        if m:
-            return m.group(1)
-    raise SystemExit("Cannot find version field in evidentia-core/pyproject.toml")
+    try:
+        return str(release_version.current_build(p.read_text(encoding="utf-8")))
+    except ValueError as exc:
+        raise SystemExit(f"Cannot read the version in evidentia-core/pyproject.toml: {exc}") from exc
+
+
+# Keeps a pattern for 1.0.0 from matching the start of 1.0.0rc1, 1.0.0-rc.1 or 1.0.0.1.
+_LITERAL_ENDS = rf"(?!\w|\.\d|{release_version.SUFFIX})"
 
 
 def cur_parts_str(version: str) -> str:
     """Return `major.minor` slice of a version for display purposes."""
     parts = version.split(".")
     return f"{parts[0]}.{parts[1]}"
+
+
+def pin_range(version: Version) -> str:
+    """The range in which a package at ``version`` asks for the other packages."""
+    return f">={version},<{version.next_minor}"
 
 
 def bump_pin_range(
@@ -196,8 +206,9 @@ def bump_pin_range(
     substitution unchanged. Regression: the v0.11.0 sweep silently
     skipped that pin, shipping an unsatisfiable extra.
 
-    Hot-fix versions (X.Y.Z.W per the v0.7.4 / v0.7.7.1 precedent)
-    ride the major.minor of their parent release.
+    A candidate's pins name the candidate (``>=X.Y.ZrcN``), and the pattern finds
+    those too, so the next bump can move them. It knows one order and no spaces;
+    :func:`wrong_sibling_pins` finds the pins that it skips.
     """
     if not packages:
         # Defensive: empty allowlist means "no workspace members declared"
@@ -207,21 +218,46 @@ def bump_pin_range(
         raise ValueError(
             "bump_pin_range called with empty workspace package list; the F-V100-M1 fix requires an explicit allowlist."
         )
-    cur_parts = current.split(".")
-    tgt_parts = target.split(".")
-    cur_maj, cur_min = cur_parts[0], cur_parts[1]
-    tgt_maj, tgt_min = tgt_parts[0], tgt_parts[1]
-    # Cross-minor bump: match anything in the OLD minor range. Same-minor
-    # bump: also match anything in the current minor (catches both
-    # already-tightened pins and legacy loose ones).
+    cur, tgt = release_version.parse(current), release_version.parse(target)
+    # Match any version of the current minor, not only the current one: that catches a
+    # legacy loose pin as well as an already tightened one.
     name_alt = "|".join(re.escape(p) for p in packages)
     cur_range = (
         rf"(?P<name>(?:{name_alt})(?:\[[^\]]+\])?)>="
-        rf"{cur_maj}\.{cur_min}\.\d+(?:\.\d+)?,"
-        rf"<{cur_maj}\.{int(cur_min) + 1}\.0"
+        rf"{release_version.same_cycle(cur)},<{re.escape(str(cur.next_minor))}{_LITERAL_ENDS}"
     )
-    tgt_range = rf"\g<name>>={target},<{tgt_maj}.{int(tgt_min) + 1}.0"
-    return cur_range, tgt_range
+    return cur_range, rf"\g<name>{pin_range(tgt)}"
+
+
+def package_files(all_tracked: list[Path]) -> list[Path]:
+    """The pyproject.toml of the workspace and the one of each package."""
+    return [Path("pyproject.toml"), *sorted(expand_manifest_path("packages/*/pyproject.toml", all_tracked))]
+
+
+def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Version) -> list[str]:
+    """Name every requirement on a workspace package that does not have ``pin_range(version)``.
+
+    A pattern skips the spellings it does not know, and a pin that the bump and the check both skip
+    ends in a release that nobody can install. So each requirement is parsed, and one that cannot
+    be parsed is named as well.
+    """
+    siblings = {canonicalize_name(name) for name in packages}
+    expected = SpecifierSet(pin_range(version))
+    project = tomllib.loads(pyproject_text).get("project", {})
+    groups = {"dependencies": project.get("dependencies", [])}
+    for extra, requirements in project.get("optional-dependencies", {}).items():
+        groups[f"optional-dependencies.{extra}"] = requirements
+    wrong = []
+    for group, requirements in groups.items():
+        for text in requirements:
+            try:
+                requirement = Requirement(text)
+            except InvalidRequirement:
+                wrong.append(f"[{group}] {text!r}, which is not a valid requirement")
+                continue
+            if canonicalize_name(requirement.name) in siblings and requirement.specifier != expected:
+                wrong.append(f"[{group}] {text!r}")
+    return wrong
 
 
 # ── Manifest-driven replacement (v0.10.7 E3) ───────────────────────────────
@@ -259,12 +295,8 @@ def expand_manifest_path(spec: str, all_tracked: list[Path]) -> list[Path]:
     separator. ``**`` matches across directory levels.
     """
     spec_norm = spec.replace("\\", "/")
-    matches: list[Path] = []
-    for p in all_tracked:
-        posix = p.as_posix()
-        if posix == spec_norm or fnmatch.fnmatch(posix, spec_norm):
-            matches.append(p)
-    return matches
+    is_match = re.compile(fnmatch.translate(spec_norm)).match
+    return [p for p in all_tracked if (posix := p.as_posix()) == spec_norm or is_match(posix)]
 
 
 def replacements_for_kind(
@@ -279,16 +311,16 @@ def replacements_for_kind(
 
     The complex inter-package-pin logic (``workspace_pins``) is delegated to
     :func:`bump_pin_range` so the F-V100-M1 workspace-allowlist guard lives
-    in exactly one tested place. The simple literal kinds reuse the same
-    patterns the pre-E3 hardcoded list used, including the ``(?!\\.\\d)``
-    hot-fix lookahead.
+    in exactly one tested place. The TOML and YAML patterns match only at the
+    start of a line, so that ``cff-version: 1.2.0`` in CITATION.cff stays as it
+    is when the project itself is at 1.2.0.
     """
     cur_re = re.escape(current)
-    nla = r"(?!\.\d)"  # negative-lookahead: not followed by .digit (X.Y.Z.W safe)
+    nla = _LITERAL_ENDS
     if kind == "python_version":
-        return [(rf'version = "{cur_re}"{nla}', f'version = "{target}"')]
+        return [(rf'(?m)^version = "{cur_re}"', f'version = "{target}"')]
     if kind == "json_version":
-        return [(rf'"version": "{cur_re}"{nla}', f'"version": "{target}"')]
+        return [(rf'"version": "{cur_re}"', f'"version": "{target}"')]
     if kind == "pip_extra_pin":
         # v0.7.7.1 trap: the published image must install the NEW version.
         return [(rf"evidentia\[gui\]=={cur_re}{nla}", f"evidentia[gui]=={target}")]
@@ -300,7 +332,7 @@ def replacements_for_kind(
         return [bump_pin_range(current, target, packages)]
     if kind == "cff_version":
         # CITATION.cff YAML: unquoted `version: X.Y.Z`.
-        return [(rf"version: {cur_re}{nla}", f"version: {target}")]
+        return [(rf"(?m)^version: {cur_re}{nla}", f"version: {target}")]
     if kind == "cff_date":
         # CITATION.cff YAML: `date-released: 'YYYY-MM-DD'` -> the bump date.
         # Matches any single-quoted ISO date so it updates regardless of the
@@ -355,20 +387,15 @@ def _require_anchor_str(entry: dict[str, Any], key: str) -> str:
 def force_set_anchor_line(line: str, target: str) -> tuple[str, int]:
     """Force-set every project-version literal on a single anchored line.
 
-    Each match of :data:`ANCHOR_VERSION_RE` (X.Y.Z(.W) with the project-family
-    boundary guards, optionally ``v``-prefixed) has its numeric body replaced
-    with ``target``, regardless of the literal's prior value (so a stale
+    Each match of ``release_version.LITERAL_RE`` (optionally ``v``-prefixed) is
+    replaced with ``target``, regardless of its prior value (so a stale
     ``v0.10.6`` becomes ``v<target>``). A leading ``v`` is PRESERVED. Only the
     matched version token within the line string is rewritten; the rest of the
     line string is byte-for-byte untouched.
 
-    Note: ":func:`apply_anchors` enforces an EXACTLY-ONE-live-literal invariant
+    :func:`apply_anchors` enforces an EXACTLY-ONE-live-literal invariant
     before calling this (0 or >1 matches are hard errors), so in practice this
-    rewrites a single token. The line endings of the file as a whole are
-    normalized to LF on write-back by ``Path.write_text`` in :func:`main` —
-    shared with the tracked-substitution loop — so the "touches nothing else"
-    guarantee is scoped to LF-newline files (a CRLF file's terminators become
-    LF, exactly as for any tracked file the bumper rewrites).
+    rewrites a single token.
 
     Returns ``(new_line, n_substitutions)``. ``n_substitutions == 0`` means the
     line carried no project-version literal; ``> 1`` means it carried multiple
@@ -379,7 +406,7 @@ def force_set_anchor_line(line: str, target: str) -> tuple[str, int]:
     def _repl(m: re.Match[str]) -> str:
         return f"{m.group('v')}{target}"
 
-    return ANCHOR_VERSION_RE.subn(_repl, line)
+    return release_version.LITERAL_RE.subn(_repl, line)
 
 
 def classified_paths(manifest: dict[str, list[dict[str, str]]], all_tracked: list[Path]) -> set[str]:
@@ -408,18 +435,13 @@ def apply_anchors(
     For each anchor entry, locate every line in ``path`` that contains the
     literal ``line_contains`` substring and force-set its SINGLE project-version
     literal to ``target`` (preserving a leading ``v``). Mutates the shared
-    ``file_text`` / ``file_subs`` accumulators in place so the caller's output
-    aggregation and write-back treat anchored files exactly like tracked ones.
-    Write-back (in :func:`main`) uses ``Path.write_text``, which normalizes the
-    file's line endings to LF — shared with the tracked-substitution loop — so
-    an anchored CRLF file's terminators become LF exactly as for any tracked
-    file the bumper rewrites; nothing else on the anchored line changes.
+    ``file_text`` / ``file_subs`` accumulators in place so that :func:`plan_bump`
+    treats anchored files exactly like tracked ones.
 
-    Runs unconditionally — even when ``current == target`` — so a drifted
-    anchored line is fixed on any invocation.
+    A line that had drifted is set right as well, whatever version it showed.
 
     **Exactly-one-live-literal contract**: an anchored line must carry EXACTLY
-    ONE in-family project-version literal (matched by :data:`ANCHOR_VERSION_RE`).
+    ONE in-family project-version literal (``release_version.LITERAL_RE``).
     ``0`` literals or ``> 1`` literals are HARD ERRORS — the latter closes the
     multi-literal footgun where a second in-family token on the line (a
     historical project version OR a third-party ``>=0.7`` dependency version)
@@ -472,7 +494,7 @@ def apply_anchors(
                 )
             subs_here = 0
             for i in marked:
-                n_literals = len(ANCHOR_VERSION_RE.findall(lines[i]))
+                n_literals = len(release_version.LITERAL_RE.findall(lines[i]))
                 if n_literals == 0:
                     sys.exit(
                         f"anchor line in {posix} containing {marker!r} carries no "
@@ -494,15 +516,172 @@ def apply_anchors(
                 file_subs[p] = file_subs.get(p, 0) + subs_here
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
+# ── The bump ───────────────────────────────────────────────────────────────
+
+
+def check_step(current: Version, target: Version, changelog_text: str) -> None:
+    """Raise ValueError unless ``target`` can be the next version after ``current``."""
+    *others, last = map(str, release_version.successors(current))
+    next_ones = f"after {current} comes {', '.join(others)} or {last}"
+    if target.is_prerelease and str(target.release) in release_version.block_versions(changelog_text):
+        raise ValueError(f"{target.release} is already released and gets no more candidates; {next_ones}")
+    latest_final = release_version.latest_final(changelog_text)
+    if target.release < current.release and target in release_version.successors(latest_final):
+        raise ValueError(
+            f"{target} comes after {latest_final}, the latest final release, but this tree is at {current}; "
+            f"release it from a maintenance branch, see Step 2.B in docs/release-checklist.md"
+        )
+    if target <= current:
+        raise ValueError(f"{target} is not higher than {current}, the current build; {next_ones}")
+    if target not in release_version.successors(current):
+        raise ValueError(f"{target} skips a number; {next_ones}")
+    if not release_version.in_scan_range(target):
+        raise ValueError(
+            f"LITERAL_RE in scripts/release_version.py does not cover {target}, so the consistency check "
+            f"could not see it; widen its range first"
+        )
+
+
+def plan_bump(current: Version, target: Version, bump_date: str) -> tuple[dict[Path, bytes], dict[Path, int]]:
+    """Work out the new content of every file a bump changes, and how many edits each one gets.
+
+    Nothing is written here. When an edit cannot be made, or its result would fail a check, this
+    raises ValueError and says what to correct first.
+    """
+    manifest, all_tracked, packages = load_manifest(), tracked_files(), workspace_packages()
+    if not packages:
+        # F-V100-M1: without the allowlist a pin of our own looks like any third-party pin.
+        raise ValueError(
+            "pyproject.toml names no workspace packages under [tool.uv.sources], so the bump cannot tell "
+            "which pins are ours; restore that table first"
+        )
+    file_text: dict[Path, str] = {}
+    file_subs: dict[Path, int] = {}
+
+    def text_of(path: Path) -> str:
+        if path not in file_text:
+            file_text[path] = path.read_text(encoding="utf-8")
+        return file_text[path]
+
+    def put(path: Path, text: str, edits: int = 1) -> None:
+        file_text[path] = text
+        file_subs[path] = file_subs.get(path, 0) + edits
+
+    latest_final = release_version.latest_final(text_of(CHANGELOG))
+    put(CHANGELOG, bump_edits.fold_changelog(text_of(CHANGELOG), current, target, bump_date))
+    members = [*packages, tomllib.loads(text_of(Path("pyproject.toml")))["project"]["name"]]
+    put(LOCK, bump_edits.bump_lock(text_of(LOCK), members, current, target), len(members))
+
+    # A candidate leaves whatever follows the latest final release where it is.
+    moves_from = {"current_build": current, "latest_final": None if target.is_prerelease else latest_final}
+    for entry in [*manifest["tracked"], *manifest["anchors"]]:
+        if entry.get("follows") not in moves_from:
+            raise ValueError(
+                f"the entry for {entry.get('path')} in scripts/version_tracked_files.yaml needs a 'follows' "
+                f"field: 'current_build' or 'latest_final'"
+            )
+    for entry in manifest["tracked"]:
+        old = moves_from[entry["follows"]]
+        if old is None:
+            continue
+        paths = expand_manifest_path(entry["path"], all_tracked)
+        if not paths:
+            raise ValueError(
+                f"{entry['path']} in scripts/version_tracked_files.yaml matches no tracked file; correct it first"
+            )
+        kind = entry["kind"]
+        pairs = replacements_for_kind(kind, str(old), str(target), packages=packages, bump_date=bump_date)
+        for path in paths:
+            text, edits = text_of(path), 0
+            for pattern, new in pairs:
+                text, n = re.subn(pattern, new, text)
+                edits += n
+            if kind in _ONCE_PER_FILE and edits != 1:
+                raise ValueError(
+                    f"{path.as_posix()} should hold one {kind} for {old}, but the bump finds {edits}; correct it first"
+                )
+            if edits:
+                put(path, text, edits)
+    left_behind = [
+        f"\n  - {path.as_posix()} {pin}"
+        for path in package_files(all_tracked)
+        for pin in wrong_sibling_pins(text_of(path), packages, target)
+    ]
+    if left_behind:
+        raise ValueError(
+            f"the bump to {target} would miss these pins between the packages, because it finds only the form "
+            f"`{pin_range(current)}`; write them that way first:{''.join(left_behind)}"
+        )
+    anchors = [entry for entry in manifest["anchors"] if moves_from[entry["follows"]] is not None]
+    apply_anchors({**manifest, "anchors": anchors}, str(target), all_tracked, file_text, file_subs)
+
+    if not target.is_prerelease:
+        releases = gen_readme_releases.parse_changelog_blocks(file_text[CHANGELOG])
+        put(README, gen_readme_releases.splice_into_readme(text_of(README), gen_readme_releases.render_block(releases)))
+        if target.patch == 0:
+            put(ROADMAP, bump_edits.advance_roadmap(text_of(ROADMAP), target), 2)
+        report = check_roadmap_currency.run_checks(text_of(ROADMAP), file_text[CHANGELOG], ROADMAP.parent)
+        if report.failures:
+            raise ValueError(
+                "docs/ROADMAP.md would fail its check after this bump; correct it first:"
+                + "".join(f"\n  - {failure}" for failure in report.failures)
+            )
+    for mirror in sync_mirrors.MIRRORS:
+        if Path(mirror.source) in file_subs:
+            put(Path(mirror.mirror), sync_mirrors.render_mirror(file_text[Path(mirror.source)], mirror.source))
+
+    block = extract_changelog_block.extract_block(file_text[CHANGELOG], str(target)) or ""
+    size = len(extract_changelog_block.render_release_body(str(target), block).encode("utf-8"))
+    if size < RELEASE_BODY_MIN_BYTES:
+        raise ValueError(
+            f"the release page of {target} would have {size} bytes, and verify-changelog.yml wants at least "
+            f"{RELEASE_BODY_MIN_BYTES}; write more notes under ## [Unreleased] in CHANGELOG.md first"
+        )
+    planned = {path: _encode(path, file_text[path]) for path in sorted(file_subs, key=Path.as_posix)}
+    size = len(planned.get(README, b""))
+    if size > check_docs_health.README_MAX_BYTES:
+        raise ValueError(
+            f"README.md would have {size} bytes with {target} in its release list, and scripts/check_docs_health.py "
+            f"allows {check_docs_health.README_MAX_BYTES}; shorten the theme or the first bullet of the notes in "
+            f"CHANGELOG.md first"
+        )
+    return planned, file_subs
+
+
+def _encode(path: Path, text: str) -> bytes:
+    """Return ``text`` with the line endings that ``path`` has now, so the diff shows only the bump."""
+    return text.replace("\n", "\r\n" if b"\r\n" in path.read_bytes() else "\n").encode("utf-8")
+
+
+def write_files(planned: dict[Path, bytes]) -> None:
+    """Write every file. When one cannot be written, put back what was there and raise."""
+    before = {path: path.read_bytes() for path in planned}
+    try:
+        for path, data in planned.items():
+            path.write_bytes(data)
+    except BaseException as exc:
+        lost = []
+        for path, data in before.items():
+            try:
+                if path.read_bytes() != data:
+                    path.write_bytes(data)
+            except OSError:
+                lost.append(path.as_posix())
+        if lost:
+            # The bump started from a clean tree, so git still has every one of them.
+            raise RuntimeError(f"{exc}. These files could not be put back; run `git restore {' '.join(lost)}`") from exc
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Move the Evidentia version: every file of a release, or none of them.")
     ap.add_argument(
         "--from",
         dest="frm",
-        help="current version (auto-detected from evidentia-core if omitted)",
+        help="the version this tree has to be at; the bump stops when it is not",
     )
-    ap.add_argument("--to", required=True, help="target version, e.g. 0.7.1")
-    ap.add_argument("--dry-run", action="store_true", help="print changes without writing")
+    ap.add_argument("--to", required=True, help="the next version: X.Y.Z, or X.Y.ZrcN for a release candidate")
+    ap.add_argument("--dry-run", action="store_true", help="list the changes without writing them")
     ap.add_argument(
         "--regenerate-requirements",
         action="store_true",
@@ -523,124 +702,52 @@ def main() -> int:
             "narrative."
         ),
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    if not VERSION_RE.fullmatch(args.to):
-        sys.exit(f"--to must be X.Y.Z, got {args.to!r}")
-    current = args.frm or detect_current_version()
-    if not VERSION_RE.fullmatch(current):
-        sys.exit(f"--from must be X.Y.Z, got {current!r}")
-
-    # Whether the cur->target `tracked` substitutions run. They are no-ops
-    # when current == target (the cur_re half can't match the new value), so
-    # they are SKIPPED in that case. Anchors, by contrast, FORCE-SET their
-    # line regardless and therefore run unconditionally below — so a drifted
-    # "Latest release" line is fixable even on a same-version invocation.
-    do_tracked_subs = current != args.to
-    if not do_tracked_subs:
-        if args.regenerate_requirements:
-            # v0.8.3 G4: allow --regenerate-requirements to fire
-            # even when the version doesn't change. Operators may
-            # want to refresh requirements.txt hashes after a
-            # transitive-dep CVE OR to test the regeneration
-            # pipeline without bumping. Skip the substitution loop
-            # but proceed to the regeneration block below.
-            print(
-                f"Already at {args.to} — skipping version "
-                "substitutions; will still force-set anchors + proceed "
-                "with --regenerate-requirements."
+    planned: dict[Path, bytes] = {}
+    edits: dict[Path, int] = {}
+    try:
+        target = release_version.parse(args.to)
+        current = release_version.parse(detect_current_version())
+        if args.frm not in (None, str(current)):
+            raise ValueError(f"--from {args.frm} does not fit this tree: the current build is {current}")
+        if args.regenerate_requirements and target.is_prerelease:
+            raise ValueError(
+                "docker/requirements.in stays at the latest final release while a candidate is out; run this "
+                "again without --regenerate-requirements"
             )
-        else:
-            # v0.10.7 anchor overlay: even "already at X" must still
-            # force-set anchored lines (a drifted live-version line in a
-            # frozen file is fixable on any invocation). The tracked
-            # substitutions stay skipped (no-ops); the anchor + write-back
-            # path below runs, then we return.
-            print(f"Already at {args.to} — skipping version substitutions; force-setting anchors only.")
+        # At the current version there is nothing to bump, but the hashes can still be regenerated.
+        if not (args.regenerate_requirements and target == current):
+            check_step(current, target, CHANGELOG.read_text(encoding="utf-8"))
+            changes = uncommitted_changes()
+            if changes and args.dry_run:
+                print(f"Note: the working tree is not clean ({len(changes)} change(s)), so the bump itself would stop.")
+            elif changes:
+                raise ValueError(
+                    "the working tree is not clean, and a bump has to be a commit of its own; commit or remove "
+                    "these changes first:" + "".join(f"\n  {change}" for change in changes)
+                )
+            # The bump runs right before the release, so today is the date that the changelog and
+            # CITATION.cff get.
+            today = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
+            planned, edits = plan_bump(current, target, today)
+            if not args.dry_run:
+                write_files(planned)
+    # The helpers that read the manifest report a wrong entry with SystemExit.
+    except (OSError, SystemExit, ValueError) as exc:
+        sys.exit(f"bump_version: {exc}\nNo file was changed.")
 
-    # v0.10.1 F-V100-M1 fix: read the workspace allowlist BEFORE
-    # building substitution patterns; refuse to over-bump third-party
-    # pins that happen to match the inter-package range shape.
-    packages = workspace_packages()
-    if packages:
-        pin_msg = (
-            f"  Inter-package pins ({len(packages)} workspace pkgs): "
-            f"<prior-range-in-{cur_parts_str(current)}> -> "
-            f">={args.to},<...next-minor..."
+    if planned:
+        print(f"{current} -> {target}")
+        if target.is_prerelease:
+            print("A candidate: every line that names the latest final release stays as it is.")
+        print(f"Pins between the packages: any {cur_parts_str(str(current))} range -> {pin_range(target)}")
+        for path in planned:
+            print(f"  {path.as_posix()}: {edits[path]} edit(s)")
+        print(
+            f"Summary: {len(planned)} file(s), {sum(edits[path] for path in planned)} edit(s)"
+            f"{' [DRY RUN]' if args.dry_run else ''}"
         )
-    else:
-        pin_msg = (
-            "  Inter-package pins: SKIPPED (no [tool.uv.sources] "
-            "workspace allowlist found in root pyproject.toml; refusing "
-            "to fall back to package-agnostic regex per F-V100-M1)."
-        )
-
-    # v0.10.7 E3: the bump date (UTC) — used for CITATION.cff date-released.
-    # The bump runs at release-prep (≈ tag day), so today's UTC date is the
-    # release date.
-    bump_date = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
-
-    if do_tracked_subs:
-        print(f"Bump plan: {current} -> {args.to}")
-        print(pin_msg)
-        print()
-
-    # v0.10.7 E3: drive the replacements off the manifest's `tracked:`
-    # section instead of a hardcoded file-type allowlist. Each entry maps a
-    # path/glob + a kind to one or more (regex, replacement) pairs. Lockfiles
-    # are skipped here AND listed in the manifest `frozen:` section. The
-    # `anchors:` overlay (force-set live-version lines in frozen files) runs
-    # afterwards and shares the same per-file accumulators + write-back.
-    manifest = load_manifest()
-    all_tracked = tracked_files()
-
-    # Aggregate per concrete file so the output still prints one line per
-    # file even when several manifest entries target the same path (e.g. a
-    # pyproject.toml gets both `python_version` and `workspace_pins`).
-    file_subs: dict[Path, int] = {}
-    file_text: dict[Path, str] = {}
-    LOCKFILES = {"uv.lock", "package-lock.json"}
-
-    if do_tracked_subs:
-        for entry in manifest["tracked"]:
-            spec = entry["path"]
-            kind = entry["kind"]
-            pairs = replacements_for_kind(kind, current, args.to, packages=packages, bump_date=bump_date)
-            if not pairs:
-                continue
-            for p in expand_manifest_path(spec, all_tracked):
-                if p.name in LOCKFILES:
-                    continue
-                if p not in file_text:
-                    try:
-                        file_text[p] = p.read_text(encoding="utf-8")
-                    except OSError:
-                        continue
-                new_text = file_text[p]
-                subs_here = 0
-                for pattern, new in pairs:
-                    new_text, n = re.subn(pattern, new, new_text)
-                    subs_here += n
-                if subs_here:
-                    file_text[p] = new_text
-                    file_subs[p] = file_subs.get(p, 0) + subs_here
-
-    # v0.10.7 anchor overlay — runs unconditionally (even at cur == target).
-    apply_anchors(manifest, args.to, all_tracked, file_text, file_subs)
-
-    files_changed = 0
-    total_subs = 0
-    for p in sorted(file_subs, key=lambda x: x.as_posix()):
-        n = file_subs[p]
-        print(f"  {p}: {n} substitution(s)")
-        if not args.dry_run:
-            p.write_text(file_text[p], encoding="utf-8")
-        files_changed += 1
-        total_subs += n
-
-    print()
-    suffix = " [DRY RUN]" if args.dry_run else ""
-    print(f"Summary: {files_changed} file(s), {total_subs} substitution(s){suffix}")
 
     # v0.7.14 P1.5 (foundation) → v0.8.2 (production-staged) → v0.8.3 G4
     # (production-activated): regenerate docker/requirements.txt with
@@ -672,10 +779,6 @@ def main() -> int:
         if args.dry_run:
             print("  (dry run; would have run uv build + pip-compile)")
         else:
-            import os
-            import subprocess
-            from pathlib import Path
-
             repo_root = Path(__file__).resolve().parent.parent
             docker_dir = repo_root / "docker"
             dist_dir = repo_root / "dist"
@@ -714,8 +817,6 @@ def main() -> int:
             # Clean dist/ so we don't pull in stale wheels from a
             # prior bump.
             if dist_dir.exists():
-                import shutil
-
                 shutil.rmtree(dist_dir)
 
             build_env = os.environ.copy()
@@ -858,13 +959,24 @@ def main() -> int:
                     )
                     print(f"  docker/requirements.txt regenerated: {pkg_count} packages with SHA256 hashes")
 
-    if not args.dry_run and files_changed > 0:
+    if planned and not args.dry_run:
+        steps = [
+            "Read the diff, and run `uv lock --check`.",
+            "Run `uv run python scripts/run_gate_suite.py --scope full`.",
+            "Commit on a release branch and open a pull request.",
+            f"After the merge, and only with explicit approval: `git tag -s {target.tag} <commit on main>`, then "
+            f"push that one tag.",
+        ]
+        if not target.is_prerelease:
+            steps.insert(
+                1,
+                f"In docs/ROADMAP.md reword the `Last updated` line and add the `### {target.tag} - <title> - SHIPPED` "
+                f"entry, then run `python scripts/wiki/sync_mirrors.py`.",
+            )
         print()
-        print("Next steps (per the publishing-authority protocol, do these manually):")
-        print(f"  1. uv sync --all-packages   # regenerate uv.lock at {args.to}")
-        print("  2. Run pytest + mypy + ruff to confirm nothing broke")
-        print(f"  3. git add -p && git commit -m 'chore(release): bump to {args.to}'")
-        print(f"  4. (When ready, with explicit approval) push to main + tag v{args.to}")
+        print("Next steps:")
+        for number, step in enumerate(steps, start=1):
+            print(f"  {number}. {step}")
     return 0
 
 

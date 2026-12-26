@@ -7,15 +7,22 @@
 #   * scripts/bump_version.py            — drives the per-file replacement
 #                                          when bumping (e.g. --to 0.10.8).
 #   * scripts/check_version_consistency.py — (1) verifies every `tracked`
-#                                          file actually holds the current
-#                                          version, and (2) hard-fails on any
+#                                          file actually holds the version it
+#                                          follows, and (2) hard-fails on any
 #                                          git-tracked file that contains a
 #                                          project-version literal yet appears
 #                                          in NEITHER `tracked` NOR `frozen`.
 #
-# The source of truth for "the current version" is the
-# packages/evidentia-core/pyproject.toml `version = "X.Y.Z"` field (the same
-# detector bump_version.py has always used).
+# Two versions matter, and every entry says which one it follows:
+#
+#   current_build: the `version` field in packages/evidentia-core/pyproject.toml.
+#   latest_final:  the newest final release block in CHANGELOG.md.
+#
+# They are equal except while a release candidate (X.Y.ZrcN) is out. A bump to a
+# candidate moves what follows `current_build`: the packages, their pins and the
+# console. Whatever names the release a reader should install follows
+# `latest_final` and stays where it is, so nobody is sent to a candidate by a
+# document. A bump to a final release moves both.
 #
 # ───────────────────────────────────────────────────────────────────────────
 # SCHEMA
@@ -30,15 +37,14 @@
 #     kind:    the replacement strategy (see below). Selects both the regex
 #              the consistency-check uses for COVERAGE and the rewrite the
 #              bumper applies.
+#     follows: `current_build` or `latest_final` (see above). Required.
 #     desc:    human note (why this file is tracked / what the literal is).
 #
 #   kind values (each maps to tested logic in bump_version.py — the complex
 #   inter-package-pin logic is NOT re-encoded as a raw regex here so the
-#   F-V100-M1 workspace-allowlist guard and the (?!\.\d) hot-fix lookahead
-#   stay in one tested place):
+#   F-V100-M1 workspace-allowlist guard stays in one tested place):
 #
 #     python_version       — `version = "X.Y.Z"` in a pyproject.toml / TOML.
-#                            Uses the (?!\.\d) lookahead (hot-fix X.Y.Z.W safe).
 #     workspace_pins       — inter-package pins `<member>>=X.Y.Z,<M.(m+1).0`.
 #                            Substitution is delegated to bump_pin_range() over
 #                            the [tool.uv.sources] workspace allowlist, so ONLY
@@ -46,19 +52,20 @@
 #                            with the same range shape are left alone — the
 #                            F-V100-M1 guard). Coverage for this kind is
 #                            advisory (a file may legitimately carry no
-#                            workspace pins, e.g. evidentia-core itself).
+#                            workspace pins, e.g. evidentia-core itself). A
+#                            check of its own parses every pin, and the bumper
+#                            stops when one of them would stay behind.
 #     json_version         — `"version": "X.Y.Z"` in a package.json.
 #     pip_extra_pin        — `evidentia[gui]==X.Y.Z` (Dockerfile / requirements.in).
-#                            Coverage is advisory: the literal may legitimately
-#                            lag (docker/requirements.in tracks the last
-#                            *published* release, not the in-prep bump) and the
-#                            Dockerfile carries no such literal at all (it
-#                            installs from docker/requirements.txt).
+#                            Coverage is advisory: the Dockerfile carries no
+#                            such literal at all (it installs from
+#                            docker/requirements.txt), and the one in
+#                            docker/requirements.in has an anchor below.
 #     cff_version          — `version: X.Y.Z` in CITATION.cff (unquoted YAML).
 #     cff_date             — `date-released: 'YYYY-MM-DD'` in CITATION.cff.
-#                            The bumper sets this to the bump date (UTC).
-#                            Coverage does NOT assert the date (it is a date,
-#                            not the version).
+#                            The bumper writes the bump date (UTC) here and
+#                            into the changelog heading. Coverage compares
+#                            the two.
 #     readme_container_tag — `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` in
 #                            README.md. TIGHTLY anchored to the container-pull
 #                            line so it can NEVER match the historical release-
@@ -95,13 +102,14 @@
 #                    carries the single live version and no second in-family
 #                    literal (no historical project version, no third-party
 #                    `>=0.7` dependency version, on the same physical line).
+#     follows:       `current_build` or `latest_final` (see above). Required.
 #     desc:          human note (why this live line must track the release).
 #
 #   Semantics:
 #     * EXACTLY-ONE-LIVE-LITERAL (HARD requirement, both tools): every anchored
-#       line MUST carry EXACTLY ONE in-family project-version literal (the
-#       `0.7.x`..`0.99.x` family the bumper's ANCHOR_VERSION_RE / the checker's
-#       PROJECT_VERSION_RE match). ZERO literals OR MORE THAN ONE literal on an
+#       line MUST carry EXACTLY ONE in-family project-version literal (what
+#       LITERAL_RE in scripts/release_version.py matches: 0.7 and later and 1.x,
+#       with a suffix such as `rc1`). ZERO literals OR MORE THAN ONE literal on an
 #       anchored line is a HARD ERROR in BOTH the bumper and the checker. This
 #       closes the multi-literal footgun: a marker line that also carries a
 #       SECOND in-family literal (a historical project version like
@@ -114,13 +122,11 @@
 #       literal is FORCE-SET to the target — regardless of the line's prior
 #       value (so a stale 0.10.6 becomes 0.10.7 even though the normal
 #       cur->target replacement would not have matched 0.10.6). A leading `v`
-#       is preserved (`:v0.10.6` -> `:v0.10.7`). Only the X.Y.Z(.W) numeric on
-#       the anchored line is touched; other text on the line is untouched (the
-#       file's line endings are normalized to LF on write-back, shared with the
-#       tracked loop). The force-set runs even when current == target, so a
-#       drifted anchor is fixable on any invocation.
+#       is preserved (`:v0.10.6` -> `:v0.10.7`). Only the version on the
+#       anchored line is touched. A bump to a candidate skips every anchor that
+#       follows `latest_final`.
 #     * COVERAGE (check_version_consistency.py): the SINGLE literal on each
-#       anchored line MUST EQUAL the CURRENT version (not merely appear
+#       anchored line MUST EQUAL the version the entry follows (not merely appear
 #       somewhere on the line). An anchored line showing an old version is a
 #       HARD FAIL (this is the safeguard the wholesale `frozen` membership
 #       defeats). Anchors are ALWAYS coverage-required.
@@ -139,6 +145,7 @@
 #     anchors:
 #       - path: "SECURITY.md"
 #         line_contains: "Latest patched release:"
+#         follows: latest_final
 #         desc: >-
 #           SECURITY.md is frozen wholesale (its CVE-disposition narrative cites
 #           historical versions), but the "Latest patched release: vX.Y.Z" line
@@ -159,25 +166,31 @@ tracked:
   # ── Python packages: version field + inter-package pins ────────────────
   - path: "packages/*/pyproject.toml"
     kind: python_version
+    follows: current_build
     desc: "The [project].version of each of the 8 workspace packages."
   - path: "packages/*/pyproject.toml"
     kind: workspace_pins
+    follows: current_build
     desc: >-
       Inter-package dependency pins (`evidentia-core>=X.Y.Z,<M.(m+1).0` etc.).
       Only [tool.uv.sources] workspace members are rewritten — F-V100-M1 guard.
   - path: "pyproject.toml"
     kind: python_version
+    follows: current_build
     desc: "The workspace-root [project].version (evidentia-workspace)."
   - path: "pyproject.toml"
     kind: workspace_pins
+    follows: current_build
     desc: "Root pyproject carries no inter-package pins today; kept for symmetry."
 
   # ── Web UI package.json ────────────────────────────────────────────────
   - path: "packages/evidentia-ui/package.json"
     kind: json_version
+    follows: current_build
     desc: "The @evidentia/ui frontend package version (kept in lockstep)."
   - path: "packages/evidentia-ui/openapi.json"
     kind: json_version
+    follows: current_build
     desc: >-
       The generated FastAPI OpenAPI schema's `info.version` (the ONLY valued
       `"version": "X.Y.Z"` key — the two `"version": {}` schema-property defs
@@ -190,26 +203,31 @@ tracked:
   # ── Container build pins ───────────────────────────────────────────────
   - path: "Dockerfile"
     kind: pip_extra_pin
+    follows: latest_final
     desc: >-
       `evidentia[gui]==X.Y.Z` literal (historically pinned directly; today the
       image installs from docker/requirements.txt, so this usually matches 0).
   - path: "docker/requirements.in"
     kind: pip_extra_pin
+    follows: latest_final
     desc: >-
-      `evidentia[gui]==X.Y.Z` pin compiled into docker/requirements.txt. Tracks
+      `evidentia[gui]==X.Y.Z` pin compiled into docker/requirements.txt. Names
       the last *published* release; the release-time regeneration re-pins it.
 
   # ── Citation metadata (NEW in v0.10.7 E2) ──────────────────────────────
   - path: "CITATION.cff"
     kind: cff_version
+    follows: latest_final
     desc: "GitHub 'Cite this repository' widget version. NEWLY tracked (E2)."
   - path: "CITATION.cff"
     kind: cff_date
-    desc: "`date-released` — set to the bump date (UTC) by the bumper. NEW (E2)."
+    follows: latest_final
+    desc: "`date-released`: the date in the changelog heading of that release. The bumper sets both."
 
   # ── README container tag (NEW in v0.10.7 E2) ───────────────────────────
   - path: "README.md"
     kind: readme_container_tag
+    follows: latest_final
     desc: >-
       The `docker pull ghcr.io/polycentric-labs/evidentia:vX.Y.Z` line.
       Tightly anchored so it does NOT match historical release-note lines.
@@ -218,6 +236,7 @@ tracked:
   # ── Marketplace plugin manifest (TRACKED in v0.10.7 review) ────────────
   - path: "marketplace/grc-engineering-suite/plugins/evidentia/.claude-plugin/plugin.json"
     kind: json_version
+    follows: latest_final
     desc: >-
       The GRC-Engineering marketplace plugin version. Per the plugin's own
       README §Versioning it "tracks the Evidentia release line" (plugin.json
@@ -265,7 +284,7 @@ frozen:
 
   # ── Generated / compiled artifacts ─────────────────────────────────────
   - path: "uv.lock"
-    desc: "Generated by `uv sync`; regenerated post-bump. Coincidental dep versions + the 8 workspace entries."
+    desc: "Generated by `uv lock`. The bump moves the workspace entries itself; the rest are dependency versions."
   - path: "docker/requirements.txt"
     desc: "Hash-pinned compiled output; regenerated at release time by release.yml against PyPI bytes."
   - path: "docker/Dockerfile.demo"
@@ -354,6 +373,7 @@ anchors:
   # ── SECURITY.md (frozen wholesale) ─────────────────────────────────────
   - path: ".github/SECURITY.md"
     line_contains: "Latest patch"
+    follows: latest_final
     desc: >-
       Supported-versions table row 1 ("| **`X.Y.Z`** | Supported | Latest
       patch. ..."). The live "currently supported patch" claim. Reworded in
@@ -362,6 +382,7 @@ anchors:
       longer says "Latest patch", so this marker is single-line.
   - path: ".github/SECURITY.md"
     line_contains: "py3-none-any.whl"
+    follows: latest_final
     desc: >-
       The `pypi-attestations verify pypi "pypi:evidentia-X.Y.Z-py3-none-any.whl"`
       example in the "Verify a release wheel" block — a LIVE verification recipe
@@ -370,6 +391,7 @@ anchors:
   # ── docs/deprecation-calendar.md (frozen via docs/**) ──────────────────
   - path: "docs/deprecation-calendar.md"
     line_contains: "No other surfaces are currently deprecated as of"
+    follows: latest_final
     desc: >-
       The closing "No other surfaces are currently deprecated as of vX.Y.Z"
       line under the Active-deprecations table — a LIVE "the table above is
@@ -380,6 +402,7 @@ anchors:
   # ── docs/enterprise-grade.md (frozen via docs/**) ──────────────────────
   - path: "docs/enterprise-grade.md"
     line_contains: "Maintenance summary current as of release"
+    follows: latest_final
     desc: >-
       The header blockquote's "Maintenance summary current as of release
       vX.Y.Z." line — the doc's LIVE currency claim. Restructured at the
@@ -393,6 +416,7 @@ anchors:
   # ── docs/ROADMAP.md (frozen via docs/**) ───────────────────────────────
   - path: "docs/ROADMAP.md"
     line_contains: "Last updated:"
+    follows: latest_final
     desc: >-
       The "**Last updated: vX.Y.Z (...).**" banner on line 3 — a LIVE "this
       roadmap reflects release X" claim. Already current; anchoring locks it so
@@ -402,16 +426,17 @@ anchors:
   # ── docker/requirements.in (also `tracked` as pip_extra_pin) ───────────
   - path: "docker/requirements.in"
     line_contains: "evidentia[gui]=="
+    follows: latest_final
     desc: >-
       The `evidentia[gui]==X.Y.Z` pin compiled into docker/requirements.txt.
-      The pip_extra_pin `tracked` kind treats its coverage as advisory (the pin
-      legitimately lags the in-prep bump), so the literal had drifted 14 patches
-      behind (0.9.1). This anchor FORCE-REFRESHES it to the current release on
-      every bump, closing the lag. Single in-family literal on the line.
+      The pip_extra_pin `tracked` kind treats its coverage as advisory, so the
+      literal had drifted 14 patches behind (0.9.1). This anchor sets it on every
+      final bump and the check holds it there. Single in-family literal on the line.
 
   # ── docker/Dockerfile.demo (frozen wholesale; live example tags) ───────
   - path: "docker/Dockerfile.demo"
     line_contains: "evidentia-demo:v"
+    follows: latest_final
     desc: >-
       The two illustrative `-t evidentia-demo:vX.Y.Z` / `evidentia-demo:vX.Y.Z
       doctor` example commands in the header comments — "build/run THIS
@@ -424,6 +449,7 @@ anchors:
   # ── docs/verification.md (SOURCE of the 6-project/verification.md mirror)
   - path: "docs/verification.md"
     line_contains: "py3-none-any.whl"
+    follows: latest_final
     desc: >-
       The three PEP 740 wheel-name examples (the single-wheel verify line, its
       "OK:" expected-output line, and the per-release sweep `"pypi:${pkg}-..."`
@@ -431,6 +457,7 @@ anchors:
       current wheels.
   - path: "docs/verification.md"
     line_contains: "evidentia:v"
+    follows: latest_final
     desc: >-
       The `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` lines of the container
       recipes (cosign verify + verify-attestation in both shells, and gh
@@ -439,6 +466,7 @@ anchors:
       container-verification recipes.
   - path: "docs/verification.md"
     line_contains: "@refs/tags/v"
+    follows: latest_final
     desc: >-
       The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines: the
       signer must be the release workflow at the tag being verified. The recipes
@@ -446,6 +474,7 @@ anchors:
       see a version whose dots are escaped. Single in-family literal each.
   - path: "docs/verification.md"
     line_contains: "gh release download v"
+    follows: latest_final
     desc: >-
       The `gh release download vX.Y.Z --pattern ...` SBOM-download example —
       a LIVE recipe that must name the current release tag. Single literal.
@@ -453,16 +482,19 @@ anchors:
   # ── docs/wiki/1-getting-started/quickstart.md (canonical wiki page) ────
   - path: "docs/wiki/1-getting-started/quickstart.md"
     line_contains: "Evidentia v"
+    follows: latest_final
     desc: >-
       The `# → Evidentia vX.Y.Z / Python 3.12.x` version-output example. Single
       in-family literal (the Python 3.12 is below-family). LIVE expected-output.
   - path: "docs/wiki/1-getting-started/quickstart.md"
     line_contains: "py3-none-any.whl"
+    follows: latest_final
     desc: >-
       The PEP 740 verify line + its "OK:" expected-output line in Step 5. Each
       single-literal. LIVE artifact-chain verification recipe.
   - path: "docs/wiki/1-getting-started/quickstart.md"
     line_contains: "evidentia:v"
+    follows: latest_final
     desc: >-
       The `cosign verify ... evidentia:vX.Y.Z` container lines (both shells).
       Single literal each.
@@ -475,12 +507,14 @@ anchors:
   # ── docs/wiki/1-getting-started/installation.md (canonical wiki page) ──
   - path: "docs/wiki/1-getting-started/installation.md"
     line_contains: "Evidentia v"
+    follows: latest_final
     desc: >-
       The two `# → Evidentia vX.Y.Z / Python 3.12.x` version-output examples
       (PyPI-install verify + container-run verify). Single in-family literal
       each. LIVE expected-output.
   - path: "docs/wiki/1-getting-started/installation.md"
     line_contains: "evidentia:v"
+    follows: latest_final
     desc: >-
       The four `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` container lines
       (docker pull, docker run, the mounted-run continuation, and cosign
@@ -504,12 +538,14 @@ anchors:
   #   live-drift surface on this page (WS1-D follow-up closure, 2026-05-29).
   - path: "docs/wiki/2-guides/air-gapped-install.md"
     line_contains: "evidentia:v"
+    follows: latest_final
     desc: >-
       The two `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` container lines
       (`docker pull` + `docker save`). Single in-family literal each (the
       tarball name is now version-agnostic). LIVE current-release recipe.
   - path: "docs/wiki/2-guides/air-gapped-install.md"
     line_contains: "Evidentia v"
+    follows: latest_final
     desc: >-
       The `# → Evidentia vX.Y.Z / Python 3.12.x` post-offline-install verify
       line. Single in-family literal. LIVE expected-output.

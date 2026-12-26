@@ -202,22 +202,56 @@ class TestCheckReadmeCurrent:
         entries = "\n\n".join(f"**v{v} (2026-01-01)** — *t*. s." for v in versions)
         return f"## Recent Releases\n\n{entries}\n\nFull release history: [CHANGELOG.md](CHANGELOG.md)\n"
 
+    def _changelog_with_versions(self, versions: list[str]) -> str:
+        blocks = "\n".join(f"## [{v}] - 2026-01-01\n\n**Theme**: *t*.\n\n### Added\n\n- s.\n" for v in versions)
+        return f"# Changelog\n\n## [Unreleased]\n\n{blocks}"
+
     def test_passes_when_three_entries_newest_matches(self, gen: Any) -> None:
-        readme = self._readme_with_versions(["0.10.7", "0.10.6", "0.10.5"])
-        ok, msg = gen.check_readme_current(readme, "0.10.7")
+        versions = ["0.10.7", "0.10.6", "0.10.5"]
+        changelog = self._changelog_with_versions([*versions, "0.10.4"])
+        ok, msg = gen.check_readme_current(self._readme_with_versions(versions), changelog, "0.10.7")
         assert ok, msg
 
     def test_fails_when_newest_mismatch(self, gen: Any) -> None:
-        readme = self._readme_with_versions(["0.10.6", "0.10.5", "0.10.4"])
-        ok, msg = gen.check_readme_current(readme, "0.10.7")
+        versions = ["0.10.6", "0.10.5", "0.10.4"]
+        readme, changelog = self._readme_with_versions(versions), self._changelog_with_versions(versions)
+        ok, msg = gen.check_readme_current(readme, changelog, "0.10.7")
         assert not ok
         assert "0.10.7" in msg
 
     def test_fails_when_wrong_count(self, gen: Any) -> None:
-        readme = self._readme_with_versions(["0.10.7", "0.10.6"])
-        ok, msg = gen.check_readme_current(readme, "0.10.7")
+        versions = ["0.10.7", "0.10.6"]
+        readme, changelog = self._readme_with_versions(versions), self._changelog_with_versions(versions)
+        ok, msg = gen.check_readme_current(readme, changelog, "0.10.7")
         assert not ok
         assert "expected exactly 3" in msg
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("**v0.10.7", "**v0.11.0rc1 (2026-02-01)**. A candidate.\n\n**v0.10.7"),
+            ("Full release", "**v0.11.0rc1 (2026-02-01)**. A candidate.\n\nFull release"),
+            ("**v0.10.6", "**v0.10.4"),
+            ("(2026-01-01)", "(2026-01-02)"),
+            ("*t*. s.", "*t*. A better sentence."),
+        ],
+        ids=["candidate_first", "candidate_last", "another_release", "another_date", "another_text"],
+    )
+    def test_fails_when_the_list_is_not_the_one_from_the_changelog(self, gen: Any, old: str, new: str) -> None:
+        versions = ["0.10.7", "0.10.6", "0.10.5"]
+        readme = self._readme_with_versions(versions)
+        assert old in readme
+        changelog = self._changelog_with_versions(versions)
+        ok, msg = gen.check_readme_current(readme.replace(old, new, 1), changelog, "0.10.7")
+        assert not ok
+        assert "python scripts/gen_readme_releases.py" in msg
+
+    def test_fails_without_the_line_that_ends_the_list(self, gen: Any) -> None:
+        versions = ["0.10.7", "0.10.6", "0.10.5"]
+        readme = self._readme_with_versions(versions).partition("Full release history:")[0]
+        ok, msg = gen.check_readme_current(readme, self._changelog_with_versions(versions), "0.10.7")
+        assert not ok
+        assert "Full release history:" in msg
 
     def test_extract_versions(self, gen: Any) -> None:
         readme = self._readme_with_versions(["0.10.7", "0.10.6", "0.10.5"])
@@ -228,6 +262,50 @@ class TestCheckReadmeCurrent:
         ]
 
 
+class TestCandidates:
+    """The list names final releases only, so it stays put while a candidate is out."""
+
+    CHANGELOG = (
+        "# Changelog\n\n## [Unreleased]\n\n"
+        "## [1.0.0rc2] - 2027-02-03\n\n- A candidate.\n\n"
+        "## [0.14.1] - 2027-01-02\n\n- A patch.\n\n"
+        "## [0.8.3.1] - 2026-05-06\n\n- A hot fix.\n"
+    )
+
+    def test_candidate_blocks_are_skipped(self, gen: Any) -> None:
+        assert [b.version for b in gen.parse_changelog_blocks(self.CHANGELOG)] == ["0.14.1", "0.8.3.1"]
+        released = self.CHANGELOG.replace("[1.0.0rc2]", "[1.0.0]")
+        assert [b.version for b in gen.parse_changelog_blocks(released)] == ["1.0.0", "0.14.1", "0.8.3.1"]
+
+    @pytest.mark.parametrize(
+        ("build", "newest"),
+        [("1.0.0rc2", "0.14.1"), ("0.14.1", "0.14.1"), ("1.0.0", "1.0.0")],
+    )
+    def test_newest_entry_is_the_build_or_the_release_before_a_candidate(
+        self, gen: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str, newest: str
+    ) -> None:
+        """At a final build the changelog cannot hide a missing entry."""
+        (tmp_path / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{build}"\n', encoding="utf-8")
+        monkeypatch.setattr(gen, "CHANGELOG_PATH", tmp_path / "CHANGELOG.md")
+        monkeypatch.setattr(gen, "CORE_PYPROJECT_PATH", tmp_path / "pyproject.toml")
+        assert gen.newest_release() == newest
+
+    @pytest.mark.parametrize(
+        "prefix", ["", "v1.0.0 - ", "1.0.0: ", "v1.0.0rc1 - ", "v1.0.0rc12 \N{EM DASH} ", "1.0.0rc2 -", "v1.0.0rc1: "]
+    )
+    def test_the_entry_of_a_final_release_does_not_name_its_candidate(self, gen: Any, prefix: str) -> None:
+        """The final release keeps the theme that was written for its first candidate."""
+        block = f"## [1.0.0] - 2027-03-04\n\n**Theme**: *{prefix}Faster checks*.\n\n### Added\n\n- A collector.\n"
+        entry = gen.render_block(gen.parse_changelog_blocks(block))
+        assert entry.startswith("**v1.0.0 (2027-03-04)**")
+        assert entry.endswith(" *Faster checks*. A collector.")
+
+    def test_a_theme_about_another_version_is_left_alone(self, gen: Any) -> None:
+        for theme in ("v0.14.1 - Its follow-up", "v1.0.0rc1 and what came after it", "v1.0.0.1 - A hot fix"):
+            assert gen.condense_theme(f"**Theme**: *{theme}*.", "1.0.0") == theme
+
+
 class TestRealReadmeIsCurrent:
     """The shipped README block must satisfy the staleness guard against the
     real CHANGELOG + project version (the same assertion the pre-tag gate
@@ -235,8 +313,8 @@ class TestRealReadmeIsCurrent:
 
     def test_real_readme_block_is_current(self, gen: Any) -> None:
         readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        current = gen.detect_current_version()
-        ok, msg = gen.check_readme_current(readme_text, current)
+        changelog_text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        ok, msg = gen.check_readme_current(readme_text, changelog_text, gen.newest_release())
         assert ok, msg
 
     def test_real_changelog_produces_three_entries(self, gen: Any) -> None:
@@ -246,5 +324,4 @@ class TestRealReadmeIsCurrent:
         rendered = gen.render_block(blocks)
         entries = [ln for ln in rendered.splitlines() if ln.startswith("**v")]
         assert len(entries) == 3
-        # Newest rendered entry == current project version.
-        assert entries[0].startswith(f"**v{gen.detect_current_version()} (")
+        assert entries[0].startswith(f"**v{gen.newest_release()} (")

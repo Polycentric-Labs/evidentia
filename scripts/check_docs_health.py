@@ -25,9 +25,9 @@ DOC HEALTH (always runs):
                               first; acronyms + "Evidentia" preserved).
                               Added v0.10.7 E5c.
 6. **readme_recent_releases_current** — the README "Recent Releases"
-                              block has exactly 3 entries and its newest
-                              entry's version == the current project
-                              version (replicates
+                              block is the list that CHANGELOG.md gives,
+                              with exactly 3 entries and the latest release
+                              first (replicates
                               ``gen_readme_releases.py --check``; can't
                               ship a stale releases list). Added E5c.
 
@@ -130,6 +130,18 @@ REPO_ROOT = Path.cwd().resolve()
 BASE_CONFIG_PATH = Path("scripts/check-docs-health-patterns.yaml")
 PHRASE_CONFIG_PATH = Path("private/check-docs-health-patterns.yaml")
 
+# The byte budget of README.md. bump_version.py reads it too: a release rewrites
+# the README's release list, and a bump that would break the budget has to stop
+# before it changes a file.
+#
+# 2026-07-19: raised 11_000 -> 11_300 to seat the branded README banner
+# (the <picture> light/dark hero, docs/brand/). The banner is image-borne
+# but its markup + the tiered badge rows cost ~130 bytes; the Recent-
+# Releases block (the usual trim target) is machine-generated and off-
+# limits, and the remaining prose is fact-locked. Deliberate, documented
+# bump per the "raise only for a high-value blocked addition" policy.
+README_MAX_BYTES = 11_300
+
 # ── README header Title-Case invariant (v0.10.7 E5c) ───────────────────────
 # Stop-words kept lowercase UNLESS they are the first word of the header.
 # Mirrors the one-time Title-Casing applied in E5b. Conservative on purpose:
@@ -182,20 +194,6 @@ TITLECASE_PRESERVE: dict[str, str] = {
     "grc": "GRC",
     "oidc": "OIDC",
     "evidentia": "Evidentia",
-}
-
-# Per-line cross-link allowlist. False-positives that aren't worth the
-# complexity of inline-code-aware regex skipping (the fenced-code-aware
-# skip in find_code_block_ranges handles ``` blocks; this catches inline
-# `code` cases on a per-line basis).
-CROSS_LINK_LINE_ALLOWLIST: dict[str, set[int]] = {
-    # release-checklist line 286 illustrates the link syntax to check
-    # for: "every `[link](other.md)` points at an existing file". (Line
-    # shifted from 271 -> 284 in v0.10.7 D4.4 when the Step 5 test-gate
-    # block gained the audit_workflow_permissions.py --strict check, and
-    # from 284 -> 286 in v0.13 when Step 5 gained the ruff format check
-    # and its acceptance line.)
-    "docs/release-checklist.md": {286},
 }
 
 # Files exempt from cross-link broken-target FAILs:
@@ -592,13 +590,10 @@ def check_cross_link_resolve(
             continue
         source_context = _pinned_source_link_context(path, raw, result)
         code_ranges = find_code_block_ranges(content)
-        line_allow = CROSS_LINK_LINE_ALLOWLIST.get(path.as_posix(), set())
         for match in link_re.finditer(content):
             if is_in_code_block(match.start(), code_ranges):
                 continue
             line = content[: match.start()].count("\n") + 1
-            if line in line_allow:
-                continue
             target = match.group(2).strip()
             if source_context is not None and (line, target) == source_context[:2]:
                 target = source_context[2]
@@ -848,10 +843,10 @@ def check_readme_header_titlecase(result: CheckResult) -> None:
 def check_readme_recent_releases_current(result: CheckResult) -> None:
     """README Recent-Releases block must be current (E5c).
 
-    Replicates ``gen_readme_releases.py --check``: the block must have
-    exactly 3 entries AND its newest entry's version must equal the current
-    project version. Imports the generator module (stdlib-only sibling) so
-    the assertion logic lives in exactly one place.
+    Replicates ``gen_readme_releases.py --check``: the block must be the list
+    that CHANGELOG.md gives, with exactly 3 entries AND the latest release
+    first. Imports the generator module (stdlib-only sibling) so the assertion
+    logic lives in exactly one place.
     """
     gen_path = Path(__file__).resolve().parent / "gen_readme_releases.py"
     if not gen_path.exists():
@@ -903,7 +898,8 @@ def check_readme_recent_releases_current(result: CheckResult) -> None:
         return
     try:
         readme_text = readme.read_text(encoding="utf-8")
-        current = gen.detect_current_version()
+        changelog_text = gen.CHANGELOG_PATH.read_text(encoding="utf-8")
+        newest = gen.newest_release()
     except (FileNotFoundError, ValueError, OSError) as e:
         result.add(
             Finding(
@@ -916,7 +912,7 @@ def check_readme_recent_releases_current(result: CheckResult) -> None:
         )
         return
 
-    ok, message = gen.check_readme_current(readme_text, current)
+    ok, message = gen.check_readme_current(readme_text, changelog_text, newest)
     if not ok:
         result.add(
             Finding(
@@ -1434,16 +1430,10 @@ def main() -> int:
         help="Emit findings as JSON (machine-readable).",
     )
     parser.add_argument(
-        # 2026-07-19: raised 11_000 -> 11_300 to seat the branded README banner
-        # (the <picture> light/dark hero, docs/brand/). The banner is image-borne
-        # but its markup + the tiered badge rows cost ~130 bytes; the Recent-
-        # Releases block (the usual trim target) is machine-generated and off-
-        # limits, and the remaining prose is fact-locked. Deliberate, documented
-        # bump per the "raise only for a high-value blocked addition" policy.
         "--readme-max",
         type=int,
-        default=11_300,
-        help="README.md max byte budget (default 11300; canonical OSS ~6-8KB).",
+        default=README_MAX_BYTES,
+        help=f"README.md max byte budget (default {README_MAX_BYTES}; canonical OSS ~6-8KB).",
     )
     parser.add_argument(
         "--check-commit-msg",

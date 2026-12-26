@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import fnmatch
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -113,3 +116,30 @@ class TestMainFailSoft:
         assert "ADVISORY: PR not mentioned in [0.11.0]: Fix(api)" in out
         advisory_line = next(line for line in out.splitlines() if "ADVISORY" in line)
         assert "#175" not in advisory_line
+
+    @pytest.mark.parametrize("version", ["0.11.0rc2", "0.11.0"])
+    def test_the_commits_before_a_candidate_count_too(self, monkeypatch, capsys, tmp_path, version: str) -> None:
+        """One block covers all candidates of a version, so the last final release is where it starts."""
+        since = {
+            "v0.10.17": ["Fix(api): Undocumented, before the candidate (#199)", "Feat(gates): Open the cycle (#175)"],
+            "v0.11.0rc1": ["Feat(gates): Open the cycle (#175)"],
+        }
+
+        def fake_git(*args: str) -> str:
+            if args[0] == "tag":
+                return ""
+            if args[0] == "describe":  # the newest tag that no --exclude pattern matches
+                patterns = [args[i + 1] for i, arg in enumerate(args) if arg == "--exclude"]
+                return next(t for t in reversed(since) if not any(fnmatch.fnmatch(t, p) for p in patterns))
+            if args[0] == "log":
+                return "\n".join(since[args[2].partition("..")[0]])
+            raise AssertionError(f"unexpected git call: {args}")
+
+        monkeypatch.setattr(adv, "workspace_version", lambda _p: version)
+        monkeypatch.setattr(adv, "_git", fake_git)
+        (tmp_path / "CHANGELOG.md").write_text(_CHANGELOG.replace("0.11.0", version), encoding="utf-8")
+        monkeypatch.setattr(adv, "REPO_ROOT", tmp_path)
+        assert adv.main([]) == 0
+        out = capsys.readouterr().out
+        assert "2 commit(s) in v0.10.17..HEAD" in out
+        assert f"ADVISORY: PR not mentioned in [{version}]: Fix(api): Undocumented, before the candidate (#199)" in out

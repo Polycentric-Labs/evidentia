@@ -23,7 +23,6 @@ import argparse
 import contextlib
 import http.client
 import json
-import re
 import secrets
 import subprocess
 import sys
@@ -34,6 +33,10 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_version
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 HEALTH = "/api/health"
@@ -87,15 +90,11 @@ def status_of(url: str, bearer: str | None = None) -> int:
 
 
 def older(version: str, release: str) -> bool:
-    """Compare the numbers only, so a pre-release counts as its release."""
-
-    def numbers(text: str) -> tuple[int, ...]:
-        match = re.match(r"(\d+)\.(\d+)\.(\d+)", text)
-        if match is None:
-            raise CheckError(f"not a version: {text!r}")
-        return tuple(int(part) for part in match.groups())
-
-    return numbers(version) < numbers(release)
+    """Compare the numbers only, so a candidate counts as its release."""
+    try:
+        return release_version.parse(version).release < release_version.parse(release).release
+    except ValueError as error:
+        raise CheckError(str(error)) from error
 
 
 def source_mounts(packages: dict[str, str], checkout: Path = CHECKOUT) -> list[str]:

@@ -33,8 +33,8 @@ This generator:
          **vX.Y.Z (YYYY-MM-DD)** — *<condensed theme>*. <condensed summary>.
 
      - the *theme* comes from the block's ``**Theme**:`` line, stripped of
-       its leading ``vX.Y.Z —`` self-prefix and normalized (em dashes ->
-       commas; trailing period dropped).
+       the version it may start with and normalized (em dashes -> commas;
+       trailing period dropped).
      - the *summary* is condensed from the block's leading ``### Added``
        bullets (their first sentence each), capped to keep the entry to the
        ~1-3 sentence length of the surrounding entries.
@@ -46,23 +46,23 @@ This generator:
 ==============================================
 
 ``gen_readme_releases.py --check`` exits non-zero unless the README
-Recent-Releases block has EXACTLY 3 entries AND the newest entry's version
-equals the current project version (read from
-``packages/evidentia-core/pyproject.toml``). This is wired into the
+Recent-Releases block is the one that write mode produces, has EXACTLY 3
+entries, AND names the latest release first: the version in
+``packages/evidentia-core/pyproject.toml``, or while that is a release candidate
+the newest final block in CHANGELOG.md. This is wired into the
 ``check_docs_health.py`` ``readme_recent_releases_current`` invariant so a
 release can't ship with a stale README releases list.
 
 Deterministic, stdlib-only. The auto-condensed prose is intended to be
 README-quality on its own; if a particular release's CHANGELOG phrasing
-condenses awkwardly, hand-edit the generated block and (optionally) tighten
-the condensation heuristics here — the ``--check`` guard only asserts count
-+ newest-version, not exact prose, so hand-polish survives re-runs as long
-as the count and newest version stay correct.
+condenses awkwardly, reword the theme or the first bullet there, or tighten
+the condensation heuristics here. The guard refuses an edit of the block itself,
+which the next run would undo.
 
 Exit codes:
-    0 — write mode: block written (or already current). check mode: PASS.
-    1 — check mode: block is stale (wrong count or newest != current).
-    2 — IO / parse error (CHANGELOG or README missing/malformed).
+    0: write mode wrote the block or found it current; check mode passed.
+    1: check mode found a stale block (count, newest entry or text).
+    2: IO / parse error (CHANGELOG or README missing/malformed).
 
 Usage:
     python scripts/gen_readme_releases.py            # rewrite README block
@@ -77,6 +77,10 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_version
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
@@ -95,9 +99,10 @@ TOP_N = 3
 RECENT_HEADER_RE = re.compile(r"^## Recent Releases[^\S\n]*", re.MULTILINE)
 FULL_HISTORY_RE = re.compile(r"^Full release history:", re.MULTILINE)
 
-# A dated CHANGELOG release heading: `## [X.Y.Z] - YYYY-MM-DD`.
+# A dated CHANGELOG release heading: `## [X.Y.Z] - YYYY-MM-DD`. A candidate's
+# block does not match, so the README names final releases only.
 CHANGELOG_HEADING_RE = re.compile(
-    r"^## \[(?P<version>\d+\.\d+\.\d+(?:\.\d+)?)\]\s*-\s*(?P<date>\d{4}-\d{2}-\d{2})\s*$",
+    rf"^## \[(?P<version>{release_version.RELEASED})\]\s*-\s*(?P<date>\d{{4}}-\d{{2}}-\d{{2}})\s*$",
     re.MULTILINE,
 )
 
@@ -106,7 +111,7 @@ THEME_RE = re.compile(r"\*\*Theme\*\*:\s*\*(?P<theme>.+?)\*\.?", re.DOTALL)
 
 # A README recent-releases entry's leading version token: `**vX.Y.Z (date)**`.
 README_ENTRY_RE = re.compile(
-    r"^\*\*v(?P<version>\d+\.\d+\.\d+(?:\.\d+)?)\s*\(",
+    rf"^\*\*v(?P<version>{release_version.RELEASED})\s*\(",
     re.MULTILINE,
 )
 
@@ -131,19 +136,17 @@ class ReleaseBlock:
     body: str  # text between this heading and the next `## ` heading
 
 
-def detect_current_version() -> str:
-    """Read evidentia-core's pyproject.toml ``version`` — the source of truth.
+def newest_release() -> str:
+    """The version the list has to start with.
 
-    Mirrors ``bump_version.detect_current_version`` (kept inline so this
-    script stays stdlib-only and import-free).
+    That is the current build, or the latest final release while a candidate is out.
     """
     if not CORE_PYPROJECT_PATH.exists():
         raise FileNotFoundError(f"cannot detect current version: {CORE_PYPROJECT_PATH} missing")
-    for line in CORE_PYPROJECT_PATH.read_text(encoding="utf-8").splitlines():
-        m = re.match(r'\s*version\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"', line)
-        if m:
-            return m.group(1)
-    raise ValueError("cannot find version field in evidentia-core/pyproject.toml")
+    current = release_version.current_build(CORE_PYPROJECT_PATH.read_text(encoding="utf-8"))
+    if current.is_prerelease:
+        return str(release_version.latest_final(CHANGELOG_PATH.read_text(encoding="utf-8")))
+    return str(current)
 
 
 def parse_changelog_blocks(changelog_text: str) -> list[ReleaseBlock]:
@@ -219,9 +222,10 @@ def _cap_theme_clauses(theme: str) -> str:
 def condense_theme(body: str, version: str) -> str:
     """Extract + condense the block's theme phrase.
 
-    The CHANGELOG theme phrase usually self-prefixes with ``vX.Y.Z —``;
-    that prefix is stripped (the README entry already shows the version in
-    its bold lead). Em/en dashes inside the phrase are normalized, the
+    The CHANGELOG theme phrase often starts with its own version, or with the
+    candidate it was written for. That prefix is stripped (the README entry
+    already shows the version in its bold lead, and a reader is not sent to a
+    candidate). Em/en dashes inside the phrase are normalized, the
     phrase is capped to the leading clauses, and trailing parenthetical
     asides are dropped — yielding the short house-style README theme.
     """
@@ -229,8 +233,9 @@ def condense_theme(body: str, version: str) -> str:
     if not m:
         return ""
     theme = m.group("theme").strip()
-    # Strip a leading `vX.Y.Z` self-reference and the dash/space after it.
-    theme = re.sub(rf"^v?{re.escape(version)}\s*[—–-]\s*", "", theme).strip()
+    # Strip a leading `vX.Y.Z` or `vX.Y.ZrcN` and the dash or colon after it.
+    own_version = rf"{re.escape(version)}(?:{release_version.CANDIDATE})?"
+    theme = re.sub(rf"^v?{own_version}\s*[\u2014\u2013:-]\s*", "", theme).strip()
     # Collapse internal whitespace WITHOUT turning ` + ` clause separators
     # into commas (clause capping below relies on the ` + ` delimiter).
     theme = re.sub(r"\s+", " ", theme).rstrip(". ").strip()
@@ -384,25 +389,36 @@ def extract_readme_block_versions(readme_text: str) -> list[str]:
     return [m.group("version") for m in README_ENTRY_RE.finditer(block)]
 
 
-def check_readme_current(readme_text: str, current_version: str) -> tuple[bool, str]:
+def check_readme_current(readme_text: str, changelog_text: str, newest: str) -> tuple[bool, str]:
     """Return (ok, message) for the staleness guard.
 
-    OK iff the README block has EXACTLY ``TOP_N`` entries AND the newest
-    (first) entry's version == ``current_version``.
+    OK iff the README block has EXACTLY ``TOP_N`` entries, the first entry's
+    version == ``newest`` (see :func:`newest_release`), AND the block is the one
+    that write mode produces. The first two count final releases only, so the
+    third is what finds an entry for a candidate.
     """
     versions = extract_readme_block_versions(readme_text)
     if len(versions) != TOP_N:
         return False, (
             f"README Recent-Releases block has {len(versions)} entr(ies), expected exactly {TOP_N}: {versions}"
         )
-    if versions[0] != current_version:
+    if versions[0] != newest:
         return False, (
-            f"README newest release entry is v{versions[0]} but current "
-            f"project version is {current_version} — regenerate with "
+            f"README newest release entry is v{versions[0]} but the latest "
+            f"release is {newest}; regenerate with "
             f"`python scripts/gen_readme_releases.py`"
         )
+    try:
+        generated = splice_into_readme(readme_text, render_block(parse_changelog_blocks(changelog_text)))
+    except ValueError as exc:
+        return False, str(exc)
+    if readme_text != generated:
+        return False, (
+            "README Recent-Releases block is not the list that CHANGELOG.md gives; "
+            "regenerate with `python scripts/gen_readme_releases.py`"
+        )
     return True, (
-        f"README Recent-Releases block is current: {TOP_N} entries, newest v{versions[0]} == project {current_version}"
+        f"README Recent-Releases block is current: {TOP_N} entries, newest v{versions[0]} == release {newest}"
     )
 
 
@@ -413,8 +429,8 @@ def main(argv: list[str] | None = None) -> int:
         "--check",
         action="store_true",
         help=(
-            "Staleness guard: exit 1 unless the README block has exactly "
-            f"{TOP_N} entries and the newest == the current project version."
+            "Staleness guard: exit 1 unless the README block is the one this script "
+            f"writes, with exactly {TOP_N} entries and the latest release first."
         ),
     )
     mode.add_argument(
@@ -452,11 +468,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         try:
-            current = detect_current_version()
+            newest = newest_release()
         except (FileNotFoundError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        ok, message = check_readme_current(readme_text, current)
+        ok, message = check_readme_current(readme_text, changelog_text, newest)
         print(("PASS: " if ok else "FAIL: ") + message)
         return 0 if ok else 1
 
