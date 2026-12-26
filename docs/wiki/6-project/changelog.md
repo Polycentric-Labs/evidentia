@@ -562,8 +562,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - GitHub: a token without admin rights gets a 404 for the branch protection rule, and that
     counted as "no branch protection". An answer that was not JSON, or a 404 that GitHub had not
     written, counted as that too, and as "CODEOWNERS missing". For a default branch whose name
-    contains `#` or `%`, the collector asked about another branch. Dependabot alerts that a filter
-    left out no longer count as matched.
+    contains `#` or `%`, the collector asked about another branch, so an unprotected one could count
+    as protected. Dependabot alerts that a filter left out no longer count as matched.
   - Google Workspace: an answer without a user list passed the check of the super admins with "0
     of 0". A sign-in time that could not be read counted as "never signed in".
   - Okta: a factor in `PENDING_ACTIVATION` counted as MFA. These users now count as without MFA,
@@ -957,13 +957,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lookup of imported catalogs uses the same check. An address with a NUL character, such as
   `/%00`, gets the start page of the console like any other unknown address. On Linux, it ended
   in an error 500.
-- **The GitHub collectors accept only repository names that GitHub allows (CWE-918).** With
-  `owner/x/../../../user` as the repository, the collector asked the GitHub API for `/user`
-  with the token of the server. The host could not be changed, and the findings did not repeat
-  such an answer, but a caller of `POST /api/collectors/github/collect` could try out addresses
-  that way. With `owner/repo/../other`, the findings about one repository were filed under the
-  name of another. Now the REST route answers 400 `missing_field`, `evidentia collect github`
-  ends with 1, and no request goes out.
+- **The GitHub collectors and their client accept only repository names that GitHub allows
+  (CWE-918).** With `owner/x/../../../user` as the repository, the collector asked the GitHub API
+  for `/user` with the token of the server. The host could not be changed, and the findings did
+  not repeat such an answer, but a caller of `POST /api/collectors/github/collect` could try out
+  addresses that way. With `owner/repo/../other`, the findings about one repository were filed
+  under the name of another. Now no request goes out, the REST route answers 400 `missing_field`,
+  and `evidentia collect github` ends with 1.
 - **The release image is signed with cosign 2.6.6.** It fixes GHSA-m887-h3mp-ww97 and
   GHSA-vv3j-mww7-7h5p, both flaws in verifying old-format attestations, not in signing.
 - **`oscal verify` refuses a document that programs can read in two ways.** JSON readers keep one

@@ -44,6 +44,13 @@ _CODE_SCANNING_OFF = re.compile(
 )
 
 
+def _repository(owner: str, repo: str) -> str:
+    """The address of a repository in the API. Raises ``ValueError`` for a name that GitHub does not allow."""
+    if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo):
+        raise ValueError("'owner/repo' is not a repository name that GitHub allows.")
+    return f"/repos/{owner}/{repo}"
+
+
 class GitHubApiError(Exception):
     """Raised when GitHub refuses a request, or answers with something else than it documents.
 
@@ -258,7 +265,7 @@ class GitHubClient:
 
     def get_repo(self, owner: str, repo: str) -> dict[str, Any]:
         """Return repo metadata (default branch, visibility, pushed_at, etc)."""
-        return self._request("GET", f"/repos/{owner}/{repo}")
+        return self._request("GET", _repository(owner, repo))
 
     def get_branch_protection(self, owner: str, repo: str, branch: str) -> dict[str, Any] | None:
         """Return branch protection rules, or ``None`` if branch is unprotected.
@@ -272,7 +279,7 @@ class GitHubClient:
         :meth:`get_branch_rules` as well before calling it unprotected.
         """
         # The name can contain "#" or "%", which mean something else in an address.
-        path = f"/repos/{owner}/{repo}/branches/{quote(branch, safe='')}/protection"
+        path = f"{_repository(owner, repo)}/branches/{quote(branch, safe='')}/protection"
         try:
             return self._request("GET", path)
         except GitHubApiError as e:
@@ -288,7 +295,7 @@ class GitHubClient:
         Rulesets of the organization count too. Any token that may see the
         repository can read them. Every error raises :class:`GitHubApiError`.
         """
-        path = f"/repos/{owner}/{repo}/rules/branches/{quote(branch, safe='')}"
+        path = f"{_repository(owner, repo)}/rules/branches/{quote(branch, safe='')}"
         rules: list[dict[str, Any]] = []
         asked: list[dict[str, Any]] = []
         query: dict[str, Any] | None = {"per_page": 100}
@@ -308,7 +315,7 @@ class GitHubClient:
         GitHub answers with a list of files for a directory. It comes back
         under the key ``_raw``.
         """
-        body = self.request("GET", f"/repos/{owner}/{repo}/contents/{path}", expected_status={404})
+        body = self.request("GET", f"{_repository(owner, repo)}/contents/{path}", expected_status={404})
         return {"_raw": body} if isinstance(body, list) else body
 
     # ── v0.10.6 additive surface (OSPS extension) ───────────────────
@@ -329,7 +336,7 @@ class GitHubClient:
         """
         response = self.request(
             "GET",
-            f"/repos/{owner}/{repo}/releases",
+            f"{_repository(owner, repo)}/releases",
             params={"per_page": 30},
             expected_status={404},
         )
@@ -345,7 +352,7 @@ class GitHubClient:
         a 404 too. Every answer that does not settle the question raises
         :class:`GitHubApiError`.
         """
-        path = f"/repos/{owner}/{repo}/vulnerability-alerts"
+        path = f"{_repository(owner, repo)}/vulnerability-alerts"
         try:
             response = self._send("GET", path)
         except GitHubApiError as e:
@@ -366,7 +373,7 @@ class GitHubClient:
         or a 404 as well. Every answer that does not settle the question raises
         :class:`GitHubApiError`.
         """
-        path = f"/repos/{owner}/{repo}/code-scanning/alerts"
+        path = f"{_repository(owner, repo)}/code-scanning/alerts"
         try:
             alerts = self.request("GET", path, params={"per_page": 1})
         except GitHubApiError as e:
@@ -392,7 +399,7 @@ class GitHubClient:
         """
         response = self.request(
             "GET",
-            f"/repos/{owner}/{repo}/security-advisories",
+            f"{_repository(owner, repo)}/security-advisories",
             params={"per_page": 30},
             expected_status={404},
         )

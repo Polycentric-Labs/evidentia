@@ -41,6 +41,21 @@ def _make_collector(handler: Callable[[httpx.Request], httpx.Response]) -> GitHu
     return GitHubCollector(owner="acme", repo="platform", client=client)
 
 
+# A request with one of these names would ask about something else.
+_NOT_A_REPOSITORY = [
+    "acme/platform/../other",
+    "acme/x/../../../user",
+    "../orgs/acme",
+    "acme/..",
+    "acme/.",
+    "acme/platform?page=2",
+    "acme/platform#x",
+    "acme/platform/pulls",
+    "acme/plat form",
+    "acme/platform\n",
+]
+
+
 def _absent(req: httpx.Request) -> httpx.Response:
     """GitHub's answer where nothing is: no ruleset applies, and any other path does not exist."""
     if req.url.path == "/repos/acme/platform/rules/branches/main":
@@ -412,27 +427,38 @@ class TestRepoReadErrors:
         with pytest.raises(Exception, match="owner \\+ repo"):
             GitHubCollector(owner="", repo="", token="x")
 
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "acme/platform/../other",
-            "acme/x/../../../user",
-            "../orgs/acme",
-            "acme/..",
-            "acme/.",
-            "acme/platform?page=2",
-            "acme/platform#x",
-            "acme/platform/pulls",
-            "acme/plat form",
-            "acme/platform\n",
-        ],
-    )
+    @pytest.mark.parametrize("name", _NOT_A_REPOSITORY)
     def test_constructor_rejects_a_name_that_leads_elsewhere(self, name: str) -> None:
         owner, repo = name.split("/", 1)
         with pytest.raises(GitHubCollectorError, match="is not a repository name that GitHub allows"):
             GitHubCollector(owner=owner, repo=repo, token="x")
         with pytest.raises(DependabotCollectorError, match="is not a repository name that GitHub allows"):
             DependabotCollector(owner=owner, repo=repo, token="x")
+
+    @pytest.mark.parametrize("name", _NOT_A_REPOSITORY)
+    def test_client_asks_nothing_about_a_name_that_leads_elsewhere(self, name: str) -> None:
+        """The OSPS checks get a client and a name, without a collector that looks at the name first."""
+        owner, repo = name.split("/", 1)
+        asked: list[httpx.Request] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            asked.append(req)
+            return httpx.Response(200, json=[])
+
+        client = GitHubClient(http=httpx.Client(transport=httpx.MockTransport(handler)))
+        for call in (
+            client.get_repo,
+            lambda owner, repo: client.get_branch_protection(owner, repo, "main"),
+            lambda owner, repo: client.get_branch_rules(owner, repo, "main"),
+            lambda owner, repo: client.get_contents(owner, repo, "README.md"),
+            client.list_releases,
+            client.are_vulnerability_alerts_enabled,
+            client.is_code_scanning_enabled,
+            client.list_security_advisories,
+        ):
+            with pytest.raises(ValueError, match="is not a repository name that GitHub allows"):
+                call(owner, repo)
+        assert asked == []
 
     @pytest.mark.parametrize("name", ["acme/.github", "acme-inc/platform.wiki", "octo_acme/a", "Acme/_x-1", "0/..."])
     def test_constructor_accepts_the_names_that_github_allows(self, name: str) -> None:
