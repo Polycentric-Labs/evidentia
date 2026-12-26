@@ -246,6 +246,10 @@ on a maintenance branch. For `0.13.4` during `0.14.0rc1`:
 - [ ] Go through Steps 2 to 9 on that branch, and tag its last commit instead of one on `main`. The
       required checks run only for `main`, so run Step 5 in full and start the preflight of
       Step 5.6 with `--ref release/v0.13.4`.
+  - Tags up to `v0.13.3` have the old version command. It leaves the heading in `CHANGELOG.md`,
+    `uv.lock`, the release list in `README.md` and the wiki mirrors as they are. On a branch from
+    such a tag, rename the heading by hand after the command, the way Step 3 shows it. Then run
+    `uv lock`, `python scripts/gen_readme_releases.py` and `python scripts/wiki/sync_mirrors.py`.
 - [ ] After publication, carry the release over to `main` in a pull request. Package versions,
       constraints and `uv.lock` stay at the candidate; do not merge the branch.
   - Copy the block of `0.13.4` into `CHANGELOG.md`, directly below the block of the candidate.
@@ -280,6 +284,9 @@ There is one cumulative block per target version:
   page.
 - The release list in `README.md` and the roadmap check look at final releases only, so a
   candidate does not appear there. That is intended.
+- The entry of the final release in that list is made from the theme and the first bullets of the
+  block. Leave the number of the candidate out of both. The bump to the final release stops at an
+  entry that names it.
 - The text of a release page has to reach 1500 bytes, for a candidate as well.
   `verify-changelog.yml` and `release.yml` check that, and so does the version command.
 

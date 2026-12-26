@@ -208,7 +208,7 @@ def bump_pin_range(
 
     A candidate's pins name the candidate (``>=X.Y.ZrcN``), and the pattern finds
     those too, so the next bump can move them. It knows one order and no spaces;
-    :func:`wrong_sibling_pins` finds the pins that it skips.
+    :func:`pins_left_behind` finds the pins that it skips.
     """
     if not packages:
         # Defensive: empty allowlist means "no workspace members declared"
@@ -234,30 +234,69 @@ def package_files(all_tracked: list[Path]) -> list[Path]:
     return [Path("pyproject.toml"), *sorted(expand_manifest_path("packages/*/pyproject.toml", all_tracked))]
 
 
-def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Version) -> list[str]:
-    """Name every requirement on a workspace package that does not have ``pin_range(version)``.
+def sibling_pins(pyproject_text: str, packages: list[str]) -> list[tuple[str, str, Requirement | None]]:
+    """List every requirement on a workspace package: its group, its text and the parsed requirement.
 
     A pattern skips the spellings it does not know, and a pin that the bump and the check both skip
     ends in a release that nobody can install. So each requirement is parsed, and one that cannot
-    be parsed is named as well.
+    be parsed is listed as well, with None.
     """
     siblings = {canonicalize_name(name) for name in packages}
-    expected = SpecifierSet(pin_range(version))
     project = tomllib.loads(pyproject_text).get("project", {})
     groups = {"dependencies": project.get("dependencies", [])}
     for extra, requirements in project.get("optional-dependencies", {}).items():
         groups[f"optional-dependencies.{extra}"] = requirements
-    wrong = []
+    pins: list[tuple[str, str, Requirement | None]] = []
     for group, requirements in groups.items():
         for text in requirements:
             try:
-                requirement = Requirement(text)
+                pin = Requirement(text)
             except InvalidRequirement:
-                wrong.append(f"[{group}] {text!r}, which is not a valid requirement")
+                pins.append((group, text, None))
                 continue
-            if canonicalize_name(requirement.name) in siblings and requirement.specifier != expected:
-                wrong.append(f"[{group}] {text!r}")
-    return wrong
+            if canonicalize_name(pin.name) in siblings:
+                pins.append((group, text, pin))
+    return pins
+
+
+def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Version) -> list[str]:
+    """Name every requirement on a workspace package that does not have ``pin_range(version)``."""
+    expected = SpecifierSet(pin_range(version))
+    return [
+        f"[{group}] {text!r}" + (", which is not a valid requirement" if pin is None else "")
+        for group, text, pin in sibling_pins(pyproject_text, packages)
+        if pin is None or pin.specifier != expected
+    ]
+
+
+def pins_left_behind(before: str, after: str, packages: list[str], current: Version, target: Version) -> list[str]:
+    """Name every pin between the packages that the bump would miss, and what to write instead.
+
+    ``before`` and ``after`` are one pyproject.toml without and with the edits of the bump. A pin is
+    quoted from ``before``, because an edit can reach a part of it.
+    """
+    expected = SpecifierSet(pin_range(target))
+    spelling = {canonicalize_name(name): name for name in packages}
+    left = []
+    for (group, text, pin), (_, _, moved) in zip(
+        sibling_pins(before, packages), sibling_pins(after, packages), strict=True
+    ):
+        if moved is not None and moved.specifier == expected:
+            continue
+        if pin is None:
+            advice = ", which is not a valid requirement"
+        else:
+            extras = f"[{','.join(sorted(pin.extras))}]" if pin.extras else ""
+            marker = "".join(text.partition(";")[1:])
+            form = f"{spelling[canonicalize_name(pin.name)]}{extras}{pin_range(current)}{marker}"
+            advice = f" -> {form!r}"
+            if form == text:
+                advice = (
+                    ", which needs a workspace_pins entry with `follows: current_build` "
+                    "in scripts/version_tracked_files.yaml"
+                )
+        left.append(f"[{group}] {text!r}{advice}")
+    return left
 
 
 # ── Manifest-driven replacement (v0.10.7 E3) ───────────────────────────────
@@ -605,12 +644,12 @@ def plan_bump(current: Version, target: Version, bump_date: str) -> tuple[dict[P
     left_behind = [
         f"\n  - {path.as_posix()} {pin}"
         for path in package_files(all_tracked)
-        for pin in wrong_sibling_pins(text_of(path), packages, target)
+        for pin in pins_left_behind(path.read_text(encoding="utf-8"), text_of(path), packages, current, target)
     ]
     if left_behind:
         raise ValueError(
-            f"the bump to {target} would miss these pins between the packages, because it finds only the form "
-            f"`{pin_range(current)}`; write them that way first:{''.join(left_behind)}"
+            f"the bump to {target} would miss these pins between the packages, because it knows only one spelling "
+            f"of the name and of the range `{pin_range(current)}`; correct them first:{''.join(left_behind)}"
         )
     anchors = [entry for entry in manifest["anchors"] if moves_from[entry["follows"]] is not None]
     apply_anchors({**manifest, "anchors": anchors}, str(target), all_tracked, file_text, file_subs)

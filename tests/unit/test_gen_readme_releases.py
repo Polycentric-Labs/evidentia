@@ -13,6 +13,7 @@ resolves its own ``__module__`` (CPython dataclass machinery requirement).
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -292,7 +293,19 @@ class TestCandidates:
         assert gen.newest_release() == newest
 
     @pytest.mark.parametrize(
-        "prefix", ["", "v1.0.0 - ", "1.0.0: ", "v1.0.0rc1 - ", "v1.0.0rc12 \N{EM DASH} ", "1.0.0rc2 -", "v1.0.0rc1: "]
+        "prefix",
+        [
+            "",
+            "v1.0.0 - ",
+            "1.0.0: ",
+            "v1.0.0rc1 - ",
+            "v1.0.0rc12 \N{EM DASH} ",
+            "1.0.0rc2 -",
+            "v1.0.0rc1: ",
+            "v1.0.0-rc.1 - ",
+            "v1.0.0-rc1: ",
+            "1.0.0RC2 \N{EN DASH} ",
+        ],
     )
     def test_the_entry_of_a_final_release_does_not_name_its_candidate(self, gen: Any, prefix: str) -> None:
         """The final release keeps the theme that was written for its first candidate."""
@@ -302,8 +315,68 @@ class TestCandidates:
         assert entry.endswith(" *Faster checks*. A collector.")
 
     def test_a_theme_about_another_version_is_left_alone(self, gen: Any) -> None:
-        for theme in ("v0.14.1 - Its follow-up", "v1.0.0rc1 and what came after it", "v1.0.0.1 - A hot fix"):
+        for theme in (
+            "v0.14.1 - Its follow-up",
+            "v1.0.0rc1 and what came after it",
+            "v1.0.0-rc.1 and what came after it",
+            "v1.0.0.1 - A hot fix",
+        ):
             assert gen.condense_theme(f"**Theme**: *{theme}*.", "1.0.0") == theme
+
+    @pytest.mark.parametrize(
+        ("theme", "bullet", "named"),
+        [
+            ("v1.0.0rc1 Faster checks", "A collector", "v1.0.0rc1"),
+            ("v1.0.0rc1. Faster checks", "A collector", "v1.0.0rc1"),
+            ("v1.0.0rc1, Faster checks", "A collector", "v1.0.0rc1"),
+            ("v1.0.0rc1 and what came after it", "A collector", "v1.0.0rc1"),
+            ("v1.0.0-rc.1 Faster checks", "A collector", "v1.0.0-rc.1"),
+            ("v1.0.0 RC 1 - Faster checks", "A collector", "v1.0.0 RC 1"),
+            ("V1.0.0rc1 - Faster checks", "A collector", "1.0.0rc1"),
+            ("Faster checks", "What `1.0.0rc2` left out", "1.0.0rc2"),
+        ],
+    )
+    def test_an_entry_that_would_still_name_a_candidate_is_refused(
+        self, gen: Any, theme: str, bullet: str, named: str
+    ) -> None:
+        """Without a dash or a colon behind it, the number can be a part of the sentence."""
+        block = f"## [1.0.0] - 2027-03-04\n\n**Theme**: *{theme}*.\n\n### Added\n\n- {bullet}.\n"
+        with pytest.raises(ValueError, match=rf"v1\.0\.0 would name {re.escape(repr(named))}.*reword.*CHANGELOG\.md"):
+            gen.render_block(gen.parse_changelog_blocks(block))
+
+    @pytest.mark.parametrize("bullet", ["What 0.14.1rc2 left out", "Support for x 11.0.0rc1", "The hot fix 1.0.0.1"])
+    def test_an_entry_can_name_another_version(self, gen: Any, bullet: str) -> None:
+        block = f"## [1.0.0] - 2027-03-04\n\n### Added\n\n- {bullet}.\n"
+        assert gen.render_block(gen.parse_changelog_blocks(block)) == f"**v1.0.0 (2027-03-04)**. {bullet}."
+
+    @pytest.mark.parametrize(("argv", "code"), [(["--check"], 1), (["--print"], 2), ([], 2)])
+    def test_every_mode_refuses_it(
+        self,
+        gen: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        argv: list[str],
+        code: int,
+    ) -> None:
+        """The README has the entry already, so nothing but its text is wrong."""
+        theme = "*v1.0.0rc1 Faster checks*."
+        files = {
+            "CHANGELOG.md": self.CHANGELOG.replace(
+                "## [1.0.0rc2] - 2027-02-03\n\n- A candidate.", f"## [1.0.0] - 2027-03-04\n\n**Theme**: {theme}"
+            ),
+            "README.md": f"## Recent Releases\n\n**v1.0.0 (2027-03-04)** \N{EM DASH} {theme}\n\n"
+            "**v0.14.1 (2027-01-02)**.\n\n**v0.8.3.1 (2026-05-06)**.\n\nFull release history: `CHANGELOG.md`\n",
+            "pyproject.toml": '[project]\nversion = "1.0.0"\n',
+        }
+        for (name, text), constant in zip(
+            files.items(), ("CHANGELOG_PATH", "README_PATH", "CORE_PYPROJECT_PATH"), strict=True
+        ):
+            (tmp_path / name).write_text(text, encoding="utf-8")
+            monkeypatch.setattr(gen, constant, tmp_path / name)
+        assert gen.main(argv) == code
+        assert "would name 'v1.0.0rc1'" in "".join(capsys.readouterr())
+        assert (tmp_path / "README.md").read_text(encoding="utf-8") == files["README.md"]
 
 
 class TestRealReadmeIsCurrent:

@@ -38,6 +38,8 @@ This generator:
      - the *summary* is condensed from the block's leading ``### Added``
        bullets (their first sentence each), capped to keep the entry to the
        ~1-3 sentence length of the surrounding entries.
+     - an entry that would name a candidate of its release is an error in every
+       mode, and the changelog has to be reworded.
   4. Replaces ONLY the text between the ``## Recent Releases`` header line
      and the ``Full release history:`` line in README.md. Everything else
      in the README is left byte-for-byte untouched.
@@ -61,8 +63,10 @@ which the next run would undo.
 
 Exit codes:
     0: write mode wrote the block or found it current; check mode passed.
-    1: check mode found a stale block (count, newest entry or text).
-    2: IO / parse error (CHANGELOG or README missing/malformed).
+    1: check mode found a stale block (count, newest entry or text), or an
+       entry that would name a candidate.
+    2: IO / parse error (CHANGELOG or README missing/malformed), or such an
+       entry in the other modes.
 
 Usage:
     python scripts/gen_readme_releases.py            # rewrite README block
@@ -233,8 +237,9 @@ def condense_theme(body: str, version: str) -> str:
     if not m:
         return ""
     theme = m.group("theme").strip()
-    # Strip a leading `vX.Y.Z` or `vX.Y.ZrcN` and the dash or colon after it.
-    own_version = rf"{re.escape(version)}(?:{release_version.CANDIDATE})?"
+    # Strip a leading `vX.Y.Z`, or a candidate of it in any spelling, and the dash or colon after it.
+    # The lookahead is there for `vX.Y.Z-rc.1`, where the first dash is a part of the number.
+    own_version = rf"{re.escape(version)}(?:{release_version.SUFFIX})?(?!{release_version.SUFFIX})"
     theme = re.sub(rf"^v?{own_version}\s*[\u2014\u2013:-]\s*", "", theme).strip()
     # Collapse internal whitespace WITHOUT turning ` + ` clause separators
     # into commas (clause capping below relies on the ` + ` delimiter).
@@ -340,15 +345,28 @@ def condense_summary(body: str) -> str:
 
 
 def render_entry(block: ReleaseBlock) -> str:
-    """Render ONE README recent-releases entry for a release block."""
+    """Render ONE README recent-releases entry for a release block.
+
+    Raises ValueError when the entry would name a candidate of its release. A number with a dash or
+    a colon after it is a label, and :func:`condense_theme` strips it. Any other one can be a part
+    of a sentence, so the changelog has to be reworded.
+    """
     theme = condense_theme(block.body, block.version)
     summary = condense_summary(block.body)
     head = f"**v{block.version} ({block.date})**"
     if theme:
         head += f" — *{theme}*"
-    if summary:
-        return f"{head}. {summary}."
-    return f"{head}."
+    entry = f"{head}. {summary}." if summary else f"{head}."
+    # PEP 440 allows no space in a version, but a sentence can have one: `1.0.0 RC 1`.
+    candidate = re.search(
+        rf"(?<![0-9.])v?{re.escape(block.version)}(?:{release_version.SUFFIX}|\s+(?i:rc)\W?[0-9]+)", entry
+    )
+    if candidate:
+        raise ValueError(
+            f"the README entry of v{block.version} would name {candidate.group()!r}, a candidate of that release; "
+            f"reword the theme or the first bullets of its notes in CHANGELOG.md"
+        )
+    return entry
 
 
 def render_block(blocks: list[ReleaseBlock]) -> str:
@@ -457,7 +475,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.print:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8")  # cp1252-safe on Windows
-        print(render_block(blocks))
+        try:
+            print(render_block(blocks))
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         return 0
 
     try:
@@ -477,9 +499,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     # Write mode: regenerate the block and splice it in.
-    new_body = render_block(blocks)
     try:
-        updated = splice_into_readme(readme_text, new_body)
+        updated = splice_into_readme(readme_text, render_block(blocks))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

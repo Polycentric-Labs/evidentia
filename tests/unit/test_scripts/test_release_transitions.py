@@ -55,14 +55,15 @@ FILES_OF_THE_BUILD = {
 }
 
 # The first bullet fills the summary that the README takes from the notes, so the size of the README
-# does not depend on what the repository has under Unreleased.
+# does not depend on what the repository has under Unreleased. It names no candidate, because the
+# README entry of the final release must not.
 THEME = "**Theme**: *v{target} - A release on a copy of the repository*."
 NOTES = """\
 ### Added
 
-- **The notes of {target} start here.** This sentence takes the place of the text that a maintainer
-  writes for the readers of a release page, and it is long enough to use up all the room that the
-  release list in the README has for one entry, whatever else the changelog says about the release
+- **The notes start here.** This sentence takes the place of the text that a maintainer writes for
+  the readers of a release page, and it is long enough to use up all the room that the release list
+  in the README has for one entry, whatever else the changelog says about the release
 
 ### Fixed
 
@@ -339,7 +340,7 @@ def test_a_block_gathers_the_notes_of_its_candidates(matrix: Matrix) -> None:
     for step in matrix.steps:
         same_target = [other.version for other in matrix.steps if other.version.release == step.version.release]
         noted = [str(v) for v in same_target if v <= step.version and (v.is_prerelease or v.patch)]
-        assert re.findall(r"The notes of (\S+) start here", step.release_page) == noted
+        assert re.findall(r"A second section in the notes of (\S+)\.\*\*", step.release_page) == noted
         # What verify-changelog.yml asks of the current version.
         assert len(step.release_page.encode()) >= 1500, step.version
 
@@ -355,6 +356,7 @@ def test_the_release_list_names_final_releases(matrix: Matrix) -> None:
             finals.insert(0, f"**v{step.version}")
             if step.version != not_ours:
                 assert " *A release on a copy of the repository*. " in step.release_list[0]
+            assert f"{step.version}rc" not in step.release_list[0]
         assert [entry.split()[0] for entry in step.release_list] == finals[:3]
 
 

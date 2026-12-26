@@ -281,6 +281,23 @@ AI = "packages/evidentia-ai/pyproject.toml"
 SHORT_NOTES = CHANGELOG.format(filler="Short.", candidate="")
 NO_NOTES = SHORT_NOTES.replace("### Added\n\n- **A new command.** Short.\n\n", "")
 
+# Pins that the bump cannot move, each with the form in which it can.
+PIN = "evidentia-core>=0.13.3,<0.14.0"
+UNMOVABLE_PINS = {
+    "evidentia-core<0.14.0,>=0.13.3": PIN,
+    "evidentia-core >=0.13.3, <0.14.0": PIN,
+    "evidentia_core>=0.13.3,<0.14.0": PIN,
+    "Evidentia-Core>=0.13.3,<0.14.0": PIN,
+    "evidentia-core": PIN,
+    "evidentia-core>=0.13.3": PIN,
+    "evidentia-core>=0.13.3,<0.15.0rc1": PIN,
+    "evidentia-core>=0.13.3,<0.14.0,!=0.13.2": PIN,
+    "evidentia-core [worm]>=0.13.3,<0.14.0": "evidentia-core[worm]>=0.13.3,<0.14.0",
+    "evidentia_core[worm, ai]~=0.13.3; python_version > '3'": (
+        "evidentia-core[ai,worm]>=0.13.3,<0.14.0; python_version > '3'"
+    ),
+}
+
 
 @pytest.mark.parametrize(
     ("target", "name", "text", "message"),
@@ -297,23 +314,29 @@ NO_NOTES = SHORT_NOTES.replace("### Added\n\n- **A new command.** Short.\n\n", "
             (
                 "0.14.0rc1",
                 AI,
-                START[AI].replace("evidentia-core>=0.13.3,<0.14.0", pin),
-                rf"`>=0\.13\.3,<0\.14\.0`.*{re.escape(f'{AI} [dependencies] {pin!r}')}",
+                START[AI].replace(PIN, pin),
+                rf"`>=0\.13\.3,<0\.14\.0`.*{re.escape(f'{AI} [dependencies] {pin!r} -> {form!r}')}\n",
             )
-            for pin in (
-                "evidentia-core<0.14.0,>=0.13.3",
-                "evidentia-core >=0.13.3, <0.14.0",
-                "evidentia_core>=0.13.3,<0.14.0",
-                "evidentia-core",
-                "evidentia-core>=0.13.3",
-                "evidentia-core>=0.13.3,<0.15.0rc1",
-            )
+            for pin, form in UNMOVABLE_PINS.items()
         ),
         (
             "0.14.0",
             AI,
             f'{START[AI]}[project.optional-dependencies]\nworm = ["evidentia-core[worm]>=0.10.0,<0.11.0"]\n',
-            r"\[optional-dependencies\.worm\] 'evidentia-core\[worm\]>=0\.10\.0,<0\.11\.0'",
+            r"\[optional-dependencies\.worm\] 'evidentia-core\[worm\]>=0\.10\.0,<0\.11\.0'"
+            r" -> 'evidentia-core\[worm\]>=0\.13\.3,<0\.14\.0'\n",
+        ),
+        (
+            "0.14.0rc1",
+            AI,
+            START[AI].replace(PIN, "evidentia-core=="),
+            r"\[dependencies\] 'evidentia-core==', which is not a valid requirement\n",
+        ),
+        (
+            "0.14.0rc1",
+            "scripts/version_tracked_files.yaml",
+            re.sub(r".*workspace_pins.*\n", "", MANIFEST),
+            rf"{re.escape(f'[dependencies] {PIN!r}')}, which needs a workspace_pins entry.*version_tracked_files\.yaml\n",
         ),
         (
             "0.14.0rc1",
@@ -363,6 +386,12 @@ NO_NOTES = SHORT_NOTES.replace("### Added\n\n- **A new command.** Short.\n\n", "
             README.replace("# Evidentia\n", "# Evidentia\n" + "x" * 11_000),
             r"README\.md.*bytes.*11300.*CHANGELOG\.md",
         ),
+        (
+            "0.14.0",
+            "CHANGELOG.md",
+            START["CHANGELOG.md"].replace("### Added", "**Theme**: *v0.14.0rc1 A new command*.\n\n### Added"),
+            r"v0\.14\.0 would name 'v0\.14\.0rc1'.*reword the theme.*CHANGELOG\.md",
+        ),
     ],
 )
 def test_an_edit_that_cannot_be_made_stops_all_of_them(
@@ -372,6 +401,14 @@ def test_an_edit_that_cannot_be_made_stops_all_of_them(
     with pytest.raises(SystemExit, match=rf"(?s){message}.*No file was changed"):
         bump.main(["--to", target])
     assert here.changed() == set()
+
+
+@pytest.mark.parametrize("form", sorted(set(UNMOVABLE_PINS.values())))
+def test_a_pin_in_the_form_that_the_refusal_asks_for_is_moved(repo: Callable[..., Repo], form: str) -> None:
+    here = repo(overrides={AI: START[AI].replace(PIN, form)})
+    assert bump.main(["--to", "0.14.0rc1"]) == 0
+    moved = form.replace(">=0.13.3,<0.14.0", ">=0.14.0rc1,<0.15.0")
+    assert f'"{moved}"' in here.text(AI)
 
 
 # ── What it writes ─────────────────────────────────────────────────────

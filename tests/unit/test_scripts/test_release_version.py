@@ -232,13 +232,15 @@ def test_the_repository_is_on_its_latest_final_or_on_a_candidate_for_a_later_one
     assert current > final if current.is_prerelease else current == final
 
 
-# One digit class, a dot, another digit class: the core of any dotted-number pattern, whether it is
-# written for Python, grep or a shell glob.
+# One digit class, a dot, another digit class: the core of any dotted-number pattern. Whatever else
+# stands between them is syntax for groups, repeats, alternatives and escapes. Skipping all of it
+# covers Python, grep, sed, jq and shell globs.
 _DIGIT = r"(?:\\d|\[[0-9]-9\]|\[\[:digit:\]\])"
-_OPEN = r"(?:\((?:\?(?::|P?<\w+>))?)*"
-_DOTTED_NUMBER_PATTERN = re.compile(
-    _DIGIT + r"(?:[+*?]|\{[0-9,]+\})?\)*" + _OPEN + r"(?:\\\.|\[\.\]|\.)" + _OPEN + r"(?:0\|)?" + _DIGIT
-)
+_SYNTAX = r"(?:[\\()+*?:]|P?<\w+>|\{[0-9,]+\\?\}|0\\?\||\|0)*"
+# One class for the digits and the dot counts only after a `v`. Anywhere else it can be for the version
+# of another tool, like `pip[0-9.]*`.
+_DIGITS_AND_DOT = r"\[(?:\\?\.|0-9|\\d|\[:digit:\]){2,}\]"
+_DOTTED_NUMBER_PATTERN = re.compile(rf"{_DIGIT}{_SYNTAX}(?:\.|\[\\?\.\]){_SYNTAX}{_DIGIT}|v{_SYNTAX}{_DIGITS_AND_DOT}")
 _NOT_OUR_VERSION = {
     "scripts/release_version.py": "the definition itself",
     "scripts/check_doc_counts.py": "a percentage in a badge URL",
@@ -259,8 +261,9 @@ def _patterns_in(path: Path) -> list[str]:
     return [line.strip() for line in text.splitlines() if _DOTTED_NUMBER_PATTERN.search(line)]
 
 
-def test_the_detector_knows_the_shapes_a_copy_takes() -> None:
-    for copy in (
+@pytest.mark.parametrize(
+    "copy",
+    [
         r"\d+\.\d+\.\d+",
         r"0\.(?:[7-9]|[1-9][0-9])\.\d+",
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)",
@@ -270,9 +273,37 @@ def test_the_detector_knows_the_shapes_a_copy_takes() -> None:
         r"v?(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(?:-?rc\.?(?P<rc>\d+))?",
         r"^v(?<major>[0-9]+)\.(?<minor>[0-9]+)$",
         r"^v[[:digit:]]+\.[[:digit:]]+\.[[:digit:]]+$",
-    ):
-        assert _DOTTED_NUMBER_PATTERN.search(copy), copy
-    assert not _DOTTED_NUMBER_PATTERN.search(r"\d{4}-\d{2}-\d{2}")
+        r"(?:[1-9][0-9]*|0)\.(?:[1-9][0-9]*|0)",
+        r"(?:\d+\.){2}\d+",
+        # Plain grep and sed want a backslash before the signs that other dialects take without one.
+        r"^v[0-9]\+\.[0-9]\+\.[0-9]\+$",
+        r"[0-9]\{1,\}\.[0-9]\{1,\}",
+        r"s/^v\([0-9]*\)\.\([0-9]*\)\..*/\1.\2/",
+        r"\(0\|[1-9][0-9]*\)\.\(0\|[1-9][0-9]*\)",
+        # A jq program in a workflow, where the dot has two of them.
+        r'test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")',
+        "v[0-9.]+",
+        "v[.0-9]+",
+        r"v?(?P<version>[\d.]+)",
+        "v[[:digit:].]+",
+    ],
+)
+def test_the_detector_knows_the_shapes_a_copy_takes(copy: str) -> None:
+    assert _DOTTED_NUMBER_PATTERN.search(copy)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        r"\d{4}-\d{2}-\d{2}",
+        r"[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}",
+        "v[0-9]+",
+        "pip[0-9.]*",
+        "[A-Za-z0-9._-]+",
+    ],
+)
+def test_the_detector_leaves_other_patterns_alone(other: str) -> None:
+    assert not _DOTTED_NUMBER_PATTERN.search(other)
 
 
 def test_no_second_copy_of_the_version_pattern() -> None:
