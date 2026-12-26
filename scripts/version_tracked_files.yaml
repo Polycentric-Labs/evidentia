@@ -500,6 +500,7 @@ anchors:
       Single literal each.
   - path: "docs/wiki/1-getting-started/quickstart.md"
     line_contains: "@refs/tags/v"
+    follows: latest_final
     desc: >-
       The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines next
       to them, which must name the same tag. Single in-family literal each.
@@ -525,6 +526,7 @@ anchors:
       illustration.
   - path: "docs/wiki/1-getting-started/installation.md"
     line_contains: "@refs/tags/v"
+    follows: latest_final
     desc: >-
       The `--certificate-identity '...release.yml@refs/tags/vX.Y.Z'` lines of the
       cosign verify recipe, which must name the same tag as the image. Single

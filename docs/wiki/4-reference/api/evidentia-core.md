@@ -46,6 +46,7 @@ Public submodules + subpackages of `evidentia_core` (import directly, e.g. `from
 - `evidentia_core.retention`
 - `evidentia_core.retention_metadata_store`
 - `evidentia_core.risk_quant`
+- `evidentia_core.schema_version`
 - `evidentia_core.security`
 - `evidentia_core.tprm`
 - `evidentia_core.vendor_store`

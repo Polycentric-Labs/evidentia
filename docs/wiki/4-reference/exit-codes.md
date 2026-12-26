@@ -38,6 +38,7 @@ means that the command never exits with that code.
 | Command | 0 | 3 | 4 | 5 |
 |---|---|---|---|---|
 | `gap diff` | The two reports were compared. | Only with `--fail-on-regression`: a gap opened, or an existing one became more severe. | Only with `--fail-on-regression`: the head report leaves out a framework of the base report, so its gaps were not compared. | |
+| `gap analyze` | The report is written, and no evidence in it is known to be missing. | | With `--format oscal-ar`: a collection run behind the embedded evidence is incomplete. The report is written and says what is missing. `--allow-incomplete` turns this into 0. | |
 | `oscal verify` | At least one check ran, and all of them passed. | A digest or a signature does not verify, the document says something about the completeness of its evidence that the evidence does not show, an envelope came without `--verify-key`, or `--require-signature` is set and no signature was checked. | | There was nothing to check, or every check was skipped. |
 | `eval verify` | The signature is valid. | The signature is not valid. | | Offline mode skipped the check. |
 | `eval stub-smoke` | The determinism rate reaches the threshold. | The rate is below the threshold, or a replay gave a different output. | | |
@@ -48,7 +49,7 @@ means that the command never exits with that code.
 | `poam calendar` | No milestone is overdue. One that is due soon still counts as on time. | A milestone is overdue. | A record in the store could not be read. | The store holds no milestone. |
 | `doctor --check-air-gap` | No row says `REVIEW CONFIG`. | At least one row does. | | |
 | `mcp doctor` | The MCP server is ready to start. | One of its tools is missing, or no framework is installed. | | |
-| `collect`, except `collect ocsf` and `collect convert` | The collection is complete. | | Some of the requested evidence is missing. `--allow-incomplete` turns this into 0. | |
+| `collect`, except `collect ocsf` and `collect convert` | The collection is complete. | | Some of the requested evidence is missing. `--allow-incomplete` turns this into 0. [When a run is incomplete](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/run-collectors.md#when-a-run-is-incomplete) lists the reasons. | |
 
 All other commands exit 0 when they finished, and 1 or 2 when they did not. That
 includes `collect ocsf` and `collect convert`, which change the format of
@@ -195,6 +196,7 @@ several commands exited 0 whatever they found.
 | `doctor --check-air-gap` | A row to review | 0 | 3 |
 | `mcp doctor` | A missing tool, or no framework | 1 | 3 |
 | `collect` | An incomplete result | 1, or 0 without a word | 4 |
+| `gap analyze --format oscal-ar` | A run record that says the embedded evidence is incomplete | 0 | 4 |
 
 Three things follow from that:
 

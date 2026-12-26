@@ -840,6 +840,44 @@
         ],
         "type": "string"
       },
+      "AuthenticationRequired": {
+        "additionalProperties": false,
+        "description": "Wire shape of the 401 that ``AuthProviderMiddleware`` sends.\n\n``reason`` and ``provider`` stand beside ``detail`` and not inside it, because clients read them\nthere from before the envelope existed.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the AuthProvider that refused. Present only when one is configured.",
+            "title": "Provider"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the AuthProvider refused the credential. Present only when one is configured.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AuthenticationRequired",
+        "type": "object"
+      },
       "AzureTarget": {
         "additionalProperties": false,
         "properties": {
@@ -2853,6 +2891,14 @@
             "title": "Due Soon",
             "type": "array"
           },
+          "left_out_slugs": {
+            "description": "Cadences that were not checked: they are not in entries, and none of their stored evidence counts (use_evidence_store only).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out Slugs",
+            "type": "array"
+          },
           "overdue": {
             "items": {
               "$ref": "#/components/schemas/CheckCycleRow"
@@ -2871,6 +2917,20 @@
             },
             "title": "Unknown Slugs",
             "type": "array"
+          },
+          "unreadable_files": {
+            "description": "The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Files",
+            "type": "array"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored evidence records could not be read (use_evidence_store only).",
+            "title": "Unreadable Records",
+            "type": "integer"
           },
           "window_days": {
             "title": "Window Days",
@@ -7881,7 +7941,7 @@
             "type": "string"
           },
           "entries": {
-            "description": "Every gap key present in base or head (or both)",
+            "description": "Every gap key present in base or head (or both), except the base gaps that head lacks because it did not analyze their framework",
             "items": {
               "$ref": "#/components/schemas/GapDiffEntry"
             },
@@ -7894,6 +7954,14 @@
               "type": "string"
             },
             "title": "Frameworks Analyzed",
+            "type": "array"
+          },
+          "frameworks_missing_from_head": {
+            "description": "Frameworks that the base report analyzed and the head report did not. Their gaps count neither as open nor as closed",
+            "items": {
+              "type": "string"
+            },
+            "title": "Frameworks Missing From Head",
             "type": "array"
           },
           "generated_at": {
@@ -8105,8 +8173,40 @@
       },
       "GapExportRequest": {
         "additionalProperties": false,
-        "description": "Body of `POST /api/gap/export`.\n\nCarries a full :class:`GapAnalysisReport` (the object the UI already\nholds after `POST /api/gap/analyze`) plus a target ``format``. The\nendpoint reuses the CLI's :func:`evidentia_core.gap_analyzer.export_report`\nemitters and streams the serialized artifact back as a download — no\nre-implementation of any format on the API side.\n\n``report_key`` is accepted as an alternative source so a caller can\nexport a report already persisted in the gap store without re-sending\nthe whole body. Exactly one of ``report`` / ``report_key`` must be set.",
+        "description": "Body of `POST /api/gap/export`.\n\nCarries a full :class:`GapAnalysisReport` (the object the UI already\nholds after `POST /api/gap/analyze`) plus a target ``format``. The\nendpoint reuses the CLI's :func:`evidentia_core.gap_analyzer.export_report`\nemitters and streams the serialized artifact back as a download — no\nre-implementation of any format on the API side.\n\n``report_key`` is accepted as an alternative source so a caller can\nexport a report already persisted in the gap store without re-sending\nthe whole body. Exactly one of ``report`` / ``report_key`` must be set.\n\n``findings`` and ``collection_manifests`` are the evidence for an\n``oscal-ar`` document, as a collect route returns them. They match the\nCLI's ``--findings`` and ``--collection-manifest``.",
         "properties": {
+          "collection_manifests": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CollectionManifest"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Run records of those findings, for oscal-ar only. The document then states whether its evidence is complete. A record that matches none of the findings is refused, unless the run reported none.",
+            "title": "Collection Manifests"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SecurityFinding"
+                },
+                "maxItems": 100000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collector findings to embed as evidence, for oscal-ar only. A finding whose run has no record in collection_manifests is marked not-recorded in the document.",
+            "title": "Findings"
+          },
           "format": {
             "default": "json",
             "description": "One of: json, csv, markdown, oscal-ar, sarif, ocsf, ocsf-detection, cyclonedx-vex. OCSF formats (ocsf, ocsf-detection) require the server's [ocsf] extra; cyclonedx-vex / oscal-ar are always available.",
@@ -8326,9 +8426,20 @@
         "properties": {
           "auth_configured": {
             "default": false,
-            "description": "True when an API AuthProvider is configured. False = an anonymous deployment; the web console reads this to gate credentialed / network-egress actions (collect, integrations) per the v0.10.12 threat model and to show an unsecured-deployment notice.",
+            "description": "True when an AuthProvider is configured, so that every data route needs a credential. False: only callers on the server's own machine get in. The web console offers credentialed and network-egress actions (collect, integrations) only when this is true.",
             "title": "Auth Configured",
             "type": "boolean"
+          },
+          "loopback_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the caller may do without a credential. Set only in the answer to a caller on the server's own machine, and null once an AuthProvider is configured."
           },
           "status": {
             "description": "'ok' when the server is serving requests.",
@@ -14617,6 +14728,17 @@
         ],
         "title": "RiskQuantifyRequest",
         "type": "object"
+      },
+      "Role": {
+        "description": "Canonical RBAC roles, ordered ``reader < editor < admin``.\n\nString values match the policy-file YAML serialization. The\nordering is enforced via :meth:`outranks` so callers don't\nhardcode the role hierarchy.",
+        "enum": [
+          "reader",
+          "editor",
+          "admin",
+          "deny"
+        ],
+        "title": "Role",
+        "type": "string"
       },
       "RowMetadata": {
         "additionalProperties": false,
@@ -21189,7 +21311,7 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "Required on every /api route once the server is started with --auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, version and schema paths stay open. Not enforced on this server (no token file configured).",
+        "description": "Required on every /api route once the server is started with --auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, version and schema paths stay open. Not enforced on this server: without a token file it answers only callers on the same machine.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -21265,7 +21387,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -21391,7 +21513,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -21845,7 +21967,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -21930,7 +22052,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -21995,7 +22117,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -22080,7 +22202,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -22156,7 +22278,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -22240,7 +22362,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -22391,7 +22513,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "409": {
             "content": {
@@ -22509,7 +22631,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "409": {
             "content": {
@@ -22735,7 +22857,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -22857,7 +22979,14 @@
             "description": "Successful Response"
           },
           "401": {
-            "description": "Existing authentication middleware response."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationRequired"
+                }
+              }
+            },
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "description": "Configured authentication and granted read/write permission are required."
@@ -23790,34 +23919,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -23993,34 +24099,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -24742,34 +24825,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -25700,34 +25760,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -26094,34 +26131,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -26264,34 +26278,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "detail": {
-                      "type": "string"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "detail",
-                    "reason",
-                    "provider"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthenticationRequired"
                 }
               }
             },
-            "description": "API authentication required."
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "content": {
@@ -27690,7 +27681,7 @@
     },
     "/api/conmon/check": {
       "post": {
-        "description": "Batch attention-state check across multiple cadences.\n\nReturns cycles bucketed into overdue / due_soon / current.\nUnknown slugs are collected separately (not errored).",
+        "description": "Batch attention-state check across multiple cadences.\n\nReturns cycles bucketed into overdue / due_soon / current.\nUnknown slugs are collected separately (not errored). So is evidence\nthat could not be used: an empty ``overdue`` list covers everything\nonly when ``unknown_slugs``, ``left_out_slugs`` and\n``unreadable_files`` are empty as well.",
         "operationId": "check_conmon_cycles_api_conmon_check_post",
         "requestBody": {
           "content": {
@@ -27826,7 +27817,7 @@
     },
     "/api/conmon/dedup-list": {
       "get": {
-        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N}``. Each entry is\n    ``{cadence_slug, state, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: open (read). No RBAC gate.",
+        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N}``. Each entry is\n    ``{cadence_slug, state, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: needs the ``read`` action.",
         "operationId": "list_conmon_dedup_api_conmon_dedup_list_get",
         "parameters": [
           {
@@ -27947,7 +27938,7 @@
     },
     "/api/conmon/mark-completed": {
       "post": {
-        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n\nRBAC: ``require_role(\"write\")`` — denies under a deny-by-default\npolicy; inert under the permissive DEFAULT_POLICY.",
+        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n\nRBAC: ``require_role(\"write\")``.",
         "operationId": "mark_conmon_completed_api_conmon_mark_completed_post",
         "requestBody": {
           "content": {
@@ -27988,7 +27979,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -28165,7 +28156,14 @@
             "description": "Successful Response"
           },
           "401": {
-            "description": "Existing authentication middleware response."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationRequired"
+                }
+              }
+            },
+            "description": "The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
           },
           "403": {
             "description": "Configured authentication and granted read/write permission are required."
@@ -28380,7 +28378,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -28455,7 +28453,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -28530,7 +28528,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -29074,7 +29072,7 @@
     },
     "/api/gap/export": {
       "post": {
-        "description": "Export a gap report in an engine-supported format as a download.\n\nReuses :func:`evidentia_core.gap_analyzer.export_report` — the exact\nemitters behind the CLI's ``evidentia gap analyze --format ...`` — so\nthe API never re-implements a serialization. The artifact is returned\nwith a ``Content-Disposition: attachment`` header so the browser saves\nit directly.\n\nThe report source is either an inline ``report`` body (what the GUI\nholds after running an analysis) or a ``report_key`` referencing a\nsaved gap-store report. Exactly one must be supplied.",
+        "description": "Export a gap report in an engine-supported format as a download.\n\nReuses :func:`evidentia_core.gap_analyzer.export_report` — the exact\nemitters behind the CLI's ``evidentia gap analyze --format ...`` — so\nthe API never re-implements a serialization. The artifact is returned\nwith a ``Content-Disposition: attachment`` header so the browser saves\nit directly.\n\nThe report source is either an inline ``report`` body (what the GUI\nholds after running an analysis) or a ``report_key`` referencing a\nsaved gap-store report. Exactly one must be supplied.\n\nFor ``oscal-ar``, ``findings`` and ``collection_manifests`` add evidence\nand the records of the runs that collected it. The document says in its\n``collection-completeness`` props whether that evidence is complete.",
         "operationId": "export_api_gap_export_post",
         "requestBody": {
           "content": {
@@ -29103,7 +29101,7 @@
                 }
               }
             },
-            "description": "Unsupported/unavailable ``format``, ambiguous report source, or a malformed report key (``error: unsupported_format`` / ``feature_unavailable`` / ``invalid_body`` / ``invalid_id``)."
+            "description": "Unsupported/unavailable ``format``, ambiguous report source, a malformed report key, evidence with a format other than ``oscal-ar``, or a run record that does not belong to the findings (``error: unsupported_format`` / ``feature_unavailable`` / ``invalid_body`` / ``invalid_id``)."
           },
           "403": {
             "content": {
@@ -29369,7 +29367,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -29618,7 +29616,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -29693,7 +29691,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -29821,7 +29819,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -29944,7 +29942,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -29997,7 +29995,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -30131,7 +30129,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -30215,7 +30213,7 @@
     },
     "/api/health": {
       "get": {
-        "description": "Simple liveness probe — returns 200 when the server is serving requests.\n\nAlso reports ``auth_configured`` (whether an AuthProvider is wired on\n``app.state``) so the web console can gate credentialed actions and show an\nunsecured-deployment notice on an anonymous deployment. Stays unauthenticated\n(in ``UNAUTHENTICATED_PATHS``); ``auth_configured`` is not a secret — an\nanonymous caller already learns the API is unauthenticated by reaching it.",
+        "description": "Liveness probe: returns 200 when the server is serving requests.\n\nAnybody may ask, because the path is in ``UNAUTHENTICATED_PATHS``. The other\ntwo fields are for the web console. ``auth_configured`` tells it whether to\noffer credentialed actions, which gives away no more than the 401 of any\ndata route does. ``loopback_role`` tells a local caller what it may do\nwithout a credential. Everybody else gets null, whatever the setting is.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -31519,7 +31517,7 @@
     },
     "/api/oscal/verify": {
       "post": {
-        "description": "Verify an inline OSCAL Assessment Result document. READ-ONLY.\n\nRuns the chain-of-custody check: back-matter SHA-256 digests, then a\ndetached GPG signature (only ever present in offline-safe form here —\nno signature artifacts travel with inline content, so the signature\nlegs are typically \"not checked\"), then the Sigstore/Rekor identity\nleg (skipped in offline mode).\n\nReturns 200 with a structured verdict whether the document is valid\nOR invalid — a tampered AR is a NEGATIVE verdict, not a server error\n(the verification ran successfully and concluded the document is\nbad). 400 is reserved for input that cannot be verified at all\n(unparseable JSON, both-or-neither identity violation). Pydantic body\nvalidation failures surface as 422.",
+        "description": "Verify an inline OSCAL Assessment Result document. READ-ONLY.\n\nRuns the chain-of-custody check: back-matter SHA-256 digests, then a\ndetached GPG signature (only ever present in offline-safe form here —\nno signature artifacts travel with inline content, so the signature\nlegs are typically \"not checked\"), then the Sigstore/Rekor identity\nleg (skipped in offline mode).\n\nReturns 200 with a structured verdict whether the document is valid\nOR invalid — a tampered AR is a NEGATIVE verdict, not a server error\n(the verification ran successfully and concluded the document is\nbad). ``status`` is the answer: ``verified`` when at least one check\nran and all of them passed, ``failed`` when a check did not pass, and\n``not_verified`` when there was nothing to check or a check could not\nrun. ``skipped_checks`` lists what was left out and why, for example\nthe digest of evidence that is linked instead of embedded.\n\n400 is reserved for input that cannot be verified at all\n(unparseable JSON, both-or-neither identity violation). Pydantic body\nvalidation failures surface as 422.",
         "operationId": "verify_assessment_result_api_oscal_verify_post",
         "requestBody": {
           "content": {
@@ -32330,7 +32328,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "422": {
             "content": {
@@ -32398,7 +32396,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -32532,7 +32530,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -32615,7 +32613,7 @@
                 }
               }
             },
-            "description": "RBAC deny under an operator-configured policy (``error: rbac_denied``; inert under the default permissive policy). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
           },
           "404": {
             "content": {
@@ -33301,7 +33299,7 @@
     },
     "/api/tprm/vendors/{vendor_id}/dd-questionnaire/ingest": {
       "post": {
-        "description": "Parse + correlate a completed DD questionnaire (parse-only).\n\nMatches the ``evidentia tprm dd-questionnaire ingest`` CLI verb\nexactly: PARSES the posted completed-questionnaire document and\nCORRELATES the responses to the vendor record, then RETURNS the\ncorrelation result. It does NOT mutate or save the vendor and does\nNOT create an :class:`EvidenceRef` — persistence stays deferred,\nmatching the CLI's documented scope (the CLI parses + correlates,\nthen prints for review).\n\nThe core :func:`parse_completed_questionnaire` is file-based\n(extension-dispatched). Over HTTP the body IS the document, so it is\nwritten to an ephemeral ``.json`` temp file, parsed, and the temp\nfile is removed in a ``finally`` — no path/secret leakage and no\npersistent on-disk state.\n\nLocal parse only — no credentials, no network. Returns the parsed\n:class:`DDQuestionnaireIngestResult`.\n\nError contract (matches the rest of this router):\n\n  - 404 on shape-violation OR well-formed-unknown ``vendor_id``\n    (F-V08-DAST-1 widening pattern). The endpoint is vendor-scoped.\n  - 400 (F-V08-DAST-3 status normalization; structured detail per\n    the 2026-07-06 error-shape convergence, see\n    :mod:`evidentia_api.errors`) when the questionnaire content is\n    unparseable or correlates to no responses (nothing to ingest).\n    Pydantic auto-validation 422s (wrong-typed body) keep their\n    array-shape detail.\n\nNo ``require_role(\"write\")`` gate: a parse is a read-style operation\n(no vendor mutation), so it is open like the other read endpoints on\nthis router.",
+        "description": "Parse + correlate a completed DD questionnaire (parse-only).\n\nMatches the ``evidentia tprm dd-questionnaire ingest`` CLI verb\nexactly: PARSES the posted completed-questionnaire document and\nCORRELATES the responses to the vendor record, then RETURNS the\ncorrelation result. It does NOT mutate or save the vendor and does\nNOT create an :class:`EvidenceRef` — persistence stays deferred,\nmatching the CLI's documented scope (the CLI parses + correlates,\nthen prints for review).\n\nThe core :func:`parse_completed_questionnaire` is file-based\n(extension-dispatched). Over HTTP the body IS the document, so it is\nwritten to an ephemeral ``.json`` temp file, parsed, and the temp\nfile is removed in a ``finally`` — no path/secret leakage and no\npersistent on-disk state.\n\nLocal parse only — no credentials, no network. Returns the parsed\n:class:`DDQuestionnaireIngestResult`.\n\nError contract (matches the rest of this router):\n\n  - 404 on shape-violation OR well-formed-unknown ``vendor_id``\n    (F-V08-DAST-1 widening pattern). The endpoint is vendor-scoped.\n  - 400 (F-V08-DAST-3 status normalization; structured detail per\n    the 2026-07-06 error-shape convergence, see\n    :mod:`evidentia_api.errors`) when the questionnaire content is\n    unparseable or correlates to no responses (nothing to ingest).\n    Pydantic auto-validation 422s (wrong-typed body) keep their\n    array-shape detail.\n\nGated on ``read`` and not on ``write``: a parse is a read-style\noperation (no vendor mutation).",
         "operationId": "ingest_dd_questionnaire_api_tprm_vendors__vendor_id__dd_questionnaire_ingest_post",
         "parameters": [
           {
