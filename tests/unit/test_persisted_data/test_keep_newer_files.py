@@ -264,16 +264,17 @@ def test_a_gap_analysis_writes_its_report_beside_a_newer_snapshot(
     assert files(store) == before
 
 
+@pytest.mark.parametrize("source", ["inventory_path", "inventory_content"])
 def test_a_gap_analysis_over_rest_does_not_replace_a_newer_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Its clients fetch the report from the store later, so it does not answer as if the report was there."""
     store = tmp_path / "gaps"
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(store))
     inventory = copy_store(LATEST, "init_wizard", tmp_path) / "my-controls.yaml"
-    # Inventory text in the request gets a new place in the store each time, a file always the same one.
     monkeypatch.chdir(inventory.parent)
-    body = {"frameworks": ["nist-csf-2.0"], "inventory_path": inventory.name}
+    content = inventory.read_text(encoding="utf-8")
+    body = {"frameworks": ["nist-csf-2.0"], source: inventory.name if source == "inventory_path" else content}
     client = _client()
     assert client.post("/api/gap/analyze", json=body).status_code == 200
     add_field(min(store.glob("*.json")), "schema_version", 2)

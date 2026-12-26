@@ -6,6 +6,7 @@ a realistic fixture. No LLM calls; pure gap-arithmetic pipeline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 from datetime import datetime
@@ -15,6 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 from evidentia_core.gap_analyzer.reporter import export_report
+from evidentia_core.gap_store import list_reports
 from evidentia_core.models.gap import GapAnalysisReport
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -77,6 +79,64 @@ class TestGapAnalyze:
         assert r.status_code == 200
         assert r.json()["organization"] == "Overridden Org, Inc."
 
+    def test_an_inline_inventory_has_no_path(self, api_client: TestClient, meridian_inventory: str) -> None:
+        """The server writes it to a temporary file, which is nothing that the caller has to know."""
+        r = api_client.post(
+            "/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": meridian_inventory}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["inventory_source"] is None
+        assert r.json()["inventory_sha256"] == hashlib.sha256(meridian_inventory.encode("utf-8")).hexdigest()
+        assert Path(tempfile.gettempdir()).name not in r.text
+
+    def test_an_inventory_on_the_server_keeps_its_path(
+        self, api_client: TestClient, meridian_inventory: str, tmp_path: Path
+    ) -> None:
+        inventory = tmp_path / "my-controls.yaml"
+        inventory.write_text(meridian_inventory, encoding="utf-8")
+        r = api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_path": inventory.name})
+        assert r.status_code == 200, r.text
+        assert Path(r.json()["inventory_source"]) == inventory.resolve()
+        assert r.json()["inventory_sha256"] is None
+
+    def test_a_changed_inventory_can_be_compared_with_the_earlier_one(self, api_client: TestClient) -> None:
+        """The console uploads a file, and its Gap Diff page needs both reports."""
+        for status in ("not_implemented", "implemented"):
+            inventory = {"organization": "Acme", "controls": [{"id": "CC6.1", "status": status}]}
+            request = {
+                "frameworks": ["soc2-tsc"],
+                "inventory_format": "json",
+                "inventory_content": json.dumps(inventory),
+            }
+            assert api_client.post("/api/gap/analyze", json=request).status_code == 200
+
+        head, base = (row["key"] for row in api_client.get("/api/gap/reports").json()["reports"])
+        diff = api_client.post("/api/gap/diff", json={"base_key": base, "head_key": head})
+        assert diff.status_code == 200, diff.text
+        assert [entry["control_id"] for entry in diff.json()["entries"] if entry["status"] == "closed"] == ["CC6.1"]
+
+    def test_the_next_run_takes_the_place_of_the_last(self, api_client: TestClient, meridian_inventory: str) -> None:
+        request = {"frameworks": ["soc2-tsc"], "inventory_content": meridian_inventory}
+        runs = [api_client.post("/api/gap/analyze", json=request).json()["id"] for _ in range(2)]
+
+        stored = api_client.get("/api/gap/reports").json()["reports"]
+        assert len(stored) == 1
+        assert api_client.get(f"/api/gap/reports/{stored[0]['key']}").json()["id"] == runs[1]
+
+    @pytest.mark.parametrize("named_in", ["request", "inventory"])
+    def test_two_systems_of_one_organization_keep_their_reports(self, api_client: TestClient, named_in: str) -> None:
+        for system in ("Payroll", "Web Shop"):
+            inventory = {"organization": "Acme", "controls": [{"id": "CC6.1", "status": "implemented"}]}
+            request: dict[str, Any] = {"frameworks": ["soc2-tsc"], "inventory_format": "json"}
+            (request if named_in == "request" else inventory)["system_name"] = system
+            r = api_client.post("/api/gap/analyze", json={**request, "inventory_content": json.dumps(inventory)})
+            assert r.status_code == 200, r.text
+            assert r.json()["system_name"] == system
+
+        stored = api_client.get("/api/gap/reports").json()["reports"]
+        names = [api_client.get(f"/api/gap/reports/{entry['key']}").json()["system_name"] for entry in stored]
+        assert sorted(names) == ["Payroll", "Web Shop"]
+
 
 class TestGapReports:
     def test_empty_store_returns_empty_list(self, api_client: TestClient) -> None:
@@ -107,6 +167,33 @@ class TestGapReports:
             "frameworks_analyzed",
         }
         assert report_meta["organization"]
+
+    def test_the_rows_of_two_runs_can_be_told_apart(self, api_client: TestClient) -> None:
+        """Two runs of one inventory may differ in this name only, and a push starts from a row."""
+        inventory = json.dumps({"organization": "Acme", "controls": [{"id": "CC6.1", "status": "implemented"}]})
+        names = {"Payroll 2026-11", "Payroll 2026-12", None}
+        for name in names:
+            request = {"frameworks": ["soc2-tsc"], "inventory_content": inventory, "inventory_format": "json"}
+            r = api_client.post("/api/gap/analyze", json={**request, "system_name": name})
+            assert r.status_code == 200, r.text
+
+        rows = api_client.get("/api/gap/reports").json()["reports"]
+        assert len(rows) == 3
+        for row in rows:
+            report = api_client.get(f"/api/gap/reports/{row['key']}").json()
+            assert row["system_name"] == report["system_name"]
+        assert {row["system_name"] for row in rows} == names
+
+    def test_a_report_from_before_the_system_name_has_a_row(
+        self, api_client: TestClient, meridian_inventory: str
+    ) -> None:
+        api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": meridian_inventory})
+        (path,) = list_reports()
+        report = json.loads(path.read_text(encoding="utf-8"))
+        del report["system_name"]
+        path.write_text(json.dumps(report), encoding="utf-8")
+        (row,) = api_client.get("/api/gap/reports").json()["reports"]
+        assert (row["organization"], row["system_name"]) == (report["organization"], None)
 
 
 class TestGapExport:

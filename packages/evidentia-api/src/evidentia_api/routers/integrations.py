@@ -5,12 +5,19 @@ variables the server process sees; no secrets ever flow through
 browser-visible state. ``GET /api/integrations/jira/status`` returns
 a "configured/not" boolean + the project + the authenticated user's
 display name — never the API token value.
+
+The routes are plain functions, because FastAPI runs those in a thread and a
+slow outside system then does not hold up other requests.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
+import reprlib
+import threading
 import uuid
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -19,6 +26,8 @@ from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.gap_store import (
     InvalidReportKeyError,
     load_report_by_key,
+    save_report,
+    store_lock,
 )
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.network_guard import OfflineViolationError, SSRFBlockedError
@@ -86,17 +95,38 @@ def _load_report(key: str) -> GapAnalysisReport:
     return report
 
 
-def _save_report(report: GapAnalysisReport) -> None:
-    from evidentia_core.gap_store import save_report
+def _save_report(key: str, report: GapAnalysisReport) -> None:
+    """Save what Jira changed, unless a newer analysis has replaced the report in the meantime."""
+    with store_lock:
+        stored = load_report_by_key(key)
+        if stored is not None and stored.id != report.id:
+            logger.warning("A new analysis, %s, replaced gap report %s during a Jira run.", stored.id, report.id)
+            return
+        save_report(report)
 
-    save_report(report)
+
+_turn = threading.Lock()
+
+
+def _in_turn[**P, R](route: Callable[P, R]) -> Callable[P, R]:
+    """Let only one route at a time write to an outside system.
+
+    Two pushes at once would both look for an issue, find none and create it twice.
+    """
+
+    @functools.wraps(route)
+    def wait_and_run(*args: P.args, **kwargs: P.kwargs) -> R:
+        with _turn:
+            return route(*args, **kwargs)
+
+    return wait_and_run
 
 
 # ── Jira status ──────────────────────────────────────────────────────────
 
 
 @router.get("/integrations/jira/status")
-async def jira_status() -> dict[str, Any]:
+def jira_status() -> dict[str, Any]:
     """Return whether Jira is configured + basic connection info.
 
     Never includes the API token value. Calls ``JiraClient.test_connection``
@@ -161,13 +191,17 @@ async def jira_status() -> dict[str, Any]:
     responses=error_responses(
         {
             403: "Write permission denied (``error: rbac_denied``).",
-            400: "Malformed ``report_key`` (``error: invalid_id``).",
+            400: (
+                "Malformed ``report_key`` (``error: invalid_id``) or invalid "
+                "``max_issues`` body field (``error: invalid_field``)."
+            ),
             404: "No such stored report (``error: not_found``).",
             503: ("Jira env configuration incomplete (``error: credentials_missing``)."),
         }
     ),
 )
-async def jira_push(
+@_in_turn
+def jira_push(
     report_key: str,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -177,7 +211,8 @@ async def jira_push(
 
     - ``severity_filter``: list of severity strings
       (e.g. ``["critical", "high"]``)
-    - ``max_issues``: int cap for total creations
+    - ``max_issues``: create at most this many issues (default: one for
+      every open gap)
     """
     from evidentia_integrations.jira import (
         JiraClient,
@@ -196,9 +231,15 @@ async def jira_push(
     severity_filter: set[str] | None = None
     if isinstance(body.get("severity_filter"), list):
         severity_filter = {str(s).lower() for s in body["severity_filter"] if isinstance(s, str)}
-    max_issues = None
-    if isinstance(body.get("max_issues"), int):
-        max_issues = int(body["max_issues"])
+    max_issues = body.get("max_issues")
+    # bool is a kind of int in Python, and true is no number of issues.
+    if max_issues is not None and (type(max_issues) is not int or max_issues < 0):
+        raise api_error(
+            400,
+            "invalid_field",
+            f"max_issues must be a JSON integer, 0 or more; got {reprlib.repr(max_issues)}",
+            field="max_issues",
+        )
 
     with JiraClient(cfg) as client:
         result = push_open_gaps(
@@ -210,7 +251,7 @@ async def jira_push(
 
     # Persist the updated report — push_open_gaps stamps jira_issue_key
     # onto gaps it created issues for.
-    _save_report(report)
+    _save_report(report_key, report)
 
     return {
         "created": result.created,
@@ -236,7 +277,8 @@ async def jira_push(
         }
     ),
 )
-async def jira_sync(report_key: str) -> dict[str, Any]:
+@_in_turn
+def jira_sync(report_key: str) -> dict[str, Any]:
     """Pull status from Jira for every linked gap in the report.
 
     Mutates the in-memory report and persists it back to the gap store
@@ -259,7 +301,7 @@ async def jira_sync(report_key: str) -> dict[str, Any]:
     with JiraClient(cfg) as client:
         result = sync_report(report, client)
 
-    _save_report(report)
+    _save_report(report_key, report)
 
     return {
         "updated": result.updated,
@@ -270,7 +312,7 @@ async def jira_sync(report_key: str) -> dict[str, Any]:
 
 
 @router.get("/integrations/jira/status-map")
-async def jira_status_map() -> dict[str, dict[str, str]]:
+def jira_status_map() -> dict[str, dict[str, str]]:
     """Return the current GapStatus ↔ Jira-status mapping for UI rendering."""
     from evidentia_integrations.jira import (
         GAP_STATUS_TO_JIRA_STATUS,
@@ -309,7 +351,8 @@ async def jira_status_map() -> dict[str, dict[str, str]]:
         }
     ),
 )
-async def tableau_publish(
+@_in_turn
+def tableau_publish(
     report_key: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
@@ -501,7 +544,8 @@ async def tableau_publish(
         }
     ),
 )
-async def powerbi_publish(
+@_in_turn
+def powerbi_publish(
     report_key: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
@@ -637,7 +681,7 @@ async def powerbi_publish(
 
 
 @router.get("/integrations/servicenow/status")
-async def servicenow_status() -> dict[str, Any]:
+def servicenow_status() -> dict[str, Any]:
     """Return whether ServiceNow is configured + a connectivity probe.
 
     Connectivity/config probe only — does NOT create any records.
@@ -721,7 +765,8 @@ async def servicenow_status() -> dict[str, Any]:
         }
     ),
 )
-async def servicenow_push(
+@_in_turn
+def servicenow_push(
     report_key: str,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:

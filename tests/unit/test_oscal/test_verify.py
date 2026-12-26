@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -540,6 +541,7 @@ def test_require_signature_satisfied_by_dsse(tmp_path: Path) -> None:
 # ── status: verified, failed or not_verified ─────────────────────────────
 
 LINK_UUID = "33333333-3333-4333-8333-333333333333"
+HALF_A_PAIR = chr(0xD800)
 
 
 def _link(**extra: Any) -> dict[str, Any]:
@@ -695,14 +697,120 @@ def test_the_evidence_of_the_model_is_checked_whatever_stands_before_it(tmp_path
     assert verify_ar_file(path).status == "failed"
 
 
-def test_every_model_in_the_document_is_checked(tmp_path: Path) -> None:
-    good = json.loads(_document(tmp_path).read_text(encoding="utf-8"))["assessment-results"]
-    path = _document(tmp_path, tampered=True)
-    rewritten = json.loads(path.read_text(encoding="utf-8"))["assessment-results"]
-    path.write_text(json.dumps({"assessment-results": good, "profile": rewritten}), encoding="utf-8")
+def _model(folder: Path, *, tampered: bool) -> dict[str, Any]:
+    document = json.loads(_document(folder, tampered=tampered).read_text(encoding="utf-8"))
+    model: dict[str, Any] = document["assessment-results"]
+    return model
+
+
+@pytest.mark.parametrize("tampered", [False, True], ids=["intact", "rewritten"])
+@pytest.mark.parametrize("second", ["profile", "assessment-results"])
+def test_a_document_with_two_models_is_refused(tmp_path: Path, second: str, tampered: bool) -> None:
+    """JSON readers keep one of two equal names, so the verdict would hold for one of the two only."""
+    intact = json.dumps(_model(tmp_path, tampered=False))
+    other = json.dumps(_model(tmp_path, tampered=tampered))
+    path = tmp_path / "ar.json"
+    # The model with the name that a reader drops comes first.
+    path.write_text(f'{{"{second}": {other}, "assessment-results": {intact}}}', encoding="utf-8")
     report = verify_ar_file(path)
-    assert sorted(check.valid for check in report.digest_checks) == [False, True]
-    assert report.status == "failed"
+    assert (report.status, report.overall_valid) == ("not_verified", False)
+    assert report.errors == [
+        f"Not an OSCAL document: more than one OSCAL model at the top level ({second}, assessment-results)"
+    ]
+    assert report.digest_checks == []
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [("notes", "notes"), ("Assessment-Results", "Assessment-Results"), ("", ""), (HALF_A_PAIR, "?")],
+    ids=["any-name", "model-in-other-letters", "empty", "half-a-surrogate-pair"],
+)
+@pytest.mark.parametrize("first", [True, False], ids=["before-the-model", "after-the-model"])
+def test_an_object_beside_the_model_is_listed_as_skipped(tmp_path: Path, name: str, shown: str, first: bool) -> None:
+    """OSCAL has no such object, but another reader may take it for the model. Go ignores the case of a name."""
+    beside = {name: _model(tmp_path, tampered=True)}
+    path = _document(tmp_path)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**beside, **document} if first else {**document, **beside}), encoding="utf-8")
+    report = verify_ar_file(path)
+    (skipped,) = report.skipped_checks
+    assert (skipped.check, skipped.resource_uuid, skipped.title) == ("digest", "", shown)
+    assert "no OSCAL model" in skipped.reason
+    assert [check.valid for check in report.digest_checks] == [True]
+    assert (report.status, report.errors) == ("verified", [])
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [("state", "satisfied"), ("back-matter", {"resources": []})],
+    ids=["state-of-a-finding", "evidence"],
+)
+def test_a_name_that_occurs_twice_in_an_object_is_refused(tmp_path: Path, name: str, other: Any) -> None:
+    """Parsing drops the first of the two values, so the digests and the signature fit whatever it says."""
+    ar, pub = _signed_ar(tmp_path)
+    genuine = _document(tmp_path).read_text(encoding="utf-8")
+    ar.write_text(genuine, encoding="utf-8")
+    keysign.sign_oscal_file(ar, key_path=tmp_path / "k.key")
+    assert verify_ar_file(ar, verify_key_path=pub).status == "verified"
+
+    changed = genuine.replace(f'"{name}":', f'"{name}": {json.dumps(other)}, "{name}":')
+    assert changed != genuine
+    assert json.loads(changed) == json.loads(genuine)
+    ar.write_text(changed, encoding="utf-8")
+    report = verify_ar_file(ar, verify_key_path=pub)
+    assert (report.status, report.overall_valid) == ("not_verified", False)
+    (error,) = report.errors
+    assert error.startswith(f"Repeated name in an object: '{name}'")
+    assert (report.digest_checks, report.dsse_signature_valid) == ([], None)
+
+
+@pytest.mark.parametrize("name", [HALF_A_PAIR, ""], ids=["half-a-surrogate-pair", "empty"])
+def test_any_repeated_name_is_refused_with_an_error_that_can_be_encoded(tmp_path: Path, name: str) -> None:
+    path = _document(tmp_path)
+    twice = f"{json.dumps(name)}: 1, {json.dumps(name)}: 2, "
+    path.write_text("{" + twice + path.read_text(encoding="utf-8")[1:], encoding="utf-8")
+    report = verify_ar_file(path)
+    assert report.status == "not_verified"
+    (error,) = report.errors
+    assert error.encode("utf-8").startswith(b"Repeated name in an object: ")
+
+
+def test_the_digests_of_every_model_are_checked(tmp_path: Path) -> None:
+    """verify_digests takes a parsed document, which nobody may have asked for its root before."""
+    document = {
+        "assessment-results": _model(tmp_path, tampered=False),
+        "profile": _model(tmp_path, tampered=True),
+    }
+    assert sorted(check.valid for check in verify_digests(document)) == [False, True]
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        _link(title=HALF_A_PAIR),
+        _link(uuid=HALF_A_PAIR),
+        _link(title=HALF_A_PAIR, base64={"value": "e30="}),
+        _link(uuid=HALF_A_PAIR, base64={"value": "e30="}),
+        _link(base64={"value": "e30="}, rlinks=[{"hashes": [{"algorithm": "SHA-256", "value": HALF_A_PAIR}]}]),
+        _link(base64={"value": None}, rlinks=[{"hashes": [{"algorithm": "SHA-256", "value": HALF_A_PAIR}]}]),
+        _link(
+            base64={"value": "e30="},
+            props=[{"name": "evidence-digest", "ns": "https://evidentia.dev/oscal", "value": HALF_A_PAIR}],
+        ),
+    ],
+    ids=["link-title", "link-uuid", "title", "uuid", "digest", "digest-of-damaged-content", "repeated-digest"],
+)
+def test_the_report_can_always_be_encoded(tmp_path: Path, resource: dict[str, Any]) -> None:
+    """JSON can hold half of a surrogate pair. An API that returned it would fail on its own answer."""
+    report = verify_ar_file(_document(tmp_path, links=(resource,)))
+    texts = [
+        text
+        for entry in [*report.digest_checks, *report.skipped_checks]
+        for text in asdict(entry).values()
+        if isinstance(text, str)
+    ]
+    assert "?" in texts
+    "".join(texts).encode("utf-8")
 
 
 # ── input that cannot be verified ────────────────────────────────────────
@@ -716,13 +824,26 @@ def test_every_model_in_the_document_is_checked(tmp_path: Path) -> None:
         (b"", "Malformed JSON"),
         (b'{"assessment-results": {"title": "\xff"}}', "Cannot read"),
         (b"[" * 200_000, "Cannot read"),
+        (b'{"assessment-results": {"remarks": ' + b"7" * 5_000 + b"}}", "Cannot read"),
         (b"{}", "Not an OSCAL document"),
         (b"[]", "Not an OSCAL document"),
         (b'"assessment-results"', "Not an OSCAL document"),
         (b'{"openapi": "3.1.0", "info": {}}', "Not an OSCAL document"),
         (b'{"assessment-results": []}', "Not an OSCAL document"),
     ],
-    ids=["missing", "not-json", "empty", "not-utf8", "nested", "no-model", "list", "string", "other-json", "no-body"],
+    ids=[
+        "missing",
+        "not-json",
+        "empty",
+        "not-utf8",
+        "nested",
+        "long-number",
+        "no-model",
+        "list",
+        "string",
+        "other-json",
+        "no-body",
+    ],
 )
 def test_input_that_is_not_an_oscal_document_is_an_error(tmp_path: Path, content: bytes | None, message: str) -> None:
     path = tmp_path / "ar.json"
@@ -765,6 +886,7 @@ def test_every_oscal_model_is_accepted(tmp_path: Path, model: str) -> None:
     path.write_text(json.dumps({"$schema": "https://example.com/schema.json", model: {"uuid": "u1"}}), encoding="utf-8")
     report = verify_ar_file(path)
     assert (report.errors, report.status) == ([], "not_verified")
+    assert report.skipped_checks == []
 
 
 # ── signatures: failed, skipped, or not able to run ──────────────────────

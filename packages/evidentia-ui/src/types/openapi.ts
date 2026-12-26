@@ -757,11 +757,11 @@ export interface paths {
          *     - ``customer``: Directory API customer id (default ``my_customer``).
          *     - ``base_url``: override the Admin SDK base URL (default
          *       ``https://admin.googleapis.com``).
-         *     - ``inactive_threshold_days``: int, default 90.
-         *     - ``max_users``: int, default 10000.
-         *     - ``login_window_days``: int, default 30; 0 skips the Reports API
-         *       entirely (no login-activity finding).
-         *     - ``max_login_events``: int, default 10000.
+         *     - ``inactive_threshold_days``: int from 1 to 100000, default 90.
+         *     - ``max_users``: int from 1 to 100000, default 10000.
+         *     - ``login_window_days``: int from 0 to 180, default 30; 0 skips the
+         *       Reports API entirely (no login-activity finding).
+         *     - ``max_login_events``: int from 1 to 100000, default 10000.
          *     - ``token_env``: name of the env var holding a pre-minted Google
          *       Workspace OAuth 2.0 access token (default
          *       ``GOOGLE_WORKSPACE_ACCESS_TOKEN``). The API server reads this env
@@ -812,7 +812,7 @@ export interface paths {
          *       scan-report ``EvidenceArtifact`` to the server's own configured
          *       evidence store
          *       (:func:`evidentia_core.evidence_store.get_evidence_store_dir`).
-         *     - ``description_max_chars`` (optional): int, default 4000.
+         *     - ``description_max_chars`` (optional): int, 0 or more, default 4000.
          *
          *     NO credentials: file/text ingest only, mirroring the OCSF inline-
          *     ``content`` mode's trust posture. Third-party XML is parsed with
@@ -870,7 +870,7 @@ export interface paths {
          *       scan-report ``EvidenceArtifact`` to the server's own configured
          *       evidence store
          *       (:func:`evidentia_core.evidence_store.get_evidence_store_dir`).
-         *     - ``plugin_output_max_chars`` (optional): int, default 4000.
+         *     - ``plugin_output_max_chars`` (optional): int, 0 or more, default 4000.
          *
          *     NO credentials: file/text ingest only, mirroring the OCSF inline-
          *     ``content`` mode's trust posture. Third-party XML is parsed with
@@ -1971,6 +1971,14 @@ export interface paths {
          *     Returns the freshly-computed report. The persisted JSON lives under
          *     the user-dir gap_store and is referenced by the ``GET /api/gap/reports``
          *     endpoint after this call completes.
+         *
+         *     The store keeps one report for each inventory and set of frameworks, and
+         *     the next run replaces it. A file on the server counts by its path. An
+         *     inventory in the request has no path, so ``inventory_source`` is null. It
+         *     counts by its text, whose SHA-256 is in ``inventory_sha256``, and by its
+         *     organization and system name. A changed inventory therefore gets a report
+         *     of its own, and the earlier one stays for a comparison. The links to Jira
+         *     issues and ServiceNow records go with a report that is replaced.
          */
         post: operations["analyze_api_gap_analyze_post"];
         delete?: never;
@@ -2049,8 +2057,9 @@ export interface paths {
          * @description List saved gap reports, newest first.
          *
          *     Each entry includes the storage key, mtime, byte size, and a short
-         *     summary (organization + framework list) so the UI can render a
-         *     listing without loading every report body.
+         *     summary (organization, system name and framework list) so the UI can
+         *     render a listing without loading every report body. ``system_name`` is
+         *     null for a report that has none.
          */
         get: operations["get_reports_api_gap_reports_get"];
         put?: never;
@@ -2474,7 +2483,8 @@ export interface paths {
          *
          *     - ``severity_filter``: list of severity strings
          *       (e.g. ``["critical", "high"]``)
-         *     - ``max_issues``: int cap for total creations
+         *     - ``max_issues``: create at most this many issues (default: one for
+         *       every open gap)
          */
         post: operations["jira_push_api_integrations_jira_push__report_key__post"];
         delete?: never;
@@ -2723,6 +2733,11 @@ export interface paths {
          *
          *     Returns structured state for each provider; the UI renders per-provider
          *     badges in the Settings page.
+         *
+         *     ``ollama`` stands for every model server that the operator runs. It is
+         *     configured if the model has the prefix of such a server, if
+         *     ``OLLAMA_API_BASE`` or ``HOSTED_VLLM_API_BASE`` is set, or if
+         *     ``OPENAI_API_BASE`` or ``OPENAI_BASE_URL`` holds a local address.
          */
         get: operations["llm_status_api_llm_status_get"];
         put?: never;
@@ -2943,9 +2958,19 @@ export interface paths {
          *     (the verification ran successfully and concluded the document is
          *     bad). ``status`` is the answer: ``verified`` when at least one check
          *     ran and all of them passed, ``failed`` when a check did not pass, and
-         *     ``not_verified`` when there was nothing to check or a check could not
-         *     run. ``skipped_checks`` lists what was left out and why, for example
-         *     the digest of evidence that is linked instead of embedded.
+         *     ``not_verified`` when there was nothing to check, the content is not
+         *     one OSCAL document, an object in it names a value twice or a check
+         *     could not run. ``skipped_checks`` lists what was left out and why, for
+         *     example the digest of evidence that is linked instead of embedded. It
+         *     also names whatever stands beside the OSCAL model in the document.
+         *
+         *     ``collection_completeness`` says whether the embedded evidence is all
+         *     that the collection runs set out to read: ``value`` is ``complete``,
+         *     ``incomplete`` or ``not-recorded``, and ``remarks`` gives the reason.
+         *     An incomplete collection does not fail the document. A document that
+         *     states something else than its evidence shows does fail, and
+         *     ``problems`` lists where. The field is null when there is no collector
+         *     evidence or a digest does not fit.
          *
          *     400 is reserved for input that cannot be verified at all
          *     (unparseable JSON, both-or-neither identity violation). Pydantic body
@@ -6948,8 +6973,13 @@ export interface components {
              */
             informational_gaps: number;
             /**
+             * Inventory Sha256
+             * @description SHA-256 of the text of an inventory that came in the body of a request
+             */
+            inventory_sha256?: string | null;
+            /**
              * Inventory Source
-             * @description Path to the inventory file used
+             * @description Path to the inventory file used. Null for an inventory that did not come from a file
              */
             inventory_source?: string | null;
             /** Low Gaps */
@@ -6968,6 +6998,11 @@ export interface components {
              * @description Ordered list of gap IDs by descending priority_score
              */
             prioritized_roadmap?: string[];
+            /**
+             * System Name
+             * @description Name of the system or product that the inventory covers, if it has one
+             */
+            system_name?: string | null;
             /**
              * Total Controls In Inventory
              * @description Total controls in the organization's inventory
@@ -7017,7 +7052,7 @@ export interface components {
             organization?: string | null;
             /**
              * System Name
-             * @description Override inventory.system_name.
+             * @description Override inventory.system_name. Two runs of one uploaded inventory under different names are stored as two reports.
              */
             system_name?: string | null;
         };
@@ -12589,6 +12624,33 @@ export interface operations {
                     "application/json": components["schemas"]["ListAcquisitionsResponse"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_register_acquisition_api_ai_gov_acquisitions_post: {
@@ -12622,8 +12684,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12662,8 +12742,35 @@ export interface operations {
                     "application/json": components["schemas"]["AcquisitionDetailResponse"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description No such tracked acquisition (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12715,6 +12822,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -12726,6 +12842,15 @@ export interface operations {
             };
             /** @description No such tracked acquisition (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12764,6 +12889,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AISystemClassification"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -12820,6 +12972,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Write permission denied (``error: rbac_denied``). */
@@ -12892,6 +13053,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -12935,8 +13123,35 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12991,6 +13206,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13002,6 +13226,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13045,6 +13278,33 @@ export interface operations {
             };
             /** @description Malformed ``system_id`` (``error: invalid_id``). */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13098,6 +13358,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13109,6 +13378,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13149,6 +13427,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13160,6 +13447,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13213,6 +13509,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13224,6 +13529,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13268,6 +13582,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13279,6 +13602,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13330,6 +13662,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -13341,6 +13682,15 @@ export interface operations {
             };
             /** @description No such registered system (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13386,6 +13736,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -13428,6 +13805,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
@@ -13504,6 +13890,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogNativeImportResult"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
@@ -13584,8 +13979,35 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown framework (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13636,8 +14058,35 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown framework (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13681,6 +14130,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
@@ -13877,6 +14335,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -13955,6 +14422,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -14028,6 +14504,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -14095,6 +14580,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -14173,6 +14667,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -14491,6 +14994,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -14578,6 +15090,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -14640,13 +15161,22 @@ export interface operations {
                     "application/json": components["schemas"]["GreenboneCollectResponse"];
                 };
             };
-            /** @description Missing/non-string ``content``, malformed XML, a refused entity construct, wrong root element, oversized content (over 50 MB), or an unknown ``cadence_slug`` (``error: invalid_body``). */
+            /** @description Missing/non-string ``content``, malformed XML, a refused entity construct, wrong root element, oversized content (over 50 MB), an unknown ``cadence_slug``, or an invalid ``description_max_chars`` (``error: invalid_body``). */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Write permission denied (``error: rbac_denied``). */
@@ -14787,6 +15317,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description A later version of Evidentia wrote the profile file (``error: newer_schema_version``). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The request body exceeds 16384 bytes. */
             413: {
                 headers: {
@@ -14849,13 +15388,22 @@ export interface operations {
                     "application/json": components["schemas"]["NessusCollectResponse"];
                 };
             };
-            /** @description Missing/non-string ``content``, malformed XML, a refused entity construct, wrong root element, oversized content (over 50 MB), or an unknown ``cadence_slug`` (``error: invalid_body``). */
+            /** @description Missing/non-string ``content``, malformed XML, a refused entity construct, wrong root element, oversized content (over 50 MB), an unknown ``cadence_slug``, or an invalid ``plugin_output_max_chars`` (``error: invalid_body``). */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Write permission denied (``error: rbac_denied``). */
@@ -14920,6 +15468,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -14980,13 +15537,22 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``org_url`` or invalid ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
+            /** @description Missing ``org_url`` or invalid ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -15532,6 +16098,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -15601,13 +16176,22 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``account`` / ``user`` body field, invalid ``login_history_max_rows``, or password env var unset (``error: missing_field`` / ``error: invalid_field`` / ``error: credentials_missing``). */
+            /** @description Missing ``account`` / ``user`` body field, invalid ``login_history_window_days`` / ``login_history_max_rows``, or password env var unset (``error: missing_field`` / ``error: invalid_field`` / ``error: credentials_missing``). */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -15688,6 +16272,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -15764,6 +16357,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -15844,6 +16446,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -15920,6 +16531,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -16000,6 +16620,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -16058,6 +16687,24 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     vanta_collect_api_collectors_vanta_collect_post: {
@@ -16098,6 +16745,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -16156,8 +16812,26 @@ export interface operations {
                     "application/json": components["schemas"]["EvidentiaConfig-Output"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16207,8 +16881,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Admin permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16268,6 +16960,33 @@ export interface operations {
                     }[];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -16301,8 +17020,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown cadence ``slug`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16343,6 +17089,33 @@ export interface operations {
                     "application/json": components["schemas"]["CheckResponse"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -16377,8 +17150,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description History file not configured or missing (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16417,8 +17217,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Status file not configured, missing, or unparseable (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16462,6 +17289,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -16495,6 +17349,33 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -16539,8 +17420,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16581,8 +17480,35 @@ export interface operations {
                     "application/json": components["schemas"]["NextDueResponse"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown cadence ``slug`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16745,6 +17671,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -16756,6 +17691,15 @@ export interface operations {
             };
             /** @description Unknown cadence ``slug`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16794,6 +17738,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     check_air_gap_api_doctor_check_air_gap_post: {
@@ -16812,6 +17783,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AirGapCheckResponse"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -16838,6 +17836,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
@@ -16900,6 +17907,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -16911,6 +17927,15 @@ export interface operations {
             };
             /** @description Malformed lineage id (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16951,6 +17976,15 @@ export interface operations {
                     "application/json": components["schemas"]["EvidenceArtifact"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -16962,6 +17996,15 @@ export interface operations {
             };
             /** @description Malformed lineage id OR no such version (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17006,6 +18049,15 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -17017,6 +18069,15 @@ export interface operations {
             };
             /** @description Unknown ``framework`` or ``control_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17069,6 +18130,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -17100,8 +18188,35 @@ export interface operations {
                     "application/json": components["schemas"]["ControlCatalog"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown ``framework_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17141,8 +18256,35 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogControl"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown ``framework_id`` or ``control_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17181,6 +18323,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogNativeNativeBundle"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Native source is unavailable. */
@@ -17252,8 +18412,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17303,6 +18481,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -17314,6 +18501,15 @@ export interface operations {
             };
             /** @description Base or head report not found (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17363,6 +18559,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -17374,6 +18579,15 @@ export interface operations {
             };
             /** @description Unknown ``report_key`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17412,6 +18626,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_report_api_gap_reports__key__get: {
@@ -17443,8 +18684,35 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description No saved report under ``key`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17501,6 +18769,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -17534,8 +18829,26 @@ export interface operations {
                     "application/json": components["schemas"]["EffectiveChallenge"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17574,8 +18887,35 @@ export interface operations {
                     "application/json": components["schemas"]["EffectiveChallenge"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``challenge_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17614,6 +18954,33 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -17663,6 +19030,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -17698,8 +19092,26 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17736,6 +19148,33 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_metric_api_governance_metrics__metric_id__get: {
@@ -17760,8 +19199,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``metric_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17798,6 +19264,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -17809,6 +19284,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``metric_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17853,6 +19337,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -17864,6 +19357,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``metric_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17907,6 +19409,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -17940,8 +19469,26 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17980,8 +19527,35 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``workflow_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18018,6 +19592,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -18029,6 +19612,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``workflow_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18080,6 +19672,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -18091,6 +19692,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``workflow_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18129,6 +19739,24 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``workflow_id`` (``error: not_found``). */
             404: {
                 headers: {
@@ -18136,6 +19764,15 @@ export interface operations {
                 };
                 content: {
                     "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -18200,6 +19837,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18251,6 +19897,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18299,13 +19954,22 @@ export interface operations {
                     };
                 };
             };
-            /** @description Malformed ``report_key`` (``error: invalid_id``). */
+            /** @description Malformed ``report_key`` (``error: invalid_id``) or invalid ``max_issues`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Write permission denied (``error: rbac_denied``). */
@@ -18319,6 +19983,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18366,6 +20039,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     jira_status_map_api_integrations_jira_status_map_get: {
@@ -18388,6 +20088,33 @@ export interface operations {
                             [key: string]: string;
                         };
                     };
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18423,6 +20150,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18434,6 +20170,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18498,6 +20243,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18509,6 +20263,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18582,6 +20345,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18593,6 +20365,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18640,6 +20421,33 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     tableau_publish_api_integrations_tableau_publish__report_key__post: {
@@ -18679,6 +20487,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18690,6 +20507,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18744,6 +20570,24 @@ export interface operations {
                     "application/json": components["schemas"]["LlmStatusResponse"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     metrics_api_metrics_get: {
@@ -18762,6 +20606,24 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18806,6 +20668,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -18839,8 +20728,26 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInventory"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18879,8 +20786,35 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInventory"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18923,6 +20857,15 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInventory"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18934,6 +20877,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18970,6 +20922,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Admin permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -18981,6 +20942,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19019,6 +20989,24 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
                 headers: {
@@ -19026,6 +21014,15 @@ export interface operations {
                 };
                 content: {
                     "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -19061,8 +21058,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19101,6 +21125,24 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``model_id`` (``error: not_found``). */
             404: {
                 headers: {
@@ -19108,6 +21150,15 @@ export interface operations {
                 };
                 content: {
                     "text/plain": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -19152,6 +21203,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */
@@ -19199,6 +21259,33 @@ export interface operations {
             };
             /** @description Non-ISO-8601 ``today`` override (``error: invalid_field``); ``detail`` carries ``field``. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19259,6 +21346,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19292,8 +21406,26 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19332,8 +21464,35 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``poam_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19376,6 +21535,15 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -19387,6 +21555,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``poam_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19423,6 +21600,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Admin permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -19434,6 +21620,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``poam_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19476,6 +21671,15 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -19487,6 +21691,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``poam_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19539,6 +21752,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -19550,6 +21772,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``poam_id``, or unknown ``milestone_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19606,6 +21837,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19639,8 +21897,26 @@ export interface operations {
                     "application/json": components["schemas"]["RetentionMetadata"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19677,6 +21953,33 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_retention_api_retention__retention_id__get: {
@@ -19699,8 +22002,35 @@ export interface operations {
                     "application/json": components["schemas"]["RetentionMetadata"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``retention_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19737,6 +22067,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -19748,6 +22087,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``retention_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19799,6 +22147,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -19810,6 +22167,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``retention_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19861,6 +22227,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
                 headers: {
@@ -19872,6 +22247,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``retention_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19921,6 +22305,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -19932,6 +22325,15 @@ export interface operations {
             };
             /** @description No such stored report (``error: not_found``); raised before the SSE stream starts. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19981,8 +22383,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20026,6 +22446,33 @@ export interface operations {
             };
             /** @description Empty ``by`` (``error: invalid_field``) or unsupported dimension(s) (``error: unknown_dimension``; ``detail`` carries ``dimensions`` + ``valid``). */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20082,6 +22529,33 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20115,8 +22589,26 @@ export interface operations {
                     "application/json": components["schemas"]["Vendor"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20155,8 +22647,35 @@ export interface operations {
                     "application/json": components["schemas"]["Vendor"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20199,6 +22718,15 @@ export interface operations {
                     "application/json": components["schemas"]["Vendor"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Write permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -20210,6 +22738,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20246,6 +22783,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Admin permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -20257,6 +22803,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20307,6 +22862,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -20318,6 +22882,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20380,6 +22953,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
             /** @description Read permission denied (``error: rbac_denied``). */
             403: {
                 headers: {
@@ -20391,6 +22973,15 @@ export interface operations {
             };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20431,8 +23022,35 @@ export interface operations {
                     };
                 };
             };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
+                };
+            };
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Unknown or malformed ``vendor_id`` (``error: not_found``). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20482,6 +23100,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
             /** @description Read permission denied (``error: rbac_denied``). */

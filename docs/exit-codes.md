@@ -174,6 +174,7 @@ several commands exited 0 whatever they found.
 | `oscal verify` | Embedded evidence that cannot be read or was taken out | 0 | 3 |
 | `oscal verify` | A Sigstore bundle in offline mode, where that check is skipped | 1 | 0, 3 or 5, as the other checks decide |
 | `oscal verify` | JSON that is not an OSCAL document | 0 | 1 |
+| `oscal verify` | A document with two OSCAL models, or with a name that occurs twice in one object | 0 | 1 |
 | `oscal verify` | A document that does not exist | 2 | 1 |
 | `oscal verify` | `--expected-identity` without `--expected-issuer`, or the reverse | 0 or 1 | 2 |
 | `eval verify` | A signature that is not valid | 1 | 3 |

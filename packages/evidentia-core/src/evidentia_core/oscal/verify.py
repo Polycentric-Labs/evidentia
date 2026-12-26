@@ -46,8 +46,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from evidentia_core.oscal.completeness import CompletenessCheck, check_completeness, property_values
-from evidentia_core.oscal.digest import digest_bytes, parse_digest
+from evidentia_core.oscal.completeness import (
+    CompletenessCheck,
+    check_completeness,
+    property_values,
+    writable_text,
+)
+from evidentia_core.oscal.digest import digest_bytes, parse_digest, repeated_name
 
 CheckKind = Literal["digest", "gpg", "sigstore", "dsse"]
 VerifyStatus = Literal["verified", "failed", "not_verified"]
@@ -71,6 +76,7 @@ _SELF_REFERENCES = ("#", "sha256:")
 # Why a check did not run. The REST API returns these sentences unchanged, so
 # none may carry a path or the text of a library error.
 _LINKED = "the content is linked, not embedded, and links are not fetched"
+_NO_MODEL = "a top-level name that is no OSCAL model, so no digest under it was checked"
 _SIGSTORE_OFFLINE = "Sigstore needs the network and offline mode is on"
 _SIGSTORE_TURNED_OFF = "the Sigstore check is turned off"
 _NO_BUNDLE = "a signer was named but there is no Sigstore bundle"
@@ -94,7 +100,8 @@ class SkippedCheck:
     """A check that was due and did not run.
 
     ``resource_uuid`` and ``title`` name the evidence behind a digest check and
-    are empty for a signature.
+    are empty for a signature. What stands beside the OSCAL model in the file has
+    its name in ``title`` and no ``resource_uuid``.
     """
 
     check: CheckKind
@@ -245,8 +252,8 @@ def verify_digests(ar_doc: dict[str, Any]) -> list[DigestCheck]:
     """
     checks: list[DigestCheck] = []
     for resource in _resources(ar_doc):
-        uuid_ = str(resource.get("uuid", ""))
-        title = str(resource.get("title", ""))
+        uuid_ = writable_text(resource.get("uuid", ""))
+        title = writable_text(resource.get("title", ""))
         if not _is_embedded(resource):
             continue
 
@@ -321,7 +328,7 @@ def _resources(ar_doc: Any) -> list[dict[str, Any]]:
 def _is_embedded(resource: dict[str, Any]) -> bool:
     """Say whether the content belongs in the document, readable or not."""
     return "base64" in resource or any(
-        str(rlink.get("href", "")).startswith(_SELF_REFERENCES) for rlink in _hashed_rlinks(resource)
+        writable_text(rlink.get("href", "")).startswith(_SELF_REFERENCES) for rlink in _hashed_rlinks(resource)
     )
 
 
@@ -335,8 +342,14 @@ def _hashed_rlinks(resource: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _skipped_digests(ar_doc: dict[str, Any]) -> list[SkippedCheck]:
-    """List the evidence that has a digest and is only linked."""
-    skipped: list[SkippedCheck] = []
+    """List what stands beside the model, then the evidence that has a digest and is only linked."""
+    # OSCAL allows nothing there but a schema reference. Another reader may still
+    # take it for the model: Go, for one, ignores the case of a name.
+    skipped = [
+        SkippedCheck(check="digest", reason=_NO_MODEL, title=writable_text(name))
+        for name in ar_doc
+        if name not in _OSCAL_MODELS and name != "$schema"
+    ]
     for resource in _resources(ar_doc):
         if _is_embedded(resource) or not _hashed_rlinks(resource):
             continue
@@ -344,8 +357,8 @@ def _skipped_digests(ar_doc: dict[str, Any]) -> list[SkippedCheck]:
             SkippedCheck(
                 check="digest",
                 reason=_LINKED,
-                resource_uuid=str(resource.get("uuid", "")),
-                title=str(resource.get("title", "")),
+                resource_uuid=writable_text(resource.get("uuid", "")),
+                title=writable_text(resource.get("title", "")),
             )
         )
     return skipped
@@ -356,16 +369,40 @@ def _read_document(report: VerifyReport) -> dict[str, Any] | None:
     if not report.ar_path.is_file():
         report.errors.append(f"AR file not found: {report.ar_path}")
         return None
+    top_level: list[tuple[str, Any]] = []
+    repeated: str | None = None
+
+    def build(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal top_level, repeated
+        top_level = pairs  # The outermost object is complete last, so its pairs are the ones that stay.
+        if repeated is None:
+            repeated = repeated_name(pairs)
+        return dict(pairs)
+
     try:
-        document = json.loads(report.ar_path.read_text(encoding="utf-8"))
+        document = json.loads(report.ar_path.read_text(encoding="utf-8"), object_pairs_hook=build)
     except json.JSONDecodeError as e:
         report.errors.append(f"Malformed JSON: {e}")
         return None
-    except (OSError, UnicodeDecodeError, RecursionError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         report.errors.append(f"Cannot read the document: {e}")
         return None
-    if isinstance(document, dict) and any(isinstance(document.get(model), dict) for model in _OSCAL_MODELS):
-        return document
+    if isinstance(document, dict):
+        models = [name for name, _ in top_level if name in _OSCAL_MODELS]
+        # An OSCAL document has one root. A dict keeps one of two equal names, so
+        # with two models the answer would not hold for the whole file.
+        if len(models) > 1:
+            names = ", ".join(models)
+            report.errors.append(f"Not an OSCAL document: more than one OSCAL model at the top level ({names})")
+            return None
+        if models and isinstance(document[models[0]], dict):
+            if repeated is None:
+                return document
+            report.errors.append(
+                f"Repeated name in an object: {repeated!r}; JSON readers keep one of its values, and no check covers "
+                "the others"
+            )
+            return None
     report.errors.append("Not an OSCAL document: no OSCAL model, such as assessment-results, at the top level")
     return None
 
@@ -626,9 +663,9 @@ def _extract_expected_digest(rlinks: list[dict[str, Any]]) -> str | None:
         for hash_entry in hashes:
             if not isinstance(hash_entry, dict):
                 continue
-            algo = str(hash_entry.get("algorithm", "")).lower().replace("-", "")
+            algo = writable_text(hash_entry.get("algorithm", "")).lower().replace("-", "")
             if algo == "sha256":
-                raw_value = str(hash_entry.get("value", ""))
+                raw_value = writable_text(hash_entry.get("value", ""))
                 if ":" in raw_value:
                     try:
                         _, hex_digest = parse_digest(raw_value)
@@ -642,9 +679,9 @@ def _extract_expected_digest(rlinks: list[dict[str, Any]]) -> str | None:
 def _repeated_digests(resource: dict[str, Any]) -> list[str]:
     """Return the hex digest of each ``evidence-digest`` property, or what stands in its place."""
     digests = []
-    for value in property_values(resource, "evidence-digest"):
+    for value in map(writable_text, property_values(resource, "evidence-digest")):
         try:
             digests.append(parse_digest(value)[1])
-        except (AttributeError, TypeError, ValueError):
-            digests.append(str(value))
+        except ValueError:
+            digests.append(value)
     return digests

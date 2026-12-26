@@ -172,6 +172,7 @@ def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: s
 
     return ControlInventory(
         organization=data.get("organization", "Unknown Organization"),
+        system_name=str(data["system_name"]) if data.get("system_name") else None,
         controls=controls,
         source_format=format_name,
         source_file=source_path,

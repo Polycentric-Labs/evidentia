@@ -96,7 +96,18 @@ class TestLocalTokenAuthProvider:
 
         result = provider.authenticate(authorization_header="Basic dXNlcjpwYXNz")
         assert result.authenticated is False
-        assert result.reason is not None and "Bearer" in result.reason
+        assert result.reason == "unsupported auth scheme; expected Bearer"
+
+    def test_the_reason_quotes_no_token_that_came_without_a_scheme(self, tmp_path: Path) -> None:
+        """The first word of the header is then the start of the token, not a scheme."""
+        token_file = tmp_path / "token.txt"
+        token_file.write_text("first second")
+        provider = LocalTokenAuthProvider(token_file=token_file)
+
+        assert provider.authenticate(authorization_header="Bearer first second").authenticated is True
+        result = provider.authenticate(authorization_header="first second")
+        assert result.authenticated is False
+        assert result.reason == "unsupported auth scheme; expected Bearer"
 
     def test_rejects_invalid_token(self, tmp_path: Path) -> None:
         token_file = tmp_path / "token.txt"

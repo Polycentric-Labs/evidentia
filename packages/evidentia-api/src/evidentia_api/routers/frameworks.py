@@ -8,7 +8,9 @@ These endpoints feed the GUI's Frameworks browser page:
 
 from __future__ import annotations
 
-from evidentia_core.catalogs.registry import FrameworkRegistry
+from contextlib import nullcontext
+
+from evidentia_core.catalogs.registry import FrameworkRegistry, native_turn
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog
 from evidentia_core.models.open_corpora import (
     NativeBundle,
@@ -20,12 +22,14 @@ from evidentia_core.models.open_corpora import (
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter
 from starlette.responses import Response
 
 from evidentia_api.deps import get_registry
 from evidentia_api.errors import api_error, error_responses, log_newer_format
 
 router = APIRouter()
+_CATALOG = TypeAdapter(ControlCatalog)
 
 
 @router.get("/frameworks")
@@ -54,10 +58,12 @@ async def list_frameworks(
     response_model=ControlCatalog,
     responses=error_responses({404: "Unknown ``framework_id`` (``error: not_found``)."}),
 )
-async def get_framework(
+# Not async: FastAPI then runs it in a thread. A large catalog takes seconds to load, and other requests are
+# answered meanwhile.
+def get_framework(
     framework_id: str,
     registry: FrameworkRegistry = Depends(get_registry),
-) -> ControlCatalog:
+) -> Response:
     """Load the full catalog for a framework ID.
 
     Response includes every control + enhancement tree. Large frameworks
@@ -65,7 +71,7 @@ async def get_framework(
     the UI renders with TanStack Virtual for scroll performance.
     """
     try:
-        return registry.get_catalog(framework_id)
+        catalog = registry.get_catalog(framework_id)
     except NewerFormatError:
         raise
     except (FileNotFoundError, KeyError, ValueError) as e:
@@ -76,6 +82,10 @@ async def get_framework(
             resource="framework",
             resource_id=framework_id,
         ) from e
+    # FastAPI would write out a returned model on the event loop.
+    with native_turn if catalog.native_source is not None else nullcontext():
+        content = _CATALOG.dump_json(catalog, by_alias=True)
+    return Response(content, media_type="application/json")
 
 
 @router.get(
@@ -87,7 +97,8 @@ async def get_framework(
         }
     ),
 )
-async def get_control(
+# Not async, for the same reason as `get_framework`.
+def get_control(
     framework_id: str,
     control_id: str,
     registry: FrameworkRegistry = Depends(get_registry),
@@ -150,22 +161,20 @@ async def get_control(
         ]
     },
 )
-async def get_native_source(
+# Not async, for the same reason as `get_framework`.
+def get_native_source(
     framework_id: str,
     request: Request,
     registry: FrameworkRegistry = Depends(get_registry),
 ) -> NativeBundle | Response:
     """Return only the complete validated source generation requested by the caller."""
     try:
-        with native_operation() as budget:
-            if (
-                set(request.query_params) != {"bundle_sha256"}
-                or len(request.query_params.getlist("bundle_sha256")) != 1
-            ):
-                raise NativeSourceError()
-            selection = NativeReadRequest.model_validate(
-                {"framework_id": framework_id, "bundle_sha256": request.query_params["bundle_sha256"]}
-            )
+        if set(request.query_params) != {"bundle_sha256"} or len(request.query_params.getlist("bundle_sha256")) != 1:
+            raise NativeSourceError()
+        selection = NativeReadRequest.model_validate(
+            {"framework_id": framework_id, "bundle_sha256": request.query_params["bundle_sha256"]}
+        )
+        with native_turn, native_operation() as budget:
             catalog = registry.get_catalog(selection.framework_id)
             bundle = catalog.native_source
             if bundle is None:

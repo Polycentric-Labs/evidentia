@@ -237,10 +237,15 @@ def test_explicit_router_openapi_operation_matches_legacy(
 ) -> None:
     """The bound route must retain the existing OpenAPI operation contract."""
     path = "/api/gap/reports/{key}"
-    baseline_operation = create_app().openapi()["paths"][path]["get"]
+    baseline_operation = FastAPI.openapi(create_app())["paths"][path]["get"]
     candidate_operation = _explicit_app(GapReportRepository(tmp_path / "explicit")).openapi()["paths"][path]["get"]
 
     assert candidate_operation == baseline_operation
+
+    # The document of the whole application has these answers of its middleware and handlers as well.
+    whole = create_app().openapi()["paths"][path]["get"]
+    added = {status: whole["responses"].pop(status) for status in ("401", "403", "409")}
+    assert whole == candidate_operation and not added.keys() & candidate_operation["responses"].keys()
 
 
 def test_explicit_router_exposes_only_exact_report_read(

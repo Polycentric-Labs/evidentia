@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cn } from "@/lib/utils";
+import { cn, reportName } from "@/lib/utils";
 
 describe("cn (Tailwind class merger)", () => {
   it("joins simple class strings", () => {
@@ -18,5 +18,20 @@ describe("cn (Tailwind class merger)", () => {
 
   it("accepts conditional object syntax", () => {
     expect(cn("base", { active: true, disabled: false })).toBe("base active");
+  });
+});
+
+describe("reportName", () => {
+  it("names the system, so that two of one organization differ", () => {
+    const names = ["Payroll", "Web Shop", null].map((system_name) =>
+      reportName({ organization: "Acme", system_name }),
+    );
+    expect(names).toEqual(["Acme, Payroll", "Acme, Web Shop", "Acme"]);
+  });
+
+  it("has a title for a report without an organization", () => {
+    expect(reportName({ organization: "", system_name: null })).toBe(
+      "(unknown org)",
+    );
   });
 });

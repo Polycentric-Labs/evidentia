@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -52,6 +54,25 @@ if TYPE_CHECKING:
     from evidentia_core.plugins.auth import AuthProvider
 
 logger = logging.getLogger(__name__)
+
+# The size that Python itself picks for the threads of a macOS build.
+_THREAD_STACK_SIZE = 16 * 1024 * 1024
+
+
+def _give_threads_enough_stack() -> None:
+    """Let nested JSON end in an error, and not in a crash of the whole server.
+
+    A route that is no coroutine runs in a thread. Python 3.12 and 3.13 refuse nested JSON after about
+    10,000 levels, which take almost 3 MB of stack, and do not check that a thread has as much. On
+    Alpine and in our container image it has 1 MB.
+    """
+    # Windows would set the whole size aside for every thread, and Python refuses JSON much earlier there.
+    if sys.platform == "win32":
+        return
+    # Without an argument, stack_size() would not only tell the size but also reset it.
+    before = threading.stack_size(_THREAD_STACK_SIZE)
+    if before > _THREAD_STACK_SIZE:
+        threading.stack_size(before)
 
 
 def _initialize_enterprise_retention_profiles(app: FastAPI) -> None:
@@ -111,6 +132,43 @@ STATIC_DIR = Path(__file__).parent / "static"
 """Absolute path to the bundled SPA assets (populated at build time)."""
 
 
+# Operations with these tags read no stored data, or their answers have a closed list of codes. A route that is an
+# exception describes the 409 itself.
+_TAGS_WITHOUT_NEWER_FORMAT_409 = frozenset(
+    {"collectors", "init", "llm", "metrics", "oscal", "release-cadence", "traceability"}
+)
+
+
+def _describe_shared_answers(schema: dict[str, Any]) -> None:
+    """Add the answers that an operation gives although its route declares none of them.
+
+    The auth middleware sends the 401 and the 403, and ``newer_format_handler`` the 409. An answer that a route
+    declares itself stays as it is.
+    """
+    from evidentia_api.auth_middleware import is_open_path
+    from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, NEWER_FORMAT_409, RBAC_DENIED_403, error_responses
+
+    declared = {
+        401: AUTHENTICATION_REQUIRED_401,
+        **error_responses({403: RBAC_DENIED_403, 409: NEWER_FORMAT_409}),
+    }
+    shared = {
+        str(status): {
+            "description": answer["description"],
+            "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{answer['model'].__name__}"}}},
+        }
+        for status, answer in declared.items()
+    }
+    without_409 = {status: answer for status, answer in shared.items() if status != "409"}
+    for path, operations in schema["paths"].items():
+        if is_open_path({"path": path}):
+            continue
+        for operation in operations.values():
+            never_409 = _TAGS_WITHOUT_NEWER_FORMAT_409.intersection(operation.get("tags", ()))
+            answers = (without_409 if never_409 else shared) | operation["responses"]
+            operation["responses"] = dict(sorted(answers.items()))
+
+
 def _declare_bearer_security(app: FastAPI) -> None:
     """Advertise the bearer scheme in the OpenAPI document (v0.13.0 review, probe-4).
 
@@ -121,8 +179,9 @@ def _declare_bearer_security(app: FastAPI) -> None:
     added only when an AuthProvider is configured, because without one a local
     caller gets in with no credential and a schema that claimed otherwise
     would be wrong (and the DAST ``ignored_auth`` check would rightly object).
-    The unauthenticated probe paths are opted out. Nothing here changes
-    runtime behaviour.
+    The unauthenticated probe paths are opted out. The document also gets the
+    answers of :func:`_describe_shared_answers`. Nothing here changes runtime
+    behavior.
     """
     from evidentia_api.auth_middleware import UNAUTHENTICATED_PATHS, is_auth_configured
 
@@ -132,6 +191,7 @@ def _declare_bearer_security(app: FastAPI) -> None:
         if app.openapi_schema:
             return app.openapi_schema
         schema = original_openapi()
+        _describe_shared_answers(schema)
         configured = is_auth_configured(app)
         components = schema.setdefault("components", {})
         components.setdefault("securitySchemes", {})["bearerAuth"] = {
@@ -174,6 +234,10 @@ def create_app(
     loopback_role: str | None = None,
 ) -> FastAPI:
     """Build and return a FastAPI application.
+
+    Threads that the process starts afterwards get a stack of at least 16 MB,
+    except on Windows. Nested JSON in a request needs more than some builds of
+    Python give a thread.
 
     Parameters
     ----------
@@ -238,6 +302,8 @@ def create_app(
         ``EVIDENTIA_API_LOOPBACK_ROLE`` env var, and without one uses
         ``"editor"``. Any other value raises ValueError.
     """
+    _give_threads_enough_stack()
+
     if offline:
         from evidentia_core.network_guard import set_offline
 

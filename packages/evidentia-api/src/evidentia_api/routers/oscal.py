@@ -66,6 +66,7 @@ _ERROR_CATEGORIES: tuple[str, ...] = (
     "Malformed JSON",
     "Cannot read the document",
     "Not an OSCAL document",
+    "Repeated name in an object",
     "Signature required but none found",
     "GPG signature verification failed",
     "Sigstore module unavailable",
@@ -197,9 +198,19 @@ def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
     (the verification ran successfully and concluded the document is
     bad). ``status`` is the answer: ``verified`` when at least one check
     ran and all of them passed, ``failed`` when a check did not pass, and
-    ``not_verified`` when there was nothing to check or a check could not
-    run. ``skipped_checks`` lists what was left out and why, for example
-    the digest of evidence that is linked instead of embedded.
+    ``not_verified`` when there was nothing to check, the content is not
+    one OSCAL document, an object in it names a value twice or a check
+    could not run. ``skipped_checks`` lists what was left out and why, for
+    example the digest of evidence that is linked instead of embedded. It
+    also names whatever stands beside the OSCAL model in the document.
+
+    ``collection_completeness`` says whether the embedded evidence is all
+    that the collection runs set out to read: ``value`` is ``complete``,
+    ``incomplete`` or ``not-recorded``, and ``remarks`` gives the reason.
+    An incomplete collection does not fail the document. A document that
+    states something else than its evidence shows does fail, and
+    ``problems`` lists where. The field is null when there is no collector
+    evidence or a digest does not fit.
 
     400 is reserved for input that cannot be verified at all
     (unparseable JSON, both-or-neither identity violation). Pydantic body
@@ -250,6 +261,13 @@ def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             400,
             "verification_failed",
             f"Content is not valid JSON: {exc.msg} (line {exc.lineno}).",
+        ) from exc
+    except (ValueError, RecursionError) as exc:
+        # Python sets a limit to the depth of JSON and to the digits of a number.
+        raise api_error(
+            400,
+            "verification_failed",
+            "Content is nested too deeply or holds a number that is too long.",
         ) from exc
 
     offline = _api_offline()

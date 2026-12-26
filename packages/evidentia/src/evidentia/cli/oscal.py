@@ -276,7 +276,7 @@ def _render_skipped(skipped_checks: list[SkippedCheck]) -> None:
     console.print("[yellow]Skipped checks:[/yellow]")
     for skipped in skipped_checks[:_SKIPPED_SHOWN]:
         if skipped.check == "digest":
-            what = f"Digest of {skipped.title or '(untitled)'} ({skipped.resource_uuid[:8]})"
+            what = f"Digest of {skipped.title or '(untitled)'} ({skipped.resource_uuid[:8]})".removesuffix(" ()")
         else:
             what = f"{_SIGNATURE_NAMES[skipped.check]} signature"
         console.print(f"  - {_literal(what)}: {skipped.reason}")

@@ -394,6 +394,18 @@ class TestIdempotency:
         assert listing.status_code == 200
         assert len(listing.json()) == 1
 
+    def test_a_stored_key_is_no_reason_for_a_warning(
+        self, api_client: TestClient, isolated_registry: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        response = api_client.post(
+            "/api/ai-gov/register", json=self._SAMPLE_BODY, headers={"X-Idempotency-Key": "test-key-3"}
+        )
+        assert response.status_code == 200, response.text
+        assert (isolated_registry / "_idempotency.json").is_file()
+        caplog.clear()
+        assert len(api_client.get("/api/ai-gov/systems").json()) == 1
+        assert [record.message for record in caplog.records if record.levelname == "WARNING"] == []
+
     def test_same_key_different_body_returns_409(self, api_client: TestClient) -> None:
         """Same key + different body = 409 Conflict (operator error
         signal). Prevents key-reuse bugs from silently creating

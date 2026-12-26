@@ -274,6 +274,7 @@ class GapAnalyzer:
 
         report = GapAnalysisReport(
             organization=inventory.organization,
+            system_name=inventory.system_name,
             frameworks_analyzed=frameworks,
             total_controls_required=total_required,
             total_controls_in_inventory=len(inventory.controls),

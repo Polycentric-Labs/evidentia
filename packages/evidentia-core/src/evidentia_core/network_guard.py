@@ -591,10 +591,9 @@ def _extract_host(url_or_host: str) -> str:
 # process-wide resolution behavior is not altered.
 #
 # Thread-locality is correct on the exposed paths: the CLI is single-process
-# and every API collector route invokes its collector SYNCHRONOUSLY inline in
-# the async handler (no run_in_threadpool / to_thread / await between the
-# enforce_public_host validation and the driver's connect), so the validation
-# and the connection share one thread and the pin holds across both.
+# and FastAPI runs an API collector route from start to end in one worker
+# thread. The enforce_public_host validation and the driver's connect share
+# that thread, so the pin holds across both.
 
 _pin_state = threading.local()
 

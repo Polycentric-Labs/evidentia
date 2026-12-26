@@ -144,3 +144,46 @@ class TestLlmStatus:
         providers = r.json()["providers"]
         assert providers["openai"]["configured"] is False
         assert providers["openai"]["source"] is None
+
+    @pytest.mark.parametrize(
+        ("environment", "source"),
+        [
+            pytest.param({}, None, id="nothing-set"),
+            pytest.param({"EVIDENTIA_LLM_API_BASE": "http://127.0.0.1:8000/v1"}, None, id="variable-no-call-reads"),
+            pytest.param({"OLLAMA_API_BASE": "http://127.0.0.1:11434"}, "env:OLLAMA_API_BASE", id="ollama"),
+            pytest.param({"OLLAMA_API_BASE": "http://ollama:11434"}, "env:OLLAMA_API_BASE", id="ollama-container"),
+            pytest.param({"HOSTED_VLLM_API_BASE": "http://vllm:8000/v1"}, "env:HOSTED_VLLM_API_BASE", id="vllm"),
+            pytest.param({"OPENAI_API_BASE": "http://10.50.1.20:8000/v1"}, "env:OPENAI_API_BASE", id="compatible"),
+            pytest.param({"OPENAI_BASE_URL": "http://localhost:8000/v1"}, "env:OPENAI_BASE_URL", id="second-name"),
+            pytest.param({"OPENAI_API_BASE": "https://gateway.example.org/v1"}, None, id="hosted-gateway"),
+            pytest.param(
+                {"OPENAI_API_BASE": "https://gateway.example.org/v1", "OPENAI_BASE_URL": "http://localhost:8000/v1"},
+                None,
+                id="first-name-wins",
+            ),
+            pytest.param(
+                {"EVIDENTIA_LLM_MODEL": "ollama/synthetic", "OLLAMA_API_BASE": "http://127.0.0.1:11434"},
+                "model:ollama/synthetic",
+                id="local-model",
+            ),
+        ],
+    )
+    def test_a_local_provider_is_judged_by_what_completions_read(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, environment: dict[str, str], source: str | None
+    ) -> None:
+        for name in (
+            "EVIDENTIA_LLM_MODEL",
+            "EVIDENTIA_LLM_API_BASE",
+            "OLLAMA_API_BASE",
+            "HOSTED_VLLM_API_BASE",
+            "OPENAI_API_BASE",
+            "OPENAI_BASE_URL",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+
+        response = api_client.get("/api/llm-status")
+        assert response.json()["providers"]["ollama"] == {"configured": source is not None, "source": source}
+        # An address can hold a credential.
+        assert not any(value in response.text for name, value in environment.items() if name.endswith(("BASE", "URL")))

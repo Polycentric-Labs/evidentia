@@ -337,6 +337,10 @@ class GapAnalysisReport(EvidentiaModel):
     organization: str = Field(
         description="Organization name from the control inventory",
     )
+    system_name: str | None = Field(
+        default=None,
+        description="Name of the system or product that the inventory covers, if it has one",
+    )
     frameworks_analyzed: list[str] = Field(
         description="Framework IDs that were analyzed",
     )
@@ -372,7 +376,11 @@ class GapAnalysisReport(EvidentiaModel):
     # ── Metadata ───────────────────────────────────────────────────────
     inventory_source: str | None = Field(
         default=None,
-        description="Path to the inventory file used",
+        description="Path to the inventory file used. Null for an inventory that did not come from a file",
+    )
+    inventory_sha256: str | None = Field(
+        default=None,
+        description="SHA-256 of the text of an inventory that came in the body of a request",
     )
     evidentia_version: str = Field(
         default_factory=current_version,

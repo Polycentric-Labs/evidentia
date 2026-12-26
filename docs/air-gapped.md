@@ -87,7 +87,7 @@ export OPENAI_API_BASE=http://127.0.0.1:8000/v1
 
 For Ollama, the global `litellm.api_base` takes priority over a per-call `api_base` or `base_url`, then `OLLAMA_API_BASE`, then localhost. A global base that conflicts with an explicit base is refused. For OpenAI-compatible routes, the per-call base takes priority over the global base, then `OPENAI_API_BASE` or `OPENAI_BASE_URL`; the vLLM prefixes use `HOSTED_VLLM_API_BASE` instead. Conflicting per-call bases are always refused.
 
-`EVIDENTIA_LLM_API_BASE` does not configure completions, and the doctor report ignores it. Only the provider status in the web UI reads it. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
+`EVIDENTIA_LLM_API_BASE` has no effect. Completions, the doctor report and the provider status in the web UI read the variables above. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
 
 Offline calls support text messages, function schemas, structured output through Instructor, and sync or async streaming. Unknown completion options, aliases, per-call fallbacks, custom clients/callbacks and multimodal message content are refused. The dedicated transport ignores environment proxy settings and refuses redirects. It does not enter LiteLLM provider dispatch or consult its model-discovery, tokenizer-download or shared-client paths. Online routing is unchanged.
 

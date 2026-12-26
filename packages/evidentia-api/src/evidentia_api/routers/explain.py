@@ -40,7 +40,9 @@ router = APIRouter()
         }
     ),
 )
-async def explain(
+# Not async: FastAPI then runs it in a thread. The first import of evidentia-ai takes seconds, because it loads
+# LiteLLM, and other requests are answered meanwhile.
+def explain(
     framework: str,
     control_id: str,
     refresh: bool = Query(False, description="Bypass the on-disk cache and re-generate."),

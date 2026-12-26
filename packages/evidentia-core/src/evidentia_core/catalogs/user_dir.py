@@ -65,6 +65,10 @@ _BSI_PROFILE = "bsi-grundschutz-plus-plus-367d7750"
 _BSI_FILES = ("Grundschutz++-resolved_catalog.json", "LICENSE.txt", "README.md", "source-index.json", "catalog.json")
 _LOCK_NAME = "frameworks.yaml.lock"
 
+# The server reads and imports catalogs in several threads. A reader refuses a manifest that changes under
+# it, and Windows does not replace a file that is open. Whoever reads or replaces it holds this lock.
+_manifest_lock = threading.RLock()
+
 
 class CatalogStorageError(ValueError):
     """A fixed storage classification; publication facts remain on the transaction."""
@@ -341,6 +345,12 @@ def _bounded_read(path: Path, limit: int, budget: NativeBudget, *, absent: bool 
     if size > limit:
         raise CatalogStorageError("catalog_storage_limit_exceeded")
     return _read_native_catalog(path, limit, budget)
+
+
+def _read_manifest(directory: Path, budget: NativeBudget) -> FrameworkManifest:
+    with _manifest_lock:
+        raw = _bounded_read(directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True)
+    return _parse_manifest(raw, budget)
 
 
 class _ManifestLoader(yaml.SafeLoader):
@@ -1247,7 +1257,8 @@ class CatalogManifestTransaction:
                             phase = "replace"
                             ledger["replace_outcome"] = "raised"
                             try:
-                                os.replace(temporary, output)
+                                with _manifest_lock:
+                                    os.replace(temporary, output)
                             except BaseException as error:
                                 primary = error
                                 ledger["failure_phase"] = phase
@@ -1490,9 +1501,7 @@ def load_user_manifest(override: Path | None = None) -> FrameworkManifest:
             directory = _read_directory(_configured_user_dir(override), budget=budget)
         except FileNotFoundError:
             return FrameworkManifest(version=1, frameworks=[])
-        return _parse_manifest(
-            _bounded_read(directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True), budget
-        )
+        return _read_manifest(directory, budget)
 
 
 def save_user_manifest(manifest: FrameworkManifest, override: Path | None = None) -> Path:
@@ -1525,9 +1534,7 @@ def load_registered_native_catalog(
                 user_directory = _read_directory(_configured_user_dir(user_dir_override), budget=budget)
             except FileNotFoundError:
                 return None
-            manifest = _parse_manifest(
-                _bounded_read(user_directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True), budget
-            )
+            manifest = _read_manifest(user_directory, budget)
             entry = manifest.get(framework_id)
             if entry is None or entry.native_registration is None:
                 return None

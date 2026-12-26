@@ -164,7 +164,7 @@ class AuthProviderMiddleware(BaseHTTPMiddleware):
         if caller.kind is CallerKind.UNAUTHENTICATED:
             if provider is not None and result is not None:
                 name = provider.name()
-                # Escaped and cut: a reason can quote what the caller sent, such as the name of the scheme.
+                # Escaped and cut: the reason of a custom provider can quote what the caller sent.
                 logger.warning("Refused an unauthenticated request: %s answered %.200s.", name, ascii(result.reason))
                 body = authentication_required(reason=result.reason, provider=name)
             else:

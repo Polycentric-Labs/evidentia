@@ -39,6 +39,7 @@ from evidentia_core.network_guard import offline_mode, set_offline
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
 from fastapi.testclient import TestClient
 from loopback import loopback_client, router_app
+from nested_json import nested_json
 
 
 @pytest.fixture
@@ -240,6 +241,22 @@ class TestVerifyBadInput:
         assert "/tmp" not in detail["message"]
         assert "AppData" not in detail["message"]
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "[" * 200_000,
+            '{"assessment-results": ' * 200_000,
+            '{"assessment-results": {"remarks": ' + "7" * 5_000 + "}}",
+        ],
+        ids=["nested-lists", "nested-objects", "long-number"],
+    )
+    def test_content_that_python_refuses_to_read_returns_400(self, oscal_client: TestClient, content: str) -> None:
+        r = oscal_client.post("/api/oscal/verify", json={"content": content})
+        assert r.status_code == 400, r.text
+        detail = r.json()["detail"]
+        assert detail["error"] == "verification_failed"
+        assert detail["message"] == "Content is nested too deeply or holds a number that is too long."
+
     def test_missing_content_field_returns_422(self, oscal_client: TestClient) -> None:
         """Pydantic body validation (no ``content``) → 422, not 400."""
         r = oscal_client.post("/api/oscal/verify", json={})
@@ -288,48 +305,87 @@ class TestVerifyOffline:
 # ── POST /api/oscal/verify — DSSE inline verification ───────────────
 
 
+def _sign(folder: Path, content: str) -> dict[str, str]:
+    """Sign a document with a key made for this test. Returns the two fields of the request."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from evidentia_core.oscal import keysign
+
+    key = Ed25519PrivateKey.generate()
+    priv = folder / "k.key"
+    priv.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    pub_pem = (
+        key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    ar = folder / "audit.oscal-ar.json"
+    ar.write_text(content, encoding="utf-8")
+    dsse_path = keysign.sign_oscal_file(ar, key_path=priv)
+    return {"dsse_envelope": dsse_path.read_text(encoding="utf-8"), "verify_public_key": pub_pem}
+
+
 class TestVerifyDSSEInline:
     def test_oscal_verify_dsse_inline(self, oscal_client: TestClient, tmp_path: Path) -> None:
         """Supplying a DSSE envelope + matching public key returns
         dsse_signature_valid=True and dsse_status='valid'."""
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from evidentia_core.oscal import keysign
-
-        key = Ed25519PrivateKey.generate()
-        priv = tmp_path / "k.key"
-        priv.write_bytes(
-            key.private_bytes(
-                serialization.Encoding.PEM,
-                serialization.PrivateFormat.PKCS8,
-                serialization.NoEncryption(),
-            )
-        )
-        pub_pem = (
-            key.public_key()
-            .public_bytes(
-                serialization.Encoding.PEM,
-                serialization.PublicFormat.SubjectPublicKeyInfo,
-            )
-            .decode()
-        )
-        ar = tmp_path / "audit.oscal-ar.json"
         content = json.dumps({"assessment-results": {"uuid": "u1"}})
-        ar.write_text(content, encoding="utf-8")
-        dsse_path = keysign.sign_oscal_file(ar, key_path=priv)
-
-        resp = oscal_client.post(
-            "/api/oscal/verify",
-            json={
-                "content": content,
-                "dsse_envelope": dsse_path.read_text(encoding="utf-8"),
-                "verify_public_key": pub_pem,
-            },
-        )
+        resp = oscal_client.post("/api/oscal/verify", json={"content": content, **_sign(tmp_path, content)})
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["dsse_signature_valid"] is True
         assert body["dsse_status"] == "valid"
+
+    def test_a_name_that_occurs_twice_in_an_object_is_refused(self, oscal_client: TestClient, tmp_path: Path) -> None:
+        """Parsing drops the first of the two values, so the signature fits whatever it says."""
+        genuine = json.dumps(_valid_ar_doc())
+        signed = _sign(tmp_path, genuine)
+        changed = genuine.replace('"back-matter":', '"back-matter": {"resources": []}, "back-matter":')
+        assert json.loads(changed) == json.loads(genuine)
+        for content, status, errors in (
+            (genuine, "verified", []),
+            (changed, "not_verified", ["Repeated name in an object"]),
+        ):
+            r = oscal_client.post("/api/oscal/verify", json={"content": content, **signed})
+            assert r.status_code == 200, r.text
+            assert (r.json()["status"], r.json()["errors"]) == (status, errors)
+
+    def test_content_that_python_cannot_write_out_fails_the_check(
+        self, oscal_client: TestClient, tmp_path: Path
+    ) -> None:
+        """The digest is taken from the document written out again, and that stops earlier than reading."""
+        content = f'{{"assessment-results": {{"metadata": {{"title": {nested_json()}}}}}}}'
+        signed = _sign(tmp_path, json.dumps({"assessment-results": {"uuid": "u1"}}))
+        r = oscal_client.post("/api/oscal/verify", json={"content": content, **signed})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert (body["status"], body["dsse_status"]) == ("failed", "invalid")
+        assert body["errors"] == ["DSSE verification failed"]
+
+    @pytest.mark.parametrize(
+        "payload_type", ["7" * 5_000, json.dumps(chr(0xD800))], ids=["long-number", "half-a-surrogate-pair"]
+    )
+    def test_an_envelope_that_cannot_be_read_fails_the_check(
+        self, oscal_client: TestClient, tmp_path: Path, payload_type: str
+    ) -> None:
+        content = json.dumps(_valid_ar_doc())
+        signed = _sign(tmp_path, content)
+        envelope = json.loads(signed["dsse_envelope"])
+        signed["dsse_envelope"] = signed["dsse_envelope"].replace(json.dumps(envelope["payloadType"]), payload_type)
+        r = oscal_client.post("/api/oscal/verify", json={"content": content, **signed})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert (body["status"], body["dsse_status"]) == ("failed", "invalid")
+        assert body["errors"] == ["DSSE verification failed"]
 
     def test_oscal_verify_dsse_envelope_without_key_is_400(self, oscal_client: TestClient) -> None:
         """Both-or-neither: supplying dsse_envelope without verify_public_key
@@ -408,6 +464,21 @@ class TestVerifyStatus:
     def test_input_that_is_not_oscal_is_named_as_such(self, oscal_client: TestClient) -> None:
         assert self._verify(oscal_client, {"openapi": "3.1.0"})["errors"] == ["Not an OSCAL document"]
 
+    def test_a_document_with_two_models_is_refused(self, oscal_client: TestClient) -> None:
+        body = self._verify(oscal_client, {**_valid_ar_doc(), "profile": {"uuid": "u1"}})
+        assert (body["status"], body["overall_valid"]) == ("not_verified", False)
+        assert body["errors"] == ["Not an OSCAL document"]
+
+    @pytest.mark.parametrize("field", ["title", "uuid"])
+    @pytest.mark.parametrize(("evidence", "status"), [(True, "verified"), (False, "not_verified")])
+    def test_half_a_surrogate_pair_does_not_break_the_answer(
+        self, oscal_client: TestClient, field: str, evidence: bool, status: str
+    ) -> None:
+        document = _linked_ar_doc(evidence=evidence)
+        for resource in document["assessment-results"]["back-matter"]["resources"]:
+            resource[field] = chr(0xD800)
+        assert self._verify(oscal_client, document)["status"] == status
+
     @pytest.mark.parametrize(("evidence", "status"), [(True, "verified"), (False, "not_verified")])
     def test_a_link_is_listed_as_skipped(self, oscal_client: TestClient, evidence: bool, status: str) -> None:
         body = self._verify(oscal_client, _linked_ar_doc(evidence=evidence))
@@ -416,6 +487,15 @@ class TestVerifyStatus:
         assert (skipped["check"], skipped["title"]) == ("digest", "Quarterly scan")
         assert skipped["resource_uuid"] == "33333333-3333-4333-8333-333333333333"
         assert skipped["reason"]
+
+    @pytest.mark.parametrize("name", ["notes", "Assessment-Results"])
+    def test_an_object_beside_the_model_is_listed_as_skipped(self, oscal_client: TestClient, name: str) -> None:
+        beside = _tampered_ar_doc()["assessment-results"]
+        body = self._verify(oscal_client, {**_valid_ar_doc(), name: beside})
+        assert (body["status"], body["errors"]) == ("verified", [])
+        (skipped,) = body["skipped_checks"]
+        assert (skipped["check"], skipped["title"], skipped["resource_uuid"]) == ("digest", name, "")
+        assert "no OSCAL model" in skipped["reason"]
 
     def test_a_key_that_cannot_be_loaded_leaves_the_document_unverified(self, oscal_client: TestClient) -> None:
         body = self._verify(oscal_client, _valid_ar_doc(), dsse_envelope="{}", verify_public_key="not a key")
@@ -469,6 +549,12 @@ def test_oscal_error_statuses_documented_in_openapi(
         responses = schema["paths"][path][method]["responses"]
         for status in statuses:
             assert status in responses, (path, method, status)
+
+
+def test_the_description_explains_the_fields_that_give_the_answer(oscal_client: TestClient) -> None:
+    operation = oscal_client.get("/openapi.json").json()["paths"]["/api/oscal/verify"]["post"]
+    for field in ("status", "skipped_checks", "collection_completeness"):
+        assert f"``{field}``" in operation["description"], field
 
 
 class TestVerifyErrorScrub:

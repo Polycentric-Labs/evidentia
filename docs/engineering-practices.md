@@ -343,7 +343,9 @@ content is unchanged still verifies.
    `rsa-pss-sha256` envelope) fails closed.
 7. Recompute the artifact's canonical-JSON SHA-256 and compare against the
    `subject[].digest.sha256` — a content change (even a byte flip in the OSCAL
-   body) fails here.
+   body) fails here. An artifact that repeats a name in one object fails as
+   well, because parsing keeps one of the values and the digest would not cover
+   the other. Such an artifact cannot be signed either.
 
 **FIPS note.** DSSE + Ed25519/RSA-PSS is a signature *format*, not a
 crypto-module validation. The stock `cryptography` Python wheel bundles its own

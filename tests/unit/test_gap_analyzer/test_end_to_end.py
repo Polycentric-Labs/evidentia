@@ -36,6 +36,16 @@ def test_load_yaml_inventory():
     assert {"AC-2", "AC-3", "IA-2", "CC6.1", "CC7.1"}.issubset(ids)
 
 
+@pytest.mark.parametrize(
+    ("line", "name"), [("system_name: Payroll", "Payroll"), ("system_name: 2026", "2026"), ("system_name:", None)]
+)
+def test_an_inventory_names_its_system(tmp_path, line, name):
+    """Earlier releases did not read the key, so a value that is no text must not stop the file from loading."""
+    inventory = tmp_path / "my-controls.yaml"
+    inventory.write_text(f"organization: Acme\n{line}\ncontrols: []\n", encoding="utf-8")
+    assert load_inventory(inventory).system_name == name
+
+
 def test_load_csv_inventory():
     inv = load_inventory(FIXTURES / "sample-inventory.csv")
     assert inv.source_format == "csv"

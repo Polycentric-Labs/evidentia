@@ -443,13 +443,14 @@ async def test_a_refused_credential_keeps_the_reason_and_the_provider(token_app:
         ("Bearer a-wrong-credential", "invalid bearer token"),
         ("Bearer \xe9-credential", "invalid bearer token"),
         ("credential-without-a-scheme", "malformed Authorization header"),
-        ("Basic dXNlcjpwYXNz", "unsupported auth scheme 'Basic'"),
+        ("Basic dXNlcjpwYXNz", "unsupported auth scheme; expected Bearer"),
+        ("two-words without-a-scheme", "unsupported auth scheme; expected Bearer"),
     ],
 )
 async def test_the_reason_of_a_refused_credential_is_logged(
     token_app: FastAPI, caplog: pytest.LogCaptureFixture, header: str | None, reason: str
 ) -> None:
-    """The caller reads it in the answer. The operator has only the log, which must not repeat the credential."""
+    """The caller reads it in the answer, and the operator in the log. Neither may repeat a word of the header."""
     with caplog.at_level(logging.WARNING, logger="evidentia_api"):
         answer = await call(token_app, HOST, *([] if header is None else [("authorization", header)]))
 
@@ -457,7 +458,10 @@ async def test_the_reason_of_a_refused_credential_is_logged(
     [message] = [record.getMessage() for record in caplog.records]
     assert "local-token" in message
     assert reason in message
-    assert header is None or header.split()[-1] not in message
+    assert json.loads(answer.body)["reason"].startswith(reason)
+    for word in (header or "").removeprefix("Bearer").split():
+        assert word not in message
+        assert word not in answer.body.decode()
 
 
 class _Refusing(AuthProvider):

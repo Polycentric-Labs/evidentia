@@ -586,12 +586,22 @@ stable, additions-only vocabulary (registry:
 texts and site-specific context fields are informative — not frozen.
 FastAPI/Pydantic request-validation 422s keep their array-shape
 ``detail`` (unchanged). Each operation's deliberately-raised 4xx/5xx
-statuses are documented in its OpenAPI ``responses``, with one exception:
-any operation that reads stored data can answer 409 with the key
-``newer_schema_version``, see [Persisted data](#persisted-data). The 401
-that the server sends before a handler runs has the same payload, with
-``error: authentication_required``. If a token is configured,
-``reason`` and ``provider`` stand beside ``detail``.
+statuses are documented in its OpenAPI ``responses``, and so are three
+answers that the server gives in place of a handler:
+
+- 401 with ``error: authentication_required`` and 403 with
+  ``error: rbac_denied``. Every operation documents both, except
+  ``GET /api/health`` and ``GET /api/version``, which are open to
+  everybody. The 401 has the same payload as the others. If a token is
+  configured, ``reason`` and ``provider`` stand beside ``detail``.
+- 409 with ``error: newer_schema_version``, when a later version of
+  Evidentia wrote the stored data that the request needs, see
+  [Persisted data](#persisted-data). All operations of an area that
+  keeps such data document it. That includes the lists, which leave the
+  data out and answer 200.
+
+An operation with an answer of its own for one of these statuses
+describes that answer.
 
 ---
 
@@ -936,6 +946,9 @@ variables, with the status proposed for each of them in v1.0.
 | **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. For such a file `collect entra-m365` ends with 1 instead of 2, and `collect incident-clock` with 1 instead of 77. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
 | **NORMATIVE** | **2026-12-25** | **Additions of v0.14.0.** This row names them in one place, and what joined the release later has a row of its own below. The rows above explain the run record, exit code 4, completeness, access and persisted data. No model field, command, option, route, tool or variable was removed or renamed. Models (section 1): `GapDiff.frameworks_missing_from_head`. CLI (section 3): the options `--allow-incomplete`, `--collection-manifest`, `--max-findings`, `--max-mfa-users`, `--login-history-max-rows` and `--loopback-role`. Exit code 3 means that a check ran and its answer is no, 4 that evidence is missing and 5 that nothing was checked. [exit-codes.md](exit-codes.md) lists the commands, and which of them [used another number before](exit-codes.md#moving-from-a-version-before-v0140). The JSON of `conmon check` and `conmon health` has `left_out_slugs`, `unreadable_records` and `unreadable_files`, that of `conmon series` has `unreadable_records` and `unreadable_files`, and `newer_version_unreadable` for each observation, that of `poam calendar` has `unreadable_records`, and that of `oscal verify` has `status`, `skipped_checks` and `collection_completeness`. `oscal verify` accepts the signing predicate on [both domains](verification.md#two-sets-of-identifiers). Library (section 5): the parameter `create_app(loopback_role=...)`. No new name is in section 5, so none is frozen. The ones that a package exports include `CollectorValidation` in `evidentia_core.audit`; `CadenceEvidence`, `read_cadence_evidence`, `SeriesEvidence`, `read_series_evidence` and `resolve_slug_alias` in `evidentia_core.conmon`; `UnusableFrameworkError` in `evidentia_core.gap_analyzer`; `REMOVED_FRR_IDS` and `removed_requirements` in `evidentia_core.fedramp`; and `CollectionManifestError` and `CompletenessCheck` in `evidentia_core.oscal`. New modules, such as `evidentia_core.exit_codes` with `ExitCode` and `evidentia_core.schema_version`, hold more. REST (section 6): the query parameter `include_manifest` with two response headers, a limit in the body of three collector routes, `findings` and `collection_manifests` in `POST /api/gap/export`, `loopback_role` in `GET /api/health`, the error keys `authentication_required` and `newer_schema_version`, and the report fields named above in the answers of `/api/gap/diff`, `/api/conmon/check`, `/api/conmon/health`, `/api/conmon/series` and `/api/oscal/verify`. MCP: no new tool or parameter; the results of `gap_diff` and `verify_signed_artifact` have the new report fields. Variables: `EVIDENTIA_API_LOOPBACK_ROLE`. |
 | **NORMATIVE** | **2026-12-25** | **Lists compared with the code (v0.14.0).** The commands `init`, `doctor`, `version` and `traceability` and the global option `--rbac-tenant` were missing from section 3. `EVIDENTIA_API_AUTH_TOKEN_FILE`, which the API has read since v0.8.1, joins the table of variables. `EVIDENTIA_RBAC_TENANT` is named as PROVISIONAL. The options for threshold defaults no longer include `--health-score-weights`, which no release had. The prefixes `/api/version` and `/api/collect` were missing from section 6. |
+| **NORMATIVE** | **2026-12-25** | **Description of `verify_signed_artifact` (v0.14.0).** The description of this MCP tool now names the field `collection_completeness` of its report. The captured contract in the test suite records the new text. The names, parameters and schemas of all tools are unchanged. |
+| **NORMATIVE** | **2026-12-25** | **Two fields of the gap report (v0.14.0).** `GapAnalysisReport` gains the optional fields `system_name` and `inventory_sha256`. The reader of Evidentia inventories fills the first from the `system_name` key of the file, and the rows of `GET /api/gap/reports` carry it as well. The second is the SHA-256 of the text of an inventory in the body of `POST /api/gap/analyze`. Such a report has `inventory_source: null`, no longer the path of a temporary file on the server, and the gap store keeps it under its text, organization, system name and frameworks. The next run with the same four replaces it, and its links to tickets go with it. Stored reports keep their keys. |
+| **NORMATIVE** | **2026-12-26** | **Answers of the server in the OpenAPI document (v0.14.0).** Every operation except `GET /api/health` and `GET /api/version` documents the 401 `authentication_required` and the 403 `rbac_denied`. The operations of the areas that keep data document the 409 `newer_schema_version`, which this page had named as an exception. Only the document changed: the API gives the same answers as before. |
 
 
 ### Public registry collection contract (v0.13)

@@ -138,7 +138,8 @@ class AIRegistryStore:
         if not self._dir.is_dir():
             return []
         entries: list[AISystemRegistryEntry] = []
-        for path in sorted(self._dir.glob("*.json")):
+        # The REST API keeps its idempotency keys in this folder, in a file with a leading underscore.
+        for path in sorted(self._dir.glob("[!_]*.json")):
             try:
                 entries.append(AISystemRegistryEntry.model_validate_json(path.read_text(encoding="utf-8")))
             except Exception as exc:  # pragma: no cover — defensive

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import UTC, datetime
 from importlib import import_module
@@ -60,20 +60,31 @@ ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
     "securityscorecard": ("evidentia_collectors.securityscorecard.SecurityScorecardCollector", {}),
 }
 
-# The body fields that raise a limit, as ``(route, field, where the collector takes it)``.
+# The body fields that set a limit, as ``(route, field, where the collector takes it)``.
 LIMITS = [
     ("aws", "max_findings", "collect_all_v2"),
     ("okta", "max_users", "__init__"),
     ("okta", "max_mfa_users", "__init__"),
+    ("okta", "inactive_threshold_days", "__init__"),
+    ("google-workspace", "inactive_threshold_days", "__init__"),
     ("google-workspace", "max_users", "__init__"),
+    ("google-workspace", "login_window_days", "__init__"),
     ("google-workspace", "max_login_events", "__init__"),
     ("snowflake", "login_history_max_rows", "__init__"),
+    ("snowflake", "login_history_window_days", "__init__"),
     ("vanta", "max_vendors", "__init__"),
     ("drata", "max_vendors", "__init__"),
     ("bitsight", "max_companies", "__init__"),
     ("securityscorecard", "max_companies", "__init__"),
 ]
-NEW_LIMITS = [("aws", "max_findings"), ("okta", "max_mfa_users"), ("snowflake", "login_history_max_rows")]
+# The ranges other than 1 to 100,000. None stands for no upper end.
+OTHER_RANGES: dict[tuple[str, str], tuple[int, int | None]] = {
+    ("okta", "max_users"): (1, None),
+    ("google-workspace", "login_window_days"): (0, 180),
+    ("bitsight", "rating_threshold"): (250, 900),
+    ("securityscorecard", "score_threshold"): (0, 100),
+}
+RANGES = {**{(route, field): (1, 100_000) for route, field, _ in LIMITS}, **OTHER_RANGES}
 
 FINDINGS = [
     SecurityFinding(
@@ -288,13 +299,51 @@ def test_a_limit_reaches_the_collector_and_has_its_default(
     assert _Collector.arguments[field] == 7
 
 
-@pytest.mark.parametrize("value", [0, -1, 100_001, "many", [5]])
-@pytest.mark.parametrize(("route", "field"), NEW_LIMITS)
+def _outside(low: int, high: int | None) -> Iterator[Any]:
+    """Values that a limit with this range does not take. In Python true is 1, and int() makes 1 of 1.9."""
+    yield from sorted({0, -1, low - 1} - ({0} if low == 0 else set()))
+    yield from ("many", [5], True, low + 0.9)
+    if high is not None:
+        yield high + 1
+
+
+@pytest.mark.parametrize(
+    ("route", "field", "value"), [(*limit, value) for limit, ends in RANGES.items() for value in _outside(*ends)]
+)
 def test_a_limit_that_makes_no_sense_is_refused(collect: Collect, route: str, field: str, value: Any) -> None:
     response = collect(route, _manifest(), **{field: value})
     assert response.status_code == 400, response.text
     detail = response.json()["detail"]
     assert (detail["error"], detail["field"]) == ("invalid_field", field)
+
+
+@pytest.mark.parametrize("value", ["7", 7.0])
+def test_a_limit_may_be_written_as_text_or_as_a_whole_float(collect: Collect, value: Any) -> None:
+    assert collect("okta", _manifest(), max_users=value).status_code == 200
+    assert _Collector.arguments["max_users"] == 7
+
+
+def test_an_okta_org_may_have_more_users_than_the_common_limit(collect: Collect) -> None:
+    assert collect("okta", _manifest(), max_users=250_000).status_code == 200
+    assert _Collector.arguments["max_users"] == 250_000
+
+
+@pytest.mark.parametrize(
+    ("route", "field", "argument", "default", "allowed"),
+    [
+        ("bitsight", "rating_threshold", "low_rating_threshold", 700, (250, 900)),
+        ("securityscorecard", "score_threshold", "low_score_threshold", 70, (0, 100)),
+        ("google-workspace", "login_window_days", "login_window_days", 30, (0, 180)),
+    ],
+)
+def test_a_threshold_reaches_the_collector_and_has_its_default(
+    collect: Collect, route: str, field: str, argument: str, default: int, allowed: tuple[int, int]
+) -> None:
+    assert collect(route, _manifest()).status_code == 200
+    assert _Collector.arguments[argument] == default
+    for value in allowed:
+        assert collect(route, _manifest(), **{field: value}).status_code == 200
+        assert _Collector.arguments[argument] == value
 
 
 def test_a_page_on_another_origin_may_read_the_headers(api_client: TestClient) -> None:

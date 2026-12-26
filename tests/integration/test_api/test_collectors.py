@@ -7,6 +7,10 @@ and error-code mapping.
 
 from __future__ import annotations
 
+import importlib.metadata
+import sys
+import types
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,6 +36,28 @@ class TestCollectorsStatus:
         payload = r.json()
         assert payload["github"]["token_configured"] is False
         assert payload["github"]["token_source"] is None
+
+    @pytest.mark.parametrize(("version", "installed"), [("4.8.1", True), ("5.0.0rc5", False), ("5.4.0", False)])
+    def test_a_driver_that_the_snowflake_collector_refuses_is_not_installed(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, version: str, installed: bool
+    ) -> None:
+        version_of = importlib.metadata.version
+        for name in ("snowflake", "snowflake.connector"):
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        monkeypatch.setattr(sys.modules["snowflake"], "connector", sys.modules["snowflake.connector"], raising=False)
+        monkeypatch.setattr(
+            importlib.metadata,
+            "version",
+            lambda name: version if name == "snowflake-connector-python" else version_of(name),
+        )
+        assert api_client.get("/api/collectors/status").json()["snowflake"]["installed"] is installed
+
+    @pytest.mark.parametrize(("collector", "library"), [("snowflake", "snowflake.connector"), ("aws", "boto3")])
+    def test_a_collector_without_its_library_is_not_installed(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, collector: str, library: str
+    ) -> None:
+        monkeypatch.setitem(sys.modules, library, None)
+        assert api_client.get("/api/collectors/status").json()[collector]["installed"] is False
 
 
 class TestGithubCollectEndpoint:

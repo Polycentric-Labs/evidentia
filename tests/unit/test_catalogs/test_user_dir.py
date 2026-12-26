@@ -2480,3 +2480,38 @@ def test_f2_two_actual_transactions_contend_through_independent_handles(tmp_path
     assert load_user_manifest(tmp_path).version == 1
     assert first.observation.publication_state == "committed"
     assert not first._lock.locked and not second._lock.locked
+
+
+@pytest.mark.parametrize("read", ["load_user_manifest", "load_registered_native_catalog"])
+def test_an_import_waits_until_a_request_has_read_the_manifest(tmp_path, monkeypatch, read) -> None:
+    """Both run in threads of the server. Windows does not replace an open file, and a reader refuses a changed one."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from evidentia_core.catalogs import user_dir as module
+
+    monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path))
+    bounded_read, replace = module._bounded_read, module.os.replace
+    reading, replaced = Event(), Event()
+    replaced_while_reading = []
+
+    def read_slowly(path, *args, **kwargs):
+        if not reading.is_set():
+            assert path.name == "frameworks.yaml"
+            reading.set()
+            replaced_while_reading.append(replaced.wait(timeout=1))
+        return bounded_read(path, *args, **kwargs)
+
+    def note_replace(source, target):
+        replaced.set()
+        replace(source, target)
+
+    monkeypatch.setattr(module, "_bounded_read", read_slowly)
+    monkeypatch.setattr(module.os, "replace", note_replace)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(getattr(module, read), *(["local"] if read == "load_registered_native_catalog" else []))
+        assert reading.wait(timeout=10)
+        module.CatalogManifestTransaction().commit(_legacy_import()[0])
+        request.result(timeout=10)
+    assert replaced_while_reading == [False]
+    assert [entry.id for entry in load_user_manifest().frameworks] == ["local"]

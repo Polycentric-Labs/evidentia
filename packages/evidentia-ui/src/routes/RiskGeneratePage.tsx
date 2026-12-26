@@ -20,7 +20,7 @@ import { IS_DEMO } from "@/lib/demo";
 import { simulateSse } from "@/lib/demo/demo-api";
 import { DEMO_GAPS } from "@/lib/demo/fixtures";
 import { readSse } from "@/lib/sse";
-import { cn } from "@/lib/utils";
+import { cn, reportName } from "@/lib/utils";
 
 type StreamEvent =
   | { phase: "start"; total: number }
@@ -145,17 +145,15 @@ export function RiskGeneratePage() {
         const total = gaps.length;
         const events: StreamEvent[] = [
           { phase: "start", total },
-          ...gaps.map(
-            (g, i): StreamEvent => ({
-              phase: "progress",
-              gap_id: g.id,
-              control_id: g.control_id,
-              framework: g.framework,
-              index: i,
-              total,
-              status: "done",
-            }),
-          ),
+          ...gaps.map((g, i): StreamEvent => ({
+            phase: "progress",
+            gap_id: g.id,
+            control_id: g.control_id,
+            framework: g.framework,
+            index: i,
+            total,
+            status: "done",
+          })),
           { phase: "done", generated: total, failed: 0 },
         ];
         await simulateSse<StreamEvent>(
@@ -182,7 +180,8 @@ export function RiskGeneratePage() {
       });
 
       if (!res.ok || !res.body) {
-        const detail = (await res.text().catch(() => "")) || `HTTP ${res.status}`;
+        const detail =
+          (await res.text().catch(() => "")) || `HTTP ${res.status}`;
         setStreamError(`Request failed: ${detail.slice(0, 300)}`);
         setIsStreaming(false);
         return;
@@ -234,8 +233,8 @@ export function RiskGeneratePage() {
           <CardHeader>
             <CardTitle className="base">Configuration</CardTitle>
             <CardDescription>
-              Pick the source report + system context. The generator
-              fans out concurrently and streams per-gap progress back.
+              Pick the source report + system context. The generator fans out
+              concurrently and streams per-gap progress back.
             </CardDescription>
           </CardHeader>
           <CardContent className="stack-4">
@@ -250,10 +249,7 @@ export function RiskGeneratePage() {
                     className={cn("select-row", reportKey === r.key && "on")}
                   >
                     <span className="text-xs">
-                      <span className="font-medium">
-                        {r.organization || "(unknown)"}
-                      </span>{" "}
-                      —{" "}
+                      <span className="font-medium">{reportName(r)}</span> —{" "}
                       <span className="muted">
                         {r.total_gaps} gaps, {r.frameworks_analyzed.join(", ")}
                       </span>
@@ -361,10 +357,7 @@ export function RiskGeneratePage() {
           {rowList.map((row, i) => (
             <li
               key={row.key}
-              className={cn(
-                "reset row gap-3 px-4 py-2",
-                i > 0 && "border-t",
-              )}
+              className={cn("reset row gap-3 px-4 py-2", i > 0 && "border-t")}
             >
               <span
                 aria-hidden

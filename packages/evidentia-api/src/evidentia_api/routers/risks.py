@@ -23,6 +23,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
+from importlib import import_module
 from pathlib import Path
 
 from evidentia_core.gap_store import (
@@ -121,8 +122,10 @@ async def _stream_risk_generation(
     """Produce SSE-compatible JSON strings for each generation phase."""
     # Deferred import: RiskStatementGenerator pulls in LiteLLM which is
     # expensive to load on cold-start. The import only fires on the first
-    # /api/risk/generate call.
+    # /api/risk/generate call, and in a thread, so that other requests are
+    # answered meanwhile.
     try:
+        await asyncio.to_thread(import_module, "evidentia_ai.risk_statements.generator")
         from evidentia_ai.risk_statements.generator import (
             RiskStatementGenerator,
         )
@@ -256,7 +259,8 @@ async def _stream_risk_generation(
         }
     ),
 )
-async def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
+# Not async: FastAPI then runs it in a thread, and a large report does not hold up other requests.
+def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
     """Generate risk statements for selected gaps, streaming progress via SSE.
 
     The 400 / 404 documented above are raised by the ``context_path``

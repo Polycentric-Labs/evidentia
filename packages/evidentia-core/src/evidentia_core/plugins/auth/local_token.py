@@ -105,10 +105,8 @@ class LocalTokenAuthProvider(AuthProvider):
             )
         scheme, credential = parts
         if scheme.lower() != "bearer":
-            return AuthResult(
-                authenticated=False,
-                reason=f"unsupported auth scheme {scheme!r}; expected Bearer",
-            )
+            # Not quoted: if the client left out the scheme, this word is the start of the token.
+            return AuthResult(authenticated=False, reason="unsupported auth scheme; expected Bearer")
         # Constant-time comparison to prevent timing attacks. On bytes, because
         # compare_digest raises for a str with a character outside ASCII.
         if hmac.compare_digest(credential.encode("utf-8"), self._token.encode("utf-8")):

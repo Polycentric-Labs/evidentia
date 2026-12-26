@@ -19,6 +19,7 @@ from evidentia_core.oscal.collection_runs import CollectionRun, EmbeddedFinding
 from evidentia_core.oscal.digest import digest_bytes, format_digest
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
 from evidentia_core.oscal.verify import VerifyReport, verify_ar_file
+from nested_json import nested_json
 
 from .test_collection_runs import (
     RUN_A,
@@ -49,8 +50,12 @@ def _document(**record: Any) -> dict[str, Any]:
 
 
 def _verify(tmp_path: Path, document: Any) -> VerifyReport:
+    return _verify_text(tmp_path, json.dumps(document))
+
+
+def _verify_text(tmp_path: Path, document: str) -> VerifyReport:
     path = tmp_path / "assessment-results.json"
-    path.write_text(json.dumps(document), encoding="utf-8")
+    path.write_text(document, encoding="utf-8")
     return verify_ar_file(path)
 
 
@@ -83,7 +88,11 @@ def _remove_records(document: dict[str, Any]) -> None:
 
 def _store(resource: dict[str, Any], content: Any) -> None:
     """Embed other content with digests that fit it."""
-    payload = json.dumps(content, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    _store_text(resource, json.dumps(content, sort_keys=True, separators=(",", ":")))
+
+
+def _store_text(resource: dict[str, Any], content: str) -> None:
+    payload = content.encode("utf-8")
     resource["base64"]["value"] = base64.b64encode(payload).decode("ascii")
     resource["rlinks"][0]["hashes"][0]["value"] = digest_bytes(payload)
     digest = _prop(resource, "evidence-digest")
@@ -506,6 +515,31 @@ def test_deeply_nested_content_never_raises(tmp_path: Path) -> None:
     _drop(record, "evidence-digest")
 
     assert not _verify(tmp_path, document).overall_valid
+
+
+def _with_nested(value: Any) -> str:
+    """Write the value out with nested JSON in the place of the text "nested"."""
+    return json.dumps(value).replace('"nested"', nested_json())
+
+
+def test_a_value_that_python_cannot_print_never_raises(tmp_path: Path) -> None:
+    """Python reads nested JSON that some of its versions can no longer turn into text."""
+    document = _document()
+    digest = {"algorithm": "SHA-256", "value": "0" * 64}
+    link = {"uuid": "u1", "title": "Linked", "rlinks": [{"href": "https://example.com/a", "hashes": [digest]}]}
+    document["assessment-results"]["back-matter"]["resources"].append(link)
+    for path in _positions(document):
+        text = _with_nested(_mutate(document, path, "nested"))
+        assert isinstance(_verify_text(tmp_path, text), VerifyReport), path
+
+
+@pytest.mark.parametrize("place", ["run record", "finding"])
+def test_content_that_python_cannot_print_never_raises(tmp_path: Path, place: str) -> None:
+    content = _content(_holder(_document(), place))
+    for path in _positions(content):
+        document = _document()
+        _store_text(_holder(document, place), _with_nested(_mutate(content, path, "nested")))
+        assert isinstance(_verify(tmp_path, document), VerifyReport), path
 
 
 # ── the digest that a property repeats ───────────────────────────────────

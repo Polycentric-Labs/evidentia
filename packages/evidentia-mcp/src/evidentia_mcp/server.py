@@ -1058,7 +1058,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             ``dsse_signature_valid`` (bool or None when not checked),
             ``dsse_signer_key_id`` (SHA-256 hex of the signing key's
             SPKI), ``dsse_algorithm`` (``"ed25519"`` or
-            ``"rsa-pss-sha256"``).
+            ``"rsa-pss-sha256"``), ``collection_completeness``
+            (whether the embedded evidence is all that the collection
+            runs set out to read: ``value`` is ``complete``,
+            ``incomplete`` or ``not-recorded``, ``remarks`` gives the
+            reason, and ``problems`` lists where the document states
+            something else, which fails it; None without collector
+            evidence or when a digest does not fit).
 
         Raises:
             FileNotFoundError: ``ar_path`` does not exist (or

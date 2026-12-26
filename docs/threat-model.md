@@ -222,10 +222,12 @@ Each is documented for transparency:
   `inventory_source` field; the loader falls back to
   `organization`.
 - **Mitigation in place**: Acceptable legacy support boundary.
-  New reports (v0.7.0+) always populate `inventory_source`.
-- **Action**: Continue accepting legacy reports through the
-  v0.7.x line; v0.8.0 may deprecate the fallback path with a
-  one-release migration window.
+  New reports (v0.7.0+) populate `inventory_source`, except those
+  of an inventory in the body of a request, which has no file. They
+  are stored under the SHA-256 of its text, the organization and the
+  system name (v0.14.0).
+- **Action**: Keep the fallback path. An inventory without a file
+  needs it.
 
 #### E1 — `context_path` validation deferred (LOW)
 

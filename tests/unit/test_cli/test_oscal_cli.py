@@ -74,6 +74,18 @@ def test_a_title_cannot_print_a_line_of_its_own(tmp_path):
     assert chr(27) not in res.output
 
 
+def test_an_object_beside_the_model_is_named(tmp_path, monkeypatch):
+    """Exit code 0 holds for the OSCAL model only, so the text has to say what else is in the file."""
+    monkeypatch.setenv("COLUMNS", "200")
+    path = tmp_path / "ar.json"
+    path.write_text(_json.dumps({"assessment-results": {}, "Assessment-Results": {}}), encoding="utf-8")
+    res = runner.invoke(app, ["oscal", "verify", str(path)])
+    assert res.exit_code == 5, res.output
+    (line,) = [line for line in res.output.splitlines() if "Assessment-Results" in line]
+    assert "no OSCAL model" in line
+    assert "()" not in line
+
+
 def test_a_long_list_of_skipped_checks_is_cut_in_the_text_only(tmp_path):
     path = _links(tmp_path, *(f"Scan {n:03}" for n in range(30)))
     res = runner.invoke(app, ["oscal", "verify", str(path)])

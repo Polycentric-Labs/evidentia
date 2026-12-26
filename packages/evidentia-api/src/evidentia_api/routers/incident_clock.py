@@ -86,6 +86,7 @@ _ERRORS = {
         {
             400: "Invalid JSON or bounded request fields.",
             403: "Authentication, read permission or profile authorization is required.",
+            409: "A later version of Evidentia wrote the profile file (``error: newer_schema_version``).",
             413: "The request body exceeds 16384 bytes.",
             415: "Only application/json is supported.",
             500: "Collection could not produce a valid result.",

@@ -171,6 +171,16 @@ metric, the number of frameworks analyzed, efficiency-opportunity count, and a
 full gap table. The report is also persisted to the gap store and shows up on
 the **Dashboard**.
 
+The store keeps a report for each version of an uploaded inventory, so you can
+compare two of them on the **Gap Diff** screen. Only a second run of the same
+content, with the same organization, system name and frameworks, replaces the
+stored report. A server path counts by itself, whatever the file contains: the
+next run on that path replaces the report. To compare two versions of such a
+file, analyze a copy under another name.
+The links to Jira issues and ServiceNow records belong to a report and go when it
+is replaced, so the next push creates every ticket again
+([what to do about it](push-to-integrations.md#when-you-analyze-the-inventory-again)).
+
 > The in-browser run calls `POST /api/gap/analyze`, which invokes the same
 > `GapAnalyzer` the CLI uses. The result is the identical
 > `GapAnalysisReport` shape — there is no UI-only analysis path.
@@ -227,7 +237,7 @@ external state beyond the gap-store files it already wrote.
   `127.0.0.1` bind plus the air-gap posture report make the UI air-gap friendly.
 - **Every `serve` and `gap` flag**: [CLI reference](../4-reference/cli.md).
 - **Compare reports over time**: use the **Gap Diff** screen (`/gap/diff`) on two
-  saved reports.
+  saved reports. Step 3 says how to keep both.
 
 ## Got stuck?
 

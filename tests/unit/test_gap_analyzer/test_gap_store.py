@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
 from evidentia_core.gap_store import (
     _compute_key,
     get_gap_store_dir,
     list_reports,
     load_latest_report,
+    load_report_by_key,
     save_report,
 )
 from evidentia_core.models.gap import GapAnalysisReport
@@ -18,9 +23,12 @@ def _empty_report(
     organization: str = "Test",
     frameworks: list[str] | None = None,
     source: str | None = "test.yaml",
+    system_name: str | None = None,
+    inventory_sha256: str | None = None,
 ) -> GapAnalysisReport:
     return GapAnalysisReport(
         organization=organization,
+        system_name=system_name,
         frameworks_analyzed=frameworks or ["nist-800-53-mod"],
         total_controls_required=10,
         total_controls_in_inventory=9,
@@ -35,6 +43,7 @@ def _empty_report(
         efficiency_opportunities=[],
         prioritized_roadmap=[],
         inventory_source=source,
+        inventory_sha256=inventory_sha256,
     )
 
 
@@ -94,6 +103,33 @@ def test_compute_key_falls_back_to_organization() -> None:
     assert c != a
 
 
+def test_a_stored_report_keeps_its_key() -> None:
+    """A key is a file name in the store, so a report that is saved again must find its file."""
+
+    def name(seed: str) -> str:
+        return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+    assert _compute_key("/inv.yaml", "Acme", ["soc2-tsc", "cis"]) == name("/inv.yaml|cis|soc2-tsc")
+    assert _compute_key("/inv.yaml", "Acme", ["cis"], "Payroll", "0" * 64) == name("/inv.yaml|cis")
+    assert _compute_key(None, "Acme", ["soc2-tsc", "cis"]) == name("Acme|cis|soc2-tsc")
+
+
+def test_two_systems_of_one_organization_have_two_keys() -> None:
+    keys = {_compute_key(None, "Acme", ["cis"], system) for system in (None, "Payroll", "Web Shop")}
+    assert len(keys) == 3
+
+
+def test_two_versions_of_an_uploaded_inventory_have_two_keys() -> None:
+    texts = (None, "0" * 64, "1" * 64)
+    keys = {_compute_key(None, "Acme", ["cis"], system, text) for system in (None, "Payroll") for text in texts}
+    assert len(keys) == 6
+
+
+def test_the_name_of_a_system_is_not_taken_for_a_framework() -> None:
+    assert _compute_key(None, "Acme", ["soc2-tsc"], "cis") != _compute_key(None, "Acme", ["cis", "soc2-tsc"])
+    assert _compute_key(None, "Acme", ["cis"], "Pay|roll") != _compute_key(None, "Acme|Pay", ["cis"], "roll")
+
+
 # -----------------------------------------------------------------------------
 # save_report / load_latest_report — round trip
 # -----------------------------------------------------------------------------
@@ -147,6 +183,63 @@ def test_save_same_key_overwrites(tmp_path: Path) -> None:
     assert p1 == p2
     loaded = load_latest_report(gap_store_dir=tmp_path)
     assert loaded is not None and loaded.organization == "V2"
+
+
+def test_a_report_without_a_file_is_saved_again_under_its_key(tmp_path: Path) -> None:
+    """The Jira routes load a report, add the issue keys and save it. They know nothing but the report."""
+    saved = [
+        save_report(_empty_report(source=None, system_name=system, inventory_sha256=text), tmp_path)
+        for system in ("Payroll", "Web Shop")
+        for text in ("0" * 64, "1" * 64)
+    ]
+    assert len(set(saved)) == 4
+    for path in saved:
+        report = load_report_by_key(path.stem, tmp_path)
+        assert report is not None
+        assert save_report(report, tmp_path) == path
+
+
+def test_a_save_that_fails_keeps_the_last_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = save_report(_empty_report(organization="First"), tmp_path)
+    write_text = Path.write_text
+
+    def disk_is_full(self: Path, text: str, *args: object, **kwargs: object) -> int:
+        write_text(self, text[: len(text) // 2], *args, **kwargs)  # type: ignore[arg-type]
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", disk_is_full)
+    with pytest.raises(OSError, match="No space left"):
+        save_report(_empty_report(organization="Second"), tmp_path)
+
+    kept = load_report_by_key(path.stem, tmp_path)
+    assert kept is not None and kept.organization == "First"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_report_is_saved_while_somebody_reads_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server does both in threads, and Windows does not replace a file that is open."""
+    key = save_report(_empty_report(organization="First"), tmp_path).stem
+    is_open, may_go_on = threading.Event(), threading.Event()
+
+    def read_slowly(self: Path, *args: object, **kwargs: object) -> str:
+        with self.open(encoding="utf-8") as stream:
+            is_open.set()
+            may_go_on.wait(timeout=0.5)
+            return stream.read()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_text", read_slowly)
+            reader = pool.submit(load_report_by_key, key, tmp_path)
+            assert is_open.wait(timeout=10)
+        writer = pool.submit(save_report, _empty_report(organization="Second"), tmp_path)
+        writer.add_done_callback(lambda _: may_go_on.set())
+        seen = reader.result(timeout=10)
+        writer.result(timeout=10)
+
+    assert seen is not None and seen.organization == "First"
+    now = load_report_by_key(key, tmp_path)
+    assert now is not None and now.organization == "Second"
 
 
 def test_list_reports_newest_first(tmp_path: Path) -> None:

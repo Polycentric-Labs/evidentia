@@ -32,6 +32,7 @@ from evidentia_core.oscal.sigstore import (
     SigstoreVerifyError,
     SigstoreVerifyResult,
 )
+from nested_json import nested_json
 from typer.testing import CliRunner, Result
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -1331,6 +1332,28 @@ class TestOscalVerify:
         wrong_key = self._sign(self._document(other), other)
         assert self._verify(runner, path, "--verify-key", str(wrong_key))[0] == 3
         assert self._verify(runner, path)[0] == 3, "an envelope without a key fails closed"
+
+    def test_a_signed_document_with_a_repeated_name_is_an_error(self, runner: CliRunner, tmp_path: Path) -> None:
+        path = self._document(tmp_path)
+        key = self._sign(path, tmp_path)
+        genuine = path.read_text(encoding="utf-8")
+        path.write_text(genuine.replace('"state":', '"state": "satisfied", "state":'), encoding="utf-8")
+        code, text, payload = self._verify(runner, path, "--verify-key", str(key))
+        assert (code, payload["status"]) == (1, "not_verified")
+        assert "Repeated name in an object: 'state'" in text
+
+    def test_an_envelope_that_cannot_be_read_fails(self, runner: CliRunner, tmp_path: Path) -> None:
+        path = self._document(tmp_path)
+        key = self._sign(path, tmp_path)
+        Path(f"{path}.dsse.json").write_text('{"payloadType": ' + "7" * 5_000 + "}", encoding="utf-8")
+        assert self._verify(runner, path, "--verify-key", str(key))[0] == 3
+
+    def test_a_signed_document_that_python_cannot_write_out_fails(self, runner: CliRunner, tmp_path: Path) -> None:
+        path = self._document(tmp_path)
+        key = self._sign(path, tmp_path)
+        content = f'{{"assessment-results": {{"metadata": {{"title": {nested_json()}}}}}}}'
+        path.write_text(content, encoding="utf-8")
+        assert self._verify(runner, path, "--verify-key", str(key))[0] == 3
 
     @pytest.mark.parametrize(
         ("evidence", "options", "status", "expected"),

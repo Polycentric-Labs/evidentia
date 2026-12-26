@@ -8,9 +8,10 @@ Design principles:
 
 - **Bounded by attempts, not time.** Unbounded retry loops are a
   denial-of-service vector against source systems. Default cap is 5.
-- **Exponential backoff with full jitter.** tenacity's
-  ``wait_exponential_jitter`` applies full jitter per the AWS
-  Architecture Blog guidance.
+- **Exponential backoff with jitter.** The first wait is
+  ``initial_backoff`` seconds, and it doubles after every attempt. Up to
+  one second of jitter is added, and no wait is longer than
+  ``max_backoff``.
 - **Structured logging on every retry.** Every retry emits a
   configurable :class:`~evidentia_core.audit.events.EventAction` event.
   Defaults to
@@ -47,7 +48,8 @@ from tenacity import (
     retry_if_exception,
     retry_if_exception_type,
     stop_after_attempt,
-    wait_exponential_jitter,
+    wait_exponential,
+    wait_random,
 )
 
 from evidentia_core.audit.events import EventAction, EventOutcome
@@ -69,6 +71,14 @@ def _effective_backoff(initial_backoff: float, max_backoff: float) -> tuple[floa
     if is_test_mode():
         return (0.0, 0.0)
     return (initial_backoff, max_backoff)
+
+
+def _backoff(initial: float, longest: float) -> Callable[[RetryCallState], float]:
+    """Return the wait before the next attempt, see the module docstring."""
+    # wait_exponential_jitter does the same, but its ``initial`` is deprecated since
+    # tenacity 9.2, and older versions do not know the new name.
+    doubled = wait_exponential(multiplier=initial, max=longest) + wait_random(0, 1)
+    return lambda state: min(doubled(state), longest)
 
 
 def build_retrying(
@@ -103,7 +113,7 @@ def build_retrying(
     attempt then waits at least that long, within ``max_backoff``.
     """
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
-    backoff = wait_exponential_jitter(initial=initial, max=mx)
+    backoff = _backoff(initial, mx)
 
     def wait(state: RetryCallState) -> float:
         failure = state.outcome.exception() if state.outcome else None
@@ -138,7 +148,7 @@ def build_async_retrying(
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
     return AsyncRetrying(
         stop=stop_after_attempt(max_attempts),
-        wait=wait_exponential_jitter(initial=initial, max=mx),
+        wait=_backoff(initial, mx),
         retry=retry_if_exception_type(retry_on),
         before_sleep=_log_retry_event(function_name, max_attempts, event_action),
         reraise=True,

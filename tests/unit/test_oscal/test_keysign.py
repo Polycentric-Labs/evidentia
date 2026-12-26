@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -6,6 +7,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 from evidentia_core.oscal import keysign
+from nested_json import nested_json
 
 
 def _ed25519_pem(encrypted: bytes | None = None) -> bytes:
@@ -180,6 +182,32 @@ def test_verify_fails_on_content_tamper(tmp_path):
     assert keysign.verify_oscal_file(ar, verify_key_path=pub).valid is False
 
 
+def _name_twice(ar):
+    """Add a second value for a name. Parsing drops it, so the digest of the document stays the same."""
+    text = ar.read_text(encoding="utf-8")
+    ar.write_text(text.replace('"uuid":', '"uuid": "TAMPERED", "uuid":'), encoding="utf-8")
+    assert json.loads(ar.read_text(encoding="utf-8")) == json.loads(text)
+
+
+def test_verify_fails_on_a_name_that_was_added_twice(tmp_path):
+    ar, pub, _ = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    _name_twice(ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert "'uuid'" in result.details
+
+
+def test_a_document_with_a_repeated_name_is_not_signed(tmp_path):
+    """Nobody could verify the signature."""
+    priv, pub = _write_ed25519_keypair(tmp_path)
+    ar, _, dsse_path = _sign_fixture(tmp_path, (priv, pub))
+    dsse_path.unlink()
+    _name_twice(ar)
+    with pytest.raises(ValueError, match="'uuid'"):
+        keysign.sign_oscal_file(ar, key_path=priv)
+    assert not dsse_path.exists()
+
+
 def test_verify_fails_on_signature_tamper(tmp_path):
     ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
     env = keysign.dsse.parse_envelope(dsse_path.read_text(encoding="utf-8"))
@@ -253,12 +281,16 @@ def test_verify_fails_with_wrong_rsa_key(tmp_path):
 
 def _resign_with_statement(tmp_path, statement_dict, priv_path, ar_path):
     """Sign a mutated statement with the real key and write the DSSE envelope."""
+    _resign_with_payload(keysign.canonical_json_bytes(statement_dict), priv_path, ar_path)
+
+
+def _resign_with_payload(payload, priv_path, ar_path):
+    """Sign the bytes as they are and write the DSSE envelope."""
     priv = keysign._load_private_key(priv_path.read_bytes())
-    sb = keysign.canonical_json_bytes(statement_dict)
-    sig = keysign._sign(priv, keysign.dsse.pae(keysign._PAYLOAD_TYPE, sb))
+    sig = keysign._sign(priv, keysign.dsse.pae(keysign._PAYLOAD_TYPE, payload))
     env = keysign.dsse.Envelope(
         payload_type=keysign._PAYLOAD_TYPE,
-        payload_b64=keysign.dsse.b64encode_std(sb),
+        payload_b64=keysign.dsse.b64encode_std(payload),
         signatures=(keysign.dsse.Signature(keyid="x", sig=keysign.dsse.b64encode_std(sig)),),
     )
     keysign.default_dsse_path(ar_path).write_text(keysign.dsse.serialize_envelope(env), encoding="utf-8")
@@ -357,10 +389,24 @@ def test_verify_rejects_non_dict_payload(tmp_path):
     assert result.valid is False
 
 
+# JSON can hold half of a surrogate pair, but the signature covers the type as UTF-8.
+HALF_A_PAIR_AS_TYPE = json.dumps(
+    {"payloadType": chr(0xD800), "payload": "eA==", "signatures": [{"keyid": "x", "sig": "eA=="}]}
+).encode()
+
+
 @pytest.mark.parametrize(
     "content",
-    [b"", b"{}", b"[]", b"not json", b"[" * 100_000, b"\xff\xfe\x00"],
-    ids=["empty", "empty-object", "list", "text", "deeply-nested", "not-utf-8"],
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"{}", id="empty-object"),
+        pytest.param(b"[]", id="list"),
+        pytest.param(b"not json", id="text"),
+        pytest.param(b"[" * 100_000, id="deeply-nested"),
+        pytest.param(b"\xff\xfe\x00", id="not-utf-8"),
+        pytest.param(b'{"payloadType": ' + b"7" * 5_000 + b"}", id="long-number"),
+        pytest.param(HALF_A_PAIR_AS_TYPE, id="half-a-pair-as-type"),
+    ],
 )
 def test_an_envelope_that_cannot_be_parsed_fails_the_check(tmp_path, content):
     ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
@@ -368,3 +414,66 @@ def test_an_envelope_that_cannot_be_parsed_fails_the_check(tmp_path, content):
     result = keysign.verify_oscal_file(ar, verify_key_path=pub)
     assert result.valid is False
     assert "malformed envelope" in result.details
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(b"7" * 5_000, id="long-number"),
+        pytest.param(b"[" * 200_000, id="deeply-nested"),
+        pytest.param(b'{"_type": "\xff"}', id="not-utf-8"),
+    ],
+)
+def test_a_signed_payload_that_cannot_be_read_fails_the_check(tmp_path, payload):
+    ar, pub, _ = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    _resign_with_payload(payload, tmp_path / "signing.key", ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert "payload is not JSON" in result.details
+
+
+@pytest.mark.parametrize("subject", [5, True, 1.5, "text", {"digest": 1}, None, [5], [{"digest": 5}]])
+def test_a_signed_statement_that_names_no_subject_fails_the_check(tmp_path, subject):
+    ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    stmt = {**_get_base_statement(ar, dsse_path), "subject": subject}
+    _resign_with_statement(tmp_path, stmt, tmp_path / "signing.key", ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert "subject digest mismatch" in result.details
+
+
+def test_a_document_that_python_cannot_write_out_fails_the_check(tmp_path):
+    """The digest is taken from the document written out again, and that stops earlier than reading."""
+    ar, pub, _ = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    ar.write_text(f'{{"assessment-results": {nested_json()}}}', encoding="utf-8")
+    assert keysign.verify_oscal_file(ar, verify_key_path=pub).valid is False
+
+
+def test_a_signed_algorithm_that_python_cannot_print_fails_the_check(tmp_path):
+    ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    stmt = _get_base_statement(ar, dsse_path)
+    stmt["predicate"]["algorithm"] = "nested"
+    payload = json.dumps(stmt).replace('"nested"', nested_json())
+    _resign_with_payload(payload.encode(), tmp_path / "signing.key", ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert "algorithm" in result.details
+
+
+@pytest.mark.parametrize("unreadable", ["signing.pub", ".dsse.json"], ids=["key", "envelope"])
+def test_a_key_or_envelope_that_cannot_be_opened_is_a_key_error(tmp_path, monkeypatch, unreadable):
+    """The check did not run then, and that is no verdict on the document."""
+    ar, pub, _ = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+
+    def refuse(read):
+        def wrapped(self, *args, **kwargs):
+            if self.name.endswith(unreadable):
+                raise PermissionError(13, "Permission denied")
+            return read(self, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(Path, "read_bytes", refuse(Path.read_bytes))
+    monkeypatch.setattr(Path, "read_text", refuse(Path.read_text))
+    with pytest.raises(keysign.VerifyKeyError, match="Permission denied"):
+        keysign.verify_oscal_file(ar, verify_key_path=pub)

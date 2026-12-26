@@ -104,7 +104,10 @@ class GapAnalyzeRequest(BaseModel):
     )
     system_name: str | None = Field(
         default=None,
-        description="Override inventory.system_name.",
+        description=(
+            "Override inventory.system_name. Two runs of one uploaded inventory under different names are "
+            "stored as two reports."
+        ),
     )
 
 

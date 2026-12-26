@@ -176,15 +176,25 @@ machine-readable report; the exit code is the same.
 | `PASS` | 0 | `verified` | At least one check ran, and all of them passed |
 | `FAIL` | 3 | `failed` | A digest or a signature did not pass, or a required signature is missing |
 | `NOT VERIFIED` | 5 | `not_verified` | There was nothing to check, or every check was skipped |
-| `NOT VERIFIED` | 1 | `not_verified` | The file could not be read, is not an OSCAL document, or a check could not run |
+| `NOT VERIFIED` | 1 | `not_verified` | The file could not be read, is not an OSCAL document, repeats a name in an object, or a check could not run |
 
 "Skipped checks" lists every check that was due and did not run, with the
 reason: the digest of evidence that is linked and not embedded, a Sigstore
 bundle in `--offline` mode, or a key or signer that you named although the
 document has no such signature. In JSON the same list is `skipped_checks`.
 
+The list also names whatever stands beside the OSCAL model at the top level of
+the file, apart from `$schema`. OSCAL allows nothing else there, and no digest in
+it is checked. Look into such a file before you rely on it: a program that ignores
+the case of names can read an object called `Assessment-Results` in place of the
+one that passed.
+
 Damaged evidence is not on that list. If the document embeds a record and its
 content cannot be read or was taken out, the digest of that record fails.
+
+A file in which one object has the same name twice is refused, signed or not.
+Programs that read JSON keep one of the two values, and not all of them keep the
+same one, so a passed check would say nothing about the other.
 
 Scripts should act on the exit code or on `status`. `overall_valid` is still in
 the JSON for older scripts, and it stays `true` when nothing was checked.

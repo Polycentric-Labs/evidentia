@@ -101,6 +101,29 @@ class TestAIRegistryStoreCRUD:
             "sys-2",
         }
 
+    # The release checklist renames the file of the REST API to the second name.
+    @pytest.mark.parametrize("name", ["_idempotency.json", "_idempotency.pre-pydantic-3.json"])
+    def test_list_all_passes_over_the_idempotency_keys(
+        self, tmp_path: Path, sample_entry: AISystemRegistryEntry, caplog: pytest.LogCaptureFixture, name: str
+    ) -> None:
+        store = AIRegistryStore(tmp_path)
+        store.save(sample_entry)
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+        assert [entry.system_id for entry in store.list_all()] == [sample_entry.system_id]
+        assert caplog.messages == []
+
+    @pytest.mark.parametrize("name", ["11111111-1111-4111-8111-111111111111.json", "notes.json"])
+    def test_list_all_warns_about_any_other_file_it_cannot_read(
+        self, tmp_path: Path, sample_entry: AISystemRegistryEntry, caplog: pytest.LogCaptureFixture, name: str
+    ) -> None:
+        store = AIRegistryStore(tmp_path)
+        store.save(sample_entry)
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+        assert [entry.system_id for entry in store.list_all()] == [sample_entry.system_id]
+        (message,) = caplog.messages
+        assert "Skipping malformed AI registry file" in message
+        assert name in message
+
     def test_list_all_empty_for_missing_dir(self, tmp_path: Path) -> None:
         store = AIRegistryStore(tmp_path / "does-not-exist")
         assert store.list_all() == []

@@ -158,6 +158,19 @@ def property_values(holder: dict[str, Any], name: str) -> list[Any]:
     ]
 
 
+def writable_text(value: Any) -> str:
+    """Return a value from a document as text that a caller can write out again.
+
+    JSON can hold half of a surrogate pair, and UTF-8 has no form for that. It
+    can also be nested deeper than ``str`` goes, although Python could read it.
+    """
+    try:
+        text = str(value)
+    except RecursionError:
+        return "(nested too deeply)"
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _objects(value: Any) -> list[dict[str, Any]]:
     """Return the JSON objects of an array, and nothing for a value of another type."""
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
@@ -168,9 +181,9 @@ def _read(resource: dict[str, Any]) -> _Resource:
     if isinstance(content, dict):
         context = content.get("collection_context")
         if isinstance(context, dict):
-            return _Resource("finding", resource, content, str(context.get("run_id") or ""))
+            return _Resource("finding", resource, content, writable_text(context.get("run_id") or ""))
         if content.keys() >= _RECORD_KEYS:
-            return _Resource("run record", resource, content, str(content["run_id"] or ""))
+            return _Resource("run record", resource, content, writable_text(content["run_id"] or ""))
     return _Resource("resource", resource, {}, "")
 
 
@@ -188,9 +201,7 @@ def _embedded_json(resource: dict[str, Any]) -> Any:
 def _runs(records: list[_Resource], findings: list[_Resource], problems: _Problems) -> dict[str, CollectionRun]:
     embedded: defaultdict[str, list[EmbeddedFinding]] = defaultdict(list)
     for finding in findings:
-        # JSON can hold half of a surrogate pair, which a caller could not write out again.
-        finding_id = str(finding.content.get("id")).encode("utf-8", "replace").decode("utf-8")
-        embedded[finding.run_id].append(EmbeddedFinding(finding_id, finding.digest))
+        embedded[finding.run_id].append(EmbeddedFinding(writable_text(finding.content.get("id")), finding.digest))
     runs: dict[str, CollectionRun] = {}
     stored: dict[str, Any] = {}
     for record in records:

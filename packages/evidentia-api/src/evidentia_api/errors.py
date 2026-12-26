@@ -69,7 +69,7 @@ Key                          Meaning (typical status)
 ``rate_limited``             Token-bucket throttle (429, middleware)
 ``authentication_required``  No accepted credential, and the caller is
                              not a local one (401, middleware)
-``rbac_denied``              RBAC deny (403, dependency)
+``rbac_denied``              RBAC deny (403, middleware or dependency)
 ``payload_too_large``        Body or serialised document over the
                              route's documented size cap (413);
                              context: ``limit_bytes``
@@ -264,7 +264,13 @@ RBAC_DENIED_403 = (
     "The caller's role does not allow the action "
     "(``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
 )
-"""Shared ``responses`` description for ``require_role``-gated routes."""
+"""Shared ``responses`` description for the 403 of ``require_role`` and ``AuthProviderMiddleware``."""
+
+NEWER_FORMAT_409 = (
+    "A later version of Evidentia wrote the stored data that the request needs "
+    "(``error: newer_schema_version``). A list leaves such data out instead."
+)
+"""Shared ``responses`` description for the 409 of :func:`newer_format_handler`."""
 
 RATE_LIMITED_429 = "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
 """Shared ``responses`` description for rate-limited paths."""
