@@ -944,15 +944,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version out, but nothing checked one that another package had installed, and the collector
   connected with it. It now reads the installed version before it imports the driver, on every
   Python version.
-- **On Python 3.12, a link that leads back to itself could hide a way out of a permitted
-  folder (CWE-22, CWE-59).** On Linux and macOS, that Python version stops resolving a path at
-  such a link and leaves the rest of the path as it is. With a second link that leads out of
-  the folder, `loop/../out/file` passed the check, and Evidentia opened the file outside. Both
-  links had to be in the folder, as in a cloned repository that serves as the working folder
-  of `evidentia serve` or as the `--allow-root` of the MCP server. The check now resolves the
-  result once more and refuses a path that still changes. The lookup of imported catalogs uses
-  the same check. Python 3.13 and later, and with them the published container, resolve such a
-  path in full.
+- **Links could hide a way out of a permitted folder (CWE-22, CWE-59).** Evidentia checked the
+  path that Python had resolved. On Linux and macOS, Python gives up without a word when a path
+  gets longer than the system allows, and Python 3.12 also at a link that leads back to itself.
+  The rest of the path then stays as it is. If a link in it led out of the folder, Evidentia
+  opened the file outside. Such links had to be in the folder already, as in a cloned repository
+  that serves as the working folder of `evidentia serve` or as the `--allow-root` of the MCP
+  server. A path is now refused as long as a link is left in it below the permitted folder. The
+  lookup of imported catalogs uses the same check. An address with a NUL character, such as
+  `/%00`, gets the start page of the console like any other unknown address. On Linux, it ended
+  in an error 500.
 - **The GitHub collectors accept only repository names that GitHub allows (CWE-918).** With
   `owner/x/../../../user` as the repository, the collector asked the GitHub API for `/user`
   with the token of the server. The host could not be changed, and the findings did not repeat

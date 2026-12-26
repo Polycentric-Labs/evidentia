@@ -136,8 +136,20 @@ def test_rejects_symlink_escape(tmp_path: Path) -> None:
         validate_within(link, safe_root)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink creation requires elevated privileges on Windows")
+def test_follows_a_link_that_stays_inside(tmp_path: Path) -> None:
+    store = tmp_path / "store"
+    (store / "v1").mkdir(parents=True)
+    os.symlink("v1", store / "current")
+    os.symlink(store, tmp_path / "link-to-store")
+
+    expected = store.resolve() / "v1" / "report.json"
+    assert validate_within(store / "current" / "report.json", store) == expected
+    assert validate_within(tmp_path / "link-to-store" / "v1" / "report.json", tmp_path / "link-to-store") == expected
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows collapses the path before it follows a link")
-@pytest.mark.parametrize("tail", ["loop/../out/secret.json", "detour/secret.json"])
+@pytest.mark.parametrize("tail", ["loop/../out/secret.json", "detour/secret.json", "loop"])
 def test_rejects_an_escape_behind_a_link_that_leads_back_to_itself(tmp_path: Path, tail: str) -> None:
     store = tmp_path / "store"
     outside = tmp_path / "outside"
@@ -150,6 +162,47 @@ def test_rejects_an_escape_behind_a_link_that_leads_back_to_itself(tmp_path: Pat
 
     with pytest.raises(PathTraversalError):
         validate_within(store / tail, store)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows resolves a path as a whole")
+def test_rejects_an_escape_behind_a_step_that_is_too_long(tmp_path: Path) -> None:
+    """The system follows links one at a time and never sees the long path that ``realpath`` puts together."""
+    store = tmp_path.resolve() / "store"
+    store.mkdir()
+    secret = tmp_path.resolve() / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    folder, steps = store, "abcdefghijklmnop"
+    for step in steps:
+        (folder / ("d" * 247)).mkdir()
+        (folder / step).symlink_to("d" * 247)
+        folder /= step
+    (folder / ("l" * 250)).symlink_to("/")
+    top, *rest = secret.parts[1:]
+    (store / top).symlink_to("/".join([*steps, "l" * 250, *[".."] * (len(steps) + 1), top]))
+    candidate = store.joinpath(top, *rest)
+    assert candidate.samefile(secret)
+
+    with pytest.raises(PathTraversalError):
+        validate_within(candidate, store)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows ignores case")
+def test_checks_the_path_that_it_returns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A folder on Windows can be case-sensitive, and then STORE and store are two folders in it."""
+    realpath = os.path.realpath
+
+    def with_a_junction_in_store(path: Path | str) -> str:
+        return realpath(str(path).replace("\\store\\out", "\\outside"))
+
+    monkeypatch.setattr(os.path, "realpath", with_a_junction_in_store)
+
+    with pytest.raises(PathTraversalError):
+        validate_within(tmp_path / "STORE" / "out" / "secret.json", tmp_path / "store")
+
+
+def test_rejects_a_nul_character(tmp_path: Path) -> None:
+    with pytest.raises(PathTraversalError):
+        validate_within(tmp_path / "report\0.json", tmp_path)
 
 
 @pytest.mark.parametrize("name", ["store-old", "store.json", "stor"])
