@@ -14,7 +14,7 @@ from importlib.metadata import version
 from types import UnionType
 from typing import Annotated, Any, Literal, Self, Union, cast, get_args, get_origin
 
-from evidentia_core.audit.provenance import CollectionContext, CollectionManifest, CoverageCount, new_run_id
+from evidentia_core.audit.provenance import CollectionContext, CoverageCount, new_run_id
 from evidentia_core.models.common import (
     NON_BLANK_PATTERN,
     ControlMapping,
@@ -42,6 +42,7 @@ from pydantic.config import ExtraValues
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
+from .._run_record import ClosedManifest
 from ._parsing import (
     OBSERVATION_BYTE_LIMIT,
     REQUEST_BYTE_LIMIT,
@@ -1240,7 +1241,7 @@ class RegistryCoverage(_ResultWire, CoverageCount):
     collected: Annotated[int, Field(ge=0, le=100)]
 
 
-class RegistryManifest(_ResultWire, CollectionManifest):
+class RegistryManifest(_ResultWire, ClosedManifest):
     run_id: _RUN
     collector_id: Literal["public-registry"]
     collector_version: _VERSION_TEXT

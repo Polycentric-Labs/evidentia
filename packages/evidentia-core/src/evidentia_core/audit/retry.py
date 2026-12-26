@@ -82,6 +82,7 @@ def build_retrying(
         TimeoutError,
     ),
     retry_predicate: Callable[[BaseException], bool] | None = None,
+    wait_hint: Callable[[BaseException], float | None] | None = None,
     event_action: EventAction = EventAction.COLLECT_RETRY,
 ) -> Retrying:
     """Return a configured :class:`tenacity.Retrying` instance.
@@ -96,14 +97,25 @@ def build_retrying(
     so a caller can decide whether to retry from runtime state carried on
     the exception (for example an HTTP status code) rather than from the
     exception's type alone.
+
+    ``wait_hint`` reads from the exception how many seconds the source asked
+    its callers to wait, for example until a rate limit resets. The next
+    attempt then waits at least that long, within ``max_backoff``.
     """
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
+    backoff = wait_exponential_jitter(initial=initial, max=mx)
+
+    def wait(state: RetryCallState) -> float:
+        failure = state.outcome.exception() if state.outcome else None
+        asked = wait_hint(failure) if wait_hint and failure else None
+        return max(backoff(state), min(asked or 0.0, mx))
+
     retry_condition = (
         retry_if_exception(retry_predicate) if retry_predicate is not None else retry_if_exception_type(retry_on)
     )
     return Retrying(
         stop=stop_after_attempt(max_attempts),
-        wait=wait_exponential_jitter(initial=initial, max=mx),
+        wait=wait,
         retry=retry_condition,
         before_sleep=_log_retry_event(function_name, max_attempts, event_action),
         reraise=True,

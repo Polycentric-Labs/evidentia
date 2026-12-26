@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from evidentia.cli.main import app
+from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.models.finding import SecurityFinding
 from typer.testing import CliRunner
 
@@ -48,8 +50,15 @@ class _FakeGoogleWorkspaceCollector:
     def __exit__(self, *exc: object) -> None:
         return None
 
-    def collect(self) -> list[SecurityFinding]:
-        return _fixture_findings()
+    def collect_v2(self) -> tuple[list[SecurityFinding], CollectionManifest]:
+        findings = _fixture_findings()
+        return findings, CollectionManifest(
+            run_id="fixture-run",
+            collector_id="google-workspace-scanner",
+            collector_version="0.0.0",
+            collection_started_at=datetime(2026, 1, 2, tzinfo=UTC),
+            total_findings=len(findings),
+        )
 
 
 def test_missing_env_var_exits_1_and_names_it(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,5 +101,7 @@ def test_happy_path_writes_findings_and_renders_summary(
     assert result.exit_code == 0, result.output
     findings = json.loads(out.read_text(encoding="utf-8"))
     assert len(findings) == 2
+    record = json.loads((tmp_path / "findings.json.manifest.json").read_text(encoding="utf-8"))
+    assert record["run_id"] == "fixture-run" and record["is_complete"] is True
     assert "Wrote 2 findings" in result.output
     assert "2 total" in result.output

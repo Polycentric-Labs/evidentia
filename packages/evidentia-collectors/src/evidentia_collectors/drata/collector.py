@@ -49,6 +49,7 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.drata.mapping import (
     VENDOR_HIGH_RISK_MAPPINGS,
     VENDOR_INVENTORY_MAPPINGS,
@@ -224,18 +225,15 @@ class DrataCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, **params: Any) -> list[dict[str, Any]]:
-        """Pull a paginated endpoint to its natural end (or hard cap).
+    def _paginate(self, path: str, record: RunRecord, **params: Any) -> list[dict[str, Any]]:
+        """Pull a paginated endpoint to its natural end or the hard cap.
 
-        Drata uses cursor-based pagination — responses carry a
+        Drata uses cursor-based pagination: responses carry a
         ``nextPageToken`` field at the top level (not nested in a
-        page-info object like Vanta). We follow the cursor until
-        either the API runs out OR the hard cap is hit.
-
-        Defensive: missing pagination metadata is treated as
-        end-of-results rather than an error. Also accepts
-        Vanta-style ``pageInfo`` shape as a fallback for forward
-        compatibility if Drata adopts the same convention.
+        page-info object like Vanta), and a response without one is
+        the last page. A Vanta-style ``pageInfo`` object is accepted
+        too. Stopping for any other reason goes into ``record``, and so
+        does a reported total above what was read.
         """
         out: list[dict[str, Any]] = []
         cursor: str | None = None
@@ -257,11 +255,9 @@ class DrataCollector(BaseSaaSCollector):
             elif "vendors" in data and isinstance(data["vendors"], list):
                 results = data["vendors"]
             else:
-                results = []
+                record.error(f"vendors: GET {path} answered without a vendor list this collector knows")
+                return out
             out.extend(r for r in results if isinstance(r, dict))
-            if len(out) >= self._max_vendors:
-                out = out[: self._max_vendors]
-                break
             # Drata top-level cursor field
             next_cursor = data.get("nextPageToken") or data.get("next_page_token")
             # Fallback to Vanta-style nested pageInfo for forward
@@ -270,15 +266,16 @@ class DrataCollector(BaseSaaSCollector):
                 page_info = data.get("pageInfo") or data.get("page_info") or {}
                 if isinstance(page_info, dict):
                     next_cursor = page_info.get("endCursor") or page_info.get("end_cursor")
-            if not next_cursor or not isinstance(next_cursor, str):
-                break
-            if cursor is not None and next_cursor == cursor:
-                # Stuck-cursor guard (v0.7.9 P0.4 Continuous H-1):
-                # same cursor twice → stop instead of looping to
-                # max_vendors.
-                break
+            if record.reached("max_vendors", self._max_vendors, len(out), more=bool(next_cursor), what="vendors"):
+                return out[: self._max_vendors]
+            if not next_cursor:
+                record.expect(data.get("total", data.get("totalCount")), len(out), "vendors")
+                return out
+            if not isinstance(next_cursor, str) or next_cursor == cursor:
+                # Following a repeated cursor would loop forever.
+                record.error("vendors: Drata offered a next page without a usable cursor, so it was not read")
+                return out
             cursor = next_cursor
-        return out
 
     # ── public collect API ─────────────────────────────────────────
 
@@ -307,10 +304,11 @@ class DrataCollector(BaseSaaSCollector):
             evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
         )
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
+        record = RunRecord()
+        record.warn("not read by this collector: control tests, ongoing monitoring events")
         scanned = 0
         try:
-            vendors = self._paginate("/public/v1/vendors")
+            vendors = self._paginate("/public/v1/vendors", record)
             scanned = len(vendors)
             for v in vendors:
                 findings.extend(self._vendor_to_findings(v, context))
@@ -323,7 +321,7 @@ class DrataCollector(BaseSaaSCollector):
             )
             raise
         except (DrataConnectionError, DrataQueryError) as exc:
-            errors.append(f"vendors: {exc}")
+            record.error(f"vendors: {exc}")
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
@@ -349,20 +347,14 @@ class DrataCollector(BaseSaaSCollector):
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                "control_tests",  # P0.4 follow-up slice
-                "ongoing_monitoring_events",  # P0.4 follow-up slice
-            ],
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         # v0.7.12 P3 closure of v0.7.9 M-3: drop over-defensive
         # contextlib.suppress wrapping on the audit logger.
         _log.info(
             action=EventAction.COLLECT_COMPLETED,
-            outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.UNKNOWN),
+            outcome=(EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.UNKNOWN),
             message=(f"Drata collection finished: {len(findings)} finding(s) across {scanned} vendor(s)"),
             evidentia={
                 "run_id": run_id,

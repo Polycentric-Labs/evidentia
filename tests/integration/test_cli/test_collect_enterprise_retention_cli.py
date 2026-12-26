@@ -42,11 +42,13 @@ class State:
     construct: Callable[[], None] | None = None
     closing: Callable[[], None] | None = None
 
-    def invoke(self, source: Path | str, output: Path | str | None = None, *, stdin: str | None = None) -> Result:
+    def invoke(
+        self, source: Path | str, output: Path | str | None = None, *options: str, stdin: str | None = None
+    ) -> Result:
         args = ["--config", str(self.config), "collect", "enterprise-retention", "--request-file", str(source)]
         if output is not None:
             args.extend(["--output", str(output)])
-        return CliRunner().invoke(app, args, input=stdin)
+        return CliRunner().invoke(app, [*args, *options], input=stdin)
 
 
 @pytest.fixture
@@ -103,15 +105,17 @@ def source(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("status", ["complete", "partial", "unavailable"])
 @pytest.mark.parametrize("to_file", [False, True])
+@pytest.mark.parametrize(("options", "incomplete"), [((), 4), (("--allow-incomplete",), 0)])
 def test_full_statuses_preserve_exact_canonical_bytes(
-    state: State, source: Path, tmp_path: Path, status: str, to_file: bool
+    state: State, source: Path, tmp_path: Path, status: str, to_file: bool, options: tuple[str, ...], incomplete: int
 ) -> None:
     result = full_result(status)
     source.write_bytes(json.dumps(selection(status)).encode())
     state.result_factory = lambda request: result
     output = tmp_path / "result.json" if to_file else None
-    outcome = state.invoke(source, output)
-    assert outcome.exit_code == (0 if status == "complete" else 1), outcome.output
+    outcome = state.invoke(source, output, *options)
+    assert outcome.exit_code == (0 if status == "complete" else incomplete), outcome.output
+    assert ("incomplete: http_denied\n" in outcome.stderr) is (status != "complete")
     raw = output.read_bytes() if output is not None else outcome.stdout.encode()
     assert raw == result.publication_bytes()
     assert CollectionResult.model_validate_json(raw).root.status == status
@@ -121,6 +125,29 @@ def test_full_statuses_preserve_exact_canonical_bytes(
         assert b"9007199254740993" in raw and b'"00042"' in raw
     if to_file:
         assert outcome.stdout == ""
+
+
+@pytest.mark.parametrize("status", ["complete", "partial"])
+@pytest.mark.parametrize("published", [True, False])
+def test_the_record_of_an_earlier_run_goes_only_together_with_its_result(
+    state: State, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, published: bool
+) -> None:
+    result = full_result(status)
+    source.write_bytes(json.dumps(selection(status)).encode())
+    state.result_factory = lambda request: result
+    output, record = tmp_path / "result.json", tmp_path / "result.json.manifest.json"
+    output.write_bytes(b"earlier result")
+    record.write_bytes(b'{"run_id": "earlier-run", "is_complete": true}')
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if not published:
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError(MARKER)))
+    outcome = state.invoke(source, output, "--allow-incomplete")
+    assert outcome.exit_code == (0 if published else 1), outcome.output
+    if published:
+        assert output.read_bytes() == result.publication_bytes()
+        assert set(tmp_path.iterdir()) == before.keys() - {record}
+    else:
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 @pytest.mark.parametrize("width", [80, 200])

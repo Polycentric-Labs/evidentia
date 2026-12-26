@@ -43,6 +43,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.github.client import (
     GitHubApiError,
     GitHubClient,
@@ -267,7 +268,7 @@ class GitHubCollector:
         started_at = utc_now()
         context = self._build_context(run_id)
 
-        errors: list[str] = []
+        record = RunRecord()
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -304,12 +305,12 @@ class GitHubCollector:
                 raise GitHubCollectorError(f"Could not read repo {self.slug}: {e}") from e
 
             findings.extend(self._visibility_finding(repo_meta, context))
-            findings.extend(self._branch_protection_findings(repo_meta, context))
-            findings.extend(self._codeowners_finding(context))
+            findings.extend(self._branch_protection_findings(repo_meta, context, record))
+            findings.extend(self._codeowners_finding(context, record))
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
+                outcome=EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE,
                 message=(f"GitHub collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
@@ -339,9 +340,7 @@ class GitHubCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -396,12 +395,13 @@ class GitHubCollector:
         ]
 
     def _branch_protection_findings(
-        self, repo_meta: dict[str, Any], context: CollectionContext
+        self, repo_meta: dict[str, Any], context: CollectionContext, record: RunRecord
     ) -> list[SecurityFinding]:
         default_branch = str(repo_meta.get("default_branch") or "main")
         try:
             protection = self._client.get_branch_protection(self.owner, self.repo, default_branch)
         except GitHubApiError as e:
+            record.error(f"branch protection: {e}")
             return [
                 SecurityFinding(
                     title=f"Could not read branch protection for {self.slug}@{default_branch}",
@@ -516,11 +516,13 @@ class GitHubCollector:
 
         return findings
 
-    def _codeowners_finding(self, context: CollectionContext) -> list[SecurityFinding]:
+    def _codeowners_finding(self, context: CollectionContext, record: RunRecord) -> list[SecurityFinding]:
+        unread: list[str] = []
         for path in (".github/CODEOWNERS", "docs/CODEOWNERS", "CODEOWNERS"):
             try:
                 content = self._client.get_contents(self.owner, self.repo, path)
-            except GitHubApiError:
+            except GitHubApiError as e:
+                unread.append(f"{path} ({e})")
                 continue
             if content is not None:
                 return [
@@ -541,6 +543,24 @@ class GitHubCollector:
                         raw_data={"path": path},
                     )
                 ]
+        if unread:
+            reason = f"could not read {', '.join(unread)}"
+            record.error(f"CODEOWNERS: {reason}")
+            return [
+                SecurityFinding(
+                    title=f"Could not tell whether {self.slug} has a CODEOWNERS file",
+                    description=f"No CODEOWNERS file was found, and the collector {reason}.",
+                    severity=Severity.LOW,
+                    status=FindingStatus.ACTIVE,
+                    compliance_status=ComplianceStatus.UNKNOWN,
+                    source_system="github",
+                    source_finding_id=f"{self.slug}:codeowners-error",
+                    resource_type="GitHub::Repository",
+                    resource_id=self.slug,
+                    control_mappings=_CODEOWNERS_MAPPINGS,
+                    collection_context=context,
+                )
+            ]
         return [
             SecurityFinding(
                 title=f"CODEOWNERS missing in {self.slug}",

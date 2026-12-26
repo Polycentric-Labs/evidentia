@@ -66,6 +66,7 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.vanta.mapping import (
     VENDOR_HIGH_RISK_MAPPINGS,
     VENDOR_INVENTORY_MAPPINGS,
@@ -254,22 +255,17 @@ class VantaCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, **params: Any) -> list[dict[str, Any]]:
-        """Pull a paginated endpoint to its natural end (or hard cap).
+    def _paginate(self, path: str, record: RunRecord, **params: Any) -> list[dict[str, Any]]:
+        """Pull a paginated endpoint to its natural end or the hard cap.
 
-        Vanta uses cursor-based pagination — responses carry a
-        ``page_info`` object with ``has_next_page`` + ``end_cursor``.
-        We follow ``end_cursor`` until either the API runs out OR
-        the hard cap is hit.
-
-        Defensive: missing pagination metadata is treated as
-        end-of-results rather than an error.
+        Vanta uses cursor-based pagination: responses carry a
+        ``page_info`` object with ``has_next_page`` and ``end_cursor``,
+        and a response without that object is the last page. Stopping
+        for any other reason goes into ``record``.
         """
         out: list[dict[str, Any]] = []
         cursor: str | None = None
-        page_count = 0
         while True:
-            page_count += 1
             page_params = dict(params)
             page_params.setdefault("pageSize", DEFAULT_PAGE_SIZE)
             if cursor:
@@ -281,28 +277,22 @@ class VantaCollector(BaseSaaSCollector):
                     f"Vanta API: expected `results` to be a list on GET {path}; got {type(results).__name__}"
                 )
             out.extend(r for r in results if isinstance(r, dict))
-            if len(out) >= self._max_vendors:
-                # Hard cap reached; truncate + stop.
-                out = out[: self._max_vendors]
-                break
             page_info = data.get("pageInfo") or data.get("page_info") or {}
-            if not isinstance(page_info, dict):
-                break
-            has_next = bool(page_info.get("hasNextPage") or page_info.get("has_next_page"))
+            known = isinstance(page_info, dict)
+            has_next = known and bool(page_info.get("hasNextPage") or page_info.get("has_next_page"))
+            if record.reached("max_vendors", self._max_vendors, len(out), more=has_next, what="vendors"):
+                return out[: self._max_vendors]
+            if not known:
+                record.error("vendors: Vanta sent paging details in an unknown form, so any next page was not read")
+                return out
             if not has_next:
-                break
+                return out
             next_cursor = page_info.get("endCursor") or page_info.get("end_cursor")
-            if not next_cursor or not isinstance(next_cursor, str):
-                # No usable cursor → stop. Safer than infinite loop.
-                break
-            if cursor is not None and next_cursor == cursor:
-                # Stuck-cursor guard (v0.7.9 P0.4 Continuous H-1):
-                # if the API returns the SAME endCursor twice in a
-                # row with hasNextPage=true, we'd otherwise loop
-                # until max_vendors. Break instead.
-                break
+            if not next_cursor or not isinstance(next_cursor, str) or next_cursor == cursor:
+                # Following a missing or repeated cursor would loop forever.
+                record.error("vendors: Vanta offered a next page without a usable cursor, so it was not read")
+                return out
             cursor = next_cursor
-        return out
 
     # ── public collect API ─────────────────────────────────────────
 
@@ -337,10 +327,11 @@ class VantaCollector(BaseSaaSCollector):
             evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
         )
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
+        record = RunRecord()
+        record.warn("not read by this collector: control tests, ongoing monitoring events")
         scanned = 0
         try:
-            vendors = self._paginate("/v1/vendors")
+            vendors = self._paginate("/v1/vendors", record)
             scanned = len(vendors)
             for v in vendors:
                 findings.extend(self._vendor_to_findings(v, context))
@@ -354,7 +345,7 @@ class VantaCollector(BaseSaaSCollector):
             )
             raise
         except (VantaConnectionError, VantaQueryError) as exc:
-            errors.append(f"vendors: {exc}")
+            record.error(f"vendors: {exc}")
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
@@ -380,13 +371,7 @@ class VantaCollector(BaseSaaSCollector):
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                "control_tests",  # P0.4 follow-up slice
-                "ongoing_monitoring_events",  # P0.4 follow-up slice
-            ],
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         # v0.7.12 P3 closure of v0.7.9 M-3: drop over-defensive
@@ -395,7 +380,7 @@ class VantaCollector(BaseSaaSCollector):
         # worth surfacing rather than silently swallowing.
         _log.info(
             action=EventAction.COLLECT_COMPLETED,
-            outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.UNKNOWN),
+            outcome=(EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.UNKNOWN),
             message=(f"Vanta collection finished: {len(findings)} finding(s) across {scanned} vendor(s)"),
             evidentia={
                 "run_id": run_id,

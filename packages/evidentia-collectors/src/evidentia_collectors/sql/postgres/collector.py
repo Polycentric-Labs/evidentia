@@ -47,6 +47,8 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors.sql._settings import judge_settings
 from evidentia_collectors.sql.postgres.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -197,6 +199,7 @@ class PostgresCollector:
         # Cached on first call to test_connection() — reduces
         # round-trips during a single collect() invocation.
         self._cached_user: str | None = None
+        self._record = RunRecord()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -411,6 +414,8 @@ class PostgresCollector:
         """Enterprise-grade orchestrator. Returns ``(findings, manifest)``."""
         run_id = new_run_id()
         started_at = utc_now()
+        # The connection probe below records what it could not read.
+        record = self._record = RunRecord()
 
         # test_connection populates _cached_user/_cached_db before
         # the context is built so the credential_identity is real.
@@ -422,7 +427,6 @@ class PostgresCollector:
             raise PostgresConnectionError(f"Could not establish + probe Postgres connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -467,7 +471,7 @@ class PostgresCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except PostgresQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -478,7 +482,7 @@ class PostgresCollector:
                         },
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -488,13 +492,13 @@ class PostgresCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"Postgres collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -518,9 +522,7 @@ class PostgresCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -624,7 +626,7 @@ class PostgresCollector:
                     "SELECT grantee, COUNT(*) AS grant_count "
                     "FROM information_schema.table_privileges "
                     "WHERE grantee NOT IN ('postgres', 'PUBLIC') "
-                    "GROUP BY grantee ORDER BY grant_count DESC LIMIT 20"
+                    "GROUP BY grantee ORDER BY grant_count DESC"
                 )
                 rows = cur.fetchall()
             except Exception as e:
@@ -668,7 +670,7 @@ class PostgresCollector:
             cur.close()
 
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_pg_settings(
+        settings, unread = self._read_pg_settings(
             conn,
             [
                 "log_connections",
@@ -693,27 +695,25 @@ class PostgresCollector:
             gaps.append("log_disconnections=off")
         if settings.get("log_statement", "").lower() == "none":
             gaps.append("log_statement=none")
-
-        severity = Severity.MEDIUM if gaps else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if gaps else FindingStatus.RESOLVED
+        deciding = ("log_connections", "log_disconnections", "log_statement")
+        verdict = judge_settings(gaps, [key for key in deciding if key in unread], severity=Severity.MEDIUM)
 
         return [
             SecurityFinding(
-                title=(f"Postgres audit-log configuration: {'gaps detected' if gaps else 'baseline OK'}"),
+                title=f"Postgres audit-log configuration: {verdict.state}",
                 description=(
                     "Postgres audit-log evidence per AU-2 + AU-3. "
                     f"Settings: {settings}. "
-                    f"pgaudit extension installed: {pgaudit_installed}. "
-                    + ("Gaps: " + ", ".join(gaps) + ". " if gaps else "No common gaps detected. ")
+                    f"pgaudit extension installed: "
+                    f"{'unknown' if pgaudit_installed is None else pgaudit_installed}. "
+                    + (verdict.details or "No common gaps detected. ")
                     + "Operators should confirm log destination "
                     "(syslog / file / csvlog) routes to a tamper-"
                     "evident sink for full AU-2 compliance."
                 ),
-                severity=severity,
-                status=status,
-                # v0.10.0: audit-log gaps fail the AU-2/AU-3 check;
-                # a clean baseline passes.
-                compliance_status=ComplianceStatus.FAIL if gaps else ComplianceStatus.PASS,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="postgres",
                 source_finding_id=f"audit-log:{self._cached_db}",
                 resource_type="Postgres::Database",
@@ -729,7 +729,7 @@ class PostgresCollector:
         ]
 
     def _crypto_config_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_pg_settings(
+        settings, unread = self._read_pg_settings(
             conn,
             [
                 "password_encryption",
@@ -746,33 +746,30 @@ class PostgresCollector:
         ssl_on = settings.get("ssl", "").lower() in {"on", "true"}
 
         gaps: list[str] = []
-        if not is_secure_hash:
+        if not is_secure_hash and "password_encryption" not in unread:
             gaps.append(f"password_encryption={password_enc!r} (should be scram-sha-256)")
-        if not ssl_on:
+        if not ssl_on and "ssl" not in unread:
             gaps.append("ssl=off (TLS not enabled at server)")
-
-        severity = Severity.HIGH if gaps else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if gaps else FindingStatus.RESOLVED
+        deciding = ("password_encryption", "ssl")
+        verdict = judge_settings(gaps, [key for key in deciding if key in unread], severity=Severity.HIGH)
 
         return [
             SecurityFinding(
-                title=(f"Postgres crypto configuration: {'gaps detected' if gaps else 'baseline OK'}"),
+                title=f"Postgres crypto configuration: {verdict.state}",
                 description=(
                     f"Postgres SC-12 evidence: password_encryption="
                     f"{password_enc!r}, ssl={settings.get('ssl', '?')!r}, "
                     f"ssl_min_protocol_version="
                     f"{settings.get('ssl_min_protocol_version', '?')!r}. "
-                    + ("Gaps: " + ", ".join(gaps) + ". " if gaps else "")
+                    + verdict.details
                     + "scram-sha-256 is the modern minimum; md5 + plain "
                     "are insecure. ssl=on is required for in-transit "
                     "protection. ssl_min_protocol_version SHOULD be "
                     "TLSv1.2 or higher."
                 ),
-                severity=severity,
-                status=status,
-                # v0.10.0: crypto-config gaps fail the SC-12 check;
-                # a clean baseline passes.
-                compliance_status=ComplianceStatus.FAIL if gaps else ComplianceStatus.PASS,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="postgres",
                 source_finding_id=f"crypto-config:{self._cached_db}",
                 resource_type="Postgres::Database",
@@ -821,20 +818,18 @@ class PostgresCollector:
         ]
 
     def _connection_limit_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_pg_settings(
+        settings, _unread = self._read_pg_settings(
             conn,
             ["max_connections", "superuser_reserved_connections"],
         )
-        try:
-            max_conn = int(settings.get("max_connections", "0"))
-        except (TypeError, ValueError):
-            max_conn = 0
+        max_conn = int(settings["max_connections"]) if settings["max_connections"].isdecimal() else None
+        shown = "unknown" if max_conn is None else max_conn
 
         return [
             SecurityFinding(
-                title=(f"Postgres connection limits: max_connections={max_conn}"),
+                title=(f"Postgres connection limits: max_connections={shown}"),
                 description=(
-                    f"max_connections={max_conn}, "
+                    f"max_connections={shown}, "
                     "superuser_reserved_connections="
                     f"{settings.get('superuser_reserved_connections', '?')!r}. "
                     "AC-3 evidence — operators should confirm the "
@@ -861,12 +856,16 @@ class PostgresCollector:
 
     # ── Helpers ─────────────────────────────────────────────────────
 
-    def _read_pg_settings(self, conn: Any, keys: list[str]) -> dict[str, str]:
-        """Bulk-read pg_settings rows; missing keys map to empty
-        string. Permission-denied on a key yields an empty string for
-        that key (cloud-managed Postgres restricts certain settings)."""
+    def _read_pg_settings(self, conn: Any, keys: list[str]) -> tuple[dict[str, str], list[str]]:
+        """Read server settings, and name the ones that could not be read.
+
+        A setting the server does not know maps to an empty string. So does
+        one that could not be read (cloud-managed Postgres restricts certain
+        settings), and that one is recorded as an error and returned.
+        """
         cur = conn.cursor()
         result: dict[str, str] = {k: "" for k in keys}
+        unread: list[str] = []
         try:
             placeholders = ",".join(["%s"] * len(keys))
             try:
@@ -874,25 +873,37 @@ class PostgresCollector:
                     f"SELECT name, setting FROM pg_settings WHERE name IN ({placeholders})",
                     keys,
                 )
-                for row in cur.fetchall():
-                    result[str(row[0])] = str(row[1])
+                listed = {str(row[0]): str(row[1]) for row in cur.fetchall()}
+                result.update(listed)
+                unlisted = [key for key in keys if key not in listed]
+                if unlisted:
+                    # pg_settings leaves out what the login may not see, just
+                    # as it leaves out what the server does not have.
+                    self._record.warn(
+                        f"server settings: pg_settings does not list {', '.join(unlisted)}. "
+                        "The login may need the pg_read_all_settings role"
+                    )
             except Exception:
                 # Fall back to per-setting current_setting() with
-                # missing_ok so we get partial coverage. Each failure
-                # leaves an empty string for that key.
+                # missing_ok so we get partial coverage.
+                refusal: Exception | None = None
                 for key in keys:
                     try:
                         cur.execute("SELECT current_setting(%s, true)", (key,))
                         row = cur.fetchone()
                         if row and row[0] is not None:
                             result[key] = str(row[0])
-                    except Exception:
-                        continue
-            return result
+                    except Exception as e:
+                        unread.append(key)
+                        refusal = e
+                if unread:
+                    self._record.error(f"server settings: could not read {', '.join(unread)}: {refusal}")
+            return result, unread
         finally:
             cur.close()
 
-    def _extension_installed(self, conn: Any, ext_name: str) -> bool:
+    def _extension_installed(self, conn: Any, ext_name: str) -> bool | None:
+        """Whether an extension is installed, or ``None`` when that could not be read."""
         cur = conn.cursor()
         try:
             try:
@@ -901,7 +912,8 @@ class PostgresCollector:
                     (ext_name,),
                 )
                 return cur.fetchone() is not None
-            except Exception:
-                return False
+            except Exception as e:
+                self._record.error(f"{ext_name}: could not read pg_extension: {e}")
+                return None
         finally:
             cur.close()

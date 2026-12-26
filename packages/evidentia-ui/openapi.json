@@ -2971,6 +2971,27 @@
         "title": "ClockOutcome",
         "type": "object"
       },
+      "CollectResponse": {
+        "description": "The findings of a collection together with its run record.",
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/CollectionManifest"
+          }
+        },
+        "required": [
+          "findings",
+          "manifest"
+        ],
+        "title": "CollectResponse",
+        "type": "object"
+      },
       "CollectionContext": {
         "additionalProperties": false,
         "description": "Per-finding provenance block — who/what/when/where/how.\n\nEvery :class:`~evidentia_core.models.finding.SecurityFinding` in\nv0.7.0+ carries one of these. All six NIST AU-3 content requirements\nare expressed across the SecurityFinding + CollectionContext pair:\n\n=====================  ==========================================\nAU-3 requirement       Field(s)\n=====================  ==========================================\nType of event           ``SecurityFinding.title``, ``severity``\nWhen event occurred     ``collected_at`` (microsecond UTC)\nWhere event occurred    ``source_system_id`` + ``filter_applied``\nSource of event         ``collector_id`` + ``collector_version``\nOutcome of event        ``SecurityFinding.status``\nIdentity                ``credential_identity``\n=====================  ==========================================",
@@ -3041,7 +3062,7 @@
       },
       "CollectionManifest": {
         "additionalProperties": false,
-        "description": "Per-run manifest attesting to collection scope and completeness.\n\nImplements checklist item B5 (completeness attestation). One\nmanifest per collection run is attached to the OSCAL Assessment\nResults document's ``metadata.props`` and optionally written as a\nsibling ``<output>.manifest.json`` for standalone inspection.\n\nThe manifest is signed using the same signing pipeline as the AR\nitself. A verified manifest establishes:\n\n1. Which source systems were scanned.\n2. Which filters were applied.\n3. How many resources of each type were examined.\n4. Whether any categories were intentionally empty.\n5. Whether any errors truncated collection (``is_complete=False``).",
+        "description": "The run record: what one collection run read, and whether that was all of it.\n\nPROVISIONAL: public and documented, but outside the freeze, so a minor\nrelease can change it (see ``docs/api-stability.md``). Implements checklist\nitem B5 (completeness attestation).\n\n``evidentia collect ... --output PATH`` writes it to\n``PATH.manifest.json``. Given the manifests of the findings it embeds, the\nOSCAL Assessment Results exporter stores each one as a back-matter\nresource with a SHA-256 digest, so ``evidentia oscal verify`` and any\nsignature over the document cover it.\n\nIt states:\n\n1. Which source systems were scanned.\n2. Which filters were applied.\n3. How many resources of each type were examined.\n4. Which categories were scanned and found empty.\n5. Whether anything was missed (``is_complete=False``), why, and whether a\n   limit was the cause.\n6. How the collector itself has been validated.",
         "properties": {
           "collection_finished_at": {
             "anyOf": [
@@ -3143,6 +3164,37 @@
             "title": "Total Findings",
             "type": "integer"
           },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a limit stopped the run while the source still had more to read; such a run is never complete. False when no limit was reached. None when the run did not record it.",
+            "title": "Truncated"
+          },
+          "truncated_by": {
+            "description": "Names of the limits that stopped the run, for example 'max_users'. Empty unless truncated.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Truncated By",
+            "type": "array"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectorValidation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the collector has been checked against its source. None when the run did not record it."
+          },
           "warnings": {
             "description": "Non-fatal issues encountered during collection: rate-limit backoffs, skipped resources, blind-spot disclosures.",
             "items": {
@@ -3159,6 +3211,52 @@
           "collection_started_at"
         ],
         "title": "CollectionManifest",
+        "type": "object"
+      },
+      "CollectorValidation": {
+        "additionalProperties": false,
+        "description": "How a collector has been checked against the system it reads.\n\nPROVISIONAL, like the rest of the run record: public and documented, but\noutside the freeze, so a minor release can change it. The status describes\nthe collector, not the run that carries it. ``fixture`` means recorded or\nauthored responses only, so an auditor should not read it as proof that the\nlive service answers the same way.",
+        "properties": {
+          "basis": {
+            "description": "'fixture' when the collector was only checked against recorded or authored responses, 'live' when a dated run against the real service is on record.",
+            "enum": [
+              "fixture",
+              "live"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "live_run_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Date of the recorded live run. Set exactly when the basis is 'live'.",
+            "title": "Live Run Date"
+          },
+          "live_run_scope": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the live run covered, in a few words. Set exactly when the basis is 'live'.",
+            "title": "Live Run Scope"
+          }
+        },
+        "required": [
+          "basis"
+        ],
+        "title": "CollectorValidation",
         "type": "object"
       },
       "CompletionProjection": {
@@ -22823,8 +22921,22 @@
     },
     "/api/collectors/aws/collect": {
       "post": {
-        "description": "Run the AWS collector (Config + Security Hub).\n\nRequest body (optional):\n\n- ``region``: override region\n- ``profile``: optional AWS profile name\n- ``include_config``: bool (default True)\n- ``include_security_hub``: bool (default True)",
+        "description": "Run the AWS collector (Config + Security Hub).\n\nRequest body (optional):\n\n- ``region``: override region\n- ``profile``: optional AWS profile name\n- ``include_config``: bool (default True)\n- ``include_security_hub``: bool (default True)\n- ``max_findings``: read at most this many Security Hub findings\n  (default 1000). If there are more, the run is incomplete.",
         "operationId": "aws_collect_api_collectors_aws_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22848,15 +22960,53 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Aws Collect Api Collectors Aws Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Aws Collect Api Collectors Aws Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid ``max_findings`` body field (``error: invalid_field``)."
           },
           "403": {
             "content": {
@@ -22909,6 +23059,20 @@
       "post": {
         "description": "Run the BitSight portfolio collector (v0.7.9 P0.4 third slice).\n\nRequest body (optional):\n\n- ``base_url``: override the BitSight API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``rating_threshold``: integer 250-900; ratings below this\n  emit a MEDIUM-severity finding (default 700).\n- ``token_env``: env var name (default ``BITSIGHT_API_TOKEN``).\n\nAuth: BitSight Personal API token. The collector wraps the\ntoken in HTTP Basic auth (token:empty-password) internally.\nPer CLAUDE.md secret-handling protocol, the token MUST come\nfrom a server-side env var.\n\nResponse: list of SecurityFinding objects covering BitSight\nportfolio inventory + per-company low-rating flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7 (low\nrating); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing §II.",
         "operationId": "bitsight_collect_api_collectors_bitsight_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22932,15 +23096,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Bitsight Collect Api Collectors Bitsight Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Bitsight Collect Api Collectors Bitsight Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -23082,6 +23274,20 @@
       "post": {
         "description": "Run the Databricks collector (v0.7.8 P0.1).\n\nRequest body (required):\n\n- ``workspace_url``: Databricks workspace URL\n  (e.g., ``https://my-workspace.cloud.databricks.com``).\n\nAuth is delegated to the Databricks SDK's unified-auth\nresolver — credentials come from server-side environment\nvariables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +\n``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or\n``.databrickscfg``). Per CLAUDE.md secret-handling protocol,\nthe request body NEVER carries a token.\n\nResponse: list of SecurityFinding objects covering 4 evidence\nsources (PAT inventory, cluster compliance, service principal\ninventory, secret scope inventory).\n\nDeferred to subsequent v0.7.8 commits:\n\n- Workspace audit logs + table/column lineage (need SQL\n  Warehouse plumbing)\n- Workspace network policies (need Account API auth path)",
         "operationId": "databricks_collect_api_collectors_databricks_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -23099,15 +23305,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Databricks Collect Api Collectors Databricks Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Databricks Collect Api Collectors Databricks Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -23170,6 +23404,20 @@
       "post": {
         "description": "Run the Drata vendor-inventory collector (v0.7.9 P0.4 second slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Drata API base URL (default\n  ``https://public-api.drata.com``).\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Drata API\n  token (default ``DRATA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Drata Personal API token with read-only access to\nthe vendor inventory. Per CLAUDE.md secret-handling protocol,\nthe token MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering the\nDrata-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
         "operationId": "drata_collect_api_collectors_drata_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -23193,15 +23441,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Drata Collect Api Collectors Drata Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Drata Collect Api Collectors Drata Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -23797,6 +24073,20 @@
       "post": {
         "description": "Run the GitHub collector.\n\nRequest body (required):\n\n- ``repo``: repository in 'owner/repo' format\n\nCredentials are sourced from the server's ``$GITHUB_TOKEN`` env var.",
         "operationId": "github_collect_api_collectors_github_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -23814,15 +24104,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Github Collect Api Collectors Github Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Github Collect Api Collectors Github Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -23895,6 +24213,20 @@
       "post": {
         "description": "Run the Google Workspace collector (v0.13 batch 7).\n\nRequest body (optional):\n\n- ``customer``: Directory API customer id (default ``my_customer``).\n- ``base_url``: override the Admin SDK base URL (default\n  ``https://admin.googleapis.com``).\n- ``inactive_threshold_days``: int, default 90.\n- ``max_users``: int, default 10000.\n- ``login_window_days``: int, default 30; 0 skips the Reports API\n  entirely (no login-activity finding).\n- ``max_login_events``: int, default 10000.\n- ``token_env``: name of the env var holding a pre-minted Google\n  Workspace OAuth 2.0 access token (default\n  ``GOOGLE_WORKSPACE_ACCESS_TOKEN``). The API server reads this env\n  var server-side; the token NEVER flows through the request body.\n\nAuth: a pre-minted OAuth 2.0 access token carrying\nadmin.directory.user.readonly, and admin.reports.audit.readonly\nwhen login_window_days is greater than 0. Per CLAUDE.md\nsecret-handling protocol, the token MUST come from a server-side\nenv var.\n\nResponse: list of SecurityFinding objects covering six evidence\nsources: user inventory, inactive accounts, admin accounts, super\nadmin 2-Step Verification enrollment, tenant-wide 2-Step\nVerification enrollment, and login activity.\n\nMappings: NIST 800-53 AC-2, AC-6, IA-2, AU-6, AC-7, SI-4.",
         "operationId": "google_workspace_collect_api_collectors_google_workspace_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -23918,15 +24250,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Google Workspace Collect Api Collectors Google Workspace Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Google Workspace Collect Api Collectors Google Workspace Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -24622,8 +24982,22 @@
     },
     "/api/collectors/okta/collect": {
       "post": {
-        "description": "Run the Okta collector (v0.7.7 C1).\n\nRequest body (required):\n\n- ``org_url``: ``https://your-org.okta.com``\n\nOptional:\n\n- ``inactive_threshold_days``: int, default 90\n- ``max_users``: int, default 10000\n\nCredentials are sourced from the server's ``$OKTA_API_TOKEN``\nenv var. The token MUST be read-only; the request body never\naccepts a token value.",
+        "description": "Run the Okta collector (v0.7.7 C1).\n\nRequest body (required):\n\n- ``org_url``: ``https://your-org.okta.com``\n\nOptional:\n\n- ``inactive_threshold_days``: int, default 90\n- ``max_users``: int, default 10000\n- ``max_mfa_users``: check the MFA factors of at most this many\n  active users, which takes one request each (default: all of\n  them). If there are more, the run is incomplete.\n\nCredentials are sourced from the server's ``$OKTA_API_TOKEN``\nenv var. The token MUST be read-only; the request body never\naccepts a token value.",
         "operationId": "okta_collect_api_collectors_okta_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -24641,15 +25015,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Okta Collect Api Collectors Okta Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Okta Collect Api Collectors Okta Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -24659,7 +25061,7 @@
                 }
               }
             },
-            "description": "Missing ``org_url`` body field (``error: missing_field``)."
+            "description": "Missing ``org_url`` or invalid ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``)."
           },
           "403": {
             "content": {
@@ -25962,6 +26364,20 @@
       "post": {
         "description": "Run the SecurityScorecard portfolio collector\n(v0.7.9 P0.4 fourth slice).\n\nRequest body (optional):\n\n- ``portfolio_id``: SSC portfolio identifier. If omitted,\n  the collector lists portfolios + uses the first available.\n- ``base_url``: override the SSC API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``score_threshold``: integer 0-100; scores below this\n  emit a MEDIUM-severity finding (default 70).\n- ``token_env``: env var name (default\n  ``SECURITYSCORECARD_API_TOKEN``).\n\nAuth: SSC API token passed as\n``Authorization: Token <value>`` (NOT Bearer or Basic).\nThe collector handles header construction internally. Per\nCLAUDE.md secret-handling protocol, the token MUST come\nfrom a server-side env var.\n\nResponse: list of SecurityFinding objects covering SSC\nportfolio inventory + per-company low-score flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7\n(low score); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB\nSR 13-19 §II + §II.D; FFIEC IT Examination Handbook\nOutsourcing §II.",
         "operationId": "securityscorecard_collect_api_collectors_securityscorecard_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -25985,15 +26401,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Securityscorecard Collect Api Collectors Securityscorecard Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Securityscorecard Collect Api Collectors Securityscorecard Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26054,8 +26498,22 @@
     },
     "/api/collectors/snowflake/collect": {
       "post": {
-        "description": "Run the Snowflake collector (v0.7.8 P0.2).\n\nRequest body (required):\n\n- ``account``: Snowflake account locator (e.g. ``acme-prod``).\n- ``user``: Snowflake username for the audit principal.\n\nRequest body (optional):\n\n- ``password_env``: name of the env var holding the password\n  (default ``SNOWFLAKE_PASSWORD``). The API server reads this\n  env var server-side; the password NEVER flows through the\n  request body.\n- ``private_key_path``: path to a PEM-encoded RSA private key\n  for key-pair authentication. When set, password_env is\n  ignored.\n- ``warehouse``: optional warehouse name.\n- ``role``: optional role name.\n- ``login_history_window_days``: how many days back to scan in\n  LOGIN_HISTORY (default 90).\n\nAuth modes (per the snowflake-connector-python driver):\n\n- Password (env-sourced via ``password_env``)\n- Key-pair (preferred for production; Snowflake is deprecating\n  password auth)\n\nPer CLAUDE.md secret-handling protocol, the request body NEVER\ncarries a plaintext password. Operators set the password env\nvar server-side and reference it by name.\n\nResponse: list of SecurityFinding objects covering 6 evidence\nsources (login history, user inventory, grant inventory,\nnetwork policies, masking + row-access policy inventory,\noperator-attested key-rotation).",
+        "description": "Run the Snowflake collector (v0.7.8 P0.2).\n\nRequest body (required):\n\n- ``account``: Snowflake account locator (e.g. ``acme-prod``).\n- ``user``: Snowflake username for the audit principal.\n\nRequest body (optional):\n\n- ``password_env``: name of the env var holding the password\n  (default ``SNOWFLAKE_PASSWORD``). The API server reads this\n  env var server-side; the password NEVER flows through the\n  request body.\n- ``private_key_path``: path to a PEM-encoded RSA private key\n  for key-pair authentication. When set, password_env is\n  ignored.\n- ``warehouse``: optional warehouse name.\n- ``role``: optional role name.\n- ``login_history_window_days``: how many days back to scan in\n  LOGIN_HISTORY (default 90).\n- ``login_history_max_rows``: read at most this many LOGIN_HISTORY\n  rows, newest first (default 10000). If there are more, the run\n  is incomplete.\n\nAuth modes (per the snowflake-connector-python driver):\n\n- Password (env-sourced via ``password_env``)\n- Key-pair (preferred for production; Snowflake is deprecating\n  password auth)\n\nPer CLAUDE.md secret-handling protocol, the request body NEVER\ncarries a plaintext password. Operators set the password env\nvar server-side and reference it by name.\n\nResponse: list of SecurityFinding objects covering 6 evidence\nsources (login history, user inventory, grant inventory,\nnetwork policies, masking + row-access policy inventory,\noperator-attested key-rotation).",
         "operationId": "snowflake_collect_api_collectors_snowflake_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26073,15 +26531,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Snowflake Collect Api Collectors Snowflake Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Snowflake Collect Api Collectors Snowflake Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26091,7 +26577,7 @@
                 }
               }
             },
-            "description": "Missing ``account`` / ``user`` body field or password env var unset (``error: missing_field`` / ``error: credentials_missing``)."
+            "description": "Missing ``account`` / ``user`` body field, invalid ``login_history_max_rows``, or password env var unset (``error: missing_field`` / ``error: invalid_field`` / ``error: credentials_missing``)."
           },
           "403": {
             "content": {
@@ -26144,6 +26630,20 @@
       "post": {
         "description": "Run the MS SQL Server collector (v0.7.7 P0.4).\n\nRequest body (required):\n\n- ``connection_uri``: ``mssql://user@host:1433/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MSSQL_PASSWORD``.\n\nRead-only by design — sysadmin / db_owner / db_datawriter\nmembership detection fires EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
         "operationId": "mssql_collect_api_collectors_sql_mssql_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26161,15 +26661,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Mssql Collect Api Collectors Sql Mssql Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Mssql Collect Api Collectors Sql Mssql Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26232,6 +26760,20 @@
       "post": {
         "description": "Run the MySQL / MariaDB collector (v0.7.7 P0.2).\n\nRequest body (required):\n\n- ``connection_uri``: ``mysql://user@host:3306/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MYSQL_PASSWORD``.\n\nRead-only by design — write privilege fires\nEVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
         "operationId": "mysql_collect_api_collectors_sql_mysql_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26249,15 +26791,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Mysql Collect Api Collectors Sql Mysql Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Mysql Collect Api Collectors Sql Mysql Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26320,6 +26890,20 @@
       "post": {
         "description": "Run the Oracle Database collector (v0.7.7 P0.5).\n\nRequest body (required):\n\n- ``connection_uri``: ``oracle://user@host:1521/service_name``\n  WITHOUT embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_ORACLE_PASSWORD``.\n\nRead-only by design — DBA / SYSDBA / ANY-table grant detection\nfires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
         "operationId": "oracle_collect_api_collectors_sql_oracle_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26337,15 +26921,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Oracle Collect Api Collectors Sql Oracle Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Oracle Collect Api Collectors Sql Oracle Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26408,6 +27020,20 @@
       "post": {
         "description": "Run the PostgreSQL collector (v0.7.7 P0.1).\n\nRequest body (required):\n\n- ``connection_uri``: Database URI WITHOUT embedded password\n  (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_POSTGRES_PASSWORD``. Per CLAUDE.md\n  secret-handling protocol, the password value MUST NOT come\n  through the request body.\n\nResponse: list of SecurityFinding objects. Read-only by design —\ndetected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
         "operationId": "postgres_collect_api_collectors_sql_postgres_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26425,15 +27051,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Postgres Collect Api Collectors Sql Postgres Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Postgres Collect Api Collectors Sql Postgres Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26496,6 +27150,20 @@
       "post": {
         "description": "Run the SQLite collector (v0.7.7 P0.3).\n\nRequest body (required):\n\n- ``database_path``: Absolute path to the SQLite database file\n  on the SERVER's filesystem. Must already exist + be readable\n  by the API process. SQLite has no built-in user system, so\n  no password is required or accepted.\n\nRead-only by design — the collector opens the file via\n``file:?mode=ro`` URI. If the underlying filesystem still\npermits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).\n\nPath containment: when the ``EVIDENTIA_SQLITE_SAFE_ROOT`` env\nvar is set, the collector refuses any ``database_path`` that\nresolves outside it (path-traversal mitigation; CWE-22). For\nmulti-tenant deployments this MUST be set; for single-tenant\ntrusted-perimeter deployments it can be left unset.",
         "operationId": "sqlite_collect_api_collectors_sql_sqlite_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26513,15 +27181,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Sqlite Collect Api Collectors Sql Sqlite Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Sqlite Collect Api Collectors Sql Sqlite Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -26608,6 +27304,20 @@
       "post": {
         "description": "Run the Vanta vendor-inventory collector (v0.7.9 P0.4 first slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Vanta API base URL (default\n  ``https://api.vanta.com``); mostly useful for staging /\n  enterprise-tenant URLs.\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Vanta API\n  token (default ``VANTA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Vanta Personal Access Token (developer / scripting\nuse) OR an OAuth 2.0 client-credentials access token, scoped\nto ``vendors:read``. Per CLAUDE.md secret-handling protocol,\nthe token MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering the\nVanta-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
         "operationId": "vanta_collect_api_collectors_vanta_collect_post",
+        "parameters": [
+          {
+            "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+            "in": "query",
+            "name": "include_manifest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return an object with ``findings`` and ``manifest`` (the run record) instead of the list.",
+              "title": "Include Manifest",
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -26631,15 +27341,43 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SecurityFinding"
-                  },
-                  "title": "Response Vanta Collect Api Collectors Vanta Collect Post",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/SecurityFinding"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectResponse"
+                    }
+                  ],
+                  "title": "Response Vanta Collect Api Collectors Vanta Collect Post"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "The findings as a list. With ``include_manifest=true``, an object with ``findings`` and ``manifest``.",
+            "headers": {
+              "X-Evidentia-Collection-Complete": {
+                "description": "``true`` when the run read everything it set out to read, otherwise ``false``.",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Evidentia-Collection-Reason": {
+                "description": "What an incomplete run missed, in printable ASCII. Absent when the run was complete. A longer reason ends with ``... (shortened)``; ``manifest.incomplete_reason`` has all of it.",
+                "required": false,
+                "schema": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

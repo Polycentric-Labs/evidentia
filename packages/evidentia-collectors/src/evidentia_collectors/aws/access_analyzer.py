@@ -68,6 +68,8 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
+
 if TYPE_CHECKING:  # pragma: no cover
     pass
 
@@ -439,7 +441,9 @@ class AccessAnalyzerCollector:
         )
 
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
+        record = RunRecord()
+        for blind_spot in BLIND_SPOTS:
+            record.warn(f"{blind_spot['id']}: {blind_spot['title']}")
         page_count = 0
 
         with _log.scope(
@@ -478,7 +482,7 @@ class AccessAnalyzerCollector:
                     if not next_token:
                         break
             except (ConnectionError, TimeoutError) as e:
-                errors.append(f"access-analyzer: transient error: {e}")
+                record.error(f"access-analyzer: transient error: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -486,7 +490,7 @@ class AccessAnalyzerCollector:
                     error={"type": type(e).__name__, "message": str(e)},
                 )
             except Exception as e:
-                errors.append(f"access-analyzer: {type(e).__name__}: {e}")
+                record.error(f"access-analyzer: {type(e).__name__}: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -495,7 +499,7 @@ class AccessAnalyzerCollector:
                 )
 
             empty_categories: list[str] = []
-            if not findings and not errors:
+            if not findings and not record.errors:
                 empty_categories.append("aws-access-analyzer-active")
                 _log.info(
                     action=EventAction.MANIFEST_EMPTY_SET_ATTESTED,
@@ -523,22 +527,16 @@ class AccessAnalyzerCollector:
                     ),
                 ],
                 total_findings=len(findings),
-                is_complete=not errors,
-                incomplete_reason=("; ".join(errors) if errors else None),
                 empty_categories=empty_categories,
-                # Blind-spot disclosures as manifest warnings. The
-                # OSCAL exporter also picks these up for back-matter
-                # embedding (Q7=Yes).
-                warnings=[f"{bs['id']}: {bs['title']}" for bs in BLIND_SPOTS],
-                errors=errors,
+                **record.manifest_fields(COLLECTOR_ID),
             )
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
+                outcome=EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.FAILURE,
                 message=(
                     f"Access Analyzer completed: {len(findings)} findings "
-                    f"across {page_count} page(s), {len(errors)} errors"
+                    f"across {page_count} page(s), {len(record.errors)} errors"
                 ),
                 category=[EventCategory.IAM],
                 types=[EventType.END],

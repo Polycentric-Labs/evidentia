@@ -20,11 +20,16 @@ outbound headers.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+# A 404 body for something the token may not see, or that does not exist.
+_HIDDEN = re.compile(r'"message"\s*:\s*"Not Found"')
 
 
 class GitHubApiError(Exception):
@@ -215,6 +220,31 @@ class GitHubClient:
             body_excerpt=excerpt,
         )
 
+    def request_page(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[Any, dict[str, str] | None]:
+        """Return one page of a list and the query of the next page.
+
+        The query is ``None`` on the last page. GitHub names the next page in
+        the ``Link`` header, and only the query of that link is used, so a
+        page never comes from another path or host.
+        """
+        try:
+            response = self._pinned_request("GET", path, params=params)
+        except httpx.HTTPError as e:
+            raise GitHubApiError(f"GitHub request failed: {e}", status_code=0) from e
+        if not 200 <= response.status_code < 300:
+            raise GitHubApiError(f"GET {path}", status_code=response.status_code, body_excerpt=response.text[:200])
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        link = response.links.get("next", {}).get("url")
+        return body, dict(parse_qsl(urlsplit(link).query)) if link else None
+
     # ── High-level operations ───────────────────────────────────────
 
     def get_repo(self, owner: str, repo: str) -> dict[str, Any]:
@@ -227,14 +257,23 @@ class GitHubClient:
     def get_branch_protection(self, owner: str, repo: str, branch: str) -> dict[str, Any] | None:
         """Return branch protection rules, or ``None`` if branch is unprotected.
 
-        A 404 response (common for unprotected branches) returns ``None``;
-        every other error raises :class:`GitHubApiError`.
+        Every error raises :class:`GitHubApiError`. That includes the 404
+        that GitHub gives to a token which may not read the rules: only its
+        message tells it apart from the 404 for an unprotected branch.
         """
-        return self._request(
-            "GET",
-            f"/repos/{owner}/{repo}/branches/{branch}/protection",
-            expected_status={404},
-        )
+        path = f"/repos/{owner}/{repo}/branches/{branch}/protection"
+        try:
+            return self._request("GET", path)
+        except GitHubApiError as e:
+            if e.status_code != 404:
+                raise
+            if _HIDDEN.search(e.body_excerpt or ""):
+                raise GitHubApiError(
+                    f"GET {path}: not found, or the token may not read it",
+                    status_code=404,
+                    body_excerpt=e.body_excerpt,
+                ) from e
+            return None
 
     def get_contents(self, owner: str, repo: str, path: str) -> dict[str, Any] | None:
         """Return file contents metadata or ``None`` if the path doesn't exist."""

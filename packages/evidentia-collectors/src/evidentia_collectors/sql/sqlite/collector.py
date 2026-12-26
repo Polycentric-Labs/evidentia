@@ -42,6 +42,8 @@ from evidentia_core.security.paths import (
     validate_within,
 )
 
+from evidentia_collectors._run_record import RunRecord
+
 _log = get_logger("evidentia.collectors.sql.sqlite")
 
 COLLECTOR_ID = "sql-sqlite-scan"
@@ -227,6 +229,7 @@ class SQLiteCollector:
         self._owns_connection = connection is None
         self._cached_version: str | None = None
         self._cached_journal_mode: str | None = None
+        self._record = RunRecord()
 
     # ── Lifecycle ───────────────────────────────────────────────────
 
@@ -316,6 +319,7 @@ class SQLiteCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         run_id = new_run_id()
         started_at = utc_now()
+        record = self._record = RunRecord()
 
         try:
             self.test_connection()
@@ -323,7 +327,6 @@ class SQLiteCollector:
             raise
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -360,7 +363,7 @@ class SQLiteCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except SQLiteQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -368,17 +371,17 @@ class SQLiteCollector:
                         error={"type": "SQLiteQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"SQLite collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -401,9 +404,7 @@ class SQLiteCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -415,6 +416,7 @@ class SQLiteCollector:
         try:
             st = self._database_path.stat()
         except OSError as e:
+            self._record.error(f"file permissions: could not read them: {e}")
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 message=f"Could not stat database file: {e}",

@@ -591,7 +591,8 @@ def test_login_activity_finding_absent_when_window_zero() -> None:
     collector = _make_collector(transport, login_window_days=0)
     findings, manifest = collector.collect_v2()
     assert not [f for f in findings if (f.source_finding_id or "").startswith("login-activity:")]
-    assert manifest.empty_categories == ["login_events"]
+    assert manifest.empty_categories == []
+    assert manifest.warnings == ["login events were not read because login_window_days is 0"]
     assert not [r for r in captured if r.url.path == _REPORTS_LOGIN_PATH]
 
 

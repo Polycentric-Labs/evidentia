@@ -44,6 +44,19 @@ def test_collect_ocsf_file_mode_writes_findings_json(runner: CliRunner, tmp_path
     assert findings[1]["compliance_status"] == "warning"
 
 
+def test_collect_ocsf_does_not_leave_the_run_record_of_an_earlier_run(runner: CliRunner, tmp_path: Path) -> None:
+    """OCSF findings have no run record, so one from another collector must not vouch for them."""
+    out = tmp_path / "findings.json"
+    out.write_text("[]", encoding="utf-8")
+    record = tmp_path / "findings.json.manifest.json"
+    record.write_text('{"run_id": "earlier-run", "is_complete": true}', encoding="utf-8")
+    arguments = ["collect", "ocsf", "--input", str(FIXTURES / "mixed-batch.json"), "--output", str(out)]
+    result = runner.invoke(app, arguments)
+    assert result.exit_code == 0, result.output
+    assert len(json.loads(out.read_text(encoding="utf-8"))) == 2
+    assert not record.exists()
+
+
 def test_collect_ocsf_url_mode_rejects_http(runner: CliRunner, tmp_path: Path) -> None:
     """The CLI surfaces the HTTPS-only policy as a non-zero exit + clear error."""
     result = runner.invoke(

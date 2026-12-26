@@ -49,6 +49,7 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.google_workspace.mapping import (
     ADMIN_2SV_MAPPINGS,
     ADMIN_ACCOUNT_MAPPINGS,
@@ -203,9 +204,10 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "title": "Directory and Reports enumeration are capped",
         "description": (
             "max_users and max_login_events truncate very large tenants at "
-            "an operator-configured ceiling; the user-inventory and "
-            "login-activity findings both record `truncated` so a reviewer "
-            "can tell a capped run from a complete one."
+            "an operator-configured ceiling. The user-inventory and "
+            "login-activity findings both record `truncated`, and the run "
+            "manifest is incomplete and names the limit, so a reviewer can "
+            "tell a capped run from a complete one."
         ),
     },
 ]
@@ -378,12 +380,16 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             ) from e
         return {"customer": self._customer, "reachable": True}
 
-    def _fetch_directory_users(self) -> tuple[list[dict[str, Any]], bool]:
-        """Paginate the Directory API's users.list until exhausted or max_users."""
+    def _fetch_directory_users(self, record: RunRecord) -> tuple[list[dict[str, Any]], bool]:
+        """Paginate the Directory API's users.list until exhausted or max_users.
+
+        The second value says whether the list may be cut short. Why goes
+        into ``record``.
+        """
         users: list[dict[str, Any]] = []
         page_token: str | None = None
         page_index = 0
-        while len(users) < self._max_users:
+        while True:
             params: dict[str, Any] = {
                 "customer": self._customer,
                 "maxResults": 500,
@@ -408,8 +414,10 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             )
             users.extend(page_users)
             next_token = data.get("nextPageToken")
+            if record.reached("max_users", self._max_users, len(users), more=bool(next_token), what="users"):
+                return users[: self._max_users], True
             if not next_token:
-                break
+                return users, False
             if next_token == page_token:
                 # Stuck-token guard (the sibling SaaS collectors carry the
                 # same defense): a page that hands back the token it was
@@ -421,18 +429,17 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                     message="Google Workspace Directory pagination returned a repeated pageToken; stopping",
                     evidentia={"resource": "google-workspace-user", "page": page_index},
                 )
-                return users[: self._max_users], True
+                record.error("users: Google repeated the token for the next page, so it was not read")
+                return users, True
             page_token = next_token
-        truncated = len(users) > self._max_users or (len(users) >= self._max_users and bool(page_token))
-        return users[: self._max_users], truncated
 
-    def _fetch_login_events(self) -> tuple[list[dict[str, Any]], bool]:
-        """Paginate the Reports API's login activity feed."""
+    def _fetch_login_events(self, record: RunRecord) -> tuple[list[dict[str, Any]], bool]:
+        """Paginate the Reports API's login activity feed, like the directory."""
         start_time = (self._now - timedelta(days=self._login_window_days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         events: list[dict[str, Any]] = []
         page_token: str | None = None
         page_index = 0
-        while len(events) < self._max_login_events:
+        while True:
             params: dict[str, Any] = {"startTime": start_time, "maxResults": 1000}
             if page_token:
                 params["pageToken"] = page_token
@@ -452,8 +459,11 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             )
             events.extend(page_items)
             next_token = data.get("nextPageToken")
+            limit = self._max_login_events
+            if record.reached("max_login_events", limit, len(events), more=bool(next_token), what="login-activity"):
+                return events[:limit], True
             if not next_token:
-                break
+                return events, False
             if next_token == page_token:
                 _log.warning(
                     action=EventAction.COLLECT_ABORTED,
@@ -461,10 +471,9 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                     message="Google Workspace Reports pagination returned a repeated pageToken; stopping",
                     evidentia={"resource": "google-workspace-login-event", "page": page_index},
                 )
-                return events[: self._max_login_events], True
+                record.error("login-activity: Google repeated the token for the next page, so it was not read")
+                return events, True
             page_token = next_token
-        truncated = len(events) > self._max_login_events or (len(events) >= self._max_login_events and bool(page_token))
-        return events[: self._max_login_events], truncated
 
     # ── High-level orchestration ────────────────────────────────────
 
@@ -505,9 +514,8 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 "login_window_days": str(self._login_window_days),
             },
         )
-        errors: list[str] = []
+        record = RunRecord()
         findings: list[SecurityFinding] = []
-        empty_categories: list[str] = []
         reports_ran = False
 
         with _log.scope(
@@ -527,7 +535,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             )
 
             try:
-                findings.extend(self._directory_findings(context))
+                findings.extend(self._directory_findings(context, record))
             except GoogleWorkspaceAuthError:
                 _log.warning(
                     action=EventAction.COLLECT_FAILED,
@@ -547,10 +555,10 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
 
             if self._login_window_days > 0:
                 try:
-                    findings.extend(self._login_activity_findings(context))
+                    findings.extend(self._login_activity_findings(context, record))
                     reports_ran = True
                 except GoogleWorkspaceCollectorError as e:
-                    errors.append(f"login-activity: {e}")
+                    record.error(f"login-activity: {e}")
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -558,17 +566,17 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                         error={"type": type(e).__name__, "message": str(e)},
                     )
             else:
-                empty_categories.append("login_events")
+                record.warn("login events were not read because login_window_days is 0")
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"Google Workspace collection completed: {len(findings)} finding(s)"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -600,18 +608,15 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             filters_applied=dict(context.filter_applied),
             coverage_counts=coverage_counts,
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            empty_categories=empty_categories,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
     # ── Sub-checks ──────────────────────────────────────────────────
 
-    def _directory_findings(self, context: CollectionContext) -> list[SecurityFinding]:
+    def _directory_findings(self, context: CollectionContext, record: RunRecord) -> list[SecurityFinding]:
         """Fetch the Directory users once and derive the five Directory findings."""
-        users, truncated = self._fetch_directory_users()
+        users, truncated = self._fetch_directory_users(record)
         self._last_directory_scanned = len(users)
         findings: list[SecurityFinding] = [
             self._user_inventory_finding(users, truncated, context),
@@ -622,7 +627,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         findings.append(self._two_sv_enrollment_finding(users, context))
         return findings
 
-    def _login_activity_findings(self, context: CollectionContext) -> list[SecurityFinding]:
+    def _login_activity_findings(self, context: CollectionContext, record: RunRecord) -> list[SecurityFinding]:
         """Fetch Reports login events and derive the login-activity finding.
 
         Only called (by collect_v2) when login_window_days > 0. Any
@@ -630,7 +635,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         token missing the Reports scope) is caught by the caller and
         treated as non-fatal.
         """
-        events, truncated = self._fetch_login_events()
+        events, truncated = self._fetch_login_events(record)
         self._last_login_scanned = len(events)
         return [self._login_activity_finding(events, truncated, context)]
 

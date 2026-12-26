@@ -44,6 +44,7 @@ default for compliance posture.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -73,6 +74,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.github.client import (
     GitHubApiError,
     GitHubClient,
@@ -81,6 +83,9 @@ from evidentia_collectors.github.client import (
 _log = get_logger("evidentia.collectors.github.dependabot")
 
 COLLECTOR_ID = "github-dependabot"
+
+#: Pages of 100 alerts that one run reads unless ``max_pages`` says otherwise.
+DEFAULT_MAX_PAGES = 100
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -234,11 +239,15 @@ class DependabotCollector:
         token: str | None = None,
         client: GitHubClient | None = None,
         dismissal_policy: dict[str, DismissalVerdict] | None = None,
+        max_pages: int = DEFAULT_MAX_PAGES,
     ) -> None:
         if not owner or not repo:
             raise DependabotCollectorError("DependabotCollector requires non-empty owner + repo.")
+        if max_pages < 1:
+            raise DependabotCollectorError("max_pages must be at least 1.")
         self.owner = owner
         self.repo = repo
+        self.max_pages = max_pages
         self._client = client or GitHubClient(token=token)
         self._owns_client = client is None
         self.dismissal_policy = {
@@ -263,30 +272,12 @@ class DependabotCollector:
     # ── API calls ────────────────────────────────────────────────────
 
     @with_retry(max_attempts=3, retry_on=(ConnectionError, TimeoutError))
-    def _fetch_alerts(
-        self,
-        *,
-        state: str | None = None,
-        page: int = 1,
-        per_page: int = 100,
-    ) -> list[dict[str, Any]]:
-        """Retryable wrapper around the Dependabot alerts REST API.
-
-        GitHub's Dependabot REST API returns the full list of alerts
-        for a repo at ``/repos/{owner}/{repo}/dependabot/alerts``. We
-        use per_page pagination (max 100 per GitHub's API).
-        """
-        params: dict[str, Any] = {"per_page": per_page, "page": page}
-        if state:
-            params["state"] = state
-        response = self._client.request(
-            "GET",
+    def _fetch_page(self, params: dict[str, Any]) -> tuple[Any, dict[str, str] | None]:
+        """Read one page of alerts and the query of the page after it."""
+        return self._client.request_page(
             f"/repos/{self.owner}/{self.repo}/dependabot/alerts",
             params=params,
         )
-        if not isinstance(response, list):
-            return []
-        return [item for item in response if isinstance(item, dict)]
 
     # ── orchestration ────────────────────────────────────────────────
 
@@ -348,7 +339,7 @@ class DependabotCollector:
         )
 
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
+        record = RunRecord()
         counts_by_state: dict[str, int] = {
             "open": 0,
             "fixed": 0,
@@ -376,8 +367,7 @@ class DependabotCollector:
             )
 
             try:
-                all_alerts = self._fetch_all_pages()
-                for alert in all_alerts:
+                for alert in self._alerts(record):
                     state = str(alert.get("state") or "").lower()
                     counts_by_state[state] = counts_by_state.get(state, 0) + 1
 
@@ -389,7 +379,7 @@ class DependabotCollector:
 
                     findings.append(self._alert_to_finding(alert, context))
             except GitHubApiError as e:
-                errors.append(f"dependabot: GitHubApiError: {e}")
+                record.error(f"dependabot: GitHubApiError: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -397,7 +387,7 @@ class DependabotCollector:
                     error={"type": "GitHubApiError", "message": str(e)},
                 )
             except (ConnectionError, TimeoutError) as e:
-                errors.append(f"dependabot: transient: {e}")
+                record.error(f"dependabot: transient: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -405,7 +395,7 @@ class DependabotCollector:
                     error={"type": type(e).__name__, "message": str(e)},
                 )
             except Exception as e:
-                errors.append(f"dependabot: {type(e).__name__}: {e}")
+                record.error(f"dependabot: {type(e).__name__}: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -414,7 +404,7 @@ class DependabotCollector:
                 )
 
             empty_categories: list[str] = []
-            if not findings and not errors:
+            if not findings and record.is_complete:
                 empty_categories.append("github-dependabot-alerts")
                 _log.info(
                     action=EventAction.MANIFEST_EMPTY_SET_ATTESTED,
@@ -444,15 +434,13 @@ class DependabotCollector:
                     if count > 0
                 ],
                 total_findings=len(findings),
-                is_complete=not errors,
-                incomplete_reason=("; ".join(errors) if errors else None),
                 empty_categories=empty_categories,
-                errors=errors,
+                **record.manifest_fields(COLLECTOR_ID),
             )
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
+                outcome=EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE,
                 message=(f"Dependabot completed: {len(findings)} findings ({counts_by_state})"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
@@ -464,29 +452,31 @@ class DependabotCollector:
 
         return findings, manifest
 
-    def _fetch_all_pages(self) -> list[dict[str, Any]]:
-        """Fetch every alert across all pages."""
-        all_alerts: list[dict[str, Any]] = []
-        page = 1
+    def _alerts(self, record: RunRecord) -> Iterator[dict[str, Any]]:
+        """Yield every alert, page by page, up to ``max_pages`` pages.
+
+        Alerts are handed over as they arrive, so a page that fails does not
+        take the earlier ones with it.
+        """
+        params: dict[str, Any] = {"per_page": 100}
+        asked: list[dict[str, Any]] = []
         while True:
-            alerts = self._fetch_alerts(page=page, per_page=100)
-            if not alerts:
-                break
-            all_alerts.extend(alerts)
-            if len(alerts) < 100:
-                break
-            page += 1
-            # Hard cap at 100 pages (10,000 alerts) as a safety net.
-            if page > 100:
-                _log.warning(
-                    action=EventAction.COLLECT_ABORTED,
-                    outcome=EventOutcome.FAILURE,
-                    message=(
-                        "Dependabot pagination hit 100-page safety cap (10k alerts). Some alerts may not be collected."
-                    ),
-                )
-                break
-        return all_alerts
+            body, following = self._fetch_page(params)
+            asked.append(params)
+            alerts = [entry for entry in body if isinstance(entry, dict)] if isinstance(body, list) else []
+            yield from alerts
+            if not isinstance(body, list) or len(alerts) < len(body):
+                record.error("dependabot: GitHub answered with something other than a list of alerts")
+                return
+            more = following is not None
+            if record.reached("max_pages", self.max_pages, len(asked), more=more, what="dependabot alerts"):
+                return
+            if following is None:
+                return
+            if following in asked:
+                record.error("dependabot: GitHub repeated the cursor for the next page, so it was not read")
+                return
+            params = dict(following)
 
     # ── alert → finding ──────────────────────────────────────────────
 

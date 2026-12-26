@@ -23,6 +23,7 @@ Public submodules + subpackages of `evidentia_core` (import directly, e.g. `from
 - `evidentia_core.effective_challenge_store`
 - `evidentia_core.evidence_store`
 - `evidentia_core.evidence_store_worm`
+- `evidentia_core.exit_codes`
 - `evidentia_core.factory_resolver`
 - `evidentia_core.fedramp`
 - `evidentia_core.gap_analyzer`

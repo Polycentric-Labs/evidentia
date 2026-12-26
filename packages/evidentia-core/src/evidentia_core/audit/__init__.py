@@ -29,6 +29,7 @@ from evidentia_core.audit.logger import (
 from evidentia_core.audit.provenance import (
     CollectionContext,
     CollectionManifest,
+    CollectorValidation,
     CoverageCount,
     GenerationContext,
     PaginationContext,
@@ -55,6 +56,7 @@ __all__ = [
     "TEST_MODE_ENV",
     "CollectionContext",
     "CollectionManifest",
+    "CollectorValidation",
     "CoverageCount",
     "ECSFormatter",
     "EventAction",

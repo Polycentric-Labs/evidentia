@@ -26,6 +26,8 @@ Credentials:
   an Actions workflow).
 - Required scopes: ``repo`` for private repos, nothing for public
   repos (unauthenticated rate-limited calls still work).
+- Only a token with admin access to the repository can read branch
+  protection. With any other token the run is incomplete and says so.
 """
 
 from evidentia_collectors.github.client import GitHubApiError, GitHubClient

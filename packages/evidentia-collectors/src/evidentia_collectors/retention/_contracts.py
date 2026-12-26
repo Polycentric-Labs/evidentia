@@ -13,7 +13,7 @@ from importlib.metadata import version
 from typing import Annotated, Any, Literal, Self, cast
 from urllib.parse import quote
 
-from evidentia_core.audit.provenance import CollectionContext, CollectionManifest, CoverageCount
+from evidentia_core.audit.provenance import CollectionContext, CoverageCount
 from evidentia_core.models.common import NonBlankStr, Severity, current_version, deterministic_finding_id
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding
 from pydantic import (
@@ -34,6 +34,7 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
+from .._run_record import ClosedManifest
 from ._parsing import JsonObject, ParsingError, canonical_json, checked_json, parse_strict_json
 
 # A named native union preserves recursive JSON in serialization schemas too.
@@ -744,7 +745,7 @@ class _StrictCoverage(CoverageCount):
     collected: Counter
 
 
-class _StrictManifest(CollectionManifest):
+class _StrictManifest(ClosedManifest):
     model_config = _STRICT
     collection_started_at: UtcClock
     collection_finished_at: UtcClock

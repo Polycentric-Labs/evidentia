@@ -78,7 +78,7 @@ Four, documented on the collector's `BLIND_SPOTS` list:
   scope yields an incomplete manifest, not an error.
 - **`EVIDENTIA-GOOGLE-WORKSPACE-ENUMERATION-CAP`**: `--max-users` and
   `--max-login-events` truncate very large tenants; the affected finding
-  records `truncated`.
+  records `truncated`, and the run manifest is incomplete and names the limit.
 
 ## 5. What "extend the Okta leaf" meant in this batch
 

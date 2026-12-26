@@ -39,6 +39,8 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors.sql._settings import judge_settings
 from evidentia_collectors.sql.mysql.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -52,6 +54,10 @@ from evidentia_collectors.sql.mysql.mapping import (
 _log = get_logger("evidentia.collectors.sql.mysql")
 
 COLLECTOR_ID = "sql-mysql-scan"
+
+# MySQL's error number for a variable the server does not have, for example
+# the variable of an audit plugin that is not loaded.
+_UNKNOWN_SYSTEM_VARIABLE = 1193
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -153,6 +159,7 @@ class MySQLCollector:
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
         self._cached_user: str | None = None
+        self._record = RunRecord()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -271,9 +278,11 @@ class MySQLCollector:
             "can_create_temp_table": can_create_temp,
         }
 
-    def _probe_write_privilege(self, conn: Any) -> tuple[bool, bool]:
+    def _probe_write_privilege(self, conn: Any) -> tuple[bool | None, bool]:
         """Phase 1: read @@global.read_only / @@session.transaction_read_only.
-        Phase 2: attempt CREATE TEMPORARY TABLE + roll back."""
+        Phase 2: attempt CREATE TEMPORARY TABLE + roll back.
+
+        The first value is ``None`` when the read-only flags could not be read."""
         cur = conn.cursor()
         try:
             try:
@@ -282,9 +291,10 @@ class MySQLCollector:
                 # Either flag being TRUE (1) is a read-only signal.
                 global_ro = bool(row[0]) if row else False
                 session_ro = bool(row[1]) if row else False
-                read_only_setting = global_ro or session_ro
-            except Exception:
-                read_only_setting = False
+                read_only_setting: bool | None = global_ro or session_ro
+            except Exception as e:
+                self._record.error(f"write privilege: could not read the read_only flags: {e}")
+                read_only_setting = None
 
             create_temp_succeeded = False
             try:
@@ -320,6 +330,8 @@ class MySQLCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         run_id = new_run_id()
         started_at = utc_now()
+        # The connection probe below records what it could not read.
+        record = self._record = RunRecord()
 
         try:
             probe = self.test_connection()
@@ -329,7 +341,6 @@ class MySQLCollector:
             raise MySQLConnectionError(f"Could not establish + probe MySQL connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -351,7 +362,7 @@ class MySQLCollector:
                 types=[EventType.START],
             )
 
-            if not probe["read_only"] or probe["can_create_temp_table"]:
+            if probe["read_only"] is False or probe["can_create_temp_table"]:
                 findings.append(self._write_priv_detected_finding(probe, context))
 
             conn = self._connection
@@ -367,7 +378,7 @@ class MySQLCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except MySQLQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -375,7 +386,7 @@ class MySQLCollector:
                         error={"type": "MySQLQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -385,13 +396,13 @@ class MySQLCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"MySQL collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -415,9 +426,7 @@ class MySQLCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -512,7 +521,7 @@ class MySQLCollector:
                 cur.execute(
                     "SELECT GRANTEE, COUNT(*) AS grant_count "
                     "FROM information_schema.TABLE_PRIVILEGES "
-                    "GROUP BY GRANTEE ORDER BY grant_count DESC LIMIT 20"
+                    "GROUP BY GRANTEE ORDER BY grant_count DESC"
                 )
                 rows = cur.fetchall()
             except Exception as e:
@@ -549,7 +558,7 @@ class MySQLCollector:
             cur.close()
 
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_variables(
+        settings, unread = self._read_variables(
             conn,
             [
                 "general_log",
@@ -570,29 +579,25 @@ class MySQLCollector:
             "on",
             "1",
         }
-
-        severity = Severity.MEDIUM if gaps else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if gaps else FindingStatus.RESOLVED
+        verdict = judge_settings(gaps, [name for name in unread if name == "general_log"], severity=Severity.MEDIUM)
 
         return [
             SecurityFinding(
-                title=(f"MySQL audit-log configuration: {'gaps detected' if gaps else 'baseline OK'}"),
+                title=f"MySQL audit-log configuration: {verdict.state}",
                 description=(
                     "MySQL audit-log evidence per AU-2 + AU-3. "
                     f"Settings: {settings}. "
                     f"Enterprise Audit plugin: {has_enterprise_audit}. "
                     f"MariaDB Audit plugin: {has_mariadb_audit}. "
-                    + ("Gaps: " + ", ".join(gaps) + ". " if gaps else "No common gaps detected. ")
+                    + (verdict.details or "No common gaps detected. ")
                     + "MySQL Community lacks a built-in audit plugin "
                     "(see BLIND_SPOT EVIDENTIA-MYSQL-AUDIT-PLUGIN-COMMUNITY); "
                     "operators on Community should consider Percona "
                     "Audit or running MariaDB instead."
                 ),
-                severity=severity,
-                status=status,
-                # v0.10.0: audit-log gaps fail the AU-2/AU-3 check;
-                # a clean baseline passes.
-                compliance_status=ComplianceStatus.FAIL if gaps else ComplianceStatus.PASS,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="mysql",
                 source_finding_id=f"audit-log:{self._cached_db}",
                 resource_type="MySQL::Server",
@@ -609,7 +614,7 @@ class MySQLCollector:
         ]
 
     def _crypto_config_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_variables(
+        settings, unread = self._read_variables(
             conn,
             [
                 "have_ssl",
@@ -628,21 +633,20 @@ class MySQLCollector:
         auth_plugin = settings.get("default_authentication_plugin", "").lower()
 
         gaps: list[str] = []
-        if not have_ssl:
+        if not have_ssl and "have_ssl" not in unread:
             gaps.append("have_ssl=disabled")
-        if not require_tls:
+        if not require_tls and "require_secure_transport" not in unread:
             gaps.append("require_secure_transport=off")
         # mysql_native_password is the legacy weak hash; caching_sha2_password
         # is the modern default in MySQL 8.0+
         if auth_plugin and "native_password" in auth_plugin:
             gaps.append(f"default_authentication_plugin={auth_plugin!r} (legacy)")
-
-        severity = Severity.HIGH if gaps else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if gaps else FindingStatus.RESOLVED
+        deciding = ("have_ssl", "require_secure_transport", "default_authentication_plugin")
+        verdict = judge_settings(gaps, [name for name in deciding if name in unread], severity=Severity.HIGH)
 
         return [
             SecurityFinding(
-                title=(f"MySQL crypto configuration: {'gaps detected' if gaps else 'baseline OK'}"),
+                title=f"MySQL crypto configuration: {verdict.state}",
                 description=(
                     f"MySQL SC-12 evidence: have_ssl="
                     f"{settings.get('have_ssl', '?')!r}, "
@@ -650,18 +654,14 @@ class MySQLCollector:
                     f"{settings.get('require_secure_transport', '?')!r}, "
                     f"tls_version={settings.get('tls_version', '?')!r}, "
                     "default_authentication_plugin="
-                    f"{auth_plugin or '?'!r}. "
-                    + ("Gaps: " + ", ".join(gaps) + ". " if gaps else "")
-                    + "caching_sha2_password (MySQL 8.0+ default) is the "
+                    f"{auth_plugin or '?'!r}. " + verdict.details + "caching_sha2_password (MySQL 8.0+ default) is the "
                     "modern minimum; mysql_native_password is the legacy "
                     "weak hash. require_secure_transport=on enforces "
                     "TLS at server level."
                 ),
-                severity=severity,
-                status=status,
-                # v0.10.0: crypto-config gaps fail the SC-12 check;
-                # a clean baseline passes.
-                compliance_status=ComplianceStatus.FAIL if gaps else ComplianceStatus.PASS,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="mysql",
                 source_finding_id=f"crypto-config:{self._cached_db}",
                 resource_type="MySQL::Server",
@@ -673,7 +673,7 @@ class MySQLCollector:
         ]
 
     def _encryption_at_rest_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_variables(
+        settings, unread = self._read_variables(
             conn,
             [
                 "innodb_encrypt_tables",
@@ -687,18 +687,23 @@ class MySQLCollector:
         default_encrypt = settings.get("default_table_encryption", "").lower() in {"on", "1"}
         has_keyring = bool(settings.get("keyring_file_data"))
 
-        gaps: list[str] = []
+        # Either setting turns encryption on, so one that is on decides it
+        # even when the other could not be read.
+        undecided: list[str] = []
         if not (encrypt_tables or default_encrypt):
+            undecided += [name for name in ("innodb_encrypt_tables", "default_table_encryption") if name in unread]
+        gaps: list[str] = []
+        if not (encrypt_tables or default_encrypt or undecided):
             gaps.append("innodb_encrypt_tables=off and default_table_encryption=off")
-        if not has_keyring:
+        if "keyring_file_data" in unread:
+            undecided.append("keyring_file_data")
+        elif not has_keyring:
             gaps.append("no keyring plugin loaded (keyring_file_data empty)")
-
-        severity = Severity.HIGH if gaps else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if gaps else FindingStatus.RESOLVED
+        verdict = judge_settings(gaps, undecided, severity=Severity.HIGH)
 
         return [
             SecurityFinding(
-                title=(f"MySQL encryption-at-rest: {'gaps detected' if gaps else 'baseline OK'}"),
+                title=f"MySQL encryption-at-rest: {verdict.state}",
                 description=(
                     f"MySQL SC-28 evidence: "
                     f"innodb_encrypt_tables="
@@ -706,16 +711,14 @@ class MySQLCollector:
                     f"default_table_encryption="
                     f"{settings.get('default_table_encryption', '?')!r}, "
                     f"keyring loaded: {has_keyring}. "
-                    + ("Gaps: " + ", ".join(gaps) + ". " if gaps else "")
+                    + verdict.details
                     + "InnoDB tablespace encryption requires both an "
                     "encryption setting AND a loaded keyring plugin to "
                     "be effective."
                 ),
-                severity=severity,
-                status=status,
-                # v0.10.0: encryption-at-rest gaps fail the SC-28 check;
-                # a clean baseline passes.
-                compliance_status=ComplianceStatus.FAIL if gaps else ComplianceStatus.PASS,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="mysql",
                 source_finding_id=f"encryption-at-rest:{self._cached_db}",
                 resource_type="MySQL::Server",
@@ -731,17 +734,16 @@ class MySQLCollector:
         ]
 
     def _connection_limit_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings = self._read_variables(conn, ["max_connections", "max_user_connections"])
-        try:
-            max_conn = int(settings.get("max_connections", "0"))
-        except (TypeError, ValueError):
-            max_conn = 0
+        settings, _unread = self._read_variables(conn, ["max_connections", "max_user_connections"])
+        limit = settings.get("max_connections", "")
+        max_conn = int(limit) if limit.isdecimal() else None
+        shown = "unknown" if max_conn is None else max_conn
 
         return [
             SecurityFinding(
-                title=(f"MySQL connection limits: max_connections={max_conn}"),
+                title=(f"MySQL connection limits: max_connections={shown}"),
                 description=(
-                    f"max_connections={max_conn}, max_user_connections="
+                    f"max_connections={shown}, max_user_connections="
                     f"{settings.get('max_user_connections', '?')!r}. "
                     "AC-3 evidence."
                 ),
@@ -762,15 +764,17 @@ class MySQLCollector:
 
     # ── Helpers ─────────────────────────────────────────────────────
 
-    def _read_variables(self, conn: Any, names: list[str]) -> dict[str, str]:
-        """Read SHOW VARIABLES values for a list of names.
+    def _read_variables(self, conn: Any, names: list[str]) -> tuple[dict[str, str], list[str]]:
+        """Read SHOW VARIABLES values, and name the ones that could not be read.
 
-        Missing names map to empty string. SHOW VARIABLES filters
-        client-side rather than via WHERE because not every variable
-        is universally queryable.
+        A variable the server does not have is left out. One that could not
+        be read is left out too, but recorded as an error and returned. SHOW
+        VARIABLES filters client-side rather than via WHERE because not
+        every variable is universally queryable.
         """
         cur = conn.cursor()
         result: dict[str, str] = {}
+        unread: list[str] = []
         try:
             try:
                 cur.execute("SHOW VARIABLES")
@@ -780,14 +784,20 @@ class MySQLCollector:
                         result[name] = str(row[1] or "")
             except Exception:
                 # Fall back to per-variable SELECT @@global.<name>
+                refusal: Exception | None = None
                 for name in names:
                     try:
                         cur.execute(f"SELECT @@global.{name}")
                         row = cur.fetchone()
                         if row and row[0] is not None:
                             result[name] = str(row[0])
-                    except Exception:
-                        continue
-            return result
+                    except Exception as e:
+                        if e.args[:1] == (_UNKNOWN_SYSTEM_VARIABLE,):
+                            continue
+                        unread.append(name)
+                        refusal = e
+                if unread:
+                    self._record.error(f"server variables: could not read {', '.join(unread)}: {refusal}")
+            return result, unread
         finally:
             cur.close()

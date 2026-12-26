@@ -13,6 +13,7 @@ surface walkthrough + credential handling.
 from __future__ import annotations
 
 import contextlib
+import re
 import urllib.parse
 from typing import Any
 
@@ -38,6 +39,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.sql.oracle.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -170,6 +172,7 @@ class OracleCollector:
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
         self._cached_user: str | None = None
+        self._record = RunRecord()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -308,14 +311,16 @@ class OracleCollector:
                 cur.execute("SELECT COUNT(*) FROM session_roles WHERE role = 'DBA'")
                 row = cur.fetchone()
                 is_dba = bool((row[0] or 0) > 0) if row else False
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_roles: {e}")
                 is_dba = False
 
             try:
                 cur.execute("SELECT COUNT(*) FROM session_privs WHERE privilege = 'SYSDBA'")
                 row = cur.fetchone()
                 is_sysdba = bool((row[0] or 0) > 0) if row else False
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_privs: {e}")
                 is_sysdba = False
 
             any_table_grants: list[str] = []
@@ -327,7 +332,8 @@ class OracleCollector:
                     "'CREATE ANY TABLE', 'DROP ANY TABLE')"
                 )
                 any_table_grants = [str(r[0]) for r in cur.fetchall()]
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_privs: {e}")
                 any_table_grants = []
 
             return is_dba, is_sysdba, any_table_grants
@@ -354,6 +360,8 @@ class OracleCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         run_id = new_run_id()
         started_at = utc_now()
+        # The connection probe below records what it could not read.
+        record = self._record = RunRecord()
 
         try:
             probe = self.test_connection()
@@ -363,7 +371,6 @@ class OracleCollector:
             raise OracleConnectionError(f"Could not establish + probe Oracle connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -402,7 +409,7 @@ class OracleCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except OracleQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -410,7 +417,7 @@ class OracleCollector:
                         error={"type": "OracleQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -420,13 +427,13 @@ class OracleCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"Oracle collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -450,9 +457,7 @@ class OracleCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -656,16 +661,23 @@ class OracleCollector:
         finally:
             cur.close()
 
+    def _has_unified_auditing(self) -> bool:
+        """Unified auditing exists from release 12 on. An unknown release counts as new enough."""
+        release = re.search(r"Release (\d+)", self._cached_version or "")
+        return release is None or int(release[1]) >= 12
+
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
         cur = conn.cursor()
         try:
-            unified_count = 0
-            try:
-                cur.execute("SELECT COUNT(*) FROM AUDIT_UNIFIED_ENABLED_POLICIES")
-                row = cur.fetchone()
-                unified_count = int(row[0]) if row else 0
-            except Exception:
-                unified_count = 0
+            unified_count: int | None = 0
+            if self._has_unified_auditing():
+                try:
+                    cur.execute("SELECT COUNT(*) FROM AUDIT_UNIFIED_ENABLED_POLICIES")
+                    row = cur.fetchone()
+                    unified_count = int(row[0]) if row else 0
+                except Exception as e:
+                    self._record.error(f"unified audit policies: could not read AUDIT_UNIFIED_ENABLED_POLICIES: {e}")
+                    unified_count = None
 
             audit_trail_param = ""
             try:
@@ -675,27 +687,36 @@ class OracleCollector:
             except Exception as e:
                 raise OracleQueryError(f"Could not query v$parameter audit_trail: {e}") from e
 
-            unified_active = unified_count > 0
+            unified_active = bool(unified_count)
             traditional_active = audit_trail_param.upper() not in {"NONE", "FALSE"}
             audit_active = unified_active or traditional_active
+            undetermined = unified_count is None and not audit_active
+            shown = "unknown" if unified_count is None else unified_count
             return [
                 SecurityFinding(
-                    title=(f"Oracle Audit: Unified={unified_count} policies, audit_trail={audit_trail_param}"),
+                    title=(f"Oracle Audit: Unified={shown} policies, audit_trail={audit_trail_param}"),
                     description=(
                         f"AUDIT_UNIFIED_ENABLED_POLICIES count = "
-                        f"{unified_count}; v$parameter.audit_trail = "
+                        f"{shown}; v$parameter.audit_trail = "
                         f"{audit_trail_param}. AU-2 Event Logging — "
                         "production deployments should enable Unified "
                         "Audit policies (12c+) or set audit_trail to "
                         "DB or OS. Mixed-mode deployments require "
                         "out-of-band reconciliation."
                     ),
-                    severity=(Severity.INFORMATIONAL if audit_active else Severity.HIGH),
+                    severity=(
+                        Severity.INFORMATIONAL if audit_active else Severity.LOW if undetermined else Severity.HIGH
+                    ),
                     status=(FindingStatus.RESOLVED if audit_active else FindingStatus.ACTIVE),
-                    # v0.10.0: audit-disabled fails the AU-2 check;
-                    # any active audit trail (Unified or Traditional)
-                    # passes.
-                    compliance_status=ComplianceStatus.PASS if audit_active else ComplianceStatus.FAIL,
+                    # Audit-disabled fails the AU-2 check; any active audit
+                    # trail (Unified or Traditional) passes.
+                    compliance_status=(
+                        ComplianceStatus.PASS
+                        if audit_active
+                        else ComplianceStatus.UNKNOWN
+                        if undetermined
+                        else ComplianceStatus.FAIL
+                    ),
                     source_system="oracle",
                     source_finding_id=f"audit-config:{self._cached_db}",
                     resource_type="Oracle::Database",
@@ -719,9 +740,11 @@ class OracleCollector:
                 cur.execute("SELECT status FROM v$encryption_wallet WHERE ROWNUM = 1")
                 row = cur.fetchone()
                 wallet_status = str(row[0] or "UNKNOWN") if row else "UNKNOWN"
-            except Exception:
+            except Exception as e:
                 # v$encryption_wallet requires Advanced Security Option;
-                # absence means unlicensed or feature-disabled
+                # absence means unlicensed or feature-disabled. The finding
+                # says UNAVAILABLE, so the run is not incomplete for it.
+                self._record.warn(f"encryption wallet: v$encryption_wallet could not be read: {e}")
                 wallet_status = "UNAVAILABLE"
 
             encrypted_tablespaces = 0

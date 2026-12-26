@@ -83,11 +83,11 @@ class State:
     closing: Callable[[], None] | None = None
     config: Path = Path()
 
-    def invoke(self, source: Path | str, output: Path | None = None, *, stdin: str | None = None) -> Result:
+    def invoke(self, source: Path | str, output: Path | None = None, *options: str, stdin: str | None = None) -> Result:
         args = ["--config", str(self.config), "collect", "retention", "--request-file", str(source)]
         if output is not None:
             args.extend(["--output", str(output)])
-        return CliRunner().invoke(app, args, input=stdin)
+        return CliRunner().invoke(app, [*args, *options], input=stdin)
 
 
 @pytest.fixture
@@ -155,16 +155,19 @@ def source(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("status", ["complete", "partial", "unavailable"])
 @pytest.mark.parametrize("to_file", [False, True])
+@pytest.mark.parametrize(("options", "incomplete"), [((), 4), (("--allow-incomplete",), 0)])
 def test_all_statuses_retain_full_result_and_exit_code(
-    state: State, source: Path, tmp_path: Path, status: str, to_file: bool
+    state: State, source: Path, tmp_path: Path, status: str, to_file: bool, options: tuple[str, ...], incomplete: int
 ) -> None:
     state.result_factory = lambda request: make_result(request, status)
     output = tmp_path / "result.json" if to_file else None
-    outcome = state.invoke(source, output)
-    assert outcome.exit_code == (0 if status == "complete" else 1), outcome.output
+    outcome = state.invoke(source, output, *options)
+    assert outcome.exit_code == (0 if status == "complete" else incomplete), outcome.output
     text = output.read_text(encoding="utf-8") if output is not None else outcome.stdout
     restored = CollectionResult.model_validate_json(text)
     assert restored.status == status
+    assert bool(restored.manifest.errors) is (status != "complete")
+    assert all(code in outcome.stderr for code in restored.manifest.errors)
     assert len(restored.resources) == 2 and restored.requested_resources == 2
     assert restored.manifest.is_complete is (status == "complete")
     assert text.endswith("\n") and "\r" not in text
@@ -563,6 +566,27 @@ def test_atomic_write_failures_preserve_old_output(
     assert list(tmp_path.glob(".evidentia-retention-*.tmp")) == []
 
 
+@pytest.mark.parametrize("status", ["complete", "partial"])
+@pytest.mark.parametrize("published", [True, False])
+def test_the_record_of_an_earlier_run_goes_only_together_with_its_result(
+    state: State, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, published: bool
+) -> None:
+    state.result_factory = lambda request: make_result(request, status)
+    output, record = tmp_path / "result.json", tmp_path / "result.json.manifest.json"
+    output.write_bytes(b"earlier result")
+    record.write_bytes(b'{"run_id": "earlier-run", "is_complete": true}')
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if not published:
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError(MARKER)))
+    outcome = state.invoke(source, output, "--allow-incomplete")
+    assert outcome.exit_code == (0 if published else 1), outcome.output
+    if published:
+        assert CollectionResult.model_validate_json(output.read_bytes()).status == status
+        assert set(tmp_path.iterdir()) == before.keys() - {record}
+    else:
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
 @pytest.mark.parametrize("change", ["new-file", "symlink", "hardlink", "same-file-edited"])
 def test_changed_output_is_refused_after_collection(state: State, source: Path, tmp_path: Path, change: str) -> None:
     output = tmp_path / "result.json"
@@ -843,7 +867,7 @@ def test_real_collector_session_and_domain_are_wired_to_cli(
     )
     monkeypatch.setattr(feature, "StorageRetentionCollector", lambda: actual)
     outcome = state.invoke(source)
-    assert outcome.exit_code == (0 if expected == "complete" else 1), outcome.output
+    assert outcome.exit_code == (0 if expected == "complete" else 4), outcome.output
     result = CollectionResult.model_validate_json(outcome.stdout)
     assert result.status == expected and len(result.resources) == 2
     assert len(wire.paths) == len(statuses) and wire.closed == 1 and resolved == ["gcs"]

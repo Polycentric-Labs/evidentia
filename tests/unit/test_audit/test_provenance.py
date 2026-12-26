@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from evidentia_core.audit.provenance import (
     CollectionContext,
     CollectionManifest,
+    CollectorValidation,
     CoverageCount,
     PaginationContext,
     new_run_id,
@@ -177,3 +178,109 @@ def test_manifest_coverage_count_total_can_match_findings() -> None:
         ],
     )
     assert sum(c.collected for c in m.coverage_counts) == m.total_findings
+
+
+# Run record: truncation and validation status.
+
+
+def test_manifest_stored_before_the_run_record_fields_still_loads() -> None:
+    """A stored manifest without the newer keys loads, and is not made to
+    claim anything about a limit or about how the collector was validated."""
+    stored = {
+        "run_id": new_run_id(),
+        "collector_id": "okta-scan",
+        "collector_version": "0.13.0",
+        "collection_started_at": "2026-09-30T08:00:00Z",
+        "collection_finished_at": "2026-09-30T08:00:04Z",
+        "source_system_ids": ["okta:example"],
+        "filters_applied": {},
+        "coverage_counts": [],
+        "total_findings": 0,
+        "is_complete": True,
+        "incomplete_reason": None,
+        "empty_categories": [],
+        "warnings": [],
+        "errors": [],
+        "evidentia_version": "0.13.0",
+    }
+
+    manifest = CollectionManifest.model_validate(stored)
+
+    assert manifest.truncated is None
+    assert manifest.truncated_by == []
+    assert manifest.validation is None
+
+
+def test_manifest_names_the_limit_that_stopped_the_run() -> None:
+    manifest = _make_manifest(
+        is_complete=False,
+        incomplete_reason="stopped at max_users=10000; the source has more users",
+        truncated=True,
+        truncated_by=["max_users"],
+    )
+
+    restored = CollectionManifest.model_validate_json(manifest.model_dump_json())
+
+    assert restored == manifest
+    assert restored.truncated is True
+    assert restored.truncated_by == ["max_users"]
+
+
+def test_manifest_refuses_a_truncated_run_that_claims_to_be_complete() -> None:
+    with pytest.raises(ValueError, match="truncated run cannot be complete"):
+        _make_manifest(is_complete=True, truncated=True, truncated_by=["max_users"])
+
+
+@pytest.mark.parametrize("truncated", [None, False])
+def test_manifest_refuses_a_limit_on_a_run_that_was_not_truncated(truncated: bool | None) -> None:
+    with pytest.raises(ValueError, match="truncated_by names a limit"):
+        _make_manifest(truncated=truncated, truncated_by=["max_users"])
+
+
+def test_manifest_refuses_truncation_without_a_named_limit() -> None:
+    with pytest.raises(ValueError, match="must name the limit"):
+        _make_manifest(is_complete=False, incomplete_reason="stopped early", truncated=True)
+
+
+def test_validation_status_round_trips_on_the_manifest() -> None:
+    manifest = _make_manifest(
+        validation=CollectorValidation(
+            basis="live",
+            live_run_date=date(2026, 11, 2),
+            live_run_scope="one trial tenant, 40 users",
+        ),
+    )
+
+    dumped = manifest.model_dump(mode="json")
+
+    assert dumped["validation"] == {
+        "basis": "live",
+        "live_run_date": "2026-11-02",
+        "live_run_scope": "one trial tenant, 40 users",
+    }
+    assert CollectionManifest.model_validate(dumped) == manifest
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"basis": "live"},
+        {"basis": "live", "live_run_date": "2026-11-02"},
+        {"basis": "live", "live_run_scope": "one trial tenant"},
+        {"basis": "live", "live_run_date": "2026-11-02", "live_run_scope": "   "},
+        {"basis": "live", "live_run_date": "2026-02-31", "live_run_scope": "one trial tenant"},
+        {"basis": "live", "live_run_date": "2026-11-02", "live_run_scope": "x" * 201},
+    ],
+)
+def test_a_live_claim_needs_a_date_and_a_short_scope(fields: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        CollectorValidation.model_validate(fields)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"live_run_date": "2026-11-02"}, {"live_run_scope": "one trial tenant"}],
+)
+def test_a_fixture_basis_cannot_carry_live_run_details(fields: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match="only a live basis"):
+        CollectorValidation.model_validate({"basis": "fixture", **fields})

@@ -49,6 +49,12 @@ contained breaking changes to any surface. The v0.9.x line was
 the "stabilization window" where the public contract was
 identified and documented in DRAFT form.
 
+**PROVISIONAL surfaces** are public and documented, but outside the
+freeze: a minor release can change them. The word means this
+everywhere in the contract, and the definition replaces the wording of
+older entries in the revision history. A separate remark at each
+surface says when its freeze will be decided.
+
 ---
 
 ## Frozen surfaces
@@ -280,9 +286,9 @@ from evidentia_core.gap_analyzer.ocsf_detection import (
 # v0.10.5+ Gap-report CycloneDX 1.6 VEX emit (no extra required)
 from evidentia_core.gap_analyzer.vex import gap_report_to_cyclonedx_vex
 
-# v0.12.0+ Explicit-root gap-report store handle. PUBLIC, PROVISIONAL:
-# documented so integrators may build on it, with the freeze decision
-# deliberately deferred to the v1.0 candidate review — see
+# v0.12.0+ Explicit-root gap-report store handle. PROVISIONAL: public and
+# documented, but outside the freeze, so a minor release can change it.
+# The v1.0 candidate review decides whether to freeze it, see
 # docs/v1.0-freeze-candidates.md §4.
 from evidentia_core.gap_store import (
     GapReportRepository, GapStoreRootChangedError,
@@ -316,9 +322,43 @@ from evidentia_api.rbac_dependency import require_role
 from evidentia_mcp.server import build_server  # v0.8.0+ name
 ```
 
-**Stability contract**: these import paths are frozen. Moving a
-class to a different module internally is allowed as long as the
-original import path continues to work (via re-export).
+**Stability contract**: these import paths are frozen, except the
+ones marked PROVISIONAL. Moving a class to a different module
+internally is allowed as long as the original import path continues
+to work (via re-export).
+
+### Collection run record (v0.14, PROVISIONAL)
+
+`evidentia_core.audit.CollectionManifest` is the run record: one per collection
+run, stating what the run read and whether that was everything. The CLI writes
+it to `PATH.manifest.json`, next to the findings in `--output PATH`. A later
+`collect` command that replaces `PATH` replaces or removes it, except when
+`collect convert` converts the file in place. The REST routes that return a
+findings list add it on request (section 6). For operators,
+[When a run is incomplete](wiki/2-guides/run-collectors.md#when-a-run-is-incomplete)
+explains the record, exit code 4, the flag `--allow-incomplete` and the headers.
+
+The run record is **PROVISIONAL**: public and documented, but outside the freeze,
+so a minor release can change it. The register of public surfaces planned for
+v0.15 decides whether v1.0 freezes it. A manifest stored by an earlier version
+still loads.
+
+| Field | Meaning |
+|---|---|
+| `run_id` | Joins the manifest to `collection_context.run_id` on every finding of the run |
+| `is_complete`, `incomplete_reason` | Whether the run read everything it set out to read, and why not |
+| `truncated`, `truncated_by` | Whether a limit stopped the run while the source had more, and which limits. `null` means the run did not record it, which is not the same as `false` |
+| `errors`, `warnings` | What failed, and what else a reader should know, such as text that was shortened. A warning does not make the run incomplete |
+| `validation` | How the collector itself has been checked: `basis` is `fixture` or `live`, and a live basis carries `live_run_date` and `live_run_scope` |
+
+`evidentia_collectors.validation.COLLECTOR_VALIDATION` holds that last status for
+every collector. Every entry is `fixture` today, because this repository records
+no dated run against a live service.
+
+The storage retention, incident clock and public registry results keep the
+manifest keys they published in v0.13, without `truncated`, `truncated_by` and
+`validation`: their models and the console's parsers refuse unknown keys.
+Enterprise retention and SCAP have manifest shapes of their own.
 
 ### Entra/M365 collection contract (v0.13)
 
@@ -339,8 +379,9 @@ Bounds, source field distinctions and exported DLP formats are documented in the
 
 The `collect entra-m365` CLI leaf exposes `--tenant-label`, repeatable
 `--capability`, `--lookback-days`, `--max-items`, `--max-pages`, `--dlp-export`,
-`--dlp-format` and `--output`/`-o`. A valid partial/unavailable result is written
-before exit 1; complete is 0, invalid input 2 and read-role denial 77. Operational
+`--dlp-format`, `--output`/`-o` and `--allow-incomplete`. A valid
+partial/unavailable result is written before exit 4, which `--allow-incomplete`
+turns into 0. Complete is 0, invalid input 2 and read-role denial 77. Operational
 and output failures are 1. Stdout remains JSON-only when no output file is used.
 
 `POST /api/collectors/entra-m365/collect` accepts the authoritative request model
@@ -379,11 +420,12 @@ identity are explicitly unassessed. A complete read leaves compliance unknown.
 Source timestamp strings and native numeric units are preserved. The canonical
 projection hash binds the selected logical fields, not a full provider recording.
 
-`evidentia collect retention --request-file PATH [--output PATH]` reads a regular
-JSON file of at most 65536 bytes. Read-role checks precede input/output access.
-Output uses a reserved sibling and atomic replacement after full-result
-validation and comparison with the original selection. Complete exits 0;
-partial/unavailable evidence or output failure exits 1, invalid input exits 2,
+`evidentia collect retention --request-file PATH [--output PATH] [--allow-incomplete]`
+reads a regular JSON file of at most 65536 bytes. Read-role checks precede
+input/output access. Output uses a reserved sibling and atomic replacement after
+full-result validation and comparison with the original selection. A complete
+result exits 0. Partial/unavailable evidence exits 4, or 0 with
+`--allow-incomplete`. Collection or output failure exits 1, invalid input exits 2,
 and read-role denial exits 77. Without `--output`, stdout contains full JSON only.
 
 `POST /api/collectors/retention/collect` authenticates the actor and applies read
@@ -423,11 +465,12 @@ record completeness, effective enforcement and authenticated provider identity r
 Vault retention rules are explicitly unassessed. Native types and source timestamp text remain
 literal; logical projection digests do not attest to an unretained full response recording.
 
-`collect enterprise-retention --request-file PATH [--output PATH]` reads at most 65536 bytes
-after the CLI read-role guard. Profile authorization requires `allow_local_cli=true`.
-Output is reserved before collection and replaced atomically only after full-result and original
-selection validation. Complete exits 0; partial/unavailable or operational failure exits 1;
-invalid input exits 2; read-role or profile denial exits 77. Stdout output contains full JSON.
+`collect enterprise-retention --request-file PATH [--output PATH] [--allow-incomplete]` reads
+at most 65536 bytes after the CLI read-role guard. Profile authorization requires
+`allow_local_cli=true`. Output is reserved before collection and replaced atomically only after
+full-result and original selection validation. Complete exits 0; partial/unavailable evidence
+exits 4, or 0 with `--allow-incomplete`; operational failure exits 1; invalid input exits 2;
+read-role or profile denial exits 77. Stdout output contains full JSON.
 
 `POST /api/collectors/enterprise-retention/collect` requires configured authentication and read
 RBAC before input streaming, then exact profile-principal authorization. Every valid full result
@@ -490,6 +533,17 @@ Frozen URI prefixes (23 routers):
 - Query parameter names are frozen
 - Adding new endpoints is non-breaking (minor bump)
 - Adding new optional query parameters is non-breaking
+
+**Collections (v0.14)**: 15 routes under `/api/collectors` read a source
+system and return a list of findings, and that list stays the default.
+The optional query parameter `include_manifest=true` changes the answer to
+`{"findings": [...], "manifest": {...}}`, where `manifest` is the run
+record. With or without it, the status is 200 and the header
+`X-Evidentia-Collection-Complete` is `true` or `false`. When it is
+`false`, `X-Evidentia-Collection-Reason` gives the reason in at most 512
+printable ASCII characters and ends with `... (shortened)` if text was
+cut. The two headers are PROVISIONAL, like the run record itself. The
+OCSF import has no run record and sends neither header.
 
 **Error responses (2026-07-06 error-shape convergence)**: every
 deliberate 4xx/5xx raised by a handler carries the structured
@@ -759,6 +813,9 @@ cycle.
 | **NORMATIVE** | **2026-09-10** | **Entra/M365 evidence (V13-02).** Add the six public collector exports, bounded request and full result contract, `collect entra-m365`, `POST /api/collectors/entra-m365/collect` and the `entra-m365` status entry. Nine capability records preserve source coverage, declared identity and precise event windows. Partial/unavailable attempts retain the full response; CLI input/output refusal and read RBAC are explicit. The three fixed `ENTRA_M365_*` references are documented configuration contracts. Existing collector endpoints and result models retain their shapes. |
 | **NORMATIVE** | **2026-09-10** | **Storage retention evidence (V13-04, storage milestone).** Add seven public exports, the provider-discriminated request and full result contract, `collect retention`, `POST /api/collectors/retention/collect`, and the `retention` status entry. Six fixed S3/Azure/GCS reads preserve native configuration fields and every requested resource/component state. CLI read RBAC precedes path metadata access; API authentication and read RBAC precede streamed input. Detached selection checks bind returned provider, scope and ordered targets. Exact browser JSON export preserves native numbers without rounding. Fixed credential references, bounded input/output, safe error classification and unknown compliance are part of the contract. M365/Vault/Splunk/Elastic retention remains subsequent work. |
 | **NORMATIVE** | **2026-09-11** | **Enterprise retention evidence (V13-04, enterprise milestone).** Add nine public exports, the bounded profile-selected request and full result contract, `collect enterprise-retention`, `POST /api/collectors/enterprise-retention/collect`, and the `enterprise_retention` status entry. Google Vault, Splunk Enterprise and Elastic ILM reads preserve native selected fields and per-resource coverage. Authentication and read RBAC precede API streaming; exact API-principal grants and local CLI grants remain separate. The trusted startup registry is named by `EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE`. Partial and unavailable results retain full evidence. Selection validation, atomic CLI output and exact browser JSON export are enforced. Live tenant acceptance, provider identity, effective enforcement, record completeness and Vault retention rules remain unassessed. |
+| **NORMATIVE** | **2026-12-25** | **Collection run record (v0.14, PROVISIONAL).** `CollectionManifest` gains the optional fields `truncated`, `truncated_by` and `validation`, and `CollectorValidation` joins `evidentia_core.audit`. Stored manifests still load; a run that did not record truncation says so instead of claiming there was none. The storage retention, incident clock and public registry results keep their published manifest keys. The run record is public and documented, but outside the freeze, so a minor release can change it. The register of public surfaces planned for v0.15 decides whether v1.0 freezes it. The contract now defines PROVISIONAL once, and the definition covers the gap store handle of v0.12.0 (section 5) too. |
+| **NORMATIVE** | **2026-12-25** | **Exit code 4 for missing evidence (v0.14).** A `collect` command that wrote its result but missed some of the requested evidence exits 4. The new flag `--allow-incomplete` turns that into 0. Six commands from v0.13 (`entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry`, `release-cadence`) exited 1 in that case, and the others exited 0. Exit 1 now means that the command itself failed. `collect scap` exits 4 when the selected assessment holds no evaluated outcome. With `--output PATH`, every command that writes a findings list, except `collect ocsf`, also writes the run record to `PATH.manifest.json`. New options raise the limits of three collectors: `collect aws --max-findings`, `collect okta --max-mfa-users` and `collect snowflake --login-history-max-rows`. No flag was removed or renamed. |
+| **NORMATIVE** | **2026-12-25** | **Completeness of a collection over REST (v0.14).** The 15 routes that read a source system and return a findings list take the optional query parameter `include_manifest`; with `true` they answer `{"findings": [...], "manifest": {...}}`. The default list is unchanged. Their answers carry the header `X-Evidentia-Collection-Complete` and, for an incomplete run, `X-Evidentia-Collection-Reason`. Three request bodies take a new optional limit from 1 to 100000: `max_findings` (`aws`), `max_mfa_users` (`okta`) and `login_history_max_rows` (`snowflake`). A value outside that range gives 400 `invalid_field`. No route, field or status code was removed. |
 
 
 ### Public registry collection contract (v0.13)
@@ -777,13 +834,14 @@ field. Results preserve lookup outcome, traversal status and freshness separatel
 with literal native observations, complete finding copies, source reads and a
 cross-checked manifest. Source evidence carries no inferred compliance decision.
 
-`collect registry --registry SELECTOR --request-file PATH [--output PATH]` applies
-read authorization before file access, limits input to 65536 bytes and reserves a
-safe output before collection. It emits complete JSON, bounded to 4 MiB. Exit 0
-requires complete found/not_found evidence with current_observation or non-stale
-dated_snapshot freshness. Ambiguous, partial, unavailable, stale or unknown
-freshness exits 1, as do operational failures. Invalid input exits 2; read denial
-exits 77. Output identity is bound to the original detached request.
+`collect registry --registry SELECTOR --request-file PATH [--output PATH] [--allow-incomplete]`
+applies read authorization before file access, limits input to 65536 bytes and
+reserves a safe output before collection. It emits complete JSON, bounded to
+4 MiB. Exit 0 requires complete found/not_found evidence with current_observation
+or non-stale dated_snapshot freshness. A result that is ambiguous, partial,
+unavailable, stale or of unknown freshness exits 4, or 0 with
+`--allow-incomplete`. Operational failure exits 1, invalid input exits 2 and read
+denial exits 77. Output identity is bound to the original detached request.
 
 `POST /api/collectors/registry` uses operation ID `collect_registry`. Real API
 authentication and read RBAC precede actual-byte streaming and collection in one
@@ -826,15 +884,15 @@ only to the selected visible scope. A missing or ambiguous event, invalid
 instant, reversed order or incomplete traversal cannot produce an elapsed value.
 Workflow labels do not establish human determinations or legal deadlines.
 
-`collect incident-clock --provider SELECTOR --request-file PATH [--profiles-file PATH] [--output PATH]`
+`collect incident-clock --provider SELECTOR --request-file PATH [--profiles-file PATH] [--output PATH] [--allow-incomplete]`
 applies read authorization before file metadata access. Input is at most 16 KiB;
 the trusted profile file is at most 64 KiB. Output is reserved before collection
 and published atomically with original input/output identity checks. Full JSON
 is at most 16 MiB. Complete sources exit 0, including unresolved or reversed
-clocks. Incomplete/unavailable sources publish the full result and exit 1.
-Invalid input exits 2; authorization/profile refusal exits 77; operational and
-broken-feature failures exit 1. Failed output never replaces an existing file
-with a partial result.
+clocks. Incomplete/unavailable sources publish the full result and exit 4, or 0
+with `--allow-incomplete`. Invalid input exits 2; authorization/profile refusal
+exits 77; operational and broken-feature failures exit 1. Failed output never
+replaces an existing file with a partial result.
 
 `POST /api/collectors/incident-clock` has operation ID `collect_incident_clock`.
 Real API authentication and read RBAC precede actual-byte streaming, then profile
@@ -892,7 +950,9 @@ JSON; an unavailable artifact exits 2 without opening its destination.
 stdout with fixed failures and no delivery retry. Read-role refusal precedes
 adapter access. Optional `--completion-assertion PATH` requires `--asserted-by`
 for caller-declared provenance. `--cadence-slug` associates an existing cadence
-definition without scheduling collection.
+definition without scheduling collection. A result whose assessment holds no
+evaluated outcome is published before exit 4, which `--allow-incomplete` turns
+into 0.
 
 `POST /api/collectors/scap/collect` accepts raw `application/xml` with identity
 encoding after configured-provider authentication and read authorization. Query

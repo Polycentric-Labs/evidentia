@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import re
 import sys
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any, Never, cast
 
 import typer
+from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import RBACPolicy, Role, TenantRBACPolicy, check_permission, check_permission_multi_tenant
 from evidentia_core.release_cadence._contracts import (
     PollRequest,
@@ -30,6 +32,7 @@ from evidentia_core.release_cadence._limits import (
 from pydantic import ValidationError
 
 from evidentia.cli import _rbac_lifecycle
+from evidentia.cli._collection_io import exit_incomplete, say_incomplete
 
 
 def _exit(message: str, code: int) -> Never:
@@ -188,9 +191,10 @@ def _accepted(wire: object, captured: bytes, clock: _Invocation, *, series: bool
     if series:
         return 0 if checked["state"] in {"continuous", "gapped", "insufficient"} else 1
     persistence = cast(dict[str, object], checked["persistence"])
-    return (
-        0 if checked["collection_state"] == "complete" and persistence["state"] in {"not_requested", "complete"} else 1
-    )
+    if checked["collection_state"] != "complete":
+        return ExitCode.INCOMPLETE
+    # A complete poll whose record could not be saved is a failed operation, not missing evidence.
+    return ExitCode.OK if persistence["state"] in {"not_requested", "complete"} else ExitCode.ERROR
 
 
 def _publish(wire: bytes, clock: _Invocation) -> None:
@@ -226,6 +230,7 @@ def run_release_cadence(
     channel: str,
     persist: bool = False,
     evidence_store: Path | None = None,
+    allow_incomplete: bool = False,
 ) -> None:
     """Observe or explicitly persist, with the callback's original invocation."""
     if type(_clock) is not _Invocation:
@@ -262,6 +267,11 @@ def run_release_cadence(
         raise
     except Exception as error:
         _failure(error, _clock)
+    if code == ExitCode.INCOMPLETE:
+        say_incomplete("; ".join(json.loads(wire)["reasons"]))
+        if persist:
+            typer.echo("No release record was saved.", err=True)
+        exit_incomplete(allow_incomplete)
     raise typer.Exit(code)
 
 

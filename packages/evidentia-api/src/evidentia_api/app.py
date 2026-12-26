@@ -41,6 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evidentia_api import __version__
+from evidentia_api._collect_response import COMPLETE_HEADER, REASON_HEADER
 from evidentia_api.errors import body_parse_error_handler, request_validation_error_handler
 
 if TYPE_CHECKING:
@@ -356,6 +357,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
+        expose_headers=[COMPLETE_HEADER, REASON_HEADER],
     )
 
     # Defense-in-depth security headers (v0.7.9 F-V08-DAST-2 carry-over).

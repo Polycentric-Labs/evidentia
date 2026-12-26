@@ -107,7 +107,9 @@ python -c "from evidentia_collectors.nessus import BLIND_SPOTS; \
 
 - CLI: `evidentia collect nessus --file scan.nessus [--cadence-slug SLUG]
   [--evidence-store DIR] [--no-save-evidence]
-  [--plugin-output-max-chars N] [--output FILE]`.
+  [--plugin-output-max-chars N] [--output FILE] [--allow-incomplete]`.
+  With `--output` the manifest goes to `FILE.manifest.json`. When the manifest
+  is incomplete, the command exits 4, or 0 with `--allow-incomplete`.
 - API: `POST /api/collectors/nessus/collect`: body
   `{"content": "<xml text>", "cadence_slug"?, "save_evidence"?,
   "plugin_output_max_chars"?}`; returns
@@ -212,7 +214,8 @@ python -c "from evidentia_collectors.greenbone import BLIND_SPOTS; \
 
 - CLI: `evidentia collect greenbone --file report.xml [--cadence-slug SLUG]
   [--evidence-store DIR] [--no-save-evidence]
-  [--description-max-chars N] [--output FILE]`.
+  [--description-max-chars N] [--output FILE] [--allow-incomplete]`. The
+  manifest and the exit code work as they do for Nessus.
 - API: `POST /api/collectors/greenbone/collect`, body
   `{"content": "<xml text>", "cadence_slug"?, "save_evidence"?,
   "description_max_chars"?}`; returns

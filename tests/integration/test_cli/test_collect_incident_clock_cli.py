@@ -49,6 +49,7 @@ def invoke(
     provider: str = "servicenow",
     output: Path | None = None,
     explicit_profiles: bool = True,
+    options: tuple[str, ...] = (),
 ) -> Result:
     config, source, profiles = settings
     args = ["--config", str(config), "collect", "incident-clock", "--provider", provider, "--request-file", str(source)]
@@ -56,7 +57,7 @@ def invoke(
         args += ["--profiles-file", str(profiles)]
     if output is not None:
         args += ["--output", str(output)]
-    return CliRunner().invoke(app, args)
+    return CliRunner().invoke(app, [*args, *options])
 
 
 def test_read_role_precedes_input_metadata(settings: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,6 +104,7 @@ def test_actual_provider_collection(
     ],
 )
 @pytest.mark.parametrize("to_file", [False, True])
+@pytest.mark.parametrize(("options", "incomplete"), [((), 4), (("--allow-incomplete",), 0)])
 def test_full_exact_output_and_source_exit_status(
     settings: tuple[Path, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -110,6 +112,8 @@ def test_full_exact_output_and_source_exit_status(
     mode: str,
     provider: str,
     to_file: bool,
+    options: tuple[str, ...],
+    incomplete: int,
 ) -> None:
     observed = actual_result(monkeypatch, provider, mode)
     raw = result_bytes(observed)
@@ -118,11 +122,36 @@ def test_full_exact_output_and_source_exit_status(
     settings[2].write_bytes(json.dumps(configured).encode())
     monkeypatch.setattr(IncidentClockCollector, "collect_v2", lambda self, selected: observed)
     destination = tmp_path / "result.json" if to_file else None
-    outcome = invoke(settings, provider=provider, output=destination)
-    assert outcome.exit_code == (0 if observed.source_state == "complete" else 1), outcome.output
+    outcome = invoke(settings, provider=provider, output=destination, options=options)
+    complete = observed.source_state == "complete"
+    assert outcome.exit_code == (0 if complete else incomplete), outcome.output
+    assert ("completeness" in outcome.stderr) is not complete
+    assert all(code in outcome.stderr for code in observed.manifest.errors)
     assert (destination.read_bytes() if destination else outcome.stdout.encode()) == raw
     if destination:
         assert outcome.stdout == ""
+
+
+@pytest.mark.parametrize("mode", ["complete", "unavailable"])
+@pytest.mark.parametrize("published", [True, False])
+def test_the_record_of_an_earlier_run_goes_only_together_with_its_result(
+    settings: tuple[Path, Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, published: bool
+) -> None:
+    observed = actual_result(monkeypatch, "servicenow", mode)
+    monkeypatch.setattr(IncidentClockCollector, "collect_v2", lambda self, selected: observed)
+    output, record = tmp_path / "result.json", tmp_path / "result.json.manifest.json"
+    output.write_bytes(b"earlier result")
+    record.write_bytes(b'{"run_id": "earlier-run", "is_complete": true}')
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if not published:
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError("synthetic-private-path")))
+    outcome = invoke(settings, output=output, options=("--allow-incomplete",))
+    assert outcome.exit_code == (0 if published else 1), outcome.output
+    if published:
+        assert output.read_bytes() == result_bytes(observed)
+        assert set(tmp_path.iterdir()) == before.keys() - {record}
+    else:
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 @pytest.mark.parametrize("body", [b"{", b"[]", b" " * 16385])

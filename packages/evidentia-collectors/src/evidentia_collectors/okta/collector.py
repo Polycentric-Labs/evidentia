@@ -12,7 +12,9 @@ walkthrough + credential handling.
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -40,6 +42,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.okta.mapping import (
     INACTIVE_ACCOUNT_MAPPINGS,
     MFA_MAPPINGS,
@@ -61,6 +64,11 @@ DEFAULT_INACTIVE_THRESHOLD_DAYS = 90
 # unbounded against very large orgs. Operators can override.
 DEFAULT_MAX_USERS = 10_000
 
+# A lookup that failed on every attempt has already waited for a rate limit to
+# reset. After this many in a row Okta has stopped answering, and asking for
+# each remaining user would take hours without an answer.
+_MFA_FAILURES_BEFORE_STOPPING = 3
+
 
 # ── Typed exception hierarchy ──────────────────────────────────────
 
@@ -80,12 +88,14 @@ class OktaQueryError(OktaCollectorError):
 
     ``status_code`` carries the HTTP status that produced the error,
     when one exists, so a retry predicate can decide whether to retry
-    without re-parsing the message string.
+    without re-parsing the message string. ``retry_after`` is the number
+    of seconds until a rate limit resets.
     """
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(self, message: str, *, status_code: int | None = None, retry_after: float | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.retry_after = retry_after
 
 
 # HTTP statuses a bounded retry should retry: rate limiting (429) and the
@@ -100,6 +110,31 @@ def _is_retryable(exc: BaseException) -> bool:
     if isinstance(exc, OktaQueryError):
         return exc.status_code in _RETRYABLE_STATUS_CODES
     return False
+
+
+def _seconds_until_reset(response: httpx.Response) -> float | None:
+    """How long a rate-limited caller has to wait, measured on Okta's own clock."""
+    try:
+        reset = int(response.headers["x-rate-limit-reset"])
+        answered = parsedate_to_datetime(response.headers["date"]).timestamp()
+    except (KeyError, ValueError):
+        return None
+    return max(0.0, reset - answered + 1)
+
+
+def _next_page(response: httpx.Response, body: Any) -> str | None:
+    """Path and query of the next page, from the Link header or from ``_links``.
+
+    The host of the link is dropped, so the token only goes to the org this
+    collector was given.
+    """
+    url = response.links.get("next", {}).get("url")
+    if url is None and isinstance(body, dict):
+        url = ((body.get("_links") or {}).get("next") or {}).get("href")
+    if not url:
+        return None
+    parsed = urlparse(url)
+    return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
 
 
 # ── BLIND_SPOTS list ────────────────────────────────────────────────
@@ -125,11 +160,14 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "Okta's per-org rate limits (Concurrent Rate, Org Rate) can "
             "throttle large user or group enumerations. Every request "
             "retries a 429 or a transient 5xx with exponential backoff "
-            "and jitter, up to five attempts. If the org is still "
-            "rate-limited after that, the affected sub-check's error is "
-            "recorded and the run continues, so the manifest reports "
-            "that sub-check as incomplete rather than the whole run "
-            "failing."
+            "and jitter, or until the rate limit resets, up to five "
+            "attempts. If the org is still rate-limited after that, the "
+            "affected sub-check's error is recorded and the run "
+            "continues, so the manifest reports the run as incomplete "
+            "instead of the whole run failing. The MFA check asks for "
+            "the factors of each active user: a user whose lookup fails "
+            "counts as unknown, and the check stops asking after three "
+            "such failures in a row."
         ),
     },
     {
@@ -160,8 +198,12 @@ class OktaCollector:
         client: httpx.Client | None = None,
         inactive_threshold_days: int = DEFAULT_INACTIVE_THRESHOLD_DAYS,
         max_users: int = DEFAULT_MAX_USERS,
+        max_mfa_users: int | None = None,
         block_private_ips: bool = True,
     ) -> None:
+        for option, value in (("max_users", max_users), ("max_mfa_users", max_mfa_users)):
+            if value is not None and value < 1:
+                raise OktaCollectorError(f"{option} must be at least 1")
         if not org_url and client is None:
             raise OktaCollectorError(
                 "OktaCollector requires either org_url= or client= (an injected httpx.Client for testing)."
@@ -180,6 +222,9 @@ class OktaCollector:
         self._owns_client = client is None
         self._inactive_threshold_days = inactive_threshold_days
         self._max_users = max_users
+        # The MFA check needs one request per active user, so very large
+        # orgs can check fewer users than they list. None checks them all.
+        self._max_mfa_users = max_mfa_users
         # SECURE-BY-DEFAULT (threat-model T2): default-on SSRF guard,
         # enforced at the client-factory path (_ensure_client). Operators
         # collecting from an internal Okta-compatible endpoint must opt
@@ -192,12 +237,18 @@ class OktaCollector:
         # injected test client (the caller owns its destination).
         self._pinned_host: str = ""
         self._pinned_ips: list[str] = []
-        # Per-run coverage counts, reset at the top of collect_v2 and
-        # populated by the sub-checks below; read by collect_v2 to build
-        # the manifest's coverage_counts.
+        self._start_run()
+
+    def _start_run(self) -> None:
+        """Forget the last run, so a reused collector does not add to it."""
+        self._record = RunRecord()
+        self._run_users: list[dict[str, Any]] | None = None
+        # Coverage counts, filled in by the sub-checks and read by
+        # collect_v2 for the manifest.
         self._users_listed = 0
         self._admin_assignments_listed = 0
-        self._mfa_users_sampled = 0
+        self._mfa_users_asked = 0
+        self._mfa_users_known = 0
         self._policies_listed = 0
 
     # ── Lifecycle ───────────────────────────────────────────────────
@@ -276,6 +327,7 @@ class OktaCollector:
             raise OktaQueryError(
                 f"GET {path} returned HTTP {response.status_code}",
                 status_code=response.status_code,
+                retry_after=_seconds_until_reset(response) if response.status_code == 429 else None,
             )
         return response
 
@@ -288,6 +340,7 @@ class OktaCollector:
         retrying = build_retrying(
             function_name="okta_get",
             retry_predicate=_is_retryable,
+            wait_hint=lambda exc: getattr(exc, "retry_after", None),
         )
         for attempt in retrying:
             with attempt:
@@ -296,6 +349,43 @@ class OktaCollector:
 
     def _api_get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return self._request(path, params).json()
+
+    def _list(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        what: str,
+        limit: tuple[str, int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read a list to its last page, or up to ``limit``.
+
+        Stopping at ``limit`` is recorded as a truncation. Anything else that
+        ends the list early raises OktaQueryError, so no check mistakes a part
+        of a list for all of it.
+        """
+        items: list[dict[str, Any]] = []
+        followed: set[str] = set()
+        page, page_params = path, params
+        while True:
+            response = self._request(page, page_params)
+            try:
+                body = response.json()
+            except ValueError as e:
+                raise OktaQueryError(f"GET {path} answered without valid JSON") from e
+            rows = body.get("value") if isinstance(body, dict) else body
+            if not isinstance(rows, list):
+                raise OktaQueryError(f"GET {path} answered without a list this collector knows")
+            items.extend(rows)
+            following = _next_page(response, body)
+            if limit and self._record.reached(*limit, len(items), more=following is not None, what=what):
+                return items[: limit[1]]
+            if following is None:
+                return items
+            if following in followed:
+                raise OktaQueryError(f"GET {path}: Okta repeated the link to the next page, so it was not read")
+            followed.add(following)
+            page, page_params = following, None
 
     # ── Context + provenance ────────────────────────────────────────
 
@@ -353,14 +443,9 @@ class OktaCollector:
             raise OktaConnectionError(f"Could not establish + probe Okta connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
+        self._start_run()
+        record = self._record
         findings: list[SecurityFinding] = []
-        # Fresh per-run coverage counts (a collector instance re-used
-        # across two collect_v2() calls must not accumulate them).
-        self._users_listed = 0
-        self._admin_assignments_listed = 0
-        self._mfa_users_sampled = 0
-        self._policies_listed = 0
 
         with _log.scope(
             trace_id=run_id,
@@ -391,7 +476,7 @@ class OktaCollector:
                 try:
                     findings.extend(sub_check(context))
                 except OktaQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -399,7 +484,7 @@ class OktaCollector:
                         error={"type": "OktaQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -409,13 +494,13 @@ class OktaCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"Okta collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -442,9 +527,9 @@ class OktaCollector:
                 ),
                 CoverageCount(
                     resource_type="okta-mfa-sample",
-                    scanned=self._mfa_users_sampled,
-                    matched_filter=self._mfa_users_sampled,
-                    collected=self._mfa_users_sampled,
+                    scanned=self._mfa_users_asked,
+                    matched_filter=self._mfa_users_asked,
+                    collected=self._mfa_users_known,
                 ),
                 CoverageCount(
                     resource_type="okta-policy",
@@ -454,50 +539,31 @@ class OktaCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
     # ── Sub-checks ──────────────────────────────────────────────────
 
     def _list_all_users(self) -> list[dict[str, Any]]:
-        """Paginate /api/v1/users until exhausted or max_users."""
-        users: list[dict[str, Any]] = []
-        path: str | None = "/api/v1/users"
-        params: dict[str, Any] | None = {"limit": 200}
-        while path is not None and len(users) < self._max_users:
-            response = self._request(path, params)
-            users.extend(response.json())
-            # Okta paginates via Link header: rel="next"
-            link = response.headers.get("link", "") or response.headers.get("Link", "")
-            next_url: str | None = None
-            for part in link.split(","):
-                if 'rel="next"' in part:
-                    seg = part.strip().split(";", 1)[0].strip()
-                    if seg.startswith("<") and seg.endswith(">"):
-                        next_url = seg[1:-1]
-                        break
-            if next_url:
-                # Use the absolute URL's path-and-query directly
-                parsed = urlparse(next_url)
-                path = parsed.path
-                # Query string is part of the path on the next call
-                if parsed.query:
-                    path = f"{path}?{parsed.query}"
-                params = None
-            else:
-                path = None
-        result = users[: self._max_users]
-        self._users_listed = len(result)
-        return result
+        """List the users, up to ``max_users``."""
+        users = self._list("/api/v1/users", {"limit": 200}, what="users", limit=("max_users", self._max_users))
+        self._users_listed = len(users)
+        return users
+
+    def _users_of_this_run(self) -> list[dict[str, Any]]:
+        """The users, listed once and shared by the checks that need them."""
+        if self._run_users is None:
+            self._run_users = self._list_all_users()
+        return self._run_users
 
     def _user_inventory_findings(self, context: CollectionContext) -> list[SecurityFinding]:
-        users = self._list_all_users()
+        users = self._users_of_this_run()
         active = [u for u in users if u.get("status") == "ACTIVE"]
         suspended = [u for u in users if u.get("status") == "SUSPENDED"]
         deprovisioned = [u for u in users if u.get("status") == "DEPROVISIONED"]
+        if not deprovisioned:
+            self._record.warn("users: Okta leaves deprovisioned users out of this list, so they were not read")
         # Full status breakdown: every distinct Okta status seen among
         # the enumerated users (a superset of the three named above:
         # covers STAGED, PROVISIONED, RECOVERY, LOCKED_OUT and
@@ -562,7 +628,7 @@ class OktaCollector:
                     "suspended_count": len(suspended),
                     "deprovisioned_count": len(deprovisioned),
                     "max_users_cap": self._max_users,
-                    "result_capped": len(users) >= self._max_users,
+                    "result_capped": "max_users" in self._record.limits,
                     "status_counts": status_counts,
                 },
             )
@@ -613,11 +679,10 @@ class OktaCollector:
         # assignments. Older API surface: /api/v1/users/{id}/roles
         # — we use the modern aggregate endpoint.
         try:
-            assignees = self._api_get("/api/v1/iam/assignees/users")
-        except OktaQueryError as exc:
-            # v0.13.0 review H8: a failed lookup used to read as zero
-            # admins and PASS. It is an unknown posture, reported as such.
-            self._admin_assignments_listed = 0
+            assignees = self._list("/api/v1/iam/assignees/users", what="admin assignments")
+        except (OktaConnectionError, OktaQueryError) as exc:
+            # A failed lookup is an unknown posture, not zero admins.
+            self._record.error(str(exc))
             return [
                 SecurityFinding(
                     title="Okta admin accounts: role-assignment lookup failed",
@@ -640,7 +705,7 @@ class OktaCollector:
                 )
             ]
 
-        admin_count = len(assignees) if isinstance(assignees, list) else 0
+        admin_count = len(assignees)
         self._admin_assignments_listed = admin_count
         return [
             SecurityFinding(
@@ -676,66 +741,86 @@ class OktaCollector:
             )
         ]
 
-    def _mfa_findings(self, context: CollectionContext) -> list[SecurityFinding]:
-        # Active users + factor enrollment. The full per-user factor
-        # enumeration is O(n) — too slow for 10k+ orgs. Use the
-        # /api/v1/users with statistics in the response when
-        # available; fall back to sampling.
-        users = self._list_all_users()
-        active = [u for u in users if u.get("status") == "ACTIVE"]
+    def _mfa_enrollment(self, users: list[dict[str, Any]]) -> tuple[int, int, Counter[str]]:
+        """Count the users with a factor and without one, and why the others are unknown.
 
-        # Best-effort: the modern Okta /api/v1/users response includes
-        # `_embedded.factors` only on /api/v1/users/{id} — we'd need
-        # per-user calls. For a periodic compliance scan, sample up
-        # to 100 active users to estimate the enrollment rate, then
-        # surface the sample-based metric.
-        sample_size = min(100, len(active))
-        self._mfa_users_sampled = sample_size
-        sample = active[:sample_size]
-        users_with_factors = 0
-        for u in sample:
-            user_id = u.get("id")
+        A failed lookup says nothing about the user, so it counts on neither side.
+        """
+        enrolled = without = failures = 0
+        unknown: Counter[str] = Counter()
+        for number, user in enumerate(users):
+            if failures == _MFA_FAILURES_BEFORE_STOPPING:
+                unknown[f"not asked after {failures} failures in a row"] = len(users) - number
+                break
+            user_id = user.get("id")
             if not user_id:
+                unknown["without a user id"] += 1
                 continue
             try:
-                factors = self._api_get(f"/api/v1/users/{user_id}/factors")
-            except OktaQueryError:
+                factors = self._list(f"/api/v1/users/{user_id}/factors", what="MFA factors")
+            except (OktaConnectionError, OktaQueryError) as exc:
+                failures = failures + 1 if _is_retryable(exc) else 0
+                status = getattr(exc, "status_code", None)
+                unknown[f"HTTP {status}" if status else "without a usable answer"] += 1
                 continue
-            if isinstance(factors, list) and any(f.get("status") in {"ACTIVE", "PENDING_ACTIVATION"} for f in factors):
-                users_with_factors += 1
+            failures = 0
+            if any(f.get("status") in {"ACTIVE", "PENDING_ACTIVATION"} for f in factors):
+                enrolled += 1
+            else:
+                without += 1
+        return enrolled, without, unknown
 
-        enrollment_rate = (users_with_factors / sample_size) if sample_size else 0.0
+    def _mfa_findings(self, context: CollectionContext) -> list[SecurityFinding]:
+        active = [u for u in self._users_of_this_run() if u.get("status") == "ACTIVE"]
+        asked = active[: self._max_mfa_users]
+        if self._max_mfa_users is not None:
+            self._record.reached(
+                "max_mfa_users", self._max_mfa_users, len(asked), more=len(active) > len(asked), what="MFA factors"
+            )
+
+        enrolled, without, causes = self._mfa_enrollment(asked)
+        known = enrolled + without
+        unknown = causes.total()
+        self._mfa_users_asked = len(asked)
+        self._mfa_users_known = known
+        if unknown:
+            listed = ", ".join(f"{count} {cause}" for cause, count in causes.items())
+            self._record.error(f"MFA factors: unknown for {unknown} of {len(asked)} active users ({listed})")
+
+        # The rate counts the known users only. With none it does not exist,
+        # and neither does a pass or a fail.
+        rate = enrolled / known if known else None
+        if rate is None:
+            summary = f"unknown for {unknown} active users" if unknown else "no active users"
+            verdict = "None of them could be checked, so IA-2 cannot be assessed from this run."
+            compliance_status, severity = ComplianceStatus.UNKNOWN, Severity.MEDIUM
+        else:
+            summary = f"{enrolled}/{known} active users ({rate * 100:.1f}%)"
+            if unknown:
+                summary += f", {unknown} unknown"
+            verdict = (
+                f"The enrollment rate of the known users is {rate * 100:.1f}%. IA-2 requires MFA for "
+                "privileged and remote access; a rate below 95% indicates partial coverage and "
+                "warrants operator follow-up."
+            )
+            # Below 95% fails the IA-2 MFA check.
+            if rate >= 0.95:
+                compliance_status, severity = ComplianceStatus.PASS, Severity.INFORMATIONAL
+            else:
+                compliance_status = ComplianceStatus.FAIL
+                severity = Severity.HIGH if rate < 0.80 else Severity.MEDIUM
+
         return [
             SecurityFinding(
-                title=(
-                    f"Okta MFA enrollment (sampled): "
-                    f"{users_with_factors}/{sample_size} active users "
-                    f"({enrollment_rate * 100:.1f}%)"
-                ),
+                title=f"Okta MFA enrollment: {summary}",
                 description=(
-                    f"Sampled {sample_size} active users; "
-                    f"{users_with_factors} have at least one MFA "
-                    "factor in ACTIVE or PENDING_ACTIVATION state. "
-                    "IA-2 evidence — the control requires MFA for "
-                    "privileged + remote access; an enrollment "
-                    "rate < 95% indicates partial coverage and "
-                    "warrants operator follow-up. The sample is "
-                    "best-effort due to per-user API cost; for "
-                    "exhaustive enumeration use Okta's CSV export "
-                    "or the Identity Governance access-review "
-                    "feature."
+                    f"Asked for the MFA factors of {len(asked)} of {len(active)} active users. "
+                    f"With at least one factor in ACTIVE or PENDING_ACTIVATION state: {enrolled}. "
+                    f"Without one: {without}. Unknown: {unknown}. {verdict}"
                 ),
-                severity=(
-                    Severity.HIGH
-                    if enrollment_rate < 0.80
-                    else Severity.MEDIUM
-                    if enrollment_rate < 0.95
-                    else Severity.INFORMATIONAL
-                ),
-                status=(FindingStatus.RESOLVED if enrollment_rate >= 0.95 else FindingStatus.ACTIVE),
-                # v0.10.0: enrollment rate < 95% fails the IA-2 MFA
-                # check; >= 95% passes.
-                compliance_status=ComplianceStatus.PASS if enrollment_rate >= 0.95 else ComplianceStatus.FAIL,
+                severity=severity,
+                status=(FindingStatus.RESOLVED if compliance_status is ComplianceStatus.PASS else FindingStatus.ACTIVE),
+                compliance_status=compliance_status,
                 source_system="okta",
                 source_finding_id=(f"mfa-enrollment:{context.source_system_id}"),
                 resource_type="Okta::Org",
@@ -743,24 +828,27 @@ class OktaCollector:
                 control_mappings=list(MFA_MAPPINGS),
                 collection_context=context,
                 raw_data={
-                    "sample_size": sample_size,
-                    "users_with_factors": users_with_factors,
-                    "enrollment_rate": round(enrollment_rate, 4),
+                    "active_users": len(active),
+                    "sample_size": len(asked),
+                    "users_with_factors": enrolled,
+                    "users_without_factors": without,
+                    "users_unknown": unknown,
+                    "enrollment_rate": None if rate is None else round(rate, 4),
                 },
             )
         ]
 
     def _password_policy_findings(self, context: CollectionContext) -> list[SecurityFinding]:
         try:
-            policies = self._api_get("/api/v1/policies", params={"type": "PASSWORD"})
+            policies = self._list("/api/v1/policies", {"type": "PASSWORD"}, what="password policies")
         except OktaQueryError as e:
             raise OktaQueryError(
                 f"Could not query /api/v1/policies?type=PASSWORD: {e}",
                 status_code=e.status_code,
             ) from e
 
-        self._policies_listed += len(policies or [])
-        active_policies = [p for p in (policies or []) if p.get("status") == "ACTIVE"]
+        self._policies_listed += len(policies)
+        active_policies = [p for p in policies if p.get("status") == "ACTIVE"]
         # Inspect the first ACTIVE policy's settings as the org's
         # default password posture (Okta evaluates by priority).
         first = active_policies[0] if active_policies else None
@@ -827,32 +915,49 @@ class OktaCollector:
             )
         ]
 
+    def _sign_on_rules(self, policy: dict[str, Any]) -> list[dict[str, Any]]:
+        """The rules of one policy. Okta's policy list only links to them."""
+        rules = policy.get("rules")
+        if isinstance(rules, list):
+            return rules
+        return self._list(f"/api/v1/policies/{policy['id']}/rules", what="sign-on policy rules")
+
     def _sign_on_policy_findings(self, context: CollectionContext) -> list[SecurityFinding]:
         try:
-            policies = self._api_get("/api/v1/policies", params={"type": "OKTA_SIGN_ON"})
+            policies = self._list("/api/v1/policies", {"type": "OKTA_SIGN_ON"}, what="sign-on policies")
         except OktaQueryError as e:
             raise OktaQueryError(
                 f"Could not query /api/v1/policies?type=OKTA_SIGN_ON: {e}",
                 status_code=e.status_code,
             ) from e
 
-        self._policies_listed += len(policies or [])
-        active_policies = [p for p in (policies or []) if p.get("status") == "ACTIVE"]
+        self._policies_listed += len(policies)
+        active_policies = [p for p in policies if p.get("status") == "ACTIVE"]
         # Count rules with MFA factor requirements
         rules_with_mfa = 0
         total_rules = 0
         for p in active_policies:
-            rules = p.get("rules") or []
-            total_rules += len(rules)
-            for r in rules:
+            for r in self._sign_on_rules(p):
                 actions = r.get("actions") or {}
                 signon = actions.get("signon") or {}
-                if signon.get("factorPromptMode") in {
+                if r.get("status") == "INACTIVE" or signon.get("access") == "DENY":
+                    # Nobody signs in through this rule, so it needs no MFA.
+                    continue
+                total_rules += 1
+                # Okta keeps a prompt mode on rules that do not require a factor.
+                if signon.get("requireFactor") is not False and signon.get("factorPromptMode") in {
                     "ALWAYS",
                     "DEVICE",
                     "SESSION",
                 }:
                     rules_with_mfa += 1
+
+        if not total_rules:
+            compliance_status = ComplianceStatus.UNKNOWN
+        elif rules_with_mfa < total_rules:
+            compliance_status = ComplianceStatus.FAIL
+        else:
+            compliance_status = ComplianceStatus.PASS
 
         return [
             SecurityFinding(
@@ -864,19 +969,20 @@ class OktaCollector:
                 description=(
                     f"/api/v1/policies?type=OKTA_SIGN_ON returned "
                     f"{len(active_policies)} ACTIVE policies with "
-                    f"{total_rules} total rules; {rules_with_mfa} "
-                    "rules have factorPromptMode = ALWAYS / DEVICE "
-                    "/ SESSION. AC-3 Access Enforcement — sign-on "
+                    f"{total_rules} active rules that allow a sign-in; "
+                    f"{rules_with_mfa} of them require a factor with "
+                    "factorPromptMode = ALWAYS / DEVICE / SESSION. "
+                    "AC-3 Access Enforcement: sign-on "
                     "policies are the context-aware access "
                     "enforcement layer (network zone, device "
                     "trust, geo-restriction)."
                 ),
                 severity=Severity.INFORMATIONAL,
-                status=(FindingStatus.ACTIVE if rules_with_mfa < total_rules else FindingStatus.RESOLVED),
+                status=(FindingStatus.RESOLVED if compliance_status is ComplianceStatus.PASS else FindingStatus.ACTIVE),
                 # v0.10.0: sign-on rules not enforcing MFA fail the
                 # AC-3 access-enforcement check; all rules enforcing
-                # MFA passes.
-                compliance_status=ComplianceStatus.FAIL if rules_with_mfa < total_rules else ComplianceStatus.PASS,
+                # MFA passes. Without any rule there is nothing to judge.
+                compliance_status=compliance_status,
                 source_system="okta",
                 source_finding_id=(f"sign-on-policy:{context.source_system_id}"),
                 resource_type="Okta::Policy",

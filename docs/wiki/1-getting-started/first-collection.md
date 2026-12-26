@@ -44,7 +44,7 @@ $env:GITHUB_TOKEN = "ghp_your_token_here"
 ## Step 2 — Run the collector
 
 `evidentia collect github` takes a `--repo` in `owner/repo` form and writes the
-findings JSON to `--output` (or stdout if omitted):
+findings JSON to `--output`. Without `--output` it prints only a summary:
 
 **Bash / Linux / macOS**
 
@@ -66,10 +66,12 @@ The collector inspects branch protection, CODEOWNERS presence, repository
 visibility, and (where the token's scope allows) the security posture surface,
 then writes a JSON list of `SecurityFinding` objects. It prints a per-severity
 and per-source summary to the console and writes the full list to
-`findings.json`:
+`findings.json`. A second file, `findings.json.manifest.json`, records what the
+run read and whether that was everything:
 
 ```
 Wrote 3 findings to findings.json
+Wrote the run record to findings.json.manifest.json
     GitHub findings
  (octocat/Hello-World) — 3 total
 ┌──────────┬───────┐
@@ -84,11 +86,19 @@ Wrote 3 findings to findings.json
 ├────────┼───────┤
 │ github │ 3     │
 └────────┴───────┘
+This collection is incomplete: branch protection: [HTTP 404] GET /repos/octocat/Hello-World/branches/master/protection: not found, or the token may not read it
+Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead.
 ```
 
-(Counts are illustrative — they depend on the repository's configuration and
-the token's scope. Without a token you will see fewer findings, because checks
-such as branch protection require authentication.)
+The last two lines appear because `octocat/Hello-World` is not your repository.
+GitHub does not show you its branch protection, so the command says what is
+missing and exits with code 4. The findings are saved all the same. Run it on a
+repository that you administer, with a token that may read branch protection, and
+the two lines are gone. The counts depend on the repository's configuration and
+on what the token may read.
+
+[When a run is incomplete](../2-guides/run-collectors.md#when-a-run-is-incomplete)
+explains the run record, the exit code and what you can do about a gap.
 
 ## Step 3 — Inspect the findings
 

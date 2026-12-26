@@ -2,7 +2,9 @@
 
 All endpoints are POST-only — running a collector has non-trivial
 side-effects (AWS API calls, GitHub rate limits) so a GET shouldn't
-trigger them. Response is a list of :class:`SecurityFinding` objects.
+trigger them. Response is a list of :class:`SecurityFinding` objects,
+with headers that say whether the run was complete (see
+:mod:`evidentia_api._collect_response`).
 
 Credentials:
 - AWS: boto3's standard chain (env, ~/.aws/credentials, instance profile)
@@ -28,6 +30,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from evidentia_api._collect_response import CollectAnswer, CollectBody, collect_responses
 from evidentia_api._credential_env import prefix_of, resolve_credential_env_name
 from evidentia_api.errors import ErrorEnvelope, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
@@ -166,12 +169,27 @@ def _block_private_ips(body: dict[str, Any]) -> bool:
     return body.get("block_private_ips", True) is not False
 
 
+def _limit(body: dict[str, Any], field: str) -> int | None:
+    """Read an optional limit from the body. None means that the caller set none."""
+    raw = body.get(field)
+    if raw is None:
+        return None
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise api_error(400, "invalid_field", f"{field} must be int; got {raw!r}", field=field) from e
+    if not 1 <= limit <= 100_000:
+        raise api_error(400, "invalid_field", f"{field} must be in [1, 100000]; got {limit}", field=field)
+    return limit
+
+
 @router.post(
     "/collectors/aws/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
+            400: "Invalid ``max_findings`` body field (``error: invalid_field``).",
             403: "Read permission denied (``error: rbac_denied``).",
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
@@ -182,7 +200,7 @@ def _block_private_ips(body: dict[str, Any]) -> bool:
         }
     ),
 )
-async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFinding]:
+async def aws_collect(answer: CollectAnswer, payload: dict[str, Any] | None = None) -> CollectBody:
     """Run the AWS collector (Config + Security Hub).
 
     Request body (optional):
@@ -191,6 +209,8 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
     - ``profile``: optional AWS profile name
     - ``include_config``: bool (default True)
     - ``include_security_hub``: bool (default True)
+    - ``max_findings``: read at most this many Security Hub findings
+      (default 1000). If there are more, the run is incomplete.
     """
     try:
         from evidentia_collectors.aws import AwsCollector, AwsCollectorError
@@ -206,6 +226,7 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
     profile = body.get("profile") if isinstance(body.get("profile"), str) else None
     include_config = bool(body.get("include_config", True))
     include_security_hub = bool(body.get("include_security_hub", True))
+    max_findings = _limit(body, "max_findings") or 1000
 
     try:
         collector = AwsCollector(region=region, profile=profile)
@@ -214,22 +235,23 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
         raise api_error(503, "upstream_error", str(e)) from e
 
     try:
-        findings = collector.collect_all(
+        findings, manifest = collector.collect_all_v2(
             include_config=include_config,
             include_security_hub=include_security_hub,
+            max_findings=max_findings,
         )
     except Exception as e:
         logger.exception("AWS collector failed")
         raise api_error(500, "collector_failed", f"AWS collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/github/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing or malformed ``repo`` body field (``error: missing_field``)."),
@@ -239,7 +261,7 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
         }
     ),
 )
-async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the GitHub collector.
 
     Request body (required):
@@ -281,23 +303,26 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             base_url=base_url,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except GitHubCollectorError as e:
         raise api_error(404, "not_found", str(e), resource="github_repo") from e
     except GitHubApiError as e:
         raise api_error(502, "upstream_error", str(e)) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/okta/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``org_url`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``org_url`` or invalid ``max_mfa_users`` body field "
+                "(``error: missing_field`` / ``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector import failed, ``OKTA_API_TOKEN`` unset, "
@@ -308,7 +333,7 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the Okta collector (v0.7.7 C1).
 
     Request body (required):
@@ -319,6 +344,9 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
 
     - ``inactive_threshold_days``: int, default 90
     - ``max_users``: int, default 10000
+    - ``max_mfa_users``: check the MFA factors of at most this many
+      active users, which takes one request each (default: all of
+      them). If there are more, the run is incomplete.
 
     Credentials are sourced from the server's ``$OKTA_API_TOKEN``
     env var. The token MUST be read-only; the request body never
@@ -346,6 +374,7 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         )
     inactive_threshold_days = int(payload.get("inactive_threshold_days") or 90)
     max_users = int(payload.get("max_users") or 10_000)
+    max_mfa_users = _limit(payload, "max_mfa_users")
 
     api_token = os.environ.get("OKTA_API_TOKEN")
     if api_token is None:
@@ -362,23 +391,24 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             api_token=api_token,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
+            max_mfa_users=max_mfa_users,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except OktaCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("Okta collector failed")
         raise api_error(500, "collector_failed", f"Okta collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/google-workspace/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
@@ -399,8 +429,9 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
     ),
 )
 async def google_workspace_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Google Workspace collector (v0.13 batch 7).
 
     Request body (optional):
@@ -571,7 +602,7 @@ async def google_workspace_collect(
             max_login_events=max_login_events,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except GoogleWorkspaceCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -582,14 +613,14 @@ async def google_workspace_collect(
             f"Google Workspace collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/postgres/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -603,7 +634,7 @@ async def google_workspace_collect(
         }
     ),
 )
-async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the PostgreSQL collector (v0.7.7 P0.1).
 
     Request body (required):
@@ -660,7 +691,7 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except PostgresCollectorError as e:
         # Constructor / auth / connection / TLS failure — 503 because
         # the API surface is up but the upstream DB isn't reachable
@@ -670,14 +701,14 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         logger.exception("Postgres collector failed")
         raise api_error(500, "collector_failed", f"Postgres collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/mysql/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -691,7 +722,7 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the MySQL / MariaDB collector (v0.7.7 P0.2).
 
     Request body (required):
@@ -742,21 +773,21 @@ async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except MySQLCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("MySQL collector failed")
         raise api_error(500, "collector_failed", f"MySQL collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/mssql/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -770,7 +801,7 @@ async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the MS SQL Server collector (v0.7.7 P0.4).
 
     Request body (required):
@@ -826,21 +857,21 @@ async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except MSSQLCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("MSSQL collector failed")
         raise api_error(500, "collector_failed", f"MSSQL collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/oracle/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -854,7 +885,7 @@ async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the Oracle Database collector (v0.7.7 P0.5).
 
     Request body (required):
@@ -905,21 +936,21 @@ async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except OracleCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("Oracle collector failed")
         raise api_error(500, "collector_failed", f"Oracle collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/sqlite/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``database_path`` body field (``error: missing_field``)."),
@@ -932,7 +963,7 @@ async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+async def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the SQLite collector (v0.7.7 P0.3).
 
     Request body (required):
@@ -980,21 +1011,21 @@ async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             database_path=database_path,
             safe_root=safe_root,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SQLiteCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("SQLite collector failed")
         raise api_error(500, "collector_failed", f"SQLite collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/databricks/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``workspace_url`` body field (``error: missing_field``)."),
@@ -1008,8 +1039,9 @@ async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
     ),
 )
 async def databricks_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any],
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Databricks collector (v0.7.8 P0.1).
 
     Request body (required):
@@ -1060,7 +1092,7 @@ async def databricks_collect(
             host=workspace_url,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DatabricksCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1071,19 +1103,20 @@ async def databricks_collect(
             f"Databricks collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/snowflake/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
-                "Missing ``account`` / ``user`` body field or "
-                "password env var unset (``error: missing_field`` / "
+                "Missing ``account`` / ``user`` body field, invalid "
+                "``login_history_max_rows``, or password env var unset "
+                "(``error: missing_field`` / ``error: invalid_field`` / "
                 "``error: credentials_missing``)."
             ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
@@ -1096,8 +1129,9 @@ async def databricks_collect(
     ),
 )
 async def snowflake_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any],
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Snowflake collector (v0.7.8 P0.2).
 
     Request body (required):
@@ -1118,6 +1152,9 @@ async def snowflake_collect(
     - ``role``: optional role name.
     - ``login_history_window_days``: how many days back to scan in
       LOGIN_HISTORY (default 90).
+    - ``login_history_max_rows``: read at most this many LOGIN_HISTORY
+      rows, newest first (default 10000). If there are more, the run
+      is incomplete.
 
     Auth modes (per the snowflake-connector-python driver):
 
@@ -1187,6 +1224,7 @@ async def snowflake_collect(
     warehouse = payload.get("warehouse")
     role = payload.get("role")
     login_history_window_days = int(payload.get("login_history_window_days") or 90)
+    login_history_max_rows = _limit(payload, "login_history_max_rows") or 10_000
 
     try:
         with SnowflakeCollector(
@@ -1197,9 +1235,10 @@ async def snowflake_collect(
             warehouse=str(warehouse) if warehouse else None,
             role=str(role) if role else None,
             login_history_window_days=login_history_window_days,
+            login_history_max_rows=login_history_max_rows,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SnowflakeCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1210,14 +1249,14 @@ async def snowflake_collect(
             f"Snowflake collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/vanta/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
@@ -1232,8 +1271,9 @@ async def snowflake_collect(
     ),
 )
 async def vanta_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Vanta vendor-inventory collector (v0.7.9 P0.4 first slice).
 
     Request body (optional):
@@ -1330,7 +1370,7 @@ async def vanta_collect(
             max_vendors=max_vendors,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except VantaCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1341,14 +1381,14 @@ async def vanta_collect(
             f"Vanta collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/drata/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
@@ -1363,8 +1403,9 @@ async def vanta_collect(
     ),
 )
 async def drata_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Drata vendor-inventory collector (v0.7.9 P0.4 second slice).
 
     Request body (optional):
@@ -1459,7 +1500,7 @@ async def drata_collect(
             max_vendors=max_vendors,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DrataCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1470,14 +1511,14 @@ async def drata_collect(
             f"Drata collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/bitsight/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_companies`` / ``rating_threshold`` body field (``error: invalid_field``)."),
@@ -1492,8 +1533,9 @@ async def drata_collect(
     ),
 )
 async def bitsight_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the BitSight portfolio collector (v0.7.9 P0.4 third slice).
 
     Request body (optional):
@@ -1578,7 +1620,7 @@ async def bitsight_collect(
             low_rating_threshold=rating_threshold,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except BitSightCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1589,14 +1631,14 @@ async def bitsight_collect(
             f"BitSight collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/securityscorecard/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
@@ -1616,8 +1658,9 @@ async def bitsight_collect(
     ),
 )
 async def securityscorecard_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the SecurityScorecard portfolio collector
     (v0.7.9 P0.4 fourth slice).
 
@@ -1734,7 +1777,7 @@ async def securityscorecard_collect(
             low_score_threshold=score_threshold,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SecurityScorecardCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1745,7 +1788,7 @@ async def securityscorecard_collect(
             f"SecurityScorecard collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 # v0.10.12 ─────────────────────────────────────────────────────────────────

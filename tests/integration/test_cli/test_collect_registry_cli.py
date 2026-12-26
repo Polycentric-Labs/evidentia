@@ -37,12 +37,14 @@ def settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Pat
     return config, source
 
 
-def invoke(settings: tuple[Path, Path], *, selector: str = "ssl-labs", output: Path | None = None) -> Result:
+def invoke(
+    settings: tuple[Path, Path], *options: str, selector: str = "ssl-labs", output: Path | None = None
+) -> Result:
     config, source = settings
     args = ["--config", str(config), "collect", "registry", "--registry", selector, "--request-file", str(source)]
     if output is not None:
         args += ["--output", str(output)]
-    return CliRunner().invoke(app, args)
+    return CliRunner().invoke(app, [*args, *options])
 
 
 def test_read_role_precedes_input_and_path_conversion(
@@ -74,9 +76,30 @@ def test_full_exact_unavailable_output(
     monkeypatch.setattr(RegistryCollector, "collect_v2", lambda self, request: result)
     destination = tmp_path / "result.json" if to_file else None
     outcome = invoke(settings, output=destination)
-    assert outcome.exit_code == 1, outcome.output
+    assert outcome.exit_code == 4, outcome.output
     assert (destination.read_bytes() if destination else outcome.stdout.encode()) == result_bytes(result)
     assert "scope" in outcome.stderr.lower()
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_the_record_of_an_earlier_run_goes_only_together_with_its_result(
+    settings: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, published: bool
+) -> None:
+    result = actual_result()
+    monkeypatch.setattr(RegistryCollector, "collect_v2", lambda self, request: result)
+    output, record = tmp_path / "result.json", tmp_path / "result.json.manifest.json"
+    output.write_bytes(b"earlier result")
+    record.write_bytes(b'{"run_id": "earlier-run", "is_complete": true}')
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if not published:
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError("synthetic-private-path")))
+    outcome = invoke(settings, output=output)
+    assert outcome.exit_code == (4 if published else 1), outcome.output
+    if published:
+        assert output.read_bytes() == result_bytes(result)
+        assert set(tmp_path.iterdir()) == before.keys() - {record}
+    else:
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 @pytest.mark.parametrize("body", [b"{", b"[]", b" " * 65537], ids=["malformed", "array", "oversized"])
@@ -115,20 +138,52 @@ def test_mutated_worker_argument_cannot_rebind_output(
     assert "different.example.org" not in outcome.stderr
 
 
+@pytest.mark.parametrize(("options", "incomplete"), [((), 4), (("--allow-incomplete",), 0)])
 @pytest.mark.parametrize("name,result,raw", demo_results(), ids=[item[0] for item in demo_results()])
 def test_all_selector_exit_and_json_parity(
-    settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, name: str, result: Any, raw: bytes
+    settings: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    result: Any,
+    raw: bytes,
+    options: tuple[str, ...],
+    incomplete: int,
 ) -> None:
     settings[1].write_bytes(result.request.model_dump_json().encode())
     monkeypatch.setattr(RegistryCollector, "collect_v2", lambda self, request: result)
-    outcome = invoke(settings, selector=result.registry)
+    outcome = invoke(settings, *options, selector=result.registry)
     success = (
         result.collection_status == "complete"
         and result.lookup_outcome in {"found", "not_found"}
         and result.freshness in {"current_observation", "dated_snapshot"}
     )
-    assert outcome.exit_code == (0 if success else 1), name
+    assert outcome.exit_code == (0 if success else incomplete), name
+    assert ("diagnostics" in outcome.stderr) is not success, name
     assert outcome.stdout.encode() == raw, name
+
+
+@pytest.mark.parametrize(
+    ("name", "reasons"),
+    [
+        ("cmvp-found", "freshness:unknown"),
+        ("fedramp-stale", "freshness:stale"),
+        ("sam-exclusions-ambiguous", "lookup_outcome:ambiguous"),
+        ("sam-entity-found", "collection_status:partial; source_terminal_unproven; traversal_incomplete"),
+        (
+            "ssl-labs-disabled",
+            "lookup_outcome:unavailable; collection_status:unavailable; freshness:unknown; live_disabled",
+        ),
+    ],
+)
+def test_stderr_names_what_keeps_the_lookup_from_being_complete(
+    settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, name: str, reasons: str
+) -> None:
+    result = next(item for label, item, _ in demo_results() if label == name)
+    settings[1].write_bytes(result.request.model_dump_json().encode())
+    monkeypatch.setattr(RegistryCollector, "collect_v2", lambda self, request: result)
+    outcome = invoke(settings, selector=result.registry)
+    assert outcome.exit_code == 4, outcome.output
+    assert f"incomplete: {reasons}\n" in outcome.stderr
 
 
 @pytest.mark.parametrize("width", [80, 200])

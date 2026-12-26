@@ -53,6 +53,13 @@ A detected write privilege does **not** abort collection — the
 adapter still emits the read-only evidence findings and lets the
 operator decide whether the violation blocks acceptance.
 
+### Values the login may not read
+
+A query the server refuses is recorded as an error in the
+`CollectionManifest`, and the run is then incomplete. A check that
+depends on a value nobody could read is `UNKNOWN`, never a pass or a
+fail, unless another setting already proves a gap.
+
 ### Secret handling
 
 **Connection passwords MUST NOT pass through CLI flags or request
@@ -283,8 +290,10 @@ Append `?sslmode=require` to the connection URI.
 ### MySQL: cloud-managed missing variables
 
 Some `SHOW VARIABLES` outputs are restricted on RDS / Aurora /
-Cloud SQL. The collector handles missing values gracefully — they're
-recorded as INDETERMINATE rather than treated as misconfigurations.
+Cloud SQL. When a variable cannot be read, the run is incomplete, its
+record names the variable, and the check that needs it is `UNKNOWN`.
+A variable the server does not have, such as one of an audit plugin
+that is not loaded, counts as not set.
 
 ### MSSQL: `[Microsoft][ODBC Driver Manager] Data source name not found`
 

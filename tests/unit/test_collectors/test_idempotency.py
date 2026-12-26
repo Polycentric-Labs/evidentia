@@ -316,17 +316,7 @@ def test_dependabot_collector_is_idempotent() -> None:
 
     def run_once() -> list[SecurityFinding]:
         client = MagicMock()
-        # Return the alert on the first page, then empty so the
-        # pagination loop terminates.
-        call_count = {"n": 0}
-
-        def request(_method: str, _path: str, **_kwargs: Any) -> Any:
-            call_count["n"] += 1
-            if call_count["n"] == 1:
-                return [_dependabot_alert()]
-            return []
-
-        client.request.side_effect = request
+        client.request_page.return_value = ([_dependabot_alert()], None)
         coll = DependabotCollector(owner="acme", repo="platform", client=client)
         return coll.collect()
 

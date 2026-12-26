@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evidentia.cli.main import app
@@ -38,7 +39,8 @@ def test_collect_nessus_writes_findings_and_saves_evidence(runner: CliRunner, tm
             str(store),
         ],
     )
-    assert result.exit_code == 0, result.output
+    # One fixture host has no HOST_END, so the scan is incomplete.
+    assert result.exit_code == 4, result.output
     findings = json.loads(out.read_text(encoding="utf-8"))
     assert len(findings) == 5
     assert {f["severity"] for f in findings} == {
@@ -58,9 +60,69 @@ def test_collect_nessus_writes_findings_and_saves_evidence(runner: CliRunner, tm
     assert versions[0].metadata["cadence_slug"] == "fedramp-conmon-scans"
     assert versions[0].source_system == "nessus"
     assert "Saved evidence" in result.output
-    # The manifest is incomplete (one fixture host has no HOST_END): the
-    # printed line surfaces that rather than silently claiming completeness.
-    assert "incomplete" in result.output
+    # The printed line surfaces that rather than silently claiming completeness,
+    # and so do stderr and the run record.
+    assert "(incomplete scan)" in result.stdout
+    record = json.loads((tmp_path / "findings.json.manifest.json").read_text(encoding="utf-8"))
+    assert record["is_complete"] is False
+    assert record["incomplete_reason"] == "1 of 2 host(s) had no parseable HOST_END timestamp"
+    assert record["run_id"] == versions[0].content["run_id"]
+    assert record["incomplete_reason"] in " ".join(result.stderr.split())
+
+
+@pytest.mark.parametrize("save", ["--save-evidence", "--no-save-evidence"])
+def test_collect_nessus_allow_incomplete_exits_0_and_still_says_so(
+    runner: CliRunner, tmp_path: Path, save: str
+) -> None:
+    pytest.importorskip("defusedxml")
+    out = tmp_path / "findings.json"
+    result = runner.invoke(
+        app,
+        [
+            "collect",
+            "nessus",
+            "--file",
+            str(FIXTURES / "nessus-sample.nessus"),
+            "--output",
+            str(out),
+            "--evidence-store",
+            str(tmp_path / "evidence"),
+            save,
+            "--allow-incomplete",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "HOST_END" in result.stderr
+    assert json.loads((tmp_path / "findings.json.manifest.json").read_text(encoding="utf-8"))["is_complete"] is False
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_collect_nessus_says_which_option_shortened_the_text(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    pytest.importorskip("defusedxml")
+    from evidentia_collectors import nessus
+
+    collect_file = nessus.collect_nessus_file
+
+    def shorten(path: Path, **options: Any) -> Any:
+        findings, manifest, artifact = collect_file(path, **options)
+        note = f"report items: 2 shortened to plugin_output_max_chars={options['plugin_output_max_chars']}"
+        return findings, manifest.model_copy(update={"warnings": [*manifest.warnings, note]}), artifact
+
+    monkeypatch.setattr(nessus, "collect_nessus_file", shorten)
+    arguments = [
+        "--file",
+        str(FIXTURES / "nessus-sample.nessus"),
+        "--no-save-evidence",
+        "--plugin-output-max-chars",
+        "20",
+    ]
+    if saved:
+        arguments += ["--output", str(tmp_path / "findings.json")]
+    result = runner.invoke(app, ["collect", "nessus", *arguments])
+    assert result.exit_code == 4, result.output
+    assert "Warning: report items: 2 shortened to --plugin-output-max-chars=20\n" in result.stderr
 
 
 def test_collect_nessus_custom_cadence_slug(runner: CliRunner, tmp_path: Path) -> None:
@@ -81,7 +143,7 @@ def test_collect_nessus_custom_cadence_slug(runner: CliRunner, tmp_path: Path) -
             "nist-800-53-rev5-ca7",
         ],
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 4, result.output
 
     from evidentia_core.evidence_store import list_lineage, list_lineages
 
@@ -107,7 +169,7 @@ def test_collect_nessus_no_save_evidence_saves_nothing(runner: CliRunner, tmp_pa
             "--no-save-evidence",
         ],
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 4, result.output
     assert not store.exists() or not any(store.iterdir())
     assert "not saved" in result.output.lower()
 
@@ -182,7 +244,7 @@ def test_two_ingests_produce_two_conmon_series_observations(runner: CliRunner, t
                 "fedramp-conmon-scans",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 4, result.output
 
     from evidentia_core.evidence_store import list_lineages
 

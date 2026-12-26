@@ -245,6 +245,39 @@ def test_retry_predicate_overrides_type_based_retry_on() -> None:
     assert other_attempts["n"] == 1
 
 
+@pytest.mark.parametrize(
+    ("asked", "shortest", "longest"),
+    [(40.0, 40.0, 40.0), (900.0, 60.0, 60.0), (None, 1.0, 2.0)],
+    ids=["asked for more than the backoff", "asked for more than the cap", "asked for nothing"],
+)
+def test_the_source_can_ask_for_a_longer_wait(
+    monkeypatch: pytest.MonkeyPatch, asked: float | None, shortest: float, longest: float
+) -> None:
+    monkeypatch.delenv(TEST_MODE_ENV)
+    waits: list[float] = []
+    monkeypatch.setattr("tenacity.nap.time.sleep", waits.append)
+
+    with pytest.raises(ConnectionError):
+        for attempt in build_retrying(function_name="fn", max_attempts=2, wait_hint=lambda _: asked):
+            with attempt:
+                raise ConnectionError
+
+    assert len(waits) == 1
+    assert shortest <= waits[0] <= longest
+
+
+def test_test_mode_does_not_wait_when_the_source_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("tenacity.nap.time.sleep", waits.append)
+
+    with pytest.raises(ConnectionError):
+        for attempt in build_retrying(function_name="fn", max_attempts=2, wait_hint=lambda _: 40.0):
+            with attempt:
+                raise ConnectionError
+
+    assert waits == [0.0]
+
+
 @pytest.mark.asyncio
 async def test_with_retry_async_succeeds_after_retries() -> None:
     attempts = {"n": 0}

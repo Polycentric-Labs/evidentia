@@ -73,10 +73,10 @@ def _make_collector(
     """Build a collector with a mocked GitHub client."""
     client = MagicMock()
     if fail_with is not None:
-        client.request.side_effect = fail_with
+        client.request_page.side_effect = fail_with
     else:
-        # Simulate single page (less than per_page=100, so pagination stops).
-        client.request.return_value = alerts or []
+        # One page, and no next page.
+        client.request_page.return_value = (alerts or [], None)
 
     return DependabotCollector(
         owner="polycentric-labs",
@@ -367,6 +367,7 @@ def test_dry_run_returns_empty_without_api_calls() -> None:
     findings = collector.collect(dry_run=True)
     assert findings == []
     client.request.assert_not_called()
+    client.request_page.assert_not_called()
 
 
 # ── default policy sanity check ──────────────────────────────────────────

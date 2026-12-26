@@ -38,6 +38,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.sql.mssql.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -159,6 +160,7 @@ class MSSQLCollector:
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
         self._cached_user: str | None = None
+        self._record = RunRecord()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -316,7 +318,8 @@ class MSSQLCollector:
                 is_dbo = bool(row[1]) if row else False
                 is_writer = bool(row[2]) if row else False
                 return is_sysadmin, is_dbo, is_writer
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read the roles of the login: {e}")
                 return False, False, False
         finally:
             cur.close()
@@ -341,6 +344,8 @@ class MSSQLCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         run_id = new_run_id()
         started_at = utc_now()
+        # The connection probe below records what it could not read.
+        record = self._record = RunRecord()
 
         try:
             probe = self.test_connection()
@@ -350,7 +355,6 @@ class MSSQLCollector:
             raise MSSQLConnectionError(f"Could not establish + probe MSSQL connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -388,7 +392,7 @@ class MSSQLCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except MSSQLQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -396,7 +400,7 @@ class MSSQLCollector:
                         error={"type": "MSSQLQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -406,13 +410,13 @@ class MSSQLCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"MSSQL collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -436,9 +440,7 @@ class MSSQLCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
