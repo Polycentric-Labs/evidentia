@@ -88,7 +88,8 @@ def _leads_elsewhere(path: str, root: str) -> bool:
         return True
     step = root
     for name in Path(path).relative_to(root).parts:
-        step = os.path.join(step, name)
+        # os.path.join(step, name) would drop everything before a name like "d:notes" on Windows.
+        step = os.path.join(step, "") + name
         if os.path.islink(step):
             return True
     return False
@@ -132,6 +133,11 @@ def validate_within(candidate: Path, safe_root: Path) -> Path:
     """
     if "\0" in str(candidate):
         raise PathTraversalError("Path contains a NUL character.")
+    try:
+        os.fsencode(candidate)
+    except UnicodeEncodeError as error:
+        # JSON can carry half of a surrogate pair. Linux and macOS have no file name for it.
+        raise PathTraversalError("Path contains a character that no file name has.") from error
     resolved = _resolve(candidate)
     root = _resolve(safe_root)
     if os.path.normcase(resolved) == os.path.normcase(root):

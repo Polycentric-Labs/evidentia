@@ -205,6 +205,29 @@ def test_rejects_a_nul_character(tmp_path: Path) -> None:
         validate_within(tmp_path / "report\0.json", tmp_path)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows it in a file name")
+def test_rejects_half_of_a_surrogate_pair(tmp_path: Path) -> None:
+    with pytest.raises(PathTraversalError):
+        validate_within(tmp_path / "report\ud800.json", tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="A letter with a colon names a drive on Windows only")
+def test_looks_for_links_below_the_root_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``os.path.join`` drops everything before a name like ``d:notes``."""
+    root = os.path.realpath(tmp_path)
+    asked: list[str] = []
+
+    def islink(path: str) -> bool:
+        asked.append(path)
+        return False
+
+    monkeypatch.setattr(os.path, "islink", islink)
+
+    validate_within(Path(f"{root}/a/d:notes/b"), tmp_path)
+
+    assert asked == [rf"{root}\a", rf"{root}\a\d:notes", rf"{root}\a\d:notes\b"]
+
+
 @pytest.mark.parametrize("name", ["store-old", "store.json", "stor"])
 def test_rejects_a_neighbor_with_a_similar_name(tmp_path: Path, name: str) -> None:
     with pytest.raises(PathTraversalError):

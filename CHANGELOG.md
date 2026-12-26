@@ -728,13 +728,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gap reports, load a framework, run a collector or report its status, and talk to Jira,
   ServiceNow, Tableau or Power BI work in a thread now. The first load of the AI libraries does
   too. Before, every other request, the health check included, waited for a slow Okta or Jira,
-  and the first page of the largest catalog, `au-ism`, held them up for 18 seconds. Pushes to an
-  outside system still run one after the other, so that two at once do not create the same issue
-  twice. If a new analysis replaces the report while a Jira push is running, the new report
-  stays, and only the answer to the push lists the issue keys. Every thread that a process
-  starts after `create_app()` gets a stack of at least 16 MB, except on Windows, because deeply
-  nested JSON needs more than the 1 MB that a thread has in the container image. That is address
-  space and not memory in use.
+  and the first page of the largest catalog, `au-ism`, held them up for 18 seconds. Analyses
+  still run one after the other. So do pushes to an outside system, because two at once could
+  create the same issue twice. If a new analysis replaces the report while a Jira push is
+  running, the new report stays, and only the answer to the push lists the issue keys. Every
+  thread that a process starts after `create_app()` gets a stack of at least 16 MB, except on
+  Windows, because deeply nested JSON needs more than the 1 MB that a thread has in the container
+  image. That is address space and not memory in use.
+- **`POST /api/collectors/ocsf/collect` refuses JSON that is nested too deeply with a 400.** For a
+  document behind a URL it was a 500 without a reason, and from Python 3.14 on for content in the
+  request too.
 - **A gap report that cannot be saved leaves the stored one intact.** The file was written in
   place, so a full disk left half a report.
 - **The `system_name` in an Evidentia inventory file is read.** The reference page described the
@@ -951,16 +954,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opened the file outside. Such links had to be in the folder already, as in a cloned repository
   that serves as the working folder of `evidentia serve` or as the `--allow-root` of the MCP
   server. A path is now refused as long as a link is left in it below the permitted folder. The
-  lookup of imported catalogs uses the same check. An address with a NUL character, such as
-  `/%00`, gets the start page of the console like any other unknown address. On Linux, it ended
-  in an error 500.
+  lookup of imported catalogs uses the same check. On Linux, two kinds of paths ended in an
+  error 500. An address with a NUL character, such as `/%00`, now gets the start page of the
+  console like any other unknown address. Half of a surrogate pair, which JSON can carry, gets
+  a 400 from `POST /api/gap/analyze` in `inventory_path`.
 - **The GitHub collectors and their client accept only repository names that GitHub allows
   (CWE-918).** With `owner/x/../../../user` as the repository, the collector asked the GitHub API
   for `/user` with the token of the server. The host could not be changed, and the findings did
   not repeat such an answer, but a caller of `POST /api/collectors/github/collect` could try out
   addresses that way. With `owner/repo/../other`, the findings about one repository were filed
   under the name of another. Now no request goes out, the REST route answers 400 `missing_field`,
-  and `evidentia collect github` ends with 1.
+  and `evidentia collect github` ends with 1. `GitHubClient.get_contents()` escapes the path of
+  the file and refuses `..` in it.
 - **The release image is signed with cosign 2.6.6.** It fixes GHSA-m887-h3mp-ww97 and
   GHSA-vv3j-mww7-7h5p, both flaws in verifying old-format attestations, not in signing.
 - **`oscal verify` refuses a document that programs can read in two ways.** JSON readers keep one

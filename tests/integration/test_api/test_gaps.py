@@ -99,6 +99,13 @@ class TestGapAnalyze:
         assert Path(r.json()["inventory_source"]) == inventory.resolve()
         assert r.json()["inventory_sha256"] is None
 
+    def test_half_of_a_surrogate_pair_in_the_path_is_a_400(self, api_client: TestClient) -> None:
+        """JSON can carry one, and Linux and macOS have no file name for it."""
+        body = rb'{"frameworks": ["soc2-tsc"], "inventory_path": "\ud800.yaml"}'
+        r = api_client.post("/api/gap/analyze", content=body, headers={"content-type": "application/json"})
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["error"] == "invalid_body"
+
     def test_a_changed_inventory_can_be_compared_with_the_earlier_one(self, api_client: TestClient) -> None:
         """The console uploads a file, and its Gap Diff page needs both reports."""
         for status in ("not_implemented", "implemented"):
