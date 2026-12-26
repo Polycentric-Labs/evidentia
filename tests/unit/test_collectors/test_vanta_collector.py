@@ -190,6 +190,32 @@ def test_a_vendor_whose_risk_nobody_can_tell_is_named_in_a_warning() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("inherent", "residual", "unread"),
+    [
+        pytest.param("UNSCORED", "LOW", "inherentRiskLevel: UNSCORED", id="unscored"),
+        pytest.param("LOW", "UNSCORED", "residualRiskLevel: UNSCORED", id="unscored-residual"),
+        pytest.param("VERY_HIGH", "LOW", "inherentRiskLevel: VERY_HIGH", id="unknown-level"),
+        # One high rating is enough for the finding. The other one stays open all the same.
+        pytest.param("HIGH", "UNSCORED", "residualRiskLevel: UNSCORED", id="beside-a-high-one"),
+        pytest.param({"name": "HIGH"}, "LOW", "inherentRiskLevel: {'name': 'HIGH'}", id="unknown-form"),
+    ],
+)
+def test_a_rating_that_cannot_be_read_shows_beside_one_that_can(inherent: Any, residual: str, unread: str) -> None:
+    vendors = [
+        _documented_vendor("Mixed", inherent=inherent, residual=residual),
+        _documented_vendor("Rated", inherent="MEDIUM", residual="LOW"),
+    ]
+
+    _, manifest = VantaCollector(api_token="vt_test", client=_make_client([_page_response(vendors)])).collect_v2()
+
+    assert manifest.is_complete is True
+    assert manifest.warnings[1:] == [
+        "vendors: 1 of 2 have a readable level in only some of their risk ratings, so a high one would not show in "
+        f"the others: Mixed Inc. ({unread})"
+    ]
+
+
 def test_high_risk_detection_handles_alternative_field_shapes() -> None:
     """Vanta has surfaced multiple field shapes over time — all map."""
     variants = [

@@ -66,7 +66,8 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
-from evidentia_collectors._run_record import RunRecord, listed
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._vendor_risk import Ratings, read_ratings, warn_about_unread
 from evidentia_collectors.vanta.mapping import (
     VENDOR_HIGH_RISK_MAPPINGS,
     VENDOR_INVENTORY_MAPPINGS,
@@ -280,16 +281,16 @@ class VantaCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, record: RunRecord, **params: Any) -> list[Any]:
-        """Pull a paginated endpoint to its natural end or the hard cap.
+    def _paginate(self, path: str, record: RunRecord, out: list[Any], **params: Any) -> None:
+        """Pull a paginated endpoint into ``out``, to its natural end or the hard cap.
 
         Vanta uses cursor-based pagination: ``results`` holds the list in
         ``data`` and, in ``pageInfo``, ``hasNextPage`` and ``endCursor``.
         A response without ``pageInfo`` is the last page. A flat list in
         ``results`` with ``pageInfo`` beside it is accepted too. Stopping
-        for any other reason goes into ``record``.
+        for any other reason goes into ``record``, and an error leaves the
+        pages before it in ``out``.
         """
-        out: list[Any] = []
         cursor: str | None = None
         while True:
             page_params = dict(params)
@@ -302,23 +303,24 @@ class VantaCollector(BaseSaaSCollector):
                 data, results = results, results.get("data")
             if not isinstance(results, list):
                 record.error(f"vendors: GET {path} answered without a vendor list this collector knows")
-                return out
+                return
             out.extend(results)
             page_info = data.get("pageInfo") or data.get("page_info") or {}
             known = isinstance(page_info, dict)
             has_next = known and bool(page_info.get("hasNextPage") or page_info.get("has_next_page"))
             if record.reached("max_vendors", self._max_vendors, len(out), more=has_next, what="vendors"):
-                return out[: self._max_vendors]
+                del out[self._max_vendors :]
+                return
             if not known:
                 record.error("vendors: Vanta sent paging details in an unknown form, so any next page was not read")
-                return out
+                return
             if not has_next:
-                return out
+                return
             next_cursor = page_info.get("endCursor") or page_info.get("end_cursor")
             if not next_cursor or not isinstance(next_cursor, str) or next_cursor == cursor:
                 # Following a missing or repeated cursor would loop forever.
                 record.error("vendors: Vanta offered a next page without a usable cursor, so it was not read")
-                return out
+                return
             cursor = next_cursor
 
     # ── public collect API ─────────────────────────────────────────
@@ -356,35 +358,28 @@ class VantaCollector(BaseSaaSCollector):
         findings: list[SecurityFinding] = []
         record = RunRecord()
         record.warn("not read by this collector: control tests, ongoing monitoring events")
-        scanned = 0
+        rows: list[Any] = []
         try:
-            vendors = record.objects(self._paginate("/v1/vendors", record), "vendors")
-            scanned = len(vendors)
-            for v in vendors:
-                findings.extend(self._vendor_to_findings(v, context))
-            if unrated := [self._vendor_name(v) for v in vendors if not self._risk_levels(v)]:
-                record.warn(
-                    f"vendors: {len(unrated)} of {scanned} have no risk level that this collector can read, "
-                    f"so a high risk would not show: {listed(unrated)}"
-                )
-        except VantaAuthError:
-            # Auth failures are fatal — no point continuing.
+            self._paginate("/v1/vendors", record, rows)
+        except (VantaAuthError, VantaConnectionError, VantaQueryError) as exc:
+            # A token that is refused at once is fatal. Later on, an error only
+            # ends the list: the vendors read before it stay.
+            fatal = isinstance(exc, VantaAuthError) and not rows
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message="Vanta authentication failed",
-                evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
-            )
-            raise
-        except (VantaConnectionError, VantaQueryError) as exc:
-            record.error(f"vendors: {exc}")
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=f"Vanta vendor collection failed: {exc!r}",
+                message=("Vanta authentication failed" if fatal else f"Vanta vendor collection failed: {exc!r}"),
                 evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
                 error={"type": type(exc).__name__, "message": str(exc)},
             )
+            if fatal:
+                raise
+            record.error(f"vendors: {exc}")
+        vendors = record.objects(rows, "vendors")
+        scanned = len(vendors)
+        for v in vendors:
+            findings.extend(self._vendor_to_findings(v, context))
+        warn_about_unread([(self._vendor_name(v), self._ratings(v)) for v in vendors], record)
 
         manifest = CollectionManifest(
             run_id=run_id,
@@ -507,20 +502,13 @@ class VantaCollector(BaseSaaSCollector):
 
     @classmethod
     def _is_high_risk(cls, vendor: dict[str, Any]) -> bool:
-        """Say whether any risk level in the record is a high one."""
-        return not _HIGH_RISK_LEVELS.isdisjoint(cls._risk_levels(vendor))
+        """Say whether any risk rating in the record is a high one."""
+        return not _HIGH_RISK_LEVELS.isdisjoint(cls._ratings(vendor).values())
 
     @staticmethod
-    def _risk_levels(vendor: dict[str, Any]) -> set[str]:
-        """Return every risk level in the record, in capitals.
+    def _ratings(vendor: dict[str, Any]) -> Ratings:
+        """Return every risk rating in the record.
 
-        The set is empty when nobody rated the vendor, which Vanta reports as
-        ``UNSCORED``, and when the level sits in a field or on a scale that
-        this collector does not know.
+        ``UNSCORED`` gives no level: Vanta sends it when nobody rated the vendor.
         """
-        values = [vendor.get(key) for key in _RISK_LEVEL_FIELDS]
-        for outer in _RISK_BLOCKS:
-            block = vendor.get(outer)
-            if isinstance(block, dict):
-                values.extend(block.get(key) for key in _RISK_BLOCK_FIELDS)
-        return {value.upper() for value in values if isinstance(value, str)} & _RISK_LEVELS
+        return read_ratings(vendor, (*_RISK_LEVEL_FIELDS, *_RISK_BLOCKS), _RISK_BLOCK_FIELDS, _RISK_LEVELS)

@@ -41,6 +41,7 @@ import pytest
 # Dev-only dep. Skip the whole module on minimal installs so the rest
 # of the 846+ test suite still runs.
 trestle_ar = pytest.importorskip("trestle.oscal.assessment_results")
+trestle_validators = pytest.importorskip("trestle.core.validator_factory")
 
 from evidentia_core.audit.provenance import CollectionContext, CollectionManifest  # noqa: E402
 from evidentia_core.models.common import Severity  # noqa: E402
@@ -387,3 +388,41 @@ def test_run_records_and_completeness_props_pass(fields: dict[str, Any] | None, 
     [statement] = ar.results[0].props
     assert (statement.name, statement.value) == ("collection-completeness", state)
     assert len(ar.back_matter.resources) == findings + len(manifests)
+
+
+def _scanned(title: str, *, run_id: str = "run-1") -> SecurityFinding:
+    """A finding whose id is made of host and port, so everything found on that port has the same one."""
+    return SecurityFinding(
+        title=title,
+        description=f"{title} on port 443.",
+        severity=Severity.HIGH,
+        source_system="scanner",
+        source_finding_id="web:443/tcp",
+        control_ids=["CC6.1"],
+        collection_context=CollectionContext(
+            collector_id="scanner",
+            collector_version="0.14.0",
+            run_id=run_id,
+            credential_identity="file",
+            source_system_id="scanner:a",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "findings",
+    [
+        pytest.param([_scanned("Old protocol")], id="one-finding"),
+        pytest.param([_scanned("Old protocol"), _scanned("Weak cipher")], id="two-findings-with-one-id"),
+        pytest.param([_scanned("Old protocol")] * 2, id="a-copy"),
+        pytest.param([_scanned("Old protocol"), _scanned("Old protocol", run_id="run-2")], id="two-runs-of-one-source"),
+    ],
+)
+def test_embedded_findings_pass_every_trestle_validator(findings: list[SecurityFinding]) -> None:
+    """Parsing accepts a uuid that occurs twice. The validators behind ``trestle validate`` do not."""
+    ar_dict = gap_report_to_oscal_ar(_make_minimal_report(), findings=findings)
+    ar = trestle_ar.Model.parse_obj(ar_dict).assessment_results
+
+    everything = trestle_validators.all_validator.AllValidator()
+    assert everything.model_is_valid(ar, quiet=True), everything.error_msg()
+    assert len(ar.back_matter.resources) == len(findings)

@@ -314,6 +314,13 @@ as `SecurityFinding` objects mapped to NIST 800-53 SR-2/SR-3/SR-6 +
 RA-3/CA-7 + OCC Bulletin 2013-29 §III.A/§III.A.4 + FRB SR 13-19
 §II/§II.D + FFIEC IT Examination Handbook Outsourcing booklet §II.
 
+All four read their list page by page. If a later page fails, because the
+service answers with an error or the token expires during the run, the
+findings from the pages before it are kept. The run record then says that
+the run is incomplete and why, and the command ends with
+[exit code 4](exit-codes.md). A token that the service refuses on the first
+page ends the command with an error.
+
 ### Vanta
 
 ```bash
@@ -335,7 +342,9 @@ is enough. It also accepts names that exported or reshaped records use, such
 as `riskTier`, `risk_level` or a nested `riskAssessment` block. A vendor
 without a rating that the collector can read could be a high risk that does
 not show, so a warning in the run record counts these vendors and names the
-first five. Vendors that Vanta reports as `UNSCORED` are among them.
+first five. A second warning does the same for vendors with a level in only some
+of their ratings, and shows the other ratings with their values. `UNSCORED`,
+which Vanta sends when nobody rated the vendor, is a rating without a level.
 
 ### Drata
 
@@ -344,12 +353,33 @@ export DRATA_API_TOKEN=<token>
 evidentia collect drata --output drata-findings.json
 ```
 
-Auth: Drata Personal API token, read-only vendor-inventory scope.
-Top-level `nextPageToken` cursor pagination (with Vanta-style
-nested `pageInfo` fallback for forward compatibility). Defensive
-across 6 high-risk field-shape variants including numeric
-`inherentRisk` / `residualRisk` on Drata's documented 1-5 / 1-25
-scales.
+Auth: Drata Personal API token with the read-only permission
+`Vendors: List Vendors`. The collector reads `/public/v2/vendors` and follows
+`pagination.cursor` to the last page, with a 2000-vendor default cap
+(`--max-vendors`). Drata also reports how many vendors there are. When the list
+ends below that number, the run record names both numbers as an error, and the
+run is incomplete.
+
+Each vendor gives one inventory finding. A vendor with a high risk gives a
+second one with the source ID `vendor-high-risk:<vendor id>`. The collector
+reads both ratings that Drata documents, and one high rating is enough:
+
+- `risk`, which the Drata console shows as residual risk, is high with `HIGH`.
+- `impactLevel`, shown as inherent risk, is high with `MAJOR` or `CRITICAL`.
+
+The collector asks Drata for `inherentRiskLevel` and `residualRiskLevel` too,
+and reads the names in them. It also accepts names that exported or reshaped
+records use, such as `riskTier`, a nested `riskAssessment` block, or a score
+from 1 to 5 or from 1 to 25 in `inherentRisk`.
+
+A vendor without a rating that the collector can read could be a high risk
+that does not show, so a warning in the run record counts these vendors and
+names the first five. A second warning does the same for vendors with a level in
+only some of their ratings, and shows the other ratings with their values, for
+example `inherentRiskLevel.name: Very High`. Both cover ratings that Drata
+reports as `UNSCORED` or `NONE`, and levels on a scale that your organization
+defined in its own words. When Drata sends such a level without its name, the
+warning shows the number, for example `inherentRiskLevelId: 12`.
 
 ### BitSight
 

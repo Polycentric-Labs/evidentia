@@ -40,6 +40,8 @@ Required principal privileges:
   ``information_schema.schema_privileges``,
   ``information_schema.table_privileges``
 - ``SHOW VARIABLES`` (default access)
+- ``SELECT`` on ``performance_schema.keyring_component_status``
+  (8.0.24+), which shows a keyring component
 - For the read-only verification probe to pass cleanly, the
   principal SHOULD lack write privileges. If it has write privs the
   collector still works but emits an

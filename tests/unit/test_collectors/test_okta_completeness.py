@@ -230,6 +230,52 @@ def test_no_rules_at_all_is_unknown() -> None:
     assert _one(findings, "sign-on-policy").status == FindingStatus.ACTIVE
 
 
+# ── Entries that are no objects ────────────────────────────────────
+
+PASSWORD_POLICY, SIGN_ON_POLICY = (FakeOkta().pages[kind][0][0] for kind in ("PASSWORD", "OKTA_SIGN_ON"))
+
+
+@pytest.mark.parametrize("odd", ["x", None, ["u1"]], ids=["text", "null", "list"])
+def test_an_admin_entry_that_is_no_object_is_not_an_admin(odd: Any) -> None:
+    findings, manifest = FakeOkta({"/api/v1/iam/assignees/users": [{"value": [{"id": "u1"}, odd]}]}).collect()
+
+    assert_lost_the_thread(manifest, "admin assignments: 1 of 2 entries were not JSON objects")
+    assert _one(findings, "admin-accounts").compliance_status == ComplianceStatus.UNKNOWN
+    assert _facts(findings, "admin-accounts")["admin_count"] is None
+
+
+@pytest.mark.parametrize(
+    ("pages", "what", "lost"),
+    [
+        ({"/api/v1/users": [[*_users(1), "x"]]}, "users", ("user-inventory", "mfa-enrollment")),
+        ({"PASSWORD": [[PASSWORD_POLICY, "x"]]}, "password policies", ("password-policy",)),
+        ({"OKTA_SIGN_ON": [[SIGN_ON_POLICY, "x"]]}, "sign-on policies", ("sign-on-policy",)),
+        ({RULES: [[_rule(), "x"]]}, "sign-on policy rules", ("sign-on-policy",)),
+        (
+            {"OKTA_SIGN_ON": [[{**SIGN_ON_POLICY, "rules": [_rule(), "x"]}]]},
+            "sign-on policy rules",
+            ("sign-on-policy",),
+        ),
+    ],
+    ids=["users", "password policies", "sign-on policies", "rules", "rules inside the policy"],
+)
+def test_a_check_does_not_take_a_part_of_its_list_for_all_of_it(
+    pages: dict[str, list[Any]], what: str, lost: tuple[str, ...]
+) -> None:
+    findings, manifest = FakeOkta(pages).collect()
+
+    assert_lost_the_thread(manifest, f"{what}: 1 of 2 entries were not JSON objects")
+    assert not [f for f in findings if (f.source_finding_id or "").startswith(lost)]
+
+
+def test_factors_that_are_no_objects_leave_one_user_unknown() -> None:
+    findings, manifest = FakeOkta({"/api/v1/users": [_users(3)]}, {"u2": [*ENROLLED, "x"]}).collect()
+
+    facts = _facts(findings, "mfa-enrollment")
+    assert (facts["users_with_factors"], facts["users_without_factors"], facts["users_unknown"]) == (2, 0, 1)
+    assert_lost_the_thread(manifest, "MFA factors: unknown for 1 of 3 active users")
+
+
 # ── MFA enrollment ─────────────────────────────────────────────────
 
 

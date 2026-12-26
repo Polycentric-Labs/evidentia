@@ -23,6 +23,7 @@ from evidentia.cli._collection_io import manifest_path
 from evidentia.cli.main import app
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.models.finding import SecurityFinding
+from snowflake_driver import ACCOUNT, USER, FakeSnowflake, install
 from typer.testing import CliRunner, Result
 
 REASON = "users: HTTP 403"
@@ -276,6 +277,29 @@ def test_a_limit_that_was_reached_names_the_option_that_raises_it(run: Run, comm
     assert result.exit_code == 4
     assert reason in _reasons(result)
     assert f"--{name.replace('_', '-')} " in _reasons(result)
+
+
+@pytest.mark.parametrize(("logins", "code"), [(10, 4), (3, 0)], ids=["more-than-the-limit", "exactly-the-limit"])
+def test_a_limit_decides_the_exit_code_of_a_real_collector(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, logins: int, code: int
+) -> None:
+    """From the command to both files, through the Snowflake collector and a driver without an account."""
+    install(monkeypatch, FakeSnowflake(logins=logins))
+    monkeypatch.setenv("SNOWFLAKE_PASSWORD", "not-a-secret")
+    output = tmp_path / "findings.json"
+    options = ["--account", ACCOUNT, "--user", USER, "--login-history-max-rows", "3", "--output", str(output)]
+    result = CliRunner().invoke(app, ["collect", "snowflake", *options])
+
+    assert result.exit_code == code, result.output
+    manifest = _saved(output)
+    assert (manifest.is_complete, manifest.errors) == (code == 0, [])
+    assert manifest.truncated_by == (["login_history_max_rows"] if code else [])
+    assert ("Raise --login-history-max-rows to read more." in _reasons(result)) is bool(code)
+    [history] = [count for count in manifest.coverage_counts if count.resource_type == "snowflake-login-history-row"]
+    assert history.scanned == 3
+    findings = json.loads(output.read_text(encoding="utf-8"))
+    assert len(findings) == manifest.total_findings
+    assert f"Login activity inventoried for user {USER}" in [finding["title"] for finding in findings]
 
 
 def test_several_limits_name_every_option(run: Run) -> None:

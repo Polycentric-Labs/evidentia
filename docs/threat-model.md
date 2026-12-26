@@ -375,8 +375,8 @@ Hardening:
   over cleartext HTTP (Continuous F-V09-S1 fix per CWE-319
   cleartext transmission).
 - **Stuck-cursor guards** (Vanta + Drata + SSC): if upstream API
-  returns the same `endCursor` / `nextPageToken` twice or fails
-  the monotonic-output-grew check, loop terminates instead of
+  returns the same cursor twice or fails the
+  monotonic-output-grew check, loop terminates instead of
   running to the `max_vendors`/`max_companies` cap (Continuous
   H-1 / H-3 fixes).
 - **Explicit-key payload-priority** (Drata + SSC): rejects
@@ -749,11 +749,11 @@ as documented in §v0.7.12.
 
 Operators can supply additional LTS runtime version prefixes
 (comma-separated) via this env var. The values are read at call
-time + merged into the in-package `_CURRENT_LTS_RUNTIMES`
-frozenset for `_is_current_lts()` matching. Trust posture: env
-vars are operator-trusted by convention; the values flow only
-into a `bool` return + don't reach any sensitive operation. No
-new attack surface.
+time, and `_is_supported()` compares them with the runtime name of
+each cluster, next to the in-package `_SUPPORTED_RUNTIMES`. Trust
+posture: env vars are operator-trusted by convention; the values
+flow only into that answer and don't reach any sensitive operation.
+No new attack surface.
 
 ### Tableau `TemporaryDirectory()` refactor (P1.2 closure)
 

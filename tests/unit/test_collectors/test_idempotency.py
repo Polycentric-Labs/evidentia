@@ -554,7 +554,7 @@ def test_drata_collector_is_idempotent() -> None:
 
     # Drata's collector accepts vendor data via the same shape pattern,
     # paginated via cursor. Mirror Vanta's mock with the Drata-specific
-    # response envelope: ``{"data": [...], "meta": {"next_cursor": ...}}``.
+    # response envelope: ``{"data": [...], "pagination": {"cursor": ...}}``.
     vendors = [
         {
             "id": "drata-low-1",
@@ -579,7 +579,7 @@ def test_drata_collector_is_idempotent() -> None:
         response.status_code = 200
         response.json.return_value = {
             "data": vendors,
-            "meta": {"next_cursor": None, "has_more": False},
+            "pagination": {"cursor": None},
         }
         response.raise_for_status = MagicMock()
         return response

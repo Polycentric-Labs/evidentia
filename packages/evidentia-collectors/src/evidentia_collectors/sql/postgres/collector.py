@@ -65,8 +65,15 @@ _log = get_logger("evidentia.collectors.sql.postgres")
 COLLECTOR_ID = "sql-postgres-scan"
 
 # Since release 18 log_connections is a list of what to log. The empty list,
-# its default, logs nothing, and the server keeps these other words as written.
+# its default, logs nothing, and the server keeps the old words as written.
 _LOG_CONNECTIONS_OFF = frozenset({"", "off", "false", "no", "0"})
+
+# These say who signed in. The old words stand for receipt, authentication
+# and authorization.
+_LOG_CONNECTIONS_WHO = frozenset({"on", "true", "yes", "1", "all", "authentication", "authorization"})
+
+# These say that a connection came in, and how long it took to set it up.
+_LOG_CONNECTIONS_NOT_WHO = frozenset({"receipt", "setup_durations"})
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -685,16 +692,26 @@ class PostgresCollector:
 
         # Audit-log gaps drive the severity:
         # log_connections=off OR log_disconnections=off → AU-2 gap
+        # log_connections without the user → AU-2 gap
         # log_statement='none' → AU-2 gap
         # pgaudit absent on a regulated-DB pattern → MEDIUM
         gaps: list[str] = []
-        if "log_connections" in settings and settings["log_connections"].lower() in _LOG_CONNECTIONS_OFF:
-            gaps.append("log_connections=off")
+        undecided = [key for key in deciding if key not in settings]
+        if "log_connections" in settings:
+            shown = f"log_connections={settings['log_connections']!r}"
+            options = {option.strip().lower() for option in settings["log_connections"].split(",")}
+            if options <= _LOG_CONNECTIONS_OFF:
+                gaps.append("log_connections=off")
+            elif options <= _LOG_CONNECTIONS_NOT_WHO:
+                gaps.append(f"{shown} (does not log who signed in)")
+            elif not options & _LOG_CONNECTIONS_WHO:
+                undecided.append(shown)
+                self._record.warn(f"server settings: this collector does not know every option of {shown}")
         if settings.get("log_disconnections", "").lower() == "off":
             gaps.append("log_disconnections=off")
         if settings.get("log_statement", "").lower() == "none":
             gaps.append("log_statement=none")
-        verdict = judge_settings(gaps, [key for key in deciding if key not in settings], severity=Severity.MEDIUM)
+        verdict = judge_settings(gaps, undecided, severity=Severity.MEDIUM)
 
         return [
             SecurityFinding(

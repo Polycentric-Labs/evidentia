@@ -146,6 +146,13 @@ def _next_page(response: httpx.Response, body: Any) -> str | None:
     return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
 
 
+def _objects(rows: list[Any], what: str) -> list[dict[str, Any]]:
+    """The entries of one page. Any that is no object raises, because the others are not the whole list."""
+    if lost := sum(not isinstance(row, dict) for row in rows):
+        raise OktaQueryError(f"{what}: {lost} of {len(rows)} entries were not JSON objects, so the list was not read")
+    return rows
+
+
 # ── BLIND_SPOTS list ────────────────────────────────────────────────
 
 BLIND_SPOTS: list[dict[str, str]] = [
@@ -384,7 +391,7 @@ class OktaCollector:
         """Read a list to its last page, or up to ``limit``.
 
         Stopping at ``limit`` is recorded as a truncation. Anything else that
-        ends the list early raises OktaQueryError, so no check mistakes a part
+        leaves entries out raises OktaQueryError, so no check mistakes a part
         of a list for all of it.
         """
         items: list[dict[str, Any]] = []
@@ -399,7 +406,7 @@ class OktaCollector:
             rows = body.get("value") if isinstance(body, dict) else body
             if not isinstance(rows, list):
                 raise OktaQueryError(f"GET {path} answered without a list this collector knows")
-            items.extend(rows)
+            items.extend(_objects(rows, what))
             following = _next_page(response, body)
             if limit and self._record.reached(*limit, len(items), more=following is not None, what=what):
                 return items[: limit[1]]
@@ -960,10 +967,11 @@ class OktaCollector:
 
     def _sign_on_rules(self, policy: dict[str, Any]) -> list[dict[str, Any]]:
         """The rules of one policy. Okta's policy list only links to them."""
+        what = "sign-on policy rules"
         rules = policy.get("rules")
         if isinstance(rules, list):
-            return rules
-        return self._list(f"/api/v1/policies/{policy['id']}/rules", what="sign-on policy rules")
+            return _objects(rules, what)
+        return self._list(f"/api/v1/policies/{policy['id']}/rules", what=what)
 
     def _sign_on_policy_findings(self, context: CollectionContext) -> list[SecurityFinding]:
         try:

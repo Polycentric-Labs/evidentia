@@ -15,6 +15,7 @@ import pytest
 from evidentia_collectors.snowflake import BLIND_SPOTS, SnowflakeCollector
 from evidentia_core.audit import CollectionManifest
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding
+from snowflake_driver import FakeSnowflake, install
 
 from . import test_snowflake_collector as snowflake
 from .test_collection_limits import assert_complete, assert_lost_the_thread, assert_truncated
@@ -363,6 +364,53 @@ def test_a_network_policy_list_at_the_size_snowflake_returns_at_most_is_truncate
     _, manifest = Account(answers={NETWORK_LIST: rows}).collect()
 
     assert_truncated(manifest, "show_network_policies_max_rows", 10_000)
+
+
+# ── One login for each run ─────────────────────────────────────────
+
+
+def _collector() -> SnowflakeCollector:
+    return SnowflakeCollector(account="acme-prod", user="EVIDENTIA_AUDIT_RO", password="not-a-secret")
+
+
+def test_a_refused_login_is_tried_once_and_the_record_names_what_was_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Snowflake locks a user after five failed logins in a row, and a run used to make six."""
+    account = install(monkeypatch, FakeSnowflake(refuse_login=True))
+    findings, manifest = _collector().collect_v2()
+
+    assert len(account.attempts) == 1
+    assert_lost_the_thread(manifest, "not read: login_history, users, grants, network_policies, policies")
+    assert "Could not connect to Snowflake (driver: DatabaseError)" in manifest.errors[0]
+    # What Snowflake documents about its own keys holds without a login.
+    assert [finding.source_finding_id for finding in findings] == ["key-rotation-platform-managed"]
+    assert [count.resource_type for count in manifest.coverage_counts] == ["snowflake-encryption-key"]
+    assert manifest.empty_categories == []
+
+
+def test_a_password_that_stopped_working_between_two_runs_is_tried_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    account = install(monkeypatch, FakeSnowflake())
+    collector = _collector()
+    with collector:
+        assert_complete(collector.collect_v2()[1])
+    account.refuse_login = True
+    account.attempts.clear()
+    _, manifest = collector.collect_v2()
+
+    assert len(account.attempts) == 1
+    assert manifest.is_complete is False
+
+
+def test_the_next_run_may_log_in_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    account = install(monkeypatch, FakeSnowflake(refuse_login=True))
+    collector = _collector()
+    collector.collect_v2()
+    account.refuse_login = False
+    _, manifest = collector.collect_v2()
+
+    assert len(account.attempts) == 2
+    assert_complete(manifest)
 
 
 # ── The run as a whole ─────────────────────────────────────────────

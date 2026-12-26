@@ -50,10 +50,12 @@ from evidentia_core.conmon.series import (
     TIMESTAMP_SOURCE_METADATA_KEY,
     TIMESTAMP_SOURCE_RECORD,
 )
-from evidentia_core.models.common import current_version, utc_now
+from evidentia_core.models.common import current_version, enum_value, utc_now
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.models.finding import SecurityFinding
+from evidentia_core.oscal.digest import digest_json
 
+from evidentia_collectors._copies import entry_sha256, without_copies
 from evidentia_collectors._paths import is_reserved_device_name
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors._xml import parse_defused_xml
@@ -186,7 +188,11 @@ class NessusHost:
 
 @dataclass(frozen=True)
 class NessusReportItem:
-    """One ``<ReportItem>``: a single plugin result against one host."""
+    """One ``<ReportItem>``: a single plugin result against one host.
+
+    ``entry_sha256`` covers the item and what its ``<ReportHost>`` says about
+    the host. ``host_end`` comes from there too, see :class:`NessusHost`.
+    """
 
     host_name: str
     host_ip: str | None
@@ -205,6 +211,8 @@ class NessusReportItem:
     cvss3_base_score: float | None = None
     solution: str = ""
     problems: tuple[str, ...] = ()
+    entry_sha256: str = ""
+    host_end: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -303,6 +311,9 @@ def parse_nessus(xml_bytes: bytes) -> ParsedScan:
                     host_end=host_end,
                 )
             )
+            # Two scans of a host, or two hosts with one name, have a block each. An item
+            # repeats another only if the two blocks say the same about the host.
+            block = [host_el.attrib, *(entry_sha256(child) for child in host_el if child.tag != "ReportItem")]
 
             for item_el in host_el.findall("ReportItem"):
                 cve_list = [
@@ -339,6 +350,8 @@ def parse_nessus(xml_bytes: bytes) -> ParsedScan:
                         cvss3_base_score=cvss3_score,
                         solution=_child_text(item_el, "solution"),
                         problems=tuple(problems),
+                        entry_sha256=digest_json([block, entry_sha256(item_el)]),
+                        host_end=host_end,
                     )
                 )
 
@@ -376,6 +389,7 @@ def _build_finding(
         "cve": item.cve,
         "cvss3_base_score": item.cvss3_base_score,
         "plugin_output": trimmed_output,
+        "entry_sha256": item.entry_sha256,
     }
     if len(item.plugin_output) > plugin_output_max_chars:
         raw_data["plugin_output_full_length"] = len(item.plugin_output)
@@ -433,22 +447,21 @@ def _collect_from_bytes(
         source_system_id=parsed.report_name,
     )
 
-    # Per-host resolved collected_at: the host's own HOST_END when parseable,
-    # else `now`: every finding on that host shares its host's timestamp.
-    resolved_host_end: dict[str, datetime] = {
-        host.name: (host.host_end if host.host_end is not None else now) for host in parsed.hosts
-    }
-    findings = [
-        _build_finding(
-            item,
-            context=context,
-            collected_at=resolved_host_end.get(item.host_name, now),
-            plugin_output_max_chars=plugin_output_max_chars,
-        )
-        for item in parsed.items
-    ]
-
     record = RunRecord()
+    findings = without_copies(
+        [
+            _build_finding(
+                item,
+                context=context,
+                collected_at=item.host_end or now,
+                plugin_output_max_chars=plugin_output_max_chars,
+            )
+            for item in parsed.items
+        ],
+        record,
+        "report items",
+    )
+
     hosts_missing_end = [host.name for host in parsed.hosts if host.host_end is None]
     if hosts_missing_end:
         record.warn(
@@ -491,7 +504,7 @@ def _collect_from_bytes(
                 resource_type="report_item",
                 scanned=len(parsed.items),
                 matched_filter=len(parsed.items),
-                collected=len(parsed.items),
+                collected=len(findings),
             ),
         ],
         total_findings=len(findings),
@@ -499,15 +512,12 @@ def _collect_from_bytes(
         **record.manifest_fields(COLLECTOR_ID),
     )
 
-    items_by_severity: dict[str, int] = {}
-    for item in parsed.items:
-        severity_value = nessus_severity_to_severity(item.severity).value
-        items_by_severity[severity_value] = items_by_severity.get(severity_value, 0) + 1
+    items_by_severity = dict(Counter(enum_value(finding.severity) for finding in findings))
     artifact_collected_at = parsed.latest_host_end or now
 
     artifact = EvidenceArtifact(
         title=f"Nessus scan report: {parsed.report_name}",
-        description=(f"Nessus vulnerability scan of {len(parsed.hosts)} host(s), {len(parsed.items)} finding(s)."),
+        description=(f"Nessus vulnerability scan of {len(parsed.hosts)} host(s), {len(findings)} finding(s)."),
         evidence_type=EvidenceType.TEST_RESULT,
         source_system="nessus",
         collected_by=COLLECTOR_ID,

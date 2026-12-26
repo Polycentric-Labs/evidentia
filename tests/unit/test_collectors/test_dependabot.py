@@ -324,6 +324,32 @@ def test_manifest_empty_set_attestation_when_no_alerts() -> None:
     assert "github-dependabot-alerts" in manifest.empty_categories
 
 
+def test_a_filter_that_left_every_alert_out_attests_nothing() -> None:
+    alerts = [
+        _make_alert(number=1, state="dismissed", dismissed_reason="tolerable_risk"),
+        _make_alert(number=2, state="dismissed", dismissed_reason="no_bandwidth"),
+        _make_alert(number=3, state="auto_dismissed"),
+    ]
+
+    findings, manifest = _make_collector(alerts=alerts).collect_v2(
+        include_dismissed=False, include_auto_dismissed=False
+    )
+
+    assert findings == []
+    assert manifest.empty_categories == []
+    assert manifest.warnings == [
+        "dependabot alerts: the filters left out all 3 that GitHub has (dismissed: 2, auto_dismissed: 1)"
+    ]
+    assert manifest.is_complete
+
+
+def test_a_filter_with_nothing_to_leave_out_still_attests_an_empty_list() -> None:
+    _, manifest = _make_collector(alerts=[]).collect_v2(include_dismissed=False, include_auto_dismissed=False)
+
+    assert manifest.empty_categories == ["github-dependabot-alerts"]
+    assert manifest.warnings == []
+
+
 def test_collection_context_populated_on_findings() -> None:
     collector = _make_collector(alerts=[_make_alert()])
     findings, manifest = collector.collect_v2()

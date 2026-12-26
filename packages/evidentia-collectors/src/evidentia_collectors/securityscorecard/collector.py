@@ -337,14 +337,14 @@ class SecurityScorecardCollector(BaseSaaSCollector):
             record.error(f"companies: read 1 of {len(entries)} portfolios because no portfolio_id was given")
         return portfolio_id
 
-    def _paginate_portfolio(self, portfolio_id: str, record: RunRecord) -> list[Any]:
-        """Walk the portfolio companies endpoint via page+per_page.
+    def _paginate_portfolio(self, portfolio_id: str, record: RunRecord, out: list[Any]) -> None:
+        """Read the companies of a portfolio into ``out`` via page+per_page.
 
         A response without ``page_count`` is the last page. Stopping for
         any other reason goes into ``record``, and so does a reported
-        total above what was read.
+        total above what was read. An error leaves the pages before it
+        in ``out``.
         """
-        out: list[Any] = []
         page = 1
         prev_count = 0
         while True:
@@ -370,15 +370,16 @@ class SecurityScorecardCollector(BaseSaaSCollector):
             page_count = data.get("page_count")
             more = isinstance(page_count, int) and page < page_count
             if record.reached("max_companies", self._max_companies, len(out), more=more, what="companies"):
-                return out[: self._max_companies]
+                del out[self._max_companies :]
+                return
             if not more:
                 record.expect(data.get("total_count", data.get("total")), len(out), "companies")
-                return out
+                return
             # A page that adds nothing while more are promised would
             # otherwise be asked for again and again.
             if len(out) <= prev_count:
                 record.error(f"companies: page {page} of {page_count} was empty, so later pages were not read")
-                return out
+                return
             prev_count = len(out)
             page += 1
 
@@ -411,43 +412,33 @@ class SecurityScorecardCollector(BaseSaaSCollector):
         findings: list[SecurityFinding] = []
         record = RunRecord()
         record.warn("not read by this collector: factor scores, historical grades")
-        scanned = 0
+        rows: list[Any] = []
         portfolio_id: str | None = None
         try:
             portfolio_id = self._resolve_portfolio_id(record)
-            companies = record.objects(self._paginate_portfolio(portfolio_id, record), "companies")
-            scanned = len(companies)
-            for c in companies:
-                findings.extend(self._company_to_findings(c, context))
-        except SecurityScorecardAuthError:
+            self._paginate_portfolio(portfolio_id, record, rows)
+        except (SecurityScorecardAuthError, SecurityScorecardConnectionError, SecurityScorecardQueryError) as exc:
+            # A token that is refused at once is fatal. Later on, an error only
+            # ends the list: the companies read before it stay.
+            fatal = isinstance(exc, SecurityScorecardAuthError) and not rows
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message="SecurityScorecard authentication failed",
-                evidentia={
-                    "run_id": run_id,
-                    "collector_id": COLLECTOR_ID,
-                },
+                message=(
+                    "SecurityScorecard authentication failed"
+                    if fatal
+                    else f"SecurityScorecard portfolio collection failed: {exc!r}"
+                ),
+                evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
+                error={"type": type(exc).__name__, "message": str(exc)},
             )
-            raise
-        except (
-            SecurityScorecardConnectionError,
-            SecurityScorecardQueryError,
-        ) as exc:
+            if fatal:
+                raise
             record.error(f"portfolio: {exc}")
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=(f"SecurityScorecard portfolio collection failed: {exc!r}"),
-                evidentia={
-                    "run_id": run_id,
-                    "collector_id": COLLECTOR_ID,
-                },
-                error={
-                    "type": type(exc).__name__,
-                    "message": str(exc),
-                },
-            )
+        companies = record.objects(rows, "companies")
+        scanned = len(companies)
+        for c in companies:
+            findings.extend(self._company_to_findings(c, context))
 
         manifest = CollectionManifest(
             run_id=run_id,

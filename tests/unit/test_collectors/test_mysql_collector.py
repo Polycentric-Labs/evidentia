@@ -96,6 +96,11 @@ def _baseline_responses() -> dict[str, Any]:
             ("max_connections", "200"),
             ("max_user_connections", "100"),
         ],
+        # information_schema.PLUGINS (excerpt)
+        "information_schema.PLUGINS": [
+            ("InnoDB", "STORAGE ENGINE", "ACTIVE"),
+            ("keyring_file", "KEYRING", "ACTIVE"),
+        ],
     }
 
 

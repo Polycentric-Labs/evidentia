@@ -67,6 +67,40 @@ The rulesets are open to every token that can see the repository. Without admin
 rights, a branch whose rulesets do not meet the control is therefore `UNKNOWN`,
 not `FAIL`.
 
+`OSPS-AC-03.01` asks whether direct commits are kept out, so a branch protection
+rule meets it only with one of these settings: a pull request before merging, a
+locked branch, or a limit on who may push that names nobody. A limit that names
+somebody does not count without the pull request, because those people push
+directly. A rule that only asks for status checks or signed commits still accepts
+a direct push. In a ruleset, the rules `pull_request`, `merge_queue`, `update` and
+`workflows` count. GitHub's REST API does not show whether a branch protection
+rule asks for a merge queue, so check that by hand when such a rule gets a `FAIL`.
+
+A branch protection rule that meets the check can still make exceptions:
+
+- Administrators, and custom roles that may bypass branch protections, are exempt
+  until the rule has "Do not allow bypassing the above settings" switched on. A
+  limit on who may push never stops an administrator.
+- The pull request requirement can have a list of users, teams and apps that may
+  skip it. If the rule also limits who may push, they have to be on that list too.
+
+The `PASS` then ends its title with "with exceptions" and names them in the
+description and in `raw_data`, under `protection_exceptions`.
+
+A ruleset has a bypass list of its own, and GitHub's answer does not show who is
+on it. A `PASS` that rests on a ruleset therefore ends its title with "with
+possible exceptions", and `raw_data` says the same under `ruleset_exceptions`.
+Look the list up in the settings of the ruleset. If a branch protection rule makes
+exceptions as well, the description names them too: these people can push directly
+unless a ruleset binds them.
+
+`OSPS-VM-05.03` (Dependabot alerts) needs admin rights as well, and
+`OSPS-VM-06.02` (code scanning) needs a token that may read code scanning alerts.
+GitHub answers a token without that right with the same status as a repository
+without the feature. These two checks are therefore `FAIL` only when the message
+in the answer says that the feature is off, or that no scan has reported results
+yet, and `UNKNOWN` for every other refusal. The finding quotes GitHub's reason.
+
 **Gap analysis against the OSPS catalog** measures your control inventory
 against the full Baseline at a chosen maturity level — including the controls
 that are *not* observable from the GitHub API (process + policy controls you

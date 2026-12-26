@@ -16,6 +16,7 @@ public-surface walkthrough and credential handling.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -102,6 +103,12 @@ _DIRECTORY_FIELDS = (
     "archived,isAdmin,isDelegatedAdmin,isEnrolledIn2Sv,isEnforcedIn2Sv,"
     "lastLoginTime,creationTime,orgUnitPath)"
 )
+
+# The answers that the findings need: whether an account is in use and its roles
+# from every listed user, and 2-Step Verification from the active ones.
+_STATE_FLAGS = ("suspended", "archived")
+_ROLE_FLAGS = ("isAdmin", "isDelegatedAdmin")
+_TWO_SV_FLAGS = ("isEnrolledIn2Sv", "isEnforcedIn2Sv")
 
 _DIRECTORY_PATH = "/admin/directory/v1/users"
 _REPORTS_LOGIN_PATH = "/admin/reports/v1/activity/users/all/applications/login"
@@ -214,7 +221,8 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "Verification and login-activity findings record `truncated`, "
             "and the run manifest is incomplete and names the limit, so a "
             "reviewer can tell a capped run from a complete one. A 2-Step "
-            "Verification check cannot pass on a capped user list."
+            "Verification check cannot pass on a capped user list, and the "
+            "login-activity finding stays open on a capped event list."
         ),
     },
 ]
@@ -230,6 +238,11 @@ def _rows(body: dict[str, Any], key: str, kinds: tuple[str, ...]) -> list[Any] |
         return []
     rows = body.get(key)
     return rows if isinstance(rows, list) else None
+
+
+def _gap(record: RunRecord, what: str, limit: str, value: int) -> str:
+    """Word why a list may go on after its last entry."""
+    return f"{what} list " + (f"cut short at {limit}={value}" if limit in record.limits else "incomplete")
 
 
 def _parse_timestamp(value: Any) -> datetime | None:
@@ -248,9 +261,21 @@ def _parse_timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _is_active(user: dict[str, Any]) -> bool:
-    """Return True when the account is active: not suspended, not archived."""
-    return not user.get("suspended", False) and not user.get("archived", False)
+def _all_true(*answers: Any) -> bool | None:
+    """Say whether every answer is a yes. ``None`` means that an unreadable one decides it."""
+    if any(answer is False for answer in answers):
+        return False
+    return True if all(answer is True for answer in answers) else None
+
+
+def _is_active(user: dict[str, Any]) -> bool | None:
+    """Say whether the account is active: not suspended, not archived. ``None``: nobody can tell."""
+    states = [user.get(flag) for flag in _STATE_FLAGS]
+    return _all_true(*(not state if isinstance(state, bool) else None for state in states))
+
+
+def _is_active_super_admin(user: dict[str, Any]) -> bool | None:
+    return _all_true(user.get("isAdmin"), _is_active(user))
 
 
 def _never_signed_in(user: dict[str, Any]) -> bool:
@@ -269,7 +294,7 @@ def _never_signed_in(user: dict[str, Any]) -> bool:
 def _is_inactive(user: dict[str, Any], threshold: datetime) -> bool | None:
     """Return True when an active account is inactive against the threshold.
 
-    ``None`` means that the time which decides it cannot be read.
+    ``None`` means that its state or the time which decides it cannot be read.
 
     Inactive means active, and either (never signed in, with a
     creationTime older than the threshold) or (has signed in before, with
@@ -278,14 +303,41 @@ def _is_inactive(user: dict[str, Any], threshold: datetime) -> bool | None:
     so a recently created user who has not yet signed in does not count
     as inactive.
     """
-    if not _is_active(user):
-        return False
     deciding = _parse_timestamp(user.get("creationTime" if _never_signed_in(user) else "lastLoginTime"))
-    return None if deciding is None else deciding < threshold
+    return _all_true(_is_active(user), None if deciding is None else deciding < threshold)
 
 
-def _active_super_admins(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [user for user in users if user.get("isAdmin") and _is_active(user)]
+def _answers(users: list[dict[str, Any]], flag: str) -> Counter[bool | None]:
+    """How many users have a yes, how many a no, and how many ``None``: nothing readable.
+
+    Google sends a false as it sends a true, so a missing flag is not a no.
+    """
+    return Counter(value if isinstance(value := user.get(flag), bool) else None for user in users)
+
+
+def _aside(unknown: int) -> str:
+    """Word next to a count for how many accounts nobody can tell."""
+    return f" ({unknown} unknown)" if unknown else ""
+
+
+def _counted(answers: Counter[bool | None], what: str) -> str:
+    return f"{answers[True]} {what}{_aside(answers[None])}"
+
+
+def _actor_address(item: dict[str, Any]) -> str | None:
+    """Who signed in. Empty when Google names no address, ``None`` when it cannot be read."""
+    actor = item.get("actor") or {}
+    address = (actor.get("email") or "") if isinstance(actor, dict) else None
+    return address if isinstance(address, str) else None
+
+
+def _event_names(item: dict[str, Any]) -> list[str | None]:
+    """The name of each event in one login entry. ``None`` stands for what cannot be read."""
+    events = item.get("events")
+    if not isinstance(events, list):
+        return [None]
+    names = [event.get("name") if isinstance(event, dict) else None for event in events]
+    return [name if name and isinstance(name, str) else None for name in names]
 
 
 def _sample_emails(users: list[dict[str, Any]]) -> list[str]:
@@ -464,11 +516,15 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 return users, True
             page_token = next_token
 
-    def _fetch_login_events(self, record: RunRecord) -> tuple[list[dict[str, Any]], bool]:
-        """Paginate the Reports API's login activity feed, like the directory."""
+    def _fetch_login_events(self, record: RunRecord) -> tuple[list[dict[str, Any]], int, bool]:
+        """Paginate the Reports API's login activity feed, like the directory.
+
+        Next to the entries, returns how many others were no JSON objects, and
+        whether the list may go on after the last one.
+        """
         start_time = (self._now - timedelta(days=self._login_window_days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         events: list[dict[str, Any]] = []
-        lost = False
+        not_read = 0
         page_token: str | None = None
         page_index = 0
         while True:
@@ -480,9 +536,9 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             rows = _rows(data, "items", _REPORTS_KINDS)
             if rows is None:
                 record.error("login-activity: the Reports API answered without a list of events")
-                return events, True
+                return events, not_read, True
             page_items = record.objects(rows, "login-activity")
-            lost = lost or len(page_items) < len(rows)
+            not_read += len(rows) - len(page_items)
             _log.info(
                 action=EventAction.COLLECT_PAGE_FETCHED,
                 message=(f"Google Workspace Reports page {page_index} fetched: {len(page_items)} event(s)"),
@@ -498,9 +554,9 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             next_token = data.get("nextPageToken")
             limit = self._max_login_events
             if record.reached("max_login_events", limit, len(events), more=bool(next_token), what="login-activity"):
-                return events[:limit], True
+                return events[:limit], not_read, True
             if not next_token:
-                return events, lost
+                return events, not_read, False
             if next_token == page_token:
                 _log.warning(
                     action=EventAction.COLLECT_ABORTED,
@@ -509,7 +565,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                     evidentia={"resource": "google-workspace-login-event", "page": page_index},
                 )
                 record.error("login-activity: Google repeated the token for the next page, so it was not read")
-                return events, True
+                return events, not_read, True
             page_token = next_token
 
     # ── High-level orchestration ────────────────────────────────────
@@ -655,19 +711,31 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         """Fetch the Directory users once and derive the five Directory findings."""
         users, truncated = self._fetch_directory_users(record)
         self._last_directory_scanned = len(users)
-        if not truncated and not _active_super_admins(users):
-            record.error(
-                f"users: no active super admin among the {len(users)} listed, "
-                "and every account has one, so the token does not see all users"
-            )
-            truncated = True
+        active = [u for u in users if _is_active(u)]
+        needed = (((*_STATE_FLAGS, *_ROLE_FLAGS), users, "listed"), (_TWO_SV_FLAGS, active, "active"))
+        for flags, asked, which in needed:
+            for flag in flags:
+                if count := _answers(asked, flag)[None]:
+                    record.error(
+                        f"users: {count} of {len(asked)} {which} users have no readable {flag}, "
+                        "so nobody can tell whether it is true"
+                    )
         gap = ""
         if truncated:
-            limit = f"cut short at max_users={self._max_users}"
-            gap = f"user list {limit if 'max_users' in record.limits else 'incomplete'}"
+            gap = _gap(record, "user", "max_users", self._max_users)
+        elif not any(_is_active_super_admin(u) for u in users):
+            if any(_is_active_super_admin(u) is None for u in users):
+                # One of these users may be the super admin that every account has.
+                gap = "user list may be incomplete"
+            else:
+                gap = "user list incomplete"
+                record.error(
+                    f"users: no active super admin among the {len(users)} listed, "
+                    "and every account has one, so the token does not see all users"
+                )
 
         findings: list[SecurityFinding] = [
-            self._user_inventory_finding(users, truncated, context),
+            self._user_inventory_finding(users, bool(gap), context),
         ]
         findings.extend(self._inactive_accounts_finding(users, context, record))
         findings.append(self._admin_accounts_finding(users, context))
@@ -683,11 +751,29 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         token missing the Reports scope) is caught by the caller and
         treated as non-fatal.
         """
-        events, truncated = self._fetch_login_events(record)
+        events, not_read, more = self._fetch_login_events(record)
         self._last_login_scanned = len(events)
-        if truncated and not events:
+        if more and not (events or not_read):
             return []
-        return [self._login_activity_finding(events, truncated, context)]
+        no_name = sum(None in _event_names(item) for item in events)
+        no_actor = sum(_actor_address(item) is None for item in events)
+        if no_name:
+            record.error(
+                f"login-activity: {no_name} of {len(events)} entries have an event without a readable name, "
+                "so nobody can tell whether it was suspicious"
+            )
+        if no_actor:
+            record.error(f"login-activity: {no_actor} of {len(events)} entries have no readable actor")
+        return [
+            self._login_activity_finding(
+                events,
+                context,
+                unreadable=no_name,
+                not_read=not_read,
+                actors_unknown=no_actor,
+                gap=_gap(record, "event", "max_login_events", self._max_login_events) if more else "",
+            )
+        ]
 
     def _user_inventory_finding(
         self,
@@ -695,25 +781,29 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         truncated: bool,
         context: CollectionContext,
     ) -> SecurityFinding:
-        active = [u for u in users if _is_active(u)]
-        suspended = [u for u in users if u.get("suspended")]
-        archived = [u for u in users if u.get("archived")]
-        super_admins = [u for u in users if u.get("isAdmin")]
-        delegated_admins = [u for u in users if u.get("isDelegatedAdmin")]
+        active = Counter(_is_active(u) for u in users)
+        suspended, archived = (_answers(users, flag) for flag in _STATE_FLAGS)
+        super_admins, delegated_admins = (_answers(users, flag) for flag in _ROLE_FLAGS)
         never_signed_in = [u for u in users if _never_signed_in(u)]
+        unjudged = ""
+        if active[None]:
+            unjudged = (
+                f"For {active[None]} account(s) nobody can tell whether they are active, because Google sent "
+                "no readable suspended or archived. "
+            )
 
         return SecurityFinding(
             title=(
                 f"Google Workspace user inventory: {len(users)} total, "
-                f"{len(active)} active, {len(suspended)} suspended, "
-                f"{len(archived)} archived"
+                f"{_counted(active, 'active')}, {_counted(suspended, 'suspended')}, "
+                f"{_counted(archived, 'archived')}"
             ),
             description=(
                 f"The Directory API's users.list returned {len(users)} "
                 f"account(s) for customer {self._customer} (capped at "
-                f"{self._max_users}), including {len(super_admins)} super "
-                f"admin(s) and {len(delegated_admins)} delegated admin(s). "
-                "AC-2 evidence: review the active list against the "
+                f"{self._max_users}), including {_counted(super_admins, 'super admin(s)')} "
+                f"and {_counted(delegated_admins, 'delegated admin(s)')}. "
+                f"{unjudged}AC-2 evidence: review the active list against the "
                 "intended principals, and confirm suspended or archived "
                 "accounts carry no live application access."
             ),
@@ -728,11 +818,16 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             collection_context=context,
             raw_data={
                 "total": len(users),
-                "active": len(active),
-                "suspended": len(suspended),
-                "archived": len(archived),
-                "super_admins": len(super_admins),
-                "delegated_admins": len(delegated_admins),
+                "active": active[True],
+                "active_unknown": active[None],
+                "suspended": suspended[True],
+                "suspended_unknown": suspended[None],
+                "archived": archived[True],
+                "archived_unknown": archived[None],
+                "super_admins": super_admins[True],
+                "super_admins_unknown": super_admins[None],
+                "delegated_admins": delegated_admins[True],
+                "delegated_admins_unknown": delegated_admins[None],
                 "never_signed_in": len(never_signed_in),
                 "max_users": self._max_users,
                 "truncated": truncated,
@@ -744,27 +839,36 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
     ) -> list[SecurityFinding]:
         threshold = self._now - timedelta(days=self._inactive_threshold_days)
         inactive = [u for u in users if _is_inactive(u, threshold)]
-        if not_judged := sum(_is_inactive(u, threshold) is None for u in users):
-            active = sum(_is_active(u) for u in users)
+        unknown = [u for u in users if _is_inactive(u, threshold) is None]
+        if no_time := sum(_is_active(u) is True for u in unknown):
+            active = sum(_is_active(u) is True for u in users)
             record.error(
-                f"inactive accounts: {not_judged} of {active} active users have no readable sign-in or "
+                f"inactive accounts: {no_time} of {active} active users have no readable sign-in or "
                 "creation time, so nobody can tell whether they are inactive"
+            )
+        if no_state := len(unknown) - no_time:
+            record.error(
+                f"inactive accounts: nobody can tell whether {no_state} of {len(users)} listed users are "
+                "inactive, because they have no readable suspended or archived"
             )
         if not inactive:
             return []
         count = len(inactive)
+        more = ""
+        if unknown:
+            more = f"For {len(unknown)} more nobody can tell, because Google sent no readable state or time. "
         return [
             SecurityFinding(
                 title=(
                     f"Google Workspace inactive accounts: {count} active "
                     f"account(s) inactive past {self._inactive_threshold_days} "
-                    "days"
+                    "days" + (f", {len(unknown)} unknown" if unknown else "")
                 ),
                 description=(
                     f"{count} active account(s) for customer {self._customer} "
                     f"have not signed in, or have never signed in and were "
                     f"created, more than {self._inactive_threshold_days} days "
-                    "ago. AC-2(3) Account Management (disable inactive "
+                    f"ago. {more}AC-2(3) Account Management (disable inactive "
                     "accounts): review each account for continued need and "
                     "disable or remove it if none exists."
                 ),
@@ -779,6 +883,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 collection_context=context,
                 raw_data={
                     "count": count,
+                    "unknown": len(unknown),
                     "threshold_days": self._inactive_threshold_days,
                     "sample_inactive": _sample_emails(inactive),
                 },
@@ -786,10 +891,14 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         ]
 
     def _admin_accounts_finding(self, users: list[dict[str, Any]], context: CollectionContext) -> SecurityFinding:
-        super_admins = [u for u in users if u.get("isAdmin")]
-        delegated_admins = [u for u in users if u.get("isDelegatedAdmin")]
-        n_super = len(super_admins)
-        n_delegated = len(delegated_admins)
+        super_admins, delegated_admins = (_answers(users, flag) for flag in _ROLE_FLAGS)
+        n_super = super_admins[True]
+        n_delegated = delegated_admins[True]
+        more = "".join(
+            f"Google sent no readable {flag} for {answers[None]} account(s), so there may be more. "
+            for flag, answers in zip(_ROLE_FLAGS, (super_admins, delegated_admins), strict=True)
+            if answers[None]
+        )
         if n_super > 10:
             severity = Severity.HIGH
         elif n_super > 5:
@@ -799,11 +908,14 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         compliance = ComplianceStatus.WARNING if n_super > 5 else ComplianceStatus.UNKNOWN
 
         return SecurityFinding(
-            title=(f"Google Workspace admin accounts: {n_super} super admin(s), {n_delegated} delegated admin(s)"),
+            title=(
+                f"Google Workspace admin accounts: {_counted(super_admins, 'super admin(s)')}, "
+                f"{_counted(delegated_admins, 'delegated admin(s)')}"
+            ),
             description=(
                 f"{n_super} account(s) carry isAdmin (super admin) and "
                 f"{n_delegated} carry isDelegatedAdmin for customer "
-                f"{self._customer}. AC-6 Least Privilege: the super admin "
+                f"{self._customer}. {more}AC-6 Least Privilege: the super admin "
                 "count should stay minimal; AC-2 evidence: each admin "
                 "assignment should trace to a documented business need."
             ),
@@ -818,35 +930,50 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             collection_context=context,
             raw_data={
                 "super_admins": n_super,
+                "super_admins_unknown": super_admins[None],
                 "delegated_admins": n_delegated,
-                "sample_super_admins": _sample_emails(super_admins),
-                "sample_delegated_admins": _sample_emails(delegated_admins),
+                "delegated_admins_unknown": delegated_admins[None],
+                "sample_super_admins": _sample_emails([u for u in users if u.get("isAdmin") is True]),
+                "sample_delegated_admins": _sample_emails([u for u in users if u.get("isDelegatedAdmin") is True]),
             },
         )
 
     def _admin_2sv_finding(self, users: list[dict[str, Any]], gap: str, context: CollectionContext) -> SecurityFinding:
         """Judge the active super admins. ``gap`` says why users may be missing from the list."""
-        active_super_admins = _active_super_admins(users)
-        without_2sv = [u for u in active_super_admins if not u.get("isEnrolledIn2Sv")]
-        not_enforced = [u for u in active_super_admins if not u.get("isEnforcedIn2Sv")]
+        active_super_admins = [u for u in users if _is_active_super_admin(u)]
+        without_2sv = [u for u in active_super_admins if u.get("isEnrolledIn2Sv") is False]
+        not_enforced = _answers(active_super_admins, "isEnforcedIn2Sv")[False]
+        # An account counts here too when nobody can tell whether it is an active super admin.
+        perhaps_admins = [u for u in users if _is_active_super_admin(u) is None]
+        unknown, enforcement_unknown = (
+            _answers(active_super_admins, flag)[None] + sum(u.get(flag) is not True for u in perhaps_admins)
+            for flag in _TWO_SV_FLAGS
+        )
         if without_2sv:
             verdict = failed(Severity.HIGH)
-        elif gap:
+        elif gap or unknown or not active_super_admins:
             verdict = NOT_DETERMINED
         else:
             verdict = PASSED
         counted = "no active super admin seen"
         if active_super_admins:
             counted = f"{len(without_2sv)} of {len(active_super_admins)} active super admin(s) not enrolled"
+        if unknown:
+            counted += f", {unknown} unknown"
         more = f"There may be more: {gap}. " if gap else ""
+        if unknown:
+            more += (
+                f"For {unknown} account(s) nobody can tell, because Google sent no "
+                "readable isAdmin, isEnrolledIn2Sv, suspended or archived. "
+            )
 
         return SecurityFinding(
             title=verdict.title("Google Workspace super admin 2-Step Verification", counted, gap),
             description=(
                 f"{len(without_2sv)} of {len(active_super_admins)} active "
                 f"super admin account(s) for customer {self._customer} do "
-                f"not have isEnrolledIn2Sv set; {len(not_enforced)} do not "
-                f"have isEnforcedIn2Sv set. {more}IA-2 requires multi-factor "
+                f"not have isEnrolledIn2Sv set; {not_enforced} do not "
+                f"have isEnforcedIn2Sv set{_aside(enforcement_unknown)}. {more}IA-2 requires multi-factor "
                 "authentication for privileged accounts; an unenrolled "
                 "super admin is the highest-value target in the tenant and "
                 "should be remediated first."
@@ -863,7 +990,9 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             raw_data={
                 "super_admins": len(active_super_admins),
                 "super_admins_without_2sv": len(without_2sv),
-                "super_admins_not_enforced": len(not_enforced),
+                "super_admins_not_enforced": not_enforced,
+                "super_admins_enforcement_unknown": enforcement_unknown,
+                "super_admins_unknown": unknown,
                 "sample_without_2sv": _sample_emails(without_2sv),
                 "truncated": bool(gap),
             },
@@ -874,23 +1003,45 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
     ) -> SecurityFinding:
         """Judge all active users. ``gap`` says why users may be missing from the list."""
         active = [u for u in users if _is_active(u)]
-        enrolled = [u for u in active if u.get("isEnrolledIn2Sv")]
-        enforced = [u for u in active if u.get("isEnforcedIn2Sv")]
-        n_active = len(active)
+        perhaps_active = [u for u in users if _is_active(u) is None]
+        enrollment = _answers(active, "isEnrolledIn2Sv")
+        perhaps = _answers(perhaps_active, "isEnrolledIn2Sv")
+        enforcement = _answers(active, "isEnforcedIn2Sv")
+        enrolled, enforced, unknown = enrollment[True], enforcement[True], enrollment[None]
+        # A rate counts the users with an answer only. With none it does not exist.
+        known = enrolled + enrollment[False]
+        enforcement_known = enforced + enforcement[False]
 
-        verdict = judge_share(len(enrolled), n_active - len(enrolled), 0, more_users=bool(gap))
-        enrollment_rate = round(len(enrolled) / n_active, 4) if n_active else None
-        enforcement_rate = round(len(enforced) / n_active, 4) if n_active else None
+        verdict = judge_share(
+            enrolled,
+            enrollment[False],
+            unknown + perhaps[None],
+            more_users=bool(gap),
+            perhaps_enrolled=perhaps[True],
+            perhaps_without=perhaps[False],
+        )
+        enrollment_rate = round(enrolled / known, 4) if known else None
+        enforcement_rate = round(enforced / enforcement_known, 4) if enforcement_known else None
         pct = f"{enrollment_rate * 100:.1f}%" if enrollment_rate is not None else "n/a"
-        counted = f"{len(enrolled)}/{n_active} active users ({pct})"
+        left_out = unknown + len(perhaps_active)
+        counted = f"{enrolled}/{known} {'known ' if left_out else ''}active users ({pct})"
+        if left_out:
+            counted += f", {left_out} unknown"
         more = f"There may be more: {gap}. " if gap else ""
+        if unknown:
+            more += f"Google sent no readable isEnrolledIn2Sv for {unknown} more. "
+        if perhaps_active:
+            more += (
+                f"For {len(perhaps_active)} more nobody can tell whether they are active, because Google sent "
+                "no readable suspended or archived. "
+            )
 
         return SecurityFinding(
             title=verdict.title("Google Workspace 2-Step Verification enrollment", counted, gap),
             description=(
-                f"{len(enrolled)} of {n_active} active account(s) for "
+                f"{enrolled} of {known} active account(s) for "
                 f"customer {self._customer} have isEnrolledIn2Sv set ({pct}); "
-                f"{len(enforced)} have isEnforcedIn2Sv set. {more}IA-2 requires "
+                f"{_counted(enforcement, 'have isEnforcedIn2Sv set')}. {more}IA-2 requires "
                 "multi-factor authentication; an enrollment rate below 95% "
                 "indicates partial coverage and warrants operator follow-up."
             ),
@@ -904,9 +1055,12 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             control_mappings=list(TWO_SV_ENROLLMENT_MAPPINGS),
             collection_context=context,
             raw_data={
-                "active_users": n_active,
-                "enrolled": len(enrolled),
-                "enforced": len(enforced),
+                "active_users": len(active),
+                "active_unknown": len(perhaps_active),
+                "enrolled": enrolled,
+                "enforced": enforced,
+                "enforcement_unknown": enforcement[None],
+                "unknown": unknown,
                 "enrollment_rate": enrollment_rate,
                 "enforcement_rate": enforcement_rate,
                 "truncated": bool(gap),
@@ -916,21 +1070,27 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
     def _login_activity_finding(
         self,
         events: list[dict[str, Any]],
-        truncated: bool,
         context: CollectionContext,
+        *,
+        unreadable: int,
+        not_read: int,
+        actors_unknown: int,
+        gap: str,
     ) -> SecurityFinding:
+        """Count the login entries.
+
+        ``unreadable`` of them have an event without a readable name, and
+        ``actors_unknown`` no readable actor. ``not_read`` more were no JSON
+        objects, and ``gap`` says why the list may go on.
+        """
         by_event: dict[str, int] = {}
         actors: set[str] = set()
         login_failures = 0
         suspicious = 0
         for item in events:
-            actor_email = (item.get("actor") or {}).get("email")
-            if actor_email:
-                actors.add(actor_email)
-            for event in item.get("events") or []:
-                name = event.get("name")
-                if not name:
-                    continue
+            if address := _actor_address(item):
+                actors.add(address)
+            for name in filter(None, _event_names(item)):
                 by_event[name] = by_event.get(name, 0) + 1
                 if name == "login_failure":
                     login_failures += 1
@@ -938,14 +1098,32 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                     suspicious += 1
 
         start_time = (self._now - timedelta(days=self._login_window_days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        unjudged = "so nobody can tell whether they were suspicious."
+        # What is missing, in short for the title and then as a sentence.
+        missing = [
+            (short, sentence)
+            for there, short, sentence in (
+                (unreadable, f"{unreadable} unreadable", f"{unreadable} event(s) have no readable name, {unjudged}"),
+                (not_read, f"{not_read} more not read", f"{not_read} more event(s) were not JSON objects, {unjudged}"),
+                (
+                    actors_unknown,
+                    f"{actors_unknown} without a readable actor",
+                    f"{actors_unknown} event(s) have no readable actor, so there may be more actors.",
+                ),
+                (gap, gap, f"There may be more: {gap}."),
+            )
+            if there
+        ]
         severity = Severity.MEDIUM if suspicious > 0 else Severity.INFORMATIONAL
-        status = FindingStatus.ACTIVE if suspicious > 0 else FindingStatus.RESOLVED
+        # Only a feed that was read whole can show that nothing suspicious happened.
+        status = FindingStatus.ACTIVE if suspicious or missing else FindingStatus.RESOLVED
         compliance = ComplianceStatus.WARNING if suspicious > 0 else ComplianceStatus.UNKNOWN
 
         return SecurityFinding(
             title=(
                 f"Google Workspace login activity: {len(events)} event(s) "
                 f"over {self._login_window_days} days, {suspicious} suspicious"
+                + "".join(f", {short}" for short, _ in missing)
             ),
             description=(
                 f"The Reports API's login activity feed returned "
@@ -954,7 +1132,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 f"covering {len(actors)} distinct actor(s) and "
                 f"{login_failures} failed login(s). AU-6 evidence: "
                 f"{suspicious} event(s) matched the suspicious-activity set "
-                "and should be reviewed first."
+                "and should be reviewed first." + "".join(f" {sentence}" for _, sentence in missing)
             ),
             severity=severity,
             status=status,
@@ -972,8 +1150,11 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 "distinct_actors": len(actors),
                 "by_event": dict(sorted(by_event.items())),
                 "suspicious": suspicious,
+                "unreadable": unreadable,
+                "not_read": not_read,
+                "actors_unknown": actors_unknown,
                 "login_failures": login_failures,
                 "max_login_events": self._max_login_events,
-                "truncated": truncated,
+                "truncated": bool(missing),
             },
         )

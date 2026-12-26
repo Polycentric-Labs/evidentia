@@ -124,11 +124,11 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "title": ("Native Network Encryption is configured per-server"),
         "description": (
             "sqlnet.encryption_server / encryption_client parameters "
-            "are set in sqlnet.ora at OS level — not always "
-            "queryable via V$PARAMETER. The collector best-effort "
-            "queries V$PARAMETER but operators with non-default "
-            "sqlnet.ora placement should provide out-of-band "
-            "evidence of in-transit encryption posture."
+            "are set in sqlnet.ora at OS level. V$PARAMETER lists "
+            "initialization parameters, so they normally do not "
+            "appear there, and the check is then not determined. "
+            "Operators should provide the server's sqlnet.ora as "
+            "out-of-band evidence of in-transit encryption posture."
         ),
     },
 ]
@@ -812,26 +812,56 @@ class OracleCollector:
             settings: dict[str, str] = {str(r[0]): str(r[1] or "") for r in rows}
             server_setting = settings.get("sqlnet.encryption_server", "").upper()
             encryption_required = server_setting in {"REQUIRED", "REQUESTED"}
+            if server_setting:
+                shown = f"V$PARAMETER shows sqlnet.encryption_server = {server_setting}. "
+            else:
+                # The normal case: the setting is in sqlnet.ora, and
+                # V$PARAMETER lists initialization parameters.
+                shown = (
+                    "V$PARAMETER was asked for sqlnet.encryption_server and "
+                    "does not show it. The setting is in sqlnet.ora on the "
+                    "database server, which this collector does not read. "
+                    "If it is not there either, the default is ACCEPTED: "
+                    "traffic is encrypted only when the client asks for it. "
+                )
+                self._record.warn(
+                    "network encryption: V$PARAMETER does not show sqlnet.encryption_server; "
+                    "the setting is in sqlnet.ora on the server, which this collector does not read"
+                )
             return [
                 SecurityFinding(
-                    title=(f"Oracle network encryption: sqlnet.encryption_server={server_setting or 'UNSET'}"),
+                    title=(
+                        f"Oracle network encryption: sqlnet.encryption_server={server_setting}"
+                        if server_setting
+                        else "Oracle network encryption: not determined"
+                    ),
                     description=(
-                        f"sqlnet.encryption_server = "
-                        f"{server_setting or 'UNSET (default REJECTED)'}. "
-                        "SC-12 Cryptographic Key Establishment — "
+                        shown + "SC-12 Cryptographic Key Establishment: "
                         "encryption_server should be REQUIRED for "
-                        "untrusted-network deployments. UNSET / "
-                        "REJECTED means clear-text traffic is "
-                        "permitted. See BLIND_SPOT "
+                        "untrusted-network deployments. ACCEPTED and "
+                        "REJECTED permit clear-text traffic. See "
+                        "BLIND_SPOT "
                         "EVIDENTIA-ORACLE-NETWORK-ENCRYPTION-CLIENT "
                         "for parameter-availability caveats."
                     ),
-                    severity=(Severity.INFORMATIONAL if encryption_required else Severity.MEDIUM),
+                    severity=(
+                        Severity.INFORMATIONAL
+                        if encryption_required
+                        else Severity.MEDIUM
+                        if server_setting
+                        else Severity.LOW
+                    ),
                     status=(FindingStatus.RESOLVED if encryption_required else FindingStatus.ACTIVE),
-                    # v0.10.0: cleartext network (encryption_server
-                    # UNSET/REJECTED) fails the SC-12 check; REQUIRED
-                    # or REQUESTED passes.
-                    compliance_status=ComplianceStatus.PASS if encryption_required else ComplianceStatus.FAIL,
+                    # A server that permits clear text (ACCEPTED or
+                    # REJECTED) fails the SC-12 check; REQUIRED or
+                    # REQUESTED passes.
+                    compliance_status=(
+                        ComplianceStatus.PASS
+                        if encryption_required
+                        else ComplianceStatus.FAIL
+                        if server_setting
+                        else ComplianceStatus.UNKNOWN
+                    ),
                     source_system="oracle",
                     source_finding_id=(f"network-encryption:{self._cached_db}"),
                     resource_type="Oracle::Database",

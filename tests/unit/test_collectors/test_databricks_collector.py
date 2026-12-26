@@ -8,6 +8,7 @@ future v0.7.8 P0.x bucket as a follow-up to this scaffolding commit.
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -48,7 +49,7 @@ def _make_mock_cluster(
     *,
     cluster_id: str,
     cluster_name: str = "test-cluster",
-    spark_version: str = "15.4.x-lts-scala2.12",
+    spark_version: str = "19.x-scala2.13",
     node_type_id: str = "i3.xlarge",
     init_scripts: list[Any] | None = None,
 ) -> Any:
@@ -359,7 +360,7 @@ class TestClusterCompliance:
         clusters = [
             _make_mock_cluster(
                 cluster_id="c-old",
-                spark_version="11.3.x-lts-scala2.12",  # not on allowlist
+                spark_version="11.3.x-scala2.12",  # support has ended
             ),
         ]
         client = _make_mock_client(clusters=clusters)
@@ -371,15 +372,17 @@ class TestClusterCompliance:
         assert outdated[0].severity == Severity.MEDIUM
         assert outdated[0].status == FindingStatus.ACTIVE
 
-    def test_current_lts_does_not_emit_outdated(self) -> None:
+    def test_current_lts_does_not_emit_outdated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = datetime(2026, 12, 25, tzinfo=UTC)
+        monkeypatch.setattr("evidentia_collectors.databricks.collector.utc_now", lambda: now)
         clusters = [
             _make_mock_cluster(
                 cluster_id="c-current",
-                spark_version="15.4.x-lts-scala2.12",
+                spark_version="15.4.x-scala2.12",
             ),
             _make_mock_cluster(
                 cluster_id="c-also-current",
-                spark_version="16.4.x-lts-photon-scala2.12",
+                spark_version="16.4.x-photon-scala2.12",
             ),
         ]
         client = _make_mock_client(clusters=clusters)
@@ -387,6 +390,7 @@ class TestClusterCompliance:
             findings, _manifest = c.collect_v2()
 
         assert not [f for f in findings if "outdated" in f.title]
+        assert [f.resource_id for f in findings] == ["c-current", "c-also-current"]
 
     def test_init_scripts_emit_inventory_finding(self) -> None:
         clusters = [
@@ -529,8 +533,8 @@ class TestManifestAfterAllSubChecks:
 class TestExtraLTSFromEnv:
     """v0.7.14 P1.3 closure for v0.7.8 LOW item 6.
 
-    Operators on a newer LTS than what evidentia-collectors
-    ships can supply additional version prefixes via
+    Operators on a newer release than evidentia-collectors knows can
+    supply additional version prefixes via
     ``DATABRICKS_EXTRA_LTS_RUNTIMES`` (comma-separated).
     """
 
@@ -572,18 +576,19 @@ class TestExtraLTSFromEnv:
         )
         assert _extra_lts_from_env() == frozenset({"17.3.x-lts", "18.0.x-lts"})
 
-    def test_is_current_lts_includes_env_extras(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Operator-supplied entries are honored by
-        ``_is_current_lts()`` via the merged allowlist."""
+    def test_a_runtime_from_the_env_var_is_supported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An entry adds a release that the package does not know, and nothing else."""
         from evidentia_collectors.databricks.collector import (
-            _is_current_lts,
+            _is_supported,
         )
 
-        # 17.3 is NOT in the in-package allowlist (only 14.3 / 15.4 / 16.4)
+        today = date(2026, 12, 25)
         monkeypatch.delenv("DATABRICKS_EXTRA_LTS_RUNTIMES", raising=False)
-        assert not _is_current_lts("17.3.x-lts-photon-scala2.12")
-        # With env-var override, it's recognized via the
-        # startswith() prefix match (17.3.x-lts matches
-        # 17.3.x-lts-photon-scala2.12).
-        monkeypatch.setenv("DATABRICKS_EXTRA_LTS_RUNTIMES", "17.3.x-lts")
-        assert _is_current_lts("17.3.x-lts-photon-scala2.12")
+        assert _is_supported("20.x-photon-scala2.13", today) is None
+        assert _is_supported("17.2.x-photon-scala2.13", today) is False
+        # Runtime names do not say LTS, so "20.x-lts" has to match without it.
+        monkeypatch.setenv("DATABRICKS_EXTRA_LTS_RUNTIMES", "20.x-lts,17.2.x-photon,-lts")
+        assert _is_supported("20.x-photon-scala2.13", today) is True
+        assert _is_supported("17.2.x-photon-scala2.13", today) is True
+        assert _is_supported("17.2.x-scala2.13", today) is False
+        assert _is_supported("21.x-scala2.13", today) is None

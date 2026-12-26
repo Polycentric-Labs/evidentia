@@ -106,6 +106,17 @@ travels with:
 - Cross-reference from any matching observation via
   `relevant-evidence[].href: "#<resource-uuid>"`.
 
+The uuid of an embedded finding is the id of the finding. A
+source can report different things under one id, though, for
+example a scanner that finds two problems with one plugin on
+one port. OSCAL allows a uuid only once in a document, so
+findings that share an id each get a uuid made from their
+content, and the property `finding-id` holds the id. Both kinds
+stay the same when an unchanged source is read again. The
+content leaves out the run, its times and
+`raw_data.entry_sha256`, the hash of a scan entry: two scans can
+find the same and still have different hashes.
+
 Modifying any embedded resource changes its SHA-256 and
 fails `evidentia oscal verify` independent of the Sigstore
 signature. The dual integrity model (Sigstore-signed

@@ -7,6 +7,7 @@ clean one. Each case below is a report that used to come in as complete.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.oscal.collection_runs import match_collection_runs
 
 from tests.unit.test_collectors.test_collection_limits import assert_complete, assert_truncated
+from tests.unit.test_oscal import test_exporter as oscal
 
 pytest.importorskip("defusedxml", reason="the scan extra is not installed")
 
@@ -31,10 +33,11 @@ def _counts(manifest: CollectionManifest) -> dict[str, tuple[int, int, int]]:
 # ── Greenbone ──────────────────────────────────────────────────────
 
 
-def _result(host: str = "10.0.0.21", oid: str = "1.2.3", **parts: str) -> str:
+def _result(host: str = "10.0.0.21", oid: str = "1.2.3", *, name: str = "r", summary: str = "", **parts: str) -> str:
     fields = {"severity": "7.5", "threat": "High", "description": "Seen.", **parts}
-    inner = "".join(f"<{name}>{text}</{name}>" for name, text in fields.items() if text)
-    return f'<result id="r"><host>{host}</host><port>22/tcp</port><nvt oid="{oid}"><name>N</name></nvt>{inner}</result>'
+    inner = "".join(f"<{field}>{text}</{field}>" for field, text in fields.items() if text)
+    nvt = f'<nvt oid="{oid}"><name>N</name><tags>summary={summary}</tags></nvt>'
+    return f'<result id="{name}"><host>{host}</host><port>22/tcp</port>{nvt}{inner}</result>'
 
 
 def _greenbone(
@@ -236,6 +239,95 @@ def test_a_greenbone_result_without_a_severity_is_counted(
     )
 
 
+@pytest.mark.parametrize("summary", ["", "OpenSSH is outdated."], ids=["no summary", "summary"])
+@pytest.mark.parametrize("second_id", ["r", "s"])
+def test_a_greenbone_result_listed_twice_gives_one_finding(second_id: str, summary: str) -> None:
+    """The finding does not carry the id of the result, so two ids can give the same one."""
+    first, again = _result(summary=summary), _result(name=second_id, summary=summary)
+    findings, manifest, artifact = _greenbone([first, _result("10.0.0.22", severity="5.0"), again], counts=(3, 3))
+
+    assert_complete(manifest)
+    assert [finding.resource_id for finding in findings] == ["10.0.0.21", "10.0.0.22"]
+    assert manifest.warnings == ["results: 1 of 3 gave an exact copy of another finding, which was left out"]
+    assert manifest.total_findings == 2
+    assert _counts(manifest)["result"] == (3, 3, 2)
+    assert isinstance(artifact.content, dict)
+    assert artifact.content["results_by_severity"] == {"high": 1, "medium": 1}
+    assert artifact.description == "Greenbone vulnerability scan of 2 host(s), 2 finding(s)."
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.completeness == "complete"
+
+
+def test_greenbone_results_that_share_a_summary_stay_apart() -> None:
+    """The summary describes the check. What it found, and where, is in the result's own description."""
+    found = ["Installation path: /usr/bin/ssh", "Installation path: /usr/sbin/sshd"]
+    results = [_result(summary="OpenSSH is outdated.", severity="6.8", description=text) for text in found]
+    findings, manifest, artifact = _greenbone(results, counts=(2, 2))
+
+    assert_complete(manifest)
+    assert manifest.warnings == []
+    assert [finding.description for finding in findings] == ["OpenSSH is outdated."] * 2
+    assert [finding.raw_data["result_description"] for finding in findings] == found
+    assert _counts(manifest)["result"] == (2, 2, 2)
+    assert isinstance(artifact.content, dict)
+    assert artifact.content["results_by_severity"] == {"medium": 2}
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.completeness == "complete"
+
+
+def _detected_at(place: str) -> str:
+    detail = f"<detail><name>location</name><value>{place}</value></detail>"
+    return f'<result id="d"><details>{detail}</details></result>'
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ({"description": "x" * 10 + "a"}, {"description": "x" * 10 + "b"}),
+        ({"summary": "Old.", "description": "x" * 10 + "a"}, {"summary": "Old.", "description": "x" * 10 + "b"}),
+        ({"summary": "x" * 10 + "a"}, {"summary": "x" * 10 + "b"}),
+        ({"severity": "7.5"}, {"severity": "7.6"}),
+        ({"threat": "High"}, {"threat": "Medium"}),
+        ({"detection": _detected_at("/usr/bin/ssh")}, {"detection": _detected_at("/usr/sbin/sshd")}),
+        ({"compliance": "yes"}, {"compliance": "no"}),
+        ({"creation_time": "2026-06-01T09:10:00Z"}, {"creation_time": "2026-06-01T09:20:00Z"}),
+    ],
+    ids=[
+        "description",
+        "description behind a summary",
+        "summary",
+        "score",
+        "threat",
+        "place of the detection",
+        "compliance",
+        "time",
+    ],
+)
+def test_greenbone_results_that_differ_anywhere_give_two_findings(one: dict[str, str], other: dict[str, str]) -> None:
+    """Also where the difference was cut off, lies in a number behind the same level, or is not read at all."""
+    findings, manifest, _ = _greenbone([_result(**one), _result(**other)], counts=(2, 2), description_max_chars=10)
+
+    assert_complete(manifest)
+    assert len(findings) == 2
+    assert not any("copy" in warning for warning in manifest.warnings)
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.shortfall is None
+    assert run.completeness == "complete"
+
+
+def test_a_copy_does_not_stand_in_for_a_missing_greenbone_result() -> None:
+    """Five results are missing one, whether or not two of the four are the same."""
+    results = [_result(oid="1"), _result(oid="1"), _result(oid="2"), _result(oid="3")]
+    findings, manifest, _ = _greenbone(results, counts=(5, 5))
+
+    assert len(findings) == 3
+    assert manifest.is_complete is False
+    assert manifest.errors == ["results: read 4 of 5 that the source reports"]
+
+
 def test_a_shortened_greenbone_description_says_so() -> None:
     findings, manifest, _ = _greenbone(
         [_result(oid="1", description="x" * 30), _result(oid="2", description="y" * 10)], description_max_chars=10
@@ -249,22 +341,53 @@ def test_a_shortened_greenbone_description_says_so() -> None:
     assert manifest.warnings == ["results: 1 description(s) shortened to description_max_chars=10"]
 
 
+def test_a_shortened_greenbone_description_behind_a_summary_says_so() -> None:
+    findings, manifest, _ = _greenbone(
+        [
+            _result(oid="1", summary="Old.", description="x" * 30),
+            _result(oid="2", summary="Old.", description="y" * 10),
+        ],
+        description_max_chars=10,
+    )
+    cut, whole = findings
+    assert [finding.description for finding in findings] == ["Old.", "Old."]
+    assert cut.raw_data["result_description"] == "x" * 10
+    assert cut.raw_data["result_description_full_length"] == 30
+    assert "description_full_length" not in cut.raw_data
+    assert whole.raw_data["result_description"] == "y" * 10
+    assert "result_description_full_length" not in whole.raw_data
+    assert_complete(manifest)
+    assert manifest.warnings == ["results: 1 description(s) shortened to description_max_chars=10"]
+
+
 # ── Nessus ─────────────────────────────────────────────────────────
 
 ENDED = '<tag name="HOST_END">Tue Sep  1 10:22:31 2026</tag>'
+A_WEEK_LATER = '<tag name="HOST_END">Tue Sep  8 10:22:31 2026</tag>'
+ADDRESS = '<tag name="host-ip">192.0.2.1</tag>'
 
 
 def _item(attributes: str = 'port="443" severity="2"', inner: str = "") -> str:
     return f'<ReportItem {attributes} protocol="tcp" pluginID="1" pluginName="P">{inner}</ReportItem>'
 
 
-def _nessus(*hosts: tuple[str, list[str]], **options: Any) -> Ingested:
-    """Ingest an export with these hosts, each given as its properties and items."""
+def _compliance_item(check: str) -> str:
+    """An item of a compliance scan that names its check only in Tenable's own elements."""
+    name = f'<cm:compliance-check-name xmlns:cm="http://www.nessus.org/cm">{check}</cm:compliance-check-name>'
+    return _item(inner=f"<compliance>true</compliance>{name}")
+
+
+def _nessus(*hosts: tuple[str, list[str]], name: str = "", **options: Any) -> Ingested:
+    """Ingest an export with these hosts, each given as its properties and items.
+
+    Their names are h1, h2 and so on, unless ``name`` gives one for all of them.
+    """
     from evidentia_collectors.nessus import collect_nessus_text
 
+    names = [name or f"h{n}" for n in range(1, len(hosts) + 1)]
     body = "".join(
-        f'<ReportHost name="h{n}"><HostProperties>{properties}</HostProperties>{"".join(items)}</ReportHost>'
-        for n, (properties, items) in enumerate(hosts, 1)
+        f'<ReportHost name="{host}"><HostProperties>{properties}</HostProperties>{"".join(items)}</ReportHost>'
+        for host, (properties, items) in zip(names, hosts, strict=True)
     )
     xml = f'<NessusClientData_v2><Report name="r">{body}</Report></NessusClientData_v2>'
     return collect_nessus_text(xml, source_name="inline", **options)
@@ -294,6 +417,177 @@ def test_a_nessus_plugin_that_reports_twice_on_a_port_still_gives_a_complete_run
     [run] = match_collection_runs(findings, [manifest]).values()
     assert run.shortfall is None
     assert run.completeness == "complete"
+
+
+def test_a_nessus_item_listed_twice_gives_one_finding() -> None:
+    items = [_item(), _item('port="80" severity="3"'), _item(), _item()]
+    findings, manifest, artifact = _nessus((ENDED, items), (ENDED, [_item()]))
+
+    assert_complete(manifest)
+    assert [finding.title for finding in findings] == ["P on h1:443/tcp", "P on h1:80/tcp", "P on h2:443/tcp"]
+    assert manifest.warnings == ["report items: 2 of 5 gave an exact copy of another finding, which was left out"]
+    assert manifest.total_findings == 3
+    assert _counts(manifest) == {"host": (2, 2, 2), "report_item": (5, 5, 3)}
+    assert isinstance(artifact.content, dict)
+    assert artifact.content["items_by_severity"] == {"medium": 2, "high": 1}
+    assert artifact.description == "Nessus vulnerability scan of 2 host(s), 3 finding(s)."
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.shortfall is None
+    assert run.completeness == "complete"
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (
+            _item(inner=f"<plugin_output>{'x' * 10}a</plugin_output>"),
+            _item(inner=f"<plugin_output>{'x' * 10}b</plugin_output>"),
+        ),
+        (
+            _item('port="443" severity="2" svc_name="www"'),
+            _item('port="443" severity="2" svc_name="https"'),
+        ),
+        (_item('port="443" severity="2" agent="unix"'), _item('port="443" severity="2" agent="windows"')),
+        (_item(inner="<see_also>https://a.test</see_also>"), _item(inner="<see_also>https://b.test</see_also>")),
+        (_compliance_item("1.1 Set a password"), _compliance_item("1.2 Lock the screen")),
+        (_item(inner="<xref>A</xref><bid/>"), _item(inner="<xref/><bid>A</bid>")),
+        (_item(inner="<refs><bid/><cwe/></refs>"), _item(inner="<refs><bid><cwe/></bid></refs>")),
+        (_item(inner='<refs kind="a"/>'), _item(inner='<refs kind="b"/>')),
+        (_item(inner="<refs/>a"), _item(inner="<refs/>b")),
+        (_item(inner="a"), _item(inner="b")),
+        (_item(inner="<bid>1</bid>"), _item(inner="<cwe>1</cwe>")),
+    ],
+    ids=[
+        "plugin output",
+        "service",
+        "agent",
+        "see also",
+        "compliance check",
+        "place of a text",
+        "nesting",
+        "nested attribute",
+        "text behind an element",
+        "text of the item",
+        "name of an element",
+    ],
+)
+def test_nessus_items_that_differ_anywhere_give_two_findings(one: str, other: str) -> None:
+    """Also where the difference was cut off, or lies in something that the finding does not show or nobody reads."""
+    findings, manifest, artifact = _nessus((ENDED, [one, other]), plugin_output_max_chars=10)
+
+    assert_complete(manifest)
+    assert len(findings) == 2
+    assert not any("copy" in warning for warning in manifest.warnings)
+    assert _counts(manifest)["report_item"] == (2, 2, 2)
+    assert isinstance(artifact.content, dict)
+    assert artifact.content["items_by_severity"] == {"medium": 2}
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.shortfall is None
+    assert run.completeness == "complete"
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (ENDED, A_WEEK_LATER),
+        (ADDRESS + ENDED, ADDRESS + A_WEEK_LATER),
+        (
+            f'{ADDRESS}{ENDED}<tag name="mac-address">00:00:5E:00:53:01</tag>',
+            f'{ADDRESS}{ENDED}<tag name="mac-address">00:00:5E:00:53:02</tag>',
+        ),
+    ],
+    ids=["two scans", "two scans of one address", "two machines with one address"],
+)
+def test_nessus_hosts_with_one_name_keep_their_findings(one: str, other: str) -> None:
+    """One file can hold two scans of a host, or two machines that still have their default name."""
+    findings, manifest, artifact = _nessus((one, [_item()]), (other, [_item()]), name="web")
+
+    assert_complete(manifest)
+    assert len(findings) == 2
+    assert manifest.warnings == []
+    assert _counts(manifest) == {"host": (2, 2, 2), "report_item": (2, 2, 2)}
+    assert isinstance(artifact.content, dict)
+    assert artifact.content["items_by_severity"] == {"medium": 2}
+
+    [run] = match_collection_runs(findings, [manifest]).values()
+    assert run.shortfall is None
+    assert run.completeness == "complete"
+
+
+def test_a_nessus_finding_has_the_time_of_its_own_scan() -> None:
+    """Also when another host in the file has the same name."""
+    started = datetime.now(UTC)
+    findings, manifest, _ = _nessus((ENDED, [_item()]), ("", [_item()]), (A_WEEK_LATER, [_item()]), name="web")
+
+    first, unfinished, last = (
+        {finding.collection_context.collected_at, finding.first_observed, finding.last_observed} for finding in findings
+    )
+    assert first == {datetime(2026, 9, 1, 10, 22, 31, tzinfo=UTC)}
+    assert last == {datetime(2026, 9, 8, 10, 22, 31, tzinfo=UTC)}
+    assert manifest.warnings == ["host(s) missing or unparseable HOST_END; used the collection time as a fallback: web"]
+    assert len(unfinished) == 1
+    assert started <= unfinished.pop() <= datetime.now(UTC)
+
+
+def test_two_nessus_hosts_differ_also_in_what_the_ingest_does_not_read() -> None:
+    from evidentia_collectors.nessus import collect_nessus_text
+
+    hosts = [
+        f'<ReportHost name="web" {attribute}><HostProperties>{ENDED}</HostProperties>{element}{_item()}</ReportHost>'
+        for attribute, element in (("", ""), ('zone="a"', ""), ("", "<Zone>a</Zone>"))
+    ]
+    xml = f'<NessusClientData_v2><Report name="r">{"".join(hosts)}</Report></NessusClientData_v2>'
+    findings, manifest, _ = collect_nessus_text(xml, source_name="inline")
+    assert len(findings) == 3
+    assert manifest.warnings == []
+
+
+def test_a_nessus_host_listed_twice_gives_each_finding_once() -> None:
+    """For example in a file that joins two exports of one scan with different filters."""
+    web, mail, ftp = (_item(f'port="{port}" severity="2"') for port in (443, 25, 21))
+    findings, manifest, _ = _nessus((ADDRESS + ENDED, [web, mail]), (ADDRESS + ENDED, [mail, ftp]), name="web")
+
+    assert_complete(manifest)
+    assert [finding.title for finding in findings] == ["P on web:443/tcp", "P on web:25/tcp", "P on web:21/tcp"]
+    assert manifest.warnings == ["report items: 1 of 4 gave an exact copy of another finding, which was left out"]
+
+
+def test_the_next_nessus_scan_gives_the_same_uuids_in_an_assessment_result() -> None:
+    """All checks of a compliance plugin share one id on a host, and Tenable updates such a plugin often."""
+
+    def uuids(ended: str, plugin_version: str) -> dict[str, str]:
+        items = [
+            _item(inner=f"<description>{check}</description><script_version>{plugin_version}</script_version>")
+            for check in ("1.1 Set a password", "1.2 Lock the screen")
+        ]
+        findings, _, _ = _nessus((ended, items))
+        assert findings[0].id == findings[1].id
+        return {content["description"]: uuid for uuid, content in oscal._embedded(findings)}
+
+    first = uuids(ENDED, "1.1150")
+    assert len(set(first.values())) == 2
+    assert uuids(A_WEEK_LATER, "1.1151") == first
+
+
+def test_the_space_after_a_scan_entry_is_no_difference() -> None:
+    """In an indented export the last entry of a list is followed by other white space than the rest."""
+    nessus, _, _ = _nessus((ENDED, ["\n    ", _item(), "\n    ", _item(), "\n  "]))
+    greenbone, _, _ = _greenbone(["\n    ", _result(name="r"), "\n    ", _result(name="s"), "\n  "])
+
+    assert (len(nessus), len(greenbone)) == (1, 1)
+
+
+def test_a_deeply_nested_scan_entry_is_read() -> None:
+    """An export is foreign input, and the depth of what nobody reads must not stop the run."""
+    deep = "<a>" * 20_000 + "</a>" * 20_000
+    nessus, nessus_run, _ = _nessus((ENDED, [_item(inner=deep), _item()]))
+    greenbone, greenbone_run, _ = _greenbone([_result(notes=deep), _result()])
+
+    assert (len(nessus), len(greenbone)) == (2, 2)
+    assert_complete(nessus_run)
+    assert_complete(greenbone_run)
 
 
 def test_a_nessus_host_that_never_ended_is_an_error_and_not_only_a_flag() -> None:

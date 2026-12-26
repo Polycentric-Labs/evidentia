@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,10 +60,11 @@ from evidentia_core.conmon.series import (
     TIMESTAMP_SOURCE_METADATA_KEY,
     TIMESTAMP_SOURCE_RECORD,
 )
-from evidentia_core.models.common import current_version, utc_now
+from evidentia_core.models.common import current_version, enum_value, utc_now
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.models.finding import SecurityFinding
 
+from evidentia_collectors._copies import entry_sha256, without_copies
 from evidentia_collectors._paths import is_reserved_device_name
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors._xml import parse_defused_xml
@@ -183,6 +185,7 @@ class GreenboneResult:
     severity: float | None = None
     qod: int | None = None
     description: str = ""
+    entry_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -370,6 +373,8 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
                     severity=_score(_child_text(result_el, "severity")),
                     qod=_whole_number(_child_text(result_el.find("qod"), "value")),
                     description=_child_text(result_el, "description"),
+                    # A result listed twice can have two ids.
+                    entry_sha256=entry_sha256(result_el, without="id"),
                 )
             )
 
@@ -477,9 +482,14 @@ def _build_finding(
         "qod": result.qod,
         "cve": result.cve,
         "solution_type": result.solution_type,
+        # The summary describes the check, this says what it found on the host.
+        "result_description": result.description[:description_max_chars],
+        "entry_sha256": result.entry_sha256,
     }
     if len(description_source) > description_max_chars:
         raw_data["description_full_length"] = len(description_source)
+    if len(result.description) > description_max_chars:
+        raw_data["result_description_full_length"] = len(result.description)
     return SecurityFinding(
         title=f"{result.nvt_name} on {host_label}:{result.port}",
         description=description_source[:description_max_chars],
@@ -555,18 +565,25 @@ def _collect_from_bytes(
         timestamp_source = TIMESTAMP_SOURCE_COLLECTION_TIME
         record.warn("report missing both <scan_end> and <scan_start>; used the collection time as a fallback")
 
-    findings = [
-        _build_finding(
-            result,
-            context=context,
-            collected_at=collected_at,
-            description_max_chars=description_max_chars,
-        )
-        for result in parsed.results
-    ]
+    findings = without_copies(
+        [
+            _build_finding(
+                result,
+                context=context,
+                collected_at=collected_at,
+                description_max_chars=description_max_chars,
+            )
+            for result in parsed.results
+        ],
+        record,
+        "results",
+    )
 
     _note_gaps(record, parsed)
-    shortened = sum(len(_description_text(result)) > description_max_chars for result in parsed.results)
+    shortened = sum(
+        max(len(_description_text(result)), len(result.description)) > description_max_chars
+        for result in parsed.results
+    )
     if shortened:
         record.warn(f"results: {shortened} description(s) shortened to description_max_chars={description_max_chars}")
 
@@ -580,8 +597,7 @@ def _collect_from_bytes(
             collected=hosts_with_results,
         )
     ]
-    results_read = len(parsed.results)
-    results_filtered = max(parsed.results_filtered or 0, results_read)
+    results_filtered = max(parsed.results_filtered or 0, len(parsed.results))
     results_full = max(parsed.results_full or 0, results_filtered)
     if parsed.has_results_section or results_full:
         coverage.append(
@@ -589,7 +605,7 @@ def _collect_from_bytes(
                 resource_type="result",
                 scanned=results_full,
                 matched_filter=results_filtered,
-                collected=results_read,
+                collected=len(findings),
             )
         )
 
@@ -607,14 +623,11 @@ def _collect_from_bytes(
         **record.manifest_fields(COLLECTOR_ID),
     )
 
-    results_by_severity: dict[str, int] = {}
-    for result in parsed.results:
-        severity_value = greenbone_severity_to_severity(result.severity, result.threat).value
-        results_by_severity[severity_value] = results_by_severity.get(severity_value, 0) + 1
+    results_by_severity = dict(Counter(enum_value(finding.severity) for finding in findings))
 
     artifact = EvidenceArtifact(
         title=f"Greenbone scan report: {parsed.task_name or parsed.report_id}",
-        description=(f"Greenbone vulnerability scan of {hosts_scanned} host(s), {results_read} finding(s)."),
+        description=(f"Greenbone vulnerability scan of {hosts_scanned} host(s), {len(findings)} finding(s)."),
         evidence_type=EvidenceType.TEST_RESULT,
         source_system="greenbone",
         collected_by=COLLECTOR_ID,

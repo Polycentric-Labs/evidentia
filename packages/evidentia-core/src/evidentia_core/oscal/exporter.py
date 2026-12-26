@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections import Counter, defaultdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -42,7 +43,7 @@ from evidentia_core.oscal.collection_runs import (
     match_collection_runs,
     whole_result_completeness,
 )
-from evidentia_core.oscal.digest import digest_bytes, format_digest
+from evidentia_core.oscal.digest import digest_bytes, digest_json, format_digest
 from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
 
 if TYPE_CHECKING:
@@ -151,11 +152,11 @@ def gap_report_to_oscal_ar(
     runs = match_collection_runs(findings or [], collection_manifests or [])
     unrecorded_findings = 0
     if findings:
-        for finding in findings:
+        for finding, resource_uuid in zip(findings, _finding_resource_uuids(findings), strict=True):
             run = runs.get(finding.collection_context.run_id)
             if run is None:
                 unrecorded_findings += 1
-            resource = _finding_to_oscal_resource(finding, run)
+            resource = _finding_to_oscal_resource(finding, resource_uuid, run)
             back_matter_resources.append(resource)
             for control_id in finding.control_ids:
                 resource_by_control.setdefault(control_id, []).append(resource)
@@ -315,7 +316,57 @@ def _blind_spot_to_oscal_resource(bs: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def _finding_to_oscal_resource(finding: SecurityFinding, run: CollectionRun | None = None) -> dict[str, Any]:
+# Seeds the resource ids of findings that share an id. Changing it would give
+# them new ids in documents that are exported again.
+_SHARED_ID_NAMESPACE = uuid5(NAMESPACE_URL, "https://evidentiagrc.com/oscal/finding-resource/v1")
+
+# What can change from run to run while the finding says the same. The hash of a scan
+# entry also covers what the finding does not show, such as the version of the plugin.
+_CHANGES_WITH_EACH_RUN: dict[str, Any] = {
+    "collection_context": True,
+    "first_observed": True,
+    "last_observed": True,
+    "resolved_at": True,
+    "raw_data": {"entry_sha256"},
+}
+
+
+def _finding_resource_uuids(findings: list[SecurityFinding]) -> list[str]:
+    """Return the uuid of the resource for each finding, in the order given.
+
+    It is the id of the finding, which stays the same from run to run, so two
+    exports can be compared. OSCAL allows a uuid only once in a document,
+    though, and a source can report different things under one id. Findings that
+    share an id get a uuid made from what they say instead, which stays the same
+    from run to run as well.
+    """
+    uses = Counter(finding.id for finding in findings)
+    alike: dict[str, list[int]] = defaultdict(list)
+    for position, finding in enumerate(findings):
+        if uses[finding.id] > 1:
+            alike[_lasting_digest(finding)].append(position)
+
+    uuids = [finding.id for finding in findings]
+    for digest, positions in alike.items():
+        # Copies, and one finding from several runs, are told apart by a number.
+        # Sorted first, so that the order in which they were given does not matter.
+        positions.sort(key=lambda position: _finding_canonical_json(findings[position]))
+        for number, position in enumerate(positions, start=1):
+            uuids[position] = str(uuid5(_SHARED_ID_NAMESPACE, f"{digest}:{number}"))
+    return uuids
+
+
+def _lasting_digest(finding: SecurityFinding) -> str:
+    """The digest of what a finding says, whichever run read it."""
+    # Without the defaults, a field that the model gains later does not change it.
+    content = finding.model_dump(mode="json", exclude=_CHANGES_WITH_EACH_RUN, exclude_defaults=True)
+    # Two servers can hold a database of the same name, and then share the id.
+    return digest_json([finding.collection_context.source_system_id, content])
+
+
+def _finding_to_oscal_resource(
+    finding: SecurityFinding, resource_uuid: str, run: CollectionRun | None = None
+) -> dict[str, Any]:
     """Convert a SecurityFinding to an OSCAL back-matter resource.
 
     The resource embeds:
@@ -333,10 +384,6 @@ def _finding_to_oscal_resource(finding: SecurityFinding, run: CollectionRun | No
     # Canonical JSON → same serialization the verifier re-computes from.
     canonical = _finding_canonical_json(finding)
     hex_digest = digest_bytes(canonical)
-
-    # OSCAL resource UUID must be stable per-finding so reruns produce
-    # reviewable diffs. Derive from finding.id (already a UUID v4).
-    resource_uuid = finding.id
 
     severity_value = finding.severity.value if hasattr(finding.severity, "value") else str(finding.severity)
 
@@ -363,6 +410,12 @@ def _finding_to_oscal_resource(finding: SecurityFinding, run: CollectionRun | No
             },
             _completeness_prop(run.completeness if run else NOT_RECORDED),
             *([_run_id_prop(run)] if run else []),
+            # The findings file and the run record know the finding by this id.
+            *(
+                [{"name": "finding-id", "ns": EVIDENTIA_OSCAL_NS, "value": _one_line(finding.id)}]
+                if resource_uuid != finding.id
+                else []
+            ),
         ],
         # OSCAL rlinks[] with hashes[] is the standards-track integrity
         # mechanism. Tools that don't speak the Evidentia ns above will
@@ -381,7 +434,7 @@ def _finding_to_oscal_resource(finding: SecurityFinding, run: CollectionRun | No
         ],
         "base64": {
             # OSCAL types this as a token, which cannot start with a digit.
-            "filename": f"finding-{finding.id}.json",
+            "filename": f"finding-{resource_uuid}.json",
             "media-type": "application/json",
             "value": base64.b64encode(canonical).decode("ascii"),
         },

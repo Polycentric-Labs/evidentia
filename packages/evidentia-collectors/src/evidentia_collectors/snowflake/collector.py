@@ -1448,18 +1448,25 @@ class SnowflakeCollector:
 
         The manifest holds the coverage count of every source that was
         read and what this run could not read. A failed sub-check does
-        not stop the others; it makes the run incomplete.
+        not stop the others; it makes the run incomplete. A failed login
+        ends every sub-check that needs one.
         """
         self._record = record = RunRecord()
         run_id = new_run_id()
         started = utc_now()
-        context = self._build_context(run_id)
-        # Account is now cached if test_connection was called; if not,
-        # call it once so manifest's source_system_ids is populated.
-        if self._cached_account_id is None:
-            with contextlib.suppress(SnowflakeCollectorError):
+        # One login for each run. The same password would fail again in every
+        # sub-check, and five failed logins in a row lock the user:
+        # https://docs.snowflake.com/en/user-guide/admin-user-management
+        login_error: SnowflakeCollectorError | None = None
+        try:
+            self._ensure_connected()
+        except SnowflakeCollectorError as e:
+            login_error = e
+        else:
+            # The manifest names the account that Snowflake reports.
+            if self._cached_account_id is None:
                 self.test_connection()
-            context = self._build_context(run_id)
+        context = self._build_context(run_id)
 
         all_findings: list[SecurityFinding] = []
         all_coverage: list[CoverageCount] = []
@@ -1475,8 +1482,13 @@ class SnowflakeCollector:
             ("grants", self._grant_inventory_findings),
             ("network_policies", self._network_policy_findings),
             ("policies", self._policy_inventory_findings),
-            ("key_rotation", self._key_rotation_findings),
         ]
+        if login_error is not None:
+            unread = ", ".join(name for name, _ in sub_checks)
+            record.error(f"not read: {unread}, because the login failed: {login_error}")
+            sub_checks = []
+        # This one states what Snowflake documents and asks the account nothing.
+        sub_checks.append(("key_rotation", self._key_rotation_findings))
         for name, method in sub_checks:
             try:
                 sub_findings, coverage = method(context)

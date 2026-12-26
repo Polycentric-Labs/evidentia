@@ -22,12 +22,22 @@ outbound headers.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+# What GitHub says when a feature is off. The status does not settle it, because a
+# token that may not look gets the same one, with "Not Found", "Resource not
+# accessible by integration" or "You are not authorized to read code scanning alerts."
+_ALERTS_OFF = re.compile("Vulnerability alerts are disabled")
+# The last one is the answer for a repository that no scan has reported on.
+_CODE_SCANNING_OFF = re.compile(
+    "(Code|Advanced) Security must be enabled|Code scanning is not enabled|no analysis found", re.IGNORECASE
+)
 
 
 class GitHubApiError(Exception):
@@ -265,15 +275,7 @@ class GitHubClient:
                 raise
             if e.api_message == "Branch not protected":
                 return None
-            reason = e.api_message or "the answer did not come from GitHub"
-            if reason == "Not Found":
-                reason = "not found, or the token may not read it"
-            raise GitHubApiError(
-                f"GET {path}: {reason}",
-                status_code=404,
-                body_excerpt=e.body_excerpt,
-                api_message=e.api_message,
-            ) from e
+            raise _with_reason(path, e) from e
 
     def get_branch_rules(self, owner: str, repo: str, branch: str) -> list[dict[str, Any]]:
         """Return every active rule that a ruleset applies to a branch.
@@ -331,60 +333,46 @@ class GitHubClient:
         return [item for item in response if isinstance(item, dict)]
 
     def are_vulnerability_alerts_enabled(self, owner: str, repo: str) -> bool:
-        """Return True iff Dependabot vulnerability alerts are enabled.
+        """Return whether Dependabot vulnerability alerts are enabled.
 
-        Added v0.10.6 for the OSPS-VM-05.03 helper. GitHub's
-        ``GET /repos/{owner}/{repo}/vulnerability-alerts`` endpoint
-        returns 204 if enabled, 404 if disabled (no body in either case).
-        Any other status code is treated as "indeterminate" and surfaced
-        upward as a :class:`GitHubApiError` so callers can flag
-        :class:`ComplianceStatus.UNKNOWN`.
+        GitHub answers 204 when they are, and 404 with a message that says so
+        when they are not. A token without admin rights on the repository gets
+        a 404 too. Every answer that does not settle the question raises
+        :class:`GitHubApiError`.
         """
+        path = f"/repos/{owner}/{repo}/vulnerability-alerts"
         try:
-            response = self._pinned_request("GET", f"/repos/{owner}/{repo}/vulnerability-alerts")
-        except httpx.HTTPError as e:
-            raise GitHubApiError(f"vulnerability-alerts probe failed: {e}", status_code=0) from e
-        if response.status_code == 204:
-            return True
-        if response.status_code == 404:
-            return False
-        excerpt = response.text[:200]
-        raise GitHubApiError(
-            f"GET /repos/{owner}/{repo}/vulnerability-alerts",
-            status_code=response.status_code,
-            body_excerpt=excerpt,
-        )
+            response = self._send("GET", path)
+        except GitHubApiError as e:
+            if e.status_code not in (403, 404):
+                raise
+            if _ALERTS_OFF.search(e.api_message or ""):
+                return False
+            raise _with_reason(path, e) from e
+        if response.status_code != 204:
+            raise GitHubApiError(f"GET {path}: expected no content", status_code=response.status_code)
+        return True
 
     def is_code_scanning_enabled(self, owner: str, repo: str) -> bool:
-        """Return True iff code-scanning is enabled for the repo.
+        """Return whether GitHub holds code scanning results for the repository.
 
-        Added v0.10.6 for the OSPS-VM-06.02 helper. We probe
-        ``GET /repos/{owner}/{repo}/code-scanning/alerts?per_page=1`` —
-        a 200 means the feature is enabled and the operator has API
-        access; 403 / 404 mean either disabled or no permission, both of
-        which are functionally "not enabled" from an external-audit
-        perspective. We collapse them to ``False`` rather than splitting
-        into UNKNOWN, because the OSPS-VM-06.02 control evaluates
-        observable enablement, not the operator's permission scope.
+        False means that GitHub says code scanning is off, or that no scan has
+        reported anything yet. A token that may not read the alerts gets a 403
+        or a 404 as well. Every answer that does not settle the question raises
+        :class:`GitHubApiError`.
         """
+        path = f"/repos/{owner}/{repo}/code-scanning/alerts"
         try:
-            response = self._pinned_request(
-                "GET",
-                f"/repos/{owner}/{repo}/code-scanning/alerts",
-                params={"per_page": 1},
-            )
-        except httpx.HTTPError as e:
-            raise GitHubApiError(f"code-scanning probe failed: {e}", status_code=0) from e
-        if 200 <= response.status_code < 300:
-            return True
-        if response.status_code in {403, 404}:
-            return False
-        excerpt = response.text[:200]
-        raise GitHubApiError(
-            f"GET /repos/{owner}/{repo}/code-scanning/alerts",
-            status_code=response.status_code,
-            body_excerpt=excerpt,
-        )
+            alerts = self.request("GET", path, params={"per_page": 1})
+        except GitHubApiError as e:
+            if e.status_code not in (403, 404):
+                raise
+            if _CODE_SCANNING_OFF.search(e.api_message or ""):
+                return False
+            raise _with_reason(path, e) from e
+        if not isinstance(alerts, list):
+            raise GitHubApiError(f"GET {path}: expected a list of alerts", status_code=200)
+        return True
 
     def list_security_advisories(self, owner: str, repo: str) -> list[dict[str, Any]]:
         """Return published repository security advisories.
@@ -406,3 +394,16 @@ class GitHubClient:
         if not isinstance(response, list):
             return []
         return [item for item in response if isinstance(item, dict)]
+
+
+def _with_reason(path: str, refusal: GitHubApiError) -> GitHubApiError:
+    """Return the refusal with the reason in its text, for an answer that leaves a question open."""
+    reason = refusal.api_message or "the answer did not come from GitHub"
+    if reason == "Not Found":
+        reason = "not found, or the token may not read it"
+    return GitHubApiError(
+        f"GET {path}: {reason}",
+        status_code=refusal.status_code,
+        body_excerpt=refusal.body_excerpt,
+        api_message=refusal.api_message,
+    )

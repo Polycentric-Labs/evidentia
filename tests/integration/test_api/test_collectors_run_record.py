@@ -20,6 +20,7 @@ from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.models.finding import SecurityFinding
 from fastapi.testclient import TestClient
 from httpx import Response
+from snowflake_driver import ACCOUNT, USER, FakeSnowflake, install
 
 COMPLETE = "X-Evidentia-Collection-Complete"
 REASON = "X-Evidentia-Collection-Reason"
@@ -205,6 +206,29 @@ def test_a_real_collector_answers_with_its_own_run_record(
     assert findings.headers[COMPLETE] == both.headers[COMPLETE] == "true"
     manifest = CollectionManifest.model_validate(both.json()["manifest"])
     assert (manifest.collector_id, manifest.is_complete) == ("sql-sqlite-scan", True)
+    assert manifest.total_findings == len(both.json()["findings"]) == len(findings.json()) > 0
+
+
+@pytest.mark.parametrize(
+    ("logins", "complete"), [(10, "false"), (3, "true")], ids=["more-than-the-limit", "exactly-the-limit"]
+)
+def test_a_limit_decides_the_header_of_a_real_collector(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch, logins: int, complete: str
+) -> None:
+    """From the route to the answer, through the Snowflake collector and a driver without an account."""
+    install(monkeypatch, FakeSnowflake(logins=logins))
+    monkeypatch.setenv("SNOWFLAKE_PASSWORD", "not-a-secret")
+    body = {"account": ACCOUNT, "user": USER, "login_history_max_rows": 3}
+
+    findings = api_client.post("/api/collectors/snowflake/collect", json=body)
+    both = api_client.post("/api/collectors/snowflake/collect?include_manifest=true", json=body)
+    assert (findings.status_code, both.status_code) == (200, 200), findings.text
+    assert findings.headers[COMPLETE] == both.headers[COMPLETE] == complete
+    reason = "login_history: stopped at login_history_max_rows=3, the source has more"
+    assert findings.headers.get(REASON) == (reason if complete == "false" else None)
+    manifest = CollectionManifest.model_validate(both.json()["manifest"])
+    assert manifest.is_complete is (complete == "true")
+    assert manifest.truncated_by == (["login_history_max_rows"] if complete == "false" else [])
     assert manifest.total_findings == len(both.json()["findings"]) == len(findings.json()) > 0
 
 

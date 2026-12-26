@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
+from datetime import date
 from typing import Any
 
 from evidentia_core.audit import (
@@ -52,11 +54,12 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
-from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._run_record import RunRecord, listed
 from evidentia_collectors.databricks.mapping import (
     CLUSTER_INIT_SCRIPT_MAPPINGS,
     CLUSTER_INVENTORY_MAPPINGS,
     CLUSTER_OUTDATED_RUNTIME_MAPPINGS,
+    CLUSTER_RUNTIME_NOT_DETERMINED_MAPPINGS,
     PAT_INVENTORY_MAPPINGS,
     PAT_LONG_LIVED_MAPPINGS,
     PAT_NEVER_EXPIRES_MAPPINGS,
@@ -219,48 +222,67 @@ BLIND_SPOTS: list[dict[str, str]] = [
 _LONG_LIVED_THRESHOLD_DAYS = 90
 
 
-# Cluster runtime versions. The "current" set is updated periodically
-# as Databricks releases new LTS images. Runtimes outside this set
-# are flagged as outdated. The list captures the LTS series shipped
-# during the v0.7.8 cycle (May 2026); operators on a newer LTS than
-# what's listed here will see "unknown_runtime" findings, which is
-# the safe default — they should update the BLIND_SPOT or extend
-# this list locally rather than silently passing.
-_CURRENT_LTS_RUNTIMES = frozenset(
-    {
-        "14.3.x-lts",  # Databricks Runtime 14.3 LTS
-        "15.4.x-lts",  # Databricks Runtime 15.4 LTS
-        "16.4.x-lts",  # Databricks Runtime 16.4 LTS
-        # Photon-enabled variants ship suffixed with -photon-scala<v>
-        # — match handled by prefix check in _is_current_lts().
-    }
+# The releases of Databricks Runtime under support, each with the last day of
+# that support, as listed in December 2026 at
+# https://docs.databricks.com/aws/en/release-notes/runtime/. Release 19 gets a
+# last day when it becomes an LTS release.
+_SUPPORTED_RUNTIMES: dict[tuple[int, ...], date | None] = {
+    (14, 3): date(2027, 2, 1),
+    (15, 4): date(2027, 8, 19),
+    (16, 4): date(2028, 5, 9),
+    (17, 3): date(2028, 10, 22),
+    (18,): date(2029, 6, 10),
+    (19,): None,
+}
+_NEWEST_KNOWN_RUNTIME = max(_SUPPORTED_RUNTIMES)
+
+# The releases whose support had ended by then, from
+# https://docs.databricks.com/aws/en/release-notes/runtime/eos. Those before
+# 14.3 are left out, because every release older than the oldest supported one
+# has ended.
+_ENDED_RUNTIMES = frozenset(
+    (major, minor)
+    for major, minors in {15: (0, 1, 2, 3), 16: (0, 1, 2, 3), 17: (0, 1, 2), 18: (0, 1, 2)}.items()
+    for minor in minors
 )
+
+# The clusters API takes 18 LTS as "18.x" and as "18.3.x".
+_SECOND_NAMES: dict[tuple[int, ...], tuple[int, ...]] = {(18, 3): (18,)}
+
+_RUNTIME_NAME = re.compile(r"(\d+)\.(\d+|x)(?:\.(?:\d+|x))?(?=-|$)")
+
+
+def _runtime_release(runtime: str) -> tuple[int, ...] | None:
+    """Read the release from a runtime name, such as (17, 3) from "17.3.x-photon-scala2.13".
+
+    A name without a minor version gives the major one: (19,) from
+    "19.x-scala2.13". Release 18 LTS is (18,) under both of its names. A name of
+    another form gives None. Clusters of managed pipelines have one, for example
+    "dlt:17.3.1-delta-pipelines".
+    """
+    match = _RUNTIME_NAME.match(runtime.lower())
+    if match is None:
+        return None
+    major, minor = match.groups()
+    release = (int(major),) if minor == "x" else (int(major), int(minor))
+    return _SECOND_NAMES.get(release, release)
+
+
+def _release_name(release: tuple[int, ...]) -> str:
+    return ".".join(map(str, release))
 
 
 def _extra_lts_from_env() -> frozenset[str]:
-    """Read operator-supplied extra LTS runtimes from env.
+    """Read the runtimes that the operator adds to the supported ones.
 
-    v0.7.14 P1.3 closure for v0.7.8 LOW item 6 (Databricks LTS
-    hard-coded list). Operators can supply additional LTS
-    runtime version prefixes via the
-    ``DATABRICKS_EXTRA_LTS_RUNTIMES`` env var (comma-separated).
+    ``DATABRICKS_EXTRA_LTS_RUNTIMES`` holds a comma-separated list, for a
+    release that this version of the package does not know yet or that
+    Databricks supports for longer. Each entry is a runtime name or the start
+    of one. Case, spaces and empty entries do not count.
 
-    Each entry is normalized to lowercase + stripped of
-    whitespace before being merged into the in-package
-    allowlist. Empty / whitespace-only entries are silently
-    dropped.
+    Example::
 
-    Examples:
-        # Operator on a newer LTS than what evidentia-collectors ships
-        export DATABRICKS_EXTRA_LTS_RUNTIMES="17.3.x-lts,18.0.x-lts"
-
-        # Single-value (no commas)
-        export DATABRICKS_EXTRA_LTS_RUNTIMES="17.3.x-lts"
-
-    The values are matched against the cluster's
-    ``runtime_version`` field via a ``startswith()`` prefix
-    check (same as the in-package allowlist), so suffix
-    variants like ``-photon-scala2.12`` continue to match.
+        export DATABRICKS_EXTRA_LTS_RUNTIMES="20.x,17.2.x-photon"
     """
     raw = os.environ.get("DATABRICKS_EXTRA_LTS_RUNTIMES", "")
     if not raw:
@@ -269,22 +291,25 @@ def _extra_lts_from_env() -> frozenset[str]:
     return frozenset(v for v in values if v)
 
 
-def _is_current_lts(runtime_version: str | None) -> bool:
-    """Return True if runtime is on the current-LTS allowlist.
+def _is_supported(runtime: str, today: date) -> bool | None:
+    """Say whether Databricks supports a runtime, or None if this package cannot tell.
 
-    Checks both the in-package ``_CURRENT_LTS_RUNTIMES``
-    frozenset AND the operator-supplied
-    ``DATABRICKS_EXTRA_LTS_RUNTIMES`` env-var values (v0.7.14
-    P1.3). Operator-supplied values are read at call time, not
-    cached, so a long-running process that reads the env var
-    after the helper is first called still picks up the new
-    values.
+    A release is without support only when the vendor's lists say so. One that
+    they do not name proves nothing.
     """
-    if not runtime_version:
-        return False
-    rv = runtime_version.lower()
-    allowlist = _CURRENT_LTS_RUNTIMES | _extra_lts_from_env()
-    return any(rv.startswith(lts) for lts in allowlist)
+    # Runtime names do not say LTS, so an entry like "20.x-lts" stands for "20.x".
+    extra = tuple(filter(None, (entry.replace("-lts", "") for entry in _extra_lts_from_env())))
+    if runtime.lower().startswith(extra):
+        return True
+    release = _runtime_release(runtime)
+    if release is None:
+        return None
+    if release in _SUPPORTED_RUNTIMES:
+        last_day = _SUPPORTED_RUNTIMES[release]
+        return last_day is None or today <= last_day
+    # "14.x" may be 14.3, so without a minor version only the major one is compared.
+    oldest = min(_SUPPORTED_RUNTIMES)[: len(release)]
+    return False if release in _ENDED_RUNTIMES or release < oldest else None
 
 
 # ── Main collector class ────────────────────────────────────────────
@@ -455,7 +480,7 @@ class DatabricksCollector:
 
         Emits:
 
-        - Per-PAT inventory finding (status=OBSERVED) — one per token
+        - Per-PAT inventory finding (status=RESOLVED): one per token
           with `creation_time`, `expiry_time`, `comment`, owner.
         - PAT_LONG_LIVED finding (severity=MEDIUM) — for any PAT with
           expiry > 90 days from creation.
@@ -637,9 +662,12 @@ class DatabricksCollector:
         - Per-cluster inventory finding (RESOLVED, INFORMATIONAL) — captures
           cluster_id, name, runtime_version, node_type, autoscale config.
           Maps to CM-8 + CM-2.
-        - Per-cluster outdated-runtime finding (ACTIVE, MEDIUM) — fires when
-          the runtime is not on the current-LTS allowlist. Maps to SI-2 +
+        - Per-cluster outdated-runtime finding (ACTIVE, MEDIUM) when
+          Databricks no longer supports the runtime. Maps to SI-2 +
           CM-2(2).
+        - Per-cluster finding that the runtime was not determined (ACTIVE,
+          LOW, UNKNOWN), for a release that is on neither of the vendor's
+          lists and for a name without a release. Maps to SI-2.
         - Per-cluster init-script-present finding (RESOLVED, LOW) —
           informational; init scripts are inventoried for CM-3 even though
           their content can't be collected from this surface (see
@@ -656,7 +684,15 @@ class DatabricksCollector:
                 raise DatabricksPermissionError(f"Cluster inventory denied: {e}") from e
             raise DatabricksCollectorError(f"Cluster inventory call failed: {e}") from e
 
+        today = utc_now().date()
+        supported = {
+            _release_name(release): f" (until {last_day})" if last_day else ""
+            for release, last_day in _SUPPORTED_RUNTIMES.items()
+            if last_day is None or today <= last_day
+        }
+        newest = _release_name(_NEWEST_KNOWN_RUNTIME)
         without_runtime = 0
+        not_judged: list[str] = []
         for cl in clusters:
             cluster_id = getattr(cl, "cluster_id", "unknown")
             name = getattr(cl, "cluster_name", "unknown")
@@ -697,18 +733,55 @@ class DatabricksCollector:
 
             if not runtime:
                 without_runtime += 1
-            elif not _is_current_lts(runtime):
+            elif (is_supported := _is_supported(runtime, today)) is None:
+                not_judged.append(f"{name} ({runtime})")
+                release = _runtime_release(runtime)
+                if release is None:
+                    reason = "its name does not give a release"
+                elif release > _NEWEST_KNOWN_RUNTIME:
+                    reason = f"it is newer than release {newest}, the newest one that this collector knows"
+                else:
+                    reason = (
+                        f"release {_release_name(release)} is neither on Databricks' list of supported releases "
+                        "nor on its list of ended ones"
+                    )
+                findings.append(
+                    SecurityFinding(
+                        title=f"Databricks cluster {name} runtime not determined",
+                        description=(
+                            f"Cluster {cluster_id} runs runtime {runtime!r}. Whether Databricks supports it was not "
+                            f"determined, because {reason}. Look it up at "
+                            f"https://docs.databricks.com/aws/en/release-notes/runtime/. The environment variable "
+                            f"DATABRICKS_EXTRA_LTS_RUNTIMES adds a runtime to the supported ones."
+                        ),
+                        severity=Severity.LOW,
+                        status=FindingStatus.ACTIVE,
+                        compliance_status=ComplianceStatus.UNKNOWN,
+                        source_system="databricks",
+                        source_finding_id=f"databricks-cluster-runtime-not-determined:{cluster_id}",
+                        resource_id=str(cluster_id),
+                        resource_type="Databricks::Cluster",
+                        raw_data={
+                            "cluster_id": str(cluster_id),
+                            "spark_version": runtime,
+                            "newest_known_runtime": newest,
+                        },
+                        control_mappings=CLUSTER_RUNTIME_NOT_DETERMINED_MAPPINGS,
+                        collection_context=context,
+                    )
+                )
+            elif not is_supported:
                 findings.append(
                     SecurityFinding(
                         title=(f"Databricks cluster {name} runtime is outdated"),
                         description=(
                             f"Cluster {cluster_id} runs runtime "
-                            f"{runtime!r} which is not on the "
-                            f"current-LTS allowlist "
-                            f"({sorted(_CURRENT_LTS_RUNTIMES)}). "
+                            f"{runtime!r}, which Databricks no longer "
+                            f"supports. Supported releases: "
+                            f"{', '.join(release + until for release, until in supported.items())}. "
                             "Outdated runtimes accumulate Spark + JVM "
                             "+ Databricks platform CVEs over time. "
-                            "Plan an upgrade to the current LTS."
+                            "Plan an upgrade to a supported release."
                         ),
                         severity=Severity.MEDIUM,
                         status=FindingStatus.ACTIVE,
@@ -722,7 +795,7 @@ class DatabricksCollector:
                         raw_data={
                             "cluster_id": str(cluster_id),
                             "spark_version": runtime,
-                            "current_lts_allowlist": sorted(_CURRENT_LTS_RUNTIMES),
+                            "current_lts_allowlist": list(supported),
                         },
                         control_mappings=(CLUSTER_OUTDATED_RUNTIME_MAPPINGS),
                         collection_context=context,
@@ -771,6 +844,12 @@ class DatabricksCollector:
         if without_runtime:
             self._record.error(
                 f"clusters: {without_runtime} of {len(clusters)} report no runtime version, so it was not checked"
+            )
+        if not_judged:
+            self._record.warn(
+                f"clusters: {len(not_judged)} of {len(clusters)} run a runtime that this collector cannot judge, "
+                f"because it is newer than release {newest}, is on neither of Databricks' lists or has a name "
+                f"without a release: {listed(not_judged)}"
             )
         return findings, len(clusters)
 

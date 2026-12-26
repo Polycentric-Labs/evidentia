@@ -34,17 +34,29 @@ def failed(severity: Severity) -> MfaVerdict:
     return MfaVerdict(severity, FindingStatus.ACTIVE, ComplianceStatus.FAIL)
 
 
-def judge_share(enrolled: int, without: int, unknown: int, *, more_users: bool) -> MfaVerdict:
+def judge_share(
+    enrolled: int,
+    without: int,
+    unknown: int,
+    *,
+    more_users: bool,
+    perhaps_enrolled: int = 0,
+    perhaps_without: int = 0,
+) -> MfaVerdict:
     """Judge the share of active users who have MFA.
 
     The unknown users must not be able to change the result: a pass holds when
-    none of them has MFA, and a failure when all of them do. ``more_users``
-    says that the list was cut short. Nobody knows how many users are missing
-    then, so the check cannot pass, but it fails when the listed users do.
+    none of them has MFA, and a failure when all of them do. The last two are
+    users with and without MFA who may not be active. A pass holds when only
+    those without it are, and a failure when only those with it are.
+    ``more_users`` says that the list was cut short. Nobody knows how many users
+    are missing then, so the check cannot pass, but it fails when the listed
+    users do.
     """
     active = enrolled + without + unknown
-    if active and (enrolled + unknown) / active < REQUIRED_SHARE:
+    at_best = enrolled + unknown + perhaps_enrolled
+    if active and at_best / (at_best + without) < REQUIRED_SHARE:
         return failed(Severity.HIGH if enrolled / (enrolled + without) < 0.80 else Severity.MEDIUM)
-    if active and enrolled / active >= REQUIRED_SHARE and not more_users:
+    if active and enrolled / (active + perhaps_without) >= REQUIRED_SHARE and not more_users:
         return PASSED
     return NOT_DETERMINED

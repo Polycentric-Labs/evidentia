@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from evidentia_collectors.databricks import DatabricksCollector
 from evidentia_core.audit import CollectionManifest
-from evidentia_core.models.finding import ComplianceStatus, SecurityFinding
+from evidentia_core.models.common import Severity
+from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding
 
 from tests.unit.test_collectors import test_databricks_collector as databricks
 from tests.unit.test_collectors.test_collection_limits import assert_complete
@@ -110,6 +112,128 @@ def test_a_cluster_without_a_runtime_is_not_called_outdated() -> None:
     assert {finding.compliance_status for finding in findings} == {ComplianceStatus.UNKNOWN}
     assert manifest.is_complete is False
     assert manifest.errors == ["clusters: 1 of 2 report no runtime version, so it was not checked"]
+
+
+# ── Runtime versions ───────────────────────────────────────────────
+
+
+def _on_runtimes(
+    monkeypatch: pytest.MonkeyPatch, *runtimes: str, on: datetime = datetime(2026, 12, 25, tzinfo=UTC)
+) -> tuple[dict[str, SecurityFinding], CollectionManifest]:
+    """Collect one cluster for each runtime, and return what was said about the runtimes."""
+    monkeypatch.setattr("evidentia_collectors.databricks.collector.utc_now", lambda: on)
+    clusters = [databricks._make_mock_cluster(cluster_id=runtime, spark_version=runtime) for runtime in runtimes]
+    findings, manifest = _collect(clusters=clusters)
+    return {str(finding.resource_id): finding for finding in findings if "runtime" in finding.title}, manifest
+
+
+def test_a_supported_runtime_is_known_by_the_name_that_databricks_gives_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clusters API writes "15.4.x-scala2.12". Only the display name says LTS."""
+    findings, manifest = _on_runtimes(
+        monkeypatch,
+        "14.3.x-scala2.12",
+        "15.4.x-cpu-ml-photon-scala2.12",
+        "16.4.x-photon-scala2.13",
+        "17.3.x-gpu-ml-scala2.13",
+        "18.x-aarch64-photon-scala2.13",
+        # The clusters API takes 18 LTS under this name too.
+        "18.3.x-scala2.13",
+        "18.3.x-photon-scala2.13",
+        "18.3.x-cpu-ml-scala2.13",
+        "19.x-scala2.13",
+    )
+
+    assert findings == {}
+    assert_complete(manifest)
+    assert len(manifest.warnings) == 1
+
+
+# The releases on Databricks' list of ended ones that are newer than 14.3, the oldest supported release.
+_ENDED = ["15.0", "15.1", "15.2", "15.3", "16.0", "16.1", "16.2", "16.3"]
+_ENDED += ["17.0", "17.1", "17.2", "18.0", "18.1", "18.2"]
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    ["7.3.x-scala2.12", "13.3.x-photon-scala2.12", "13.x-scala2.12", "14.2.x-scala2.12"]
+    + [f"{release}.x-photon-scala2.13" for release in _ENDED],
+)
+def test_a_runtime_without_support_is_outdated(monkeypatch: pytest.MonkeyPatch, runtime: str) -> None:
+    findings, manifest = _on_runtimes(monkeypatch, runtime)
+
+    finding = findings[runtime]
+    assert "is outdated" in finding.title
+    assert (finding.compliance_status, finding.status) == (ComplianceStatus.FAIL, FindingStatus.ACTIVE)
+    assert finding.severity == Severity.MEDIUM
+    assert finding.raw_data is not None
+    assert finding.raw_data["spark_version"] == runtime
+    assert finding.raw_data["current_lts_allowlist"] == ["14.3", "15.4", "16.4", "17.3", "18", "19"]
+    assert_complete(manifest)
+
+
+def test_a_runtime_is_supported_until_its_last_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = "14.3.x-scala2.12"
+    last_day, _ = _on_runtimes(monkeypatch, runtime, on=datetime(2027, 2, 1, tzinfo=UTC))
+    day_after, _ = _on_runtimes(monkeypatch, runtime, on=datetime(2027, 2, 2, tzinfo=UTC))
+
+    assert last_day == {}
+    assert day_after[runtime].compliance_status == ComplianceStatus.FAIL
+    assert "Supported releases: 15.4 (until 2027-08-19), 16.4" in day_after[runtime].description
+    assert day_after[runtime].raw_data is not None
+    assert "14.3" not in day_after[runtime].raw_data["current_lts_allowlist"]
+
+
+def test_18_lts_has_the_same_last_day_under_both_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ["18.x-scala2.13", "18.3.x-scala2.13"]
+    last_day, _ = _on_runtimes(monkeypatch, *names, on=datetime(2029, 6, 10, tzinfo=UTC))
+    day_after, _ = _on_runtimes(monkeypatch, *names, on=datetime(2029, 6, 11, tzinfo=UTC))
+
+    assert last_day == {}
+    assert [day_after[name].compliance_status for name in names] == [ComplianceStatus.FAIL] * 2
+
+
+_NEWER = "it is newer than release 19, the newest one that this collector knows"
+_ON_NO_LIST = "is neither on Databricks' list of supported releases nor on its list of ended ones"
+_NO_RELEASE = "its name does not give a release"
+
+
+@pytest.mark.parametrize(
+    ("runtime", "reason"),
+    [
+        pytest.param("19.1.x-scala2.13", _NEWER, id="19.1"),
+        pytest.param("20.x-scala2.13", _NEWER, id="20"),
+        # The vendor's lists do not name these, so they prove nothing about them.
+        pytest.param("17.4.x-scala2.13", f"release 17.4 {_ON_NO_LIST}", id="17.4"),
+        pytest.param("18.4.x-scala2.13", f"release 18.4 {_ON_NO_LIST}", id="18.4"),
+        pytest.param("14.x-scala2.12", f"release 14 {_ON_NO_LIST}", id="14-without-a-minor-version"),
+        pytest.param("dlt:17.3.1-delta-pipelines", _NO_RELEASE, id="managed-pipeline"),
+        pytest.param("custom:own", _NO_RELEASE, id="custom"),
+    ],
+)
+def test_a_runtime_this_collector_does_not_know_is_not_called_outdated(
+    monkeypatch: pytest.MonkeyPatch, runtime: str, reason: str
+) -> None:
+    findings, manifest = _on_runtimes(monkeypatch, runtime, "19.x-scala2.13")
+
+    assert list(findings) == [runtime]
+    finding = findings[runtime]
+    assert "runtime not determined" in finding.title
+    assert f"was not determined, because {reason}." in finding.description
+    assert (finding.compliance_status, finding.status) == (ComplianceStatus.UNKNOWN, FindingStatus.ACTIVE)
+    assert finding.severity == Severity.LOW
+    assert finding.source_finding_id == f"databricks-cluster-runtime-not-determined:{runtime}"
+    assert_complete(manifest)
+    assert manifest.warnings[-1].startswith("clusters: 1 of 2 run a runtime that this collector cannot judge")
+    assert runtime in manifest.warnings[-1]
+
+
+@pytest.mark.parametrize("entry", ["20.x-lts", "20.x", "20.X-scala2.13"])
+def test_an_operator_can_add_a_supported_runtime(monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+    monkeypatch.setenv("DATABRICKS_EXTRA_LTS_RUNTIMES", entry)
+    findings, manifest = _on_runtimes(monkeypatch, "20.x-scala2.13", "21.x-scala2.13")
+
+    assert list(findings) == ["21.x-scala2.13"]
+    assert_complete(manifest)
 
 
 def test_a_service_principal_without_a_state_is_not_called_inactive() -> None:

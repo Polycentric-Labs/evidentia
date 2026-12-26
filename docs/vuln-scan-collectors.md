@@ -42,11 +42,11 @@ plus a `CollectionManifest` and one scan-report `EvidenceArtifact`.
 | `source_finding_id` | `f"{report_name}:{host_name}:{pluginID}:{port}/{protocol}"`: the model derives the deterministic `id` from `source_system` + this string (see [collector-idempotency-audit.md](collector-idempotency-audit.md) section 4); the collector never sets `id` directly |
 | `title` | `f"{pluginName} on {host_name}:{port}/{protocol}"` |
 | `severity` | From the numeric `severity` attribute: `0` informational, `1` low, `2` medium, `3` high, `4` critical (out-of-range values clamp to the nearest end, and a missing one reads as informational; the manifest counts both) |
-| `raw_data` | `plugin_family`, `risk_factor`, `cve` (list), `cvss3_base_score`, `plugin_output`; `plugin_output_full_length` when the output was trimmed |
+| `raw_data` | `plugin_family`, `risk_factor`, `cve` (list), `cvss3_base_score`, `plugin_output`, `entry_sha256` (a hash of the whole item and of what its `<ReportHost>` says about the host, including what the ingest does not read); `plugin_output_full_length` when the output was trimmed |
 | `compliance_status` | Left at its default (`unknown`): a vulnerability observation is not a pass/fail control check |
 | `resource_type` / `resource_id` | `"host"` / the host's IP (or its `ReportHost` name when no `host-ip` tag is present) |
 | `control_mappings` | `nist-800-53-rev5` `RA-5` (vulnerability scan output) + `SI-2` (flaw remediation input), both `subset-of` |
-| `collection_context.collected_at`, `first_observed`, `last_observed` | The finding's host's `HOST_END`; falls back to the collection time (with a manifest warning) when the tag is absent or unparseable |
+| `collection_context.collected_at`, `first_observed`, `last_observed` | The `HOST_END` in the item's own `<ReportHost>`; falls back to the collection time (with a manifest warning) when the tag is absent or unparseable |
 
 ### The evidence artifact + `conmon series`
 
@@ -78,8 +78,19 @@ counts as a scan in `conmon series`.
 | No host at all | An error | No |
 | Items without a readable `severity` or `port`, or with a `severity` outside 0 to 4 | An error with their number; the findings are kept | Yes |
 
-Plugin output trimmed to `plugin_output_max_chars` leaves the run complete.
-The number of trimmed outputs is in `warnings`.
+Two things leave the run complete and appear in `warnings`: the number of
+plugin outputs trimmed to `plugin_output_max_chars`, and the number of items
+that repeat another item of the export exactly. The findings and the counts by
+severity hold such an item once. Two items that differ anywhere stay two
+findings. When the difference was trimmed, or lies in a part that the finding
+does not show or the ingest does not read, `entry_sha256` still tells them
+apart.
+
+An export can also hold two `<ReportHost>` elements with one name: two scans of
+a host, or two machines that still have a default name. An item in the second
+element repeats one in the first only when both elements say the same about the
+host. If the scan time, an address or another property differs, both findings
+stay. They share an `id`, and each has the `HOST_END` of its own element.
 
 ### Blind spots
 
@@ -176,7 +187,7 @@ results all come from the inner report.
 | `<nvt><refs><ref type="cve" id="...">` (repeatable) | CVE list |
 | `<threat>` (Log/Low/Medium/High/Critical), `<severity>` (float) | Severity; see the mapping table below |
 | `<qod><value>` | Quality of Detection percentage |
-| `<description>` | Fallback description when the NVT `summary` tag is absent |
+| `<description>` | `raw_data.result_description`: what the check found on this host, such as an installed version and its path. Also the finding's description when the NVT `summary` tag is absent |
 | `<scan_run_status>`, `<results start max>`, `<result_count>` (`<compliance_count>` in an audit), `<hosts><count>`, `<errors><count>` | What the report says about its own completeness; see [below](#what-makes-a-greenbone-run-incomplete) |
 | `<filters><term>` | `CollectionManifest.filters_applied["report_filter"]` |
 
@@ -192,7 +203,7 @@ results all come from the inner report.
 | `compliance_status` | Left at its default (`unknown`): a vulnerability observation is not a pass/fail control check |
 | `resource_type` / `resource_id` | `"host"` / the host's IP |
 | `control_mappings` | The same `nist-800-53-rev5` `RA-5` + `SI-2` `subset-of` mappings Nessus uses, reused directly rather than redefined |
-| `raw_data` | `family`, `cvss_base`, `cvss_base_vector`, `qod`, `cve` (list), `solution_type`; `description_full_length` when the description was trimmed |
+| `raw_data` | `family`, `cvss_base`, `cvss_base_vector`, `qod`, `cve` (list), `solution_type`, `result_description` (the result's own `<description>`, trimmed in the same way), `entry_sha256` (a hash of the whole result except its id, including what the ingest does not read); `description_full_length` and `result_description_full_length` when the text was trimmed |
 | `collection_context.collected_at`, `first_observed`, `last_observed` | The report's `<scan_end>` (report-level, shared by every finding); falls back to `<scan_start>`, then the collection time, with a manifest warning on either fallback |
 
 ### The evidence artifact + `conmon series`
@@ -227,9 +238,12 @@ end counts, even when the report lists only part of it.
 | A comparison of two scans (a delta report) | An error | Yes |
 | Results without a readable severity or threat level | An error with their number; the findings are recorded as informational | Yes |
 
-Two things leave the run complete and appear in `warnings`: the number of
-results that the report's own filter left out, and the number of
-descriptions trimmed to `description_max_chars`.
+Three things leave the run complete and appear in `warnings`: the number of
+results that the report's own filter left out, the number of results with a
+description trimmed to `description_max_chars`, and the number of results that
+repeat another one exactly, whatever their ids. As for Nessus, the findings and
+the counts by severity hold such a result once, and two results that differ in
+anything but their ids stay two findings.
 
 ### Blind spots
 

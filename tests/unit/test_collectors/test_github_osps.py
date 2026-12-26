@@ -195,6 +195,7 @@ _NO_PROTECTION_RULE = httpx.Response(404, json={"message": "Branch not protected
 # Only an admin may read the protection rule. The rulesets are open to every reader.
 _NOT_AN_ADMIN = httpx.Response(404, json={"message": "Not Found"})
 _CHECKS = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci/tests"}]}}
+_PULL_REQUESTS = {"required_pull_request_reviews": {"required_approving_review_count": 1}}
 _WORKFLOW = {
     "type": "workflows",
     "parameters": {"workflows": [{"path": ".github/workflows/ci.yml", "repository_id": 42}]},
@@ -287,7 +288,7 @@ class TestRulesetsOnThePrimaryBranch:
 
     @branch_controls
     def test_a_protection_rule_that_meets_the_control_needs_no_ruleset(self, helper: Helper) -> None:
-        protection = httpx.Response(200, json={"required_status_checks": {"contexts": ["ci/tests"]}})
+        protection = httpx.Response(200, json={**_PULL_REQUESTS, "required_status_checks": {"contexts": ["ci/tests"]}})
         finding = helper(_branch_client(protection, httpx.Response(502)), OWNER, REPO)
 
         assert finding.compliance_status == ComplianceStatus.PASS
@@ -312,6 +313,256 @@ class TestRulesetsOnThePrimaryBranch:
         finding = populate_osps_qa_03_01(_branch_client(_NOT_AN_ADMIN, [_CHECKS]), OWNER, REPO)
 
         assert finding.title.startswith("OSPS-QA-03.01 PASS: at least 1 required status check(s)")
+
+
+# ── A classic protection rule counts for what it says ──────────────────
+
+# GitHub sends every setting of a rule that can be switched, also the ones that are off.
+_SWITCHED_OFF: dict[str, Any] = {
+    "enforce_admins": {"enabled": False},
+    "required_signatures": {"enabled": False},
+    "required_linear_history": {"enabled": False},
+    "allow_force_pushes": {"enabled": False},
+    "allow_deletions": {"enabled": False},
+    "block_creations": {"enabled": False},
+    "required_conversation_resolution": {"enabled": False},
+    "lock_branch": {"enabled": False},
+    "allow_fork_syncing": {"enabled": False},
+}
+_ADMINS_TOO = {"enforce_admins": {"enabled": True}}
+_NOBODY: dict[str, Any] = {"users": [], "teams": [], "apps": []}
+_NAMED: dict[str, Any] = {
+    "users": [{"login": "alice"}],
+    "teams": [{"slug": "release"}],
+    "apps": [{"slug": "ci-bot"}],
+}
+_THE_NAMED = ["user alice", "team release", "app ci-bot"]
+_EXEMPT = ["administrators", "custom roles that may bypass the rule"]
+_REVIEWS_WITH_BYPASS = {
+    "required_pull_request_reviews": {"required_approving_review_count": 1, "bypass_pull_request_allowances": _NAMED}
+}
+_NOT_SHOWN = "GitHub's answer does not show who may bypass a ruleset."
+_WHOEVER_MAY = ["whoever may bypass the ruleset (GitHub's answer does not show who)"]
+
+
+class TestAClassicRuleAndDirectCommits:
+    @pytest.mark.parametrize(
+        ("setting", "named"),
+        [
+            pytest.param(_PULL_REQUESTS, "required_pull_request_reviews", id="pull-request"),
+            pytest.param({"lock_branch": {"enabled": True}}, "lock_branch", id="locked"),
+            # Those who may push still need the pull request.
+            pytest.param(
+                {**_PULL_REQUESTS, "restrictions": _NAMED},
+                "required_pull_request_reviews",
+                id="pull-request-and-who-may-push",
+            ),
+            # Whoever may skip the pull request is not allowed to push.
+            pytest.param(
+                {**_REVIEWS_WITH_BYPASS, "restrictions": _NOBODY},
+                "required_pull_request_reviews, restrictions",
+                id="bypass-list-and-nobody-may-push",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("rules", "ruleset_exceptions"),
+        [
+            pytest.param([], [], id="no-ruleset"),
+            pytest.param([_CHECKS], [], id="ruleset-for-something-else"),
+            # Whoever may bypass the ruleset still finds the branch protection rule in the way.
+            pytest.param([{"type": "pull_request"}], _WHOEVER_MAY, id="ruleset-as-well"),
+        ],
+    )
+    def test_a_rule_that_binds_everybody_keeps_direct_commits_out(
+        self, setting: dict[str, Any], named: str, rules: list[dict[str, Any]], ruleset_exceptions: list[str]
+    ) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **_ADMINS_TOO, **setting})
+        finding = populate_osps_ac_03_01(_branch_client(protection, rules), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert finding.title == f"OSPS-AC-03.01 PASS: 'main' protected in {OWNER}/{REPO}"
+        assert (
+            f"The branch protection rule keeps direct commits off the default branch 'main' (settings: {named})."
+            in finding.description
+        )
+        assert "may still push" not in finding.description
+        assert _NOT_SHOWN not in finding.description
+        assert finding.raw_data["protection_exceptions"] == []
+        assert finding.raw_data["ruleset_exceptions"] == ruleset_exceptions
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            pytest.param({"required_pull_request_reviews": {"required_approving_review_count": 0}}, id="pull-request"),
+            pytest.param({"restrictions": {"users": [], "teams": [], "apps": []}}, id="who-may-push"),
+            pytest.param({"lock_branch": {"enabled": True}}, id="locked"),
+        ],
+    )
+    def test_a_setting_that_keeps_direct_commits_out_meets_the_control(self, setting: dict[str, Any]) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **setting})
+        finding = populate_osps_ac_03_01(_branch_client(protection, []), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert f"(settings: {next(iter(setting))})" in finding.description
+        # The rule binds administrators only when it says so.
+        assert f"These may still push directly: {', '.join(_EXEMPT)}." in finding.description
+        assert finding.raw_data["protection_exceptions"] == _EXEMPT
+
+    @pytest.mark.parametrize(
+        ("rule", "exceptions"),
+        [
+            pytest.param(_PULL_REQUESTS, _EXEMPT, id="administrators"),
+            pytest.param({**_REVIEWS_WITH_BYPASS, **_ADMINS_TOO}, _THE_NAMED, id="bypass-list"),
+            pytest.param(_REVIEWS_WITH_BYPASS, [*_EXEMPT, *_THE_NAMED], id="bypass-list-and-administrators"),
+            # A team that may push can include them. The answer does not show who is in it.
+            pytest.param(
+                {**_REVIEWS_WITH_BYPASS, **_ADMINS_TOO, "restrictions": {**_NOBODY, "apps": _NAMED["apps"]}},
+                ["user alice (if also allowed to push)", "team release (if also allowed to push)", "app ci-bot"],
+                id="bypass-list-and-who-may-push",
+            ),
+            # Administrators need no place on the list of those who may push.
+            pytest.param({"restrictions": _NOBODY, **_ADMINS_TOO}, ["administrators"], id="who-may-push"),
+            # Whoever may skip the pull request still finds the branch locked.
+            pytest.param(
+                {**_REVIEWS_WITH_BYPASS, "lock_branch": {"enabled": True}}, _EXEMPT, id="bypass-list-and-lock"
+            ),
+        ],
+    )
+    def test_a_pass_names_who_may_still_push_directly(self, rule: dict[str, Any], exceptions: list[str]) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **rule})
+        finding = populate_osps_ac_03_01(_branch_client(protection, []), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert finding.title == f"OSPS-AC-03.01 PASS: 'main' protected in {OWNER}/{REPO}, with exceptions"
+        assert f"These may still push directly: {', '.join(exceptions)}." in finding.description
+        assert "keeps direct commits off" not in finding.model_dump_json()
+        assert _NOT_SHOWN not in finding.description
+        assert finding.raw_data["protection_exceptions"] == exceptions
+        assert finding.raw_data["ruleset_exceptions"] == []
+
+    def test_an_exception_counts_whatever_name_the_answer_gives_it(self) -> None:
+        """GitHub may leave out the slug of an app."""
+        listed = {"users": [{}], "teams": [], "apps": [{"name": "CI Bot"}]}
+        reviews = {"required_pull_request_reviews": {"bypass_pull_request_allowances": listed}}
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **_ADMINS_TOO, **reviews})
+        finding = populate_osps_ac_03_01(_branch_client(protection, []), OWNER, REPO)
+
+        assert finding.raw_data["protection_exceptions"] == ["user without a readable name", "app CI Bot"]
+
+    def test_an_exception_stays_open_when_the_rulesets_could_not_be_read(self) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **_PULL_REQUESTS})
+        finding = populate_osps_ac_03_01(_branch_client(protection, httpx.Response(502)), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert (
+            "The rulesets could not be read. Unless one of them prevents it, these may still push directly: "
+            f"{', '.join(_EXEMPT)}." in finding.description
+        )
+        assert "/rules/branches/main" in finding.raw_data["not_read"]
+
+    def test_a_long_bypass_list_is_kept_in_the_evidence(self) -> None:
+        people = {**_NOBODY, "users": [{"login": f"dev{number}"} for number in range(1, 9)]}
+        reviews = {"required_pull_request_reviews": {"bypass_pull_request_allowances": people}}
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **_ADMINS_TOO, **reviews})
+        finding = populate_osps_ac_03_01(_branch_client(protection, []), OWNER, REPO)
+
+        assert "user dev1, user dev2, user dev3, user dev4, user dev5 and 3 more." in finding.description
+        assert finding.raw_data["protection_exceptions"] == [f"user dev{number}" for number in range(1, 9)]
+
+    @pytest.mark.parametrize(
+        ("admins", "exempt"),
+        [pytest.param({}, _EXEMPT, id="admins-excepted"), pytest.param(_ADMINS_TOO, _EXEMPT[:1], id="admins-included")],
+    )
+    def test_a_limit_that_names_who_may_push_does_not_meet_it(self, admins: dict[str, Any], exempt: list[str]) -> None:
+        """Without a pull request, the people on the list push directly."""
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, "restrictions": _NAMED, **admins})
+        finding = populate_osps_ac_03_01(_branch_client(protection, [_CHECKS]), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.FAIL
+        assert "The branch protection rule for the branch lets direct commits through" in finding.description
+        assert "it asks for no pull request, names who may push and does not lock the branch" in finding.description
+        assert f"These may push directly: {', '.join([*exempt, *_THE_NAMED])}." in finding.description
+        assert finding.raw_data["protection_exceptions"] == [*exempt, *_THE_NAMED]
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            pytest.param({}, id="nothing-switched-on"),
+            # A commit whose checks passed on another branch may be pushed directly.
+            pytest.param({"required_status_checks": {"contexts": ["ci/tests"]}}, id="status-checks"),
+            pytest.param({"required_signatures": {"enabled": True}}, id="signed-commits"),
+            pytest.param({"required_linear_history": {"enabled": True}}, id="linear-history"),
+            pytest.param({"enforce_admins": {"enabled": True}}, id="admins-included"),
+        ],
+    )
+    def test_a_rule_that_lets_direct_commits_through_does_not_meet_it(self, setting: dict[str, Any]) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **setting})
+        finding = populate_osps_ac_03_01(_branch_client(protection, [_CHECKS]), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.FAIL
+        assert "The branch protection rule for the branch lets direct commits through" in finding.description
+        assert "does not limit who may push" in finding.description
+        assert "the API does not show whether it asks for a merge queue" in finding.description
+        assert finding.raw_data["protection_keys"] == sorted({**_SWITCHED_OFF, **setting})
+        assert finding.raw_data["protection_exceptions"] == []
+
+    @pytest.mark.parametrize(
+        ("rule", "exceptions"),
+        [
+            pytest.param({"restrictions": _NAMED}, [*_EXEMPT, *_THE_NAMED], id="who-may-push"),
+            pytest.param(_PULL_REQUESTS, _EXEMPT, id="administrators"),
+            pytest.param({**_REVIEWS_WITH_BYPASS, **_ADMINS_TOO}, _THE_NAMED, id="bypass-list"),
+            pytest.param(_REVIEWS_WITH_BYPASS, [*_EXEMPT, *_THE_NAMED], id="bypass-list-and-administrators"),
+        ],
+    )
+    def test_a_ruleset_may_not_bind_those_whom_the_rule_lets_through(
+        self, rule: dict[str, Any], exceptions: list[str]
+    ) -> None:
+        """GitHub enforces both, but the same people can be on the bypass list of the ruleset."""
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **rule})
+        finding = populate_osps_ac_03_01(_branch_client(protection, [{"type": "pull_request"}]), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert finding.title == f"OSPS-AC-03.01 PASS: 'main' protected in {OWNER}/{REPO}, with possible exceptions"
+        assert finding.description == (
+            "Rulesets keep direct commits off the default branch 'main' (rules: pull_request). "
+            f"{_NOT_SHOWN} The branch protection rule lets these push directly unless a ruleset binds them: "
+            f"{', '.join(exceptions)}. OSPS-AC-03.01 evidence is satisfied for everyone else; look up the bypass "
+            "list in the settings of each ruleset."
+        )
+        assert finding.raw_data["protection_exceptions"] == exceptions
+        assert finding.raw_data["ruleset_exceptions"] == _WHOEVER_MAY
+
+    @pytest.mark.parametrize(
+        "protection",
+        [
+            pytest.param(_NO_PROTECTION_RULE, id="no-protection-rule"),
+            pytest.param(_NOT_AN_ADMIN, id="protection-rule-hidden"),
+            pytest.param(httpx.Response(200, json=_SWITCHED_OFF), id="nothing-switched-on"),
+        ],
+    )
+    def test_a_pass_that_rests_on_a_ruleset_alone_says_what_is_not_known(self, protection: httpx.Response) -> None:
+        rules = [{"type": "update"}, {"type": "pull_request"}, {"type": "deletion"}]
+        finding = populate_osps_ac_03_01(_branch_client(protection, rules), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert finding.title == f"OSPS-AC-03.01 PASS: 'main' protected in {OWNER}/{REPO}, with possible exceptions"
+        assert finding.description == (
+            "Rulesets keep direct commits off the default branch 'main' (rules: pull_request, update). "
+            f"{_NOT_SHOWN} OSPS-AC-03.01 evidence is satisfied for everyone else; look up the bypass list in the "
+            "settings of each ruleset."
+        )
+        assert finding.raw_data["protection_exceptions"] == []
+        assert finding.raw_data["ruleset_exceptions"] == _WHOEVER_MAY
+
+    @pytest.mark.parametrize("rule", [{}, {"restrictions": _NAMED}], ids=["nothing-switched-on", "who-may-push"])
+    def test_the_control_stays_open_when_the_rulesets_could_not_be_read(self, rule: dict[str, Any]) -> None:
+        protection = httpx.Response(200, json={**_SWITCHED_OFF, **rule})
+        finding = populate_osps_ac_03_01(_branch_client(protection, httpx.Response(502)), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.UNKNOWN
+        assert "/rules/branches/main" in finding.description
 
 
 # ── OSPS-BR-06.01 — Releases signed / attested ─────────────────────────
@@ -764,6 +1015,116 @@ class TestOspsVm0602:
             control_id="OSPS-VM-06.02",
             expected_status=ComplianceStatus.FAIL,
         )
+
+
+# ── Which answers prove that a feature is off ──────────────────────────
+#
+# GitHub answers a token that may not look with the same status as a repository
+# without the feature. Only the message tells the two apart.
+
+
+def _refusal(status: int, message: str) -> httpx.Response:
+    return httpx.Response(status, json={"message": message, "status": str(status)})
+
+
+def _answering(answer: httpx.Response) -> GitHubClient:
+    transport = httpx.MockTransport(lambda _request: answer)
+    return GitHubClient(http=httpx.Client(base_url="https://api.github.com", transport=transport))
+
+
+_SIGN_IN_PAGE = "<html>Sign in to the proxy</html>"
+
+
+class TestWhatProvesThatAFeatureIsOff:
+    @pytest.mark.parametrize(
+        ("helper", "answer", "status"),
+        [
+            pytest.param(populate_osps_vm_05_03, httpx.Response(204), ComplianceStatus.PASS, id="alerts-on"),
+            pytest.param(
+                populate_osps_vm_05_03,
+                _refusal(404, "Vulnerability alerts are disabled."),
+                ComplianceStatus.FAIL,
+                id="alerts-off",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02,
+                httpx.Response(200, json=[]),
+                ComplianceStatus.PASS,
+                id="scanning-without-alerts",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02,
+                httpx.Response(200, json=[{"number": 1}]),
+                ComplianceStatus.PASS,
+                id="scanning-with-an-alert",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02,
+                _refusal(403, "Code Security must be enabled for this repository to use code scanning."),
+                ComplianceStatus.FAIL,
+                id="code-security-off",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02,
+                _refusal(403, "Advanced Security must be enabled for this repository to use code scanning."),
+                ComplianceStatus.FAIL,
+                id="advanced-security-off",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02,
+                _refusal(
+                    403,
+                    "Code scanning is not enabled for this repository. "
+                    "Please enable code scanning in the repository settings.",
+                ),
+                ComplianceStatus.FAIL,
+                id="scanning-off",
+            ),
+            pytest.param(
+                populate_osps_vm_06_02, _refusal(404, "no analysis found"), ComplianceStatus.FAIL, id="nothing-scanned"
+            ),
+        ],
+    )
+    def test_an_answer_about_the_feature_settles_the_control(
+        self, helper: Helper, answer: httpx.Response, status: ComplianceStatus
+    ) -> None:
+        assert helper(_answering(answer), OWNER, REPO).compliance_status == status
+
+    @pytest.mark.parametrize(
+        "helper",
+        [pytest.param(populate_osps_vm_05_03, id="VM-05.03"), pytest.param(populate_osps_vm_06_02, id="VM-06.02")],
+    )
+    @pytest.mark.parametrize(
+        ("answer", "reason"),
+        [
+            pytest.param(_refusal(404, "Not Found"), "the token may not read it", id="hidden"),
+            pytest.param(
+                _refusal(403, "Resource not accessible by personal access token"),
+                "Resource not accessible by personal access token",
+                id="right-is-missing",
+            ),
+            pytest.param(
+                _refusal(403, "You are not authorized to read code scanning alerts."),
+                "You are not authorized to read code scanning alerts.",
+                id="not-authorized",
+            ),
+            pytest.param(
+                _refusal(403, "API rate limit exceeded for user ID 1."), "API rate limit exceeded", id="rate-limit"
+            ),
+            pytest.param(
+                httpx.Response(404, text=_SIGN_IN_PAGE), "the answer did not come from GitHub", id="page-of-a-proxy"
+            ),
+            pytest.param(httpx.Response(200, text=_SIGN_IN_PAGE), "expected", id="sign-in-page-of-a-proxy"),
+            pytest.param(httpx.Response(503), "[HTTP 503]", id="out-of-service"),
+        ],
+    )
+    def test_any_other_answer_leaves_the_control_open(
+        self, helper: Helper, answer: httpx.Response, reason: str
+    ) -> None:
+        finding = helper(_answering(answer), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.UNKNOWN
+        assert reason in finding.description
 
 
 # ── Module-level coverage registry ─────────────────────────────────────

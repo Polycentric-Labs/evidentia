@@ -381,6 +381,10 @@ evidence or a digest does not fit. `evidentia gap analyze` takes records with
 with `--allow-incomplete`. `POST /api/gap/export` takes the optional fields
 `findings` and `collection_manifests`, for `oscal-ar` only.
 
+The resource of an embedded finding has the id of the finding as its uuid. When
+findings share an id, each of them gets a uuid made from its content, and the
+property `finding-id` (PROVISIONAL) holds the id that they share.
+
 ### Entra/M365 collection contract (v0.13)
 
 The `evidentia_collectors.entra_m365` exports `EntraM365Collector`,

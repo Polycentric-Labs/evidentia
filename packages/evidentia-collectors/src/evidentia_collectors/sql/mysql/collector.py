@@ -14,6 +14,7 @@ surface walkthrough + credential handling.
 from __future__ import annotations
 
 import contextlib
+import re
 import urllib.parse
 from collections.abc import Iterable
 from typing import Any
@@ -59,6 +60,13 @@ COLLECTOR_ID = "sql-mysql-scan"
 # MySQL's error number for a variable the server does not have, for example
 # the variable of an audit plugin that is not loaded.
 _UNKNOWN_SYSTEM_VARIABLE = 1193
+
+# The same for a table.
+_UNKNOWN_TABLE = 1146
+
+# The keyring is a plugin or a component, and MySQL lists each kind in its own table.
+_PLUGINS = "information_schema.PLUGINS"
+_KEYRING_COMPONENT = "performance_schema.keyring_component_status"
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -715,10 +723,6 @@ class MySQLCollector:
 
         encrypt_tables = settings.get("innodb_encrypt_tables", "").lower() in {"on", "1", "force"}
         default_encrypt = settings.get("default_table_encryption", "").lower() in {"on", "1"}
-        # keyring_file_data belongs to one of several keyring plugins, and
-        # release 8.4 has only keyring components. Without the variable
-        # another keyring may be in use.
-        has_keyring = bool(settings["keyring_file_data"]) if "keyring_file_data" in settings else None
 
         # Either setting turns encryption on, so one that is on decides it
         # even when the other could not be read. MariaDB has the first one,
@@ -731,10 +735,15 @@ class MySQLCollector:
             undecided += [name for name in switches if name in unread or not off]
             if not undecided:
                 gaps.append(" and ".join(off))
-        if has_keyring is None:
-            undecided.append("keyring_file_data")
-        elif not has_keyring:
-            gaps.append("no keyring plugin loaded (keyring_file_data empty)")
+        has_keyring: bool | None = None
+        keyring = "not asked, because table encryption is off"
+        if not gaps or "keyring_file_data" in settings:
+            has_keyring, answer = self._keyring(conn, settings)
+            keyring = "unknown" if has_keyring is None else f"{has_keyring} ({answer})"
+            if has_keyring is None:
+                undecided.append(answer)
+            elif not has_keyring:
+                gaps.append(f"no keyring loaded ({answer})")
         self._note_absent(name for name in absent if name in undecided)
         verdict = judge_settings(gaps, undecided, severity=Severity.HIGH)
 
@@ -747,11 +756,9 @@ class MySQLCollector:
                     f"{settings.get('innodb_encrypt_tables', '?')!r}, "
                     f"default_table_encryption="
                     f"{settings.get('default_table_encryption', '?')!r}, "
-                    f"keyring loaded: {'unknown' if has_keyring is None else has_keyring}. "
-                    + verdict.details
-                    + "InnoDB tablespace encryption requires both an "
-                    "encryption setting AND a loaded keyring plugin to "
-                    "be effective."
+                    f"keyring loaded: {keyring}. " + verdict.details + "InnoDB tablespace encryption requires both an "
+                    "encryption setting AND a loaded keyring to be "
+                    "effective."
                 ),
                 severity=verdict.severity,
                 status=verdict.status,
@@ -800,6 +807,72 @@ class MySQLCollector:
         ]
 
     # ── Helpers ─────────────────────────────────────────────────────
+
+    def _has_keyring_components(self) -> bool:
+        """Keyring components exist from release 8.0.24 on. An unknown release counts as new enough."""
+        release = re.match(r"(\d+)\.(\d+)\.(\d+)", self._cached_version or "")
+        return release is None or tuple(int(part) for part in release.groups()) >= (8, 0, 24)
+
+    def _keyring(self, conn: Any, settings: dict[str, str]) -> tuple[bool | None, str]:
+        """Say whether a keyring is loaded, and which answer of the server says so.
+
+        Without an answer the second value names what was not read. Components
+        are asked last: MySQL logs a warning when somebody asks and has none.
+        """
+        if "keyring_file_data" in settings:
+            loaded = bool(settings["keyring_file_data"])
+            return loaded, f"keyring_file_data is {'set' if loaded else 'empty'}"
+        if "mariadb" in (self._cached_version or "").lower():
+            # MariaDB keeps its keys in plugins of another type.
+            return None, "keyring_file_data"
+
+        answers: list[str] = []
+        unread: list[str] = []
+        plugins = self._read_table(conn, _PLUGINS, "PLUGIN_NAME, PLUGIN_TYPE, PLUGIN_STATUS")
+        active = [str(name) for name, kind, status in plugins or () if (kind, status) == ("KEYRING", "ACTIVE")]
+        if active:
+            return True, f"{', '.join(active)} is ACTIVE in {_PLUGINS}"
+        if plugins:
+            answers.append(f"no active keyring plugin in {_PLUGINS}")
+        else:
+            unread.append(_PLUGINS)
+            if plugins is not None:
+                self._record.error(f"keyring: {_PLUGINS} is empty for this login, although every server has plugins")
+
+        if self._has_keyring_components():
+            rows = self._read_table(conn, _KEYRING_COMPONENT, "STATUS_KEY, STATUS_VALUE")
+            component = dict(rows or ())
+            name, status = component.get("Component_name"), component.get("Component_status")
+            if status == "Active":
+                return True, f"{name} is Active in {_KEYRING_COMPONENT}"
+            if status == "Disabled":
+                answers.append(f"{name} is Disabled in {_KEYRING_COMPONENT}")
+            elif component:
+                unread.append(_KEYRING_COMPONENT)
+                self._record.warn(
+                    f"keyring: {name} has the status {status!r} in {_KEYRING_COMPONENT}, "
+                    "which this collector does not know"
+                )
+            elif rows is None:
+                unread.append(_KEYRING_COMPONENT)
+            else:
+                answers.append(f"no component in {_KEYRING_COMPONENT}")
+        return (None, ", ".join(unread)) if unread else (False, ", ".join(answers))
+
+    def _read_table(self, conn: Any, table: str, columns: str) -> list[Any] | None:
+        """Read a table about the keyring, or note in the run record why that was not possible."""
+        cur = conn.cursor()
+        try:
+            cur.execute(f"SELECT {columns} FROM {table}")
+            return list(cur.fetchall())
+        except Exception as e:
+            if e.args[:1] == (_UNKNOWN_TABLE,):
+                self._record.warn(f"keyring: this server has no table {table}")
+            else:
+                self._record.error(f"keyring: could not read {table}: {e}")
+            return None
+        finally:
+            cur.close()
 
     def _note_absent(self, names: Iterable[str]) -> None:
         """Name variables in the run record that a check needs and the server does not have."""

@@ -8,6 +8,12 @@ refactors don't silently drop fields.
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from evidentia_core.audit.provenance import CollectionContext
 from evidentia_core.models.gap import (
     ControlGap,
     GapAnalysisReport,
@@ -242,6 +248,170 @@ def test_finding_with_no_matching_control_still_lands_in_back_matter() -> None:
     observations = out["assessment-results"]["results"][0]["observations"]
     for obs in observations:
         assert "relevant-evidence" not in obs
+
+
+# ─── findings that share an id ───────────────────────────────────────────
+#
+# A collector builds the id from parts such as host, plugin and port, and a
+# source can report two different things under the same parts. OSCAL allows a
+# uuid only once in a document.
+
+
+def _reported(title: str, *, run_id: str = "run-1", day: int = 1, server: str = "a", **fields: Any) -> SecurityFinding:
+    """A finding as a scan collector gives it: the time of the run is the time of the observation."""
+    when = datetime(2026, 12, day, tzinfo=UTC)
+    values: dict[str, Any] = {
+        "title": title,
+        "description": f"{title} on port 443.",
+        "severity": Severity.HIGH,
+        "source_system": "scanner",
+        "source_finding_id": "web:443/tcp",
+        "control_ids": ["AC-2"],
+        "first_observed": when,
+        "last_observed": when,
+        "collection_context": CollectionContext(
+            collector_id="scanner",
+            collector_version="0.14.0",
+            run_id=run_id,
+            collected_at=when,
+            credential_identity="file",
+            source_system_id=f"scanner:{server}",
+        ),
+        **fields,
+    }
+    return SecurityFinding(**values)
+
+
+def _embedded(findings: list[SecurityFinding]) -> list[tuple[str, dict[str, Any]]]:
+    """The uuid and the content of each embedded finding."""
+    document = gap_report_to_oscal_ar(_make_report(), findings=findings)
+    return [
+        (resource["uuid"], json.loads(base64.b64decode(resource["base64"]["value"])))
+        for resource in document["assessment-results"]["back-matter"]["resources"]
+    ]
+
+
+def test_findings_that_share_an_id_get_a_uuid_each() -> None:
+    old_protocol, weak_cipher = _reported("Old protocol"), _reported("Weak cipher")
+    assert old_protocol.id == weak_cipher.id
+    alone = _reported("Open port", source_finding_id="web:22/tcp")
+
+    out = gap_report_to_oscal_ar(_make_report(), findings=[old_protocol, weak_cipher, alone])
+
+    resources = out["assessment-results"]["back-matter"]["resources"]
+    uuids = [resource["uuid"] for resource in resources]
+    assert len(set(uuids)) == 3
+    # Neither of the two takes the shared id, because it would name only one of them.
+    assert old_protocol.id not in uuids
+    assert uuids[2] == alone.id
+    for resource in resources:
+        assert str(UUID(resource["uuid"])) == resource["uuid"]
+        assert resource["rlinks"][0]["href"] == f"#{resource['uuid']}"
+        assert resource["base64"]["filename"] == f"finding-{resource['uuid']}.json"
+
+
+def test_a_link_leads_to_the_finding_it_means() -> None:
+    """The two findings share an id, and each is evidence for another control."""
+    findings = [_reported("Old protocol", control_ids=["AC-2"]), _reported("Weak cipher", control_ids=["AU-2"])]
+    body = gap_report_to_oscal_ar(_make_report(), findings=findings)["assessment-results"]
+
+    title_behind = {
+        f"#{resource['uuid']}": json.loads(base64.b64decode(resource["base64"]["value"]))["title"]
+        for resource in body["back-matter"]["resources"]
+    }
+    evidence = {}
+    for observation in body["results"][0]["observations"]:
+        control_id = next(p["value"] for p in observation["props"] if p["name"] == "control-id")
+        [link] = observation["relevant-evidence"]
+        evidence[control_id] = (link["description"], title_behind[link["href"]])
+    assert evidence == {"AC-2": ("Old protocol", "Old protocol"), "AU-2": ("Weak cipher", "Weak cipher")}
+
+
+def test_the_uuid_for_a_shared_id_lasts_from_run_to_run() -> None:
+    titles = ["Old protocol", "Weak cipher"]
+
+    def uuids(titles: list[str], run_id: str, day: int) -> dict[str, str]:
+        findings = [_reported(title, run_id=run_id, day=day) for title in titles]
+        return {content["title"]: uuid for uuid, content in _embedded(findings)}
+
+    first = uuids(titles, "run-1", 1)
+    assert len(set(first.values())) == 2
+    assert uuids(titles[::-1], "run-2", 2) == first
+    # Another finding under the same id does not move the two.
+    assert uuids(["Expired certificate", *titles], "run-3", 3).items() > first.items()
+
+
+def test_the_hash_of_a_scan_entry_does_not_count_for_the_uuid() -> None:
+    """It covers more than the finding says, such as the version of the plugin that looked."""
+
+    def uuids(outputs: list[str], plugin: str) -> dict[str, str]:
+        findings = [
+            _reported("Weak protocol", raw_data={"plugin_output": output, "entry_sha256": plugin * 64})
+            for output in outputs
+        ]
+        return {content["raw_data"]["plugin_output"]: uuid for uuid, content in _embedded(findings)}
+
+    first = uuids(["TLS 1.0", "TLS 1.1"], plugin="a")
+    assert len(set(first.values())) == 2
+    assert uuids(["TLS 1.0", "TLS 1.1"], plugin="b") == first
+    # The rest of the raw data does count. If it did not, the third would move the two.
+    assert uuids(["SSL 3.0", "TLS 1.0", "TLS 1.1"], plugin="b").items() > first.items()
+
+
+def test_findings_that_differ_only_in_the_hash_of_their_entry_get_a_uuid_each() -> None:
+    def uuids(entries: str) -> set[str]:
+        return {uuid for uuid, _ in _embedded([_reported("Old", raw_data={"entry_sha256": e * 64}) for e in entries])}
+
+    first = uuids("ab")
+    assert len(first) == 2
+    assert uuids("cd") == first
+
+
+def test_findings_that_share_an_id_can_hold_raw_data_of_any_kind() -> None:
+    kinds = [["a line"], "a line", None]
+    embedded = _embedded([_reported("Old protocol", raw_data=kind) for kind in kinds])
+    assert [content["raw_data"] for _, content in embedded] == kinds
+    assert len({uuid for uuid, _ in embedded}) == 3
+
+
+def test_one_finding_on_two_servers_keeps_a_uuid_for_each_server() -> None:
+    """The id of a database finding holds the name of the database, which two servers can share."""
+
+    def uuids(servers: str, run_id: str) -> dict[str, str]:
+        findings = [
+            _reported("Encrypted", run_id=run_id, server=server, day=day) for day, server in enumerate(servers, start=1)
+        ]
+        return {content["collection_context"]["source_system_id"]: uuid for uuid, content in _embedded(findings)}
+
+    first = uuids("ab", "run-1")
+    assert len(set(first.values())) == 2
+    # The next run reads them the other way round.
+    assert uuids("ba", "run-2") == first
+
+
+def test_a_finding_is_still_found_by_an_id_that_it_shares() -> None:
+    """The record of a run names a repeated finding by its id, so the id must stand where a reader can see it."""
+    findings = [_reported("Old protocol"), _reported("Weak cipher"), _reported("Open port", source_finding_id="web:22")]
+    out = gap_report_to_oscal_ar(_make_report(), findings=findings)
+
+    named = [
+        [prop["value"] for prop in resource["props"] if prop["name"] == "finding-id"]
+        for resource in out["assessment-results"]["back-matter"]["resources"]
+    ]
+    # The third has the id as its uuid already.
+    assert named == [[findings[0].id], [findings[0].id], []]
+
+
+def test_copies_and_later_runs_of_a_finding_get_a_uuid_each() -> None:
+    first, later = _reported("Old protocol", run_id="run-1", day=1), _reported("Old protocol", run_id="run-2", day=2)
+
+    embedded = _embedded([first, later, first])
+    assert len({uuid for uuid, _ in embedded}) == 3
+
+    def by_run(findings: list[SecurityFinding]) -> dict[str, str]:
+        return {content["collection_context"]["run_id"]: uuid for uuid, content in _embedded(findings)}
+
+    assert by_run([first, later]) == by_run([later, first])
 
 
 # ─── v0.7.9 P0.5: TPRM vendor-inventory back-matter embedding ──────────

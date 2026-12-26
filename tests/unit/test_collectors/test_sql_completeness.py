@@ -7,8 +7,11 @@ run record names the loss and that no control passes on a value nobody saw.
 
 from __future__ import annotations
 
+import importlib
 import re
 import sqlite3
+import sys
+import types
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -29,6 +32,7 @@ from . import test_mysql_collector as mysql
 from . import test_oracle_collector as oracle
 from . import test_postgres_collector as postgres
 from .test_collection_limits import assert_complete, assert_lost_the_thread
+from .test_collector_ssrf_guard import _SQL_CASES
 
 SERVERS: dict[str, tuple[Callable[..., Any], Any]] = {
     "postgres": (PostgresCollector, postgres),
@@ -95,6 +99,27 @@ def test_a_run_that_read_everything_is_complete(server: str) -> None:
     assert_complete(manifest)
     assert manifest.validation is not None
     assert manifest.validation.basis == "fixture"
+
+
+@pytest.mark.parametrize(("module", "collector", "error", "uri", "driver", "connect"), _SQL_CASES)
+def test_a_refused_login_ends_the_run_after_one_attempt(
+    monkeypatch: pytest.MonkeyPatch, module: str, collector: str, error: str, uri: str, driver: str, connect: str
+) -> None:
+    """A server may lock the login after a few failures, so the checks must not each try again."""
+    attempts: list[tuple[Any, ...]] = []
+
+    def refuse(*args: Any, **_options: Any) -> None:
+        attempts.append(args)
+        raise QueryRefused("password authentication failed")
+
+    stub = types.ModuleType(driver)
+    setattr(stub, connect, refuse)
+    monkeypatch.setitem(sys.modules, driver, stub)
+    source = importlib.import_module(module)
+    login = {"connection_uri": uri.format(host="192.0.2.1"), "password": "not-a-secret", "block_private_ips": False}
+    with pytest.raises(getattr(source, error)):
+        getattr(source, collector)(**login).collect_v2()
+    assert len(attempts) == 1
 
 
 @pytest.mark.parametrize(
@@ -181,8 +206,39 @@ def test_a_variable_mysql_does_not_know_is_absent_and_not_unread() -> None:
         assert_not_determined(findings[control])
 
 
+MYSQL_VERSION = "CURRENT_USER(), DATABASE(), VERSION()"
+PLUGINS = "information_schema.PLUGINS"
+COMPONENT = "performance_schema.keyring_component_status"
+
+
+def _mysql_release(version: str) -> dict[str, Any]:
+    return {MYSQL_VERSION: ("evidentia_reader@%", "appdb", version)}
+
+
+def _keyring(*, plugin: str | None = None, component: str | None = None) -> dict[str, Any]:
+    """What a server lists about its keyring, given the status of each kind.
+
+    The two plugins of type DAEMON help a keyring and hold no keys.
+    """
+    plugins = [
+        ("InnoDB", "STORAGE ENGINE", "ACTIVE"),
+        ("daemon_keyring_proxy_plugin", "DAEMON", "ACTIVE"),
+        ("keyring_udf", "DAEMON", "ACTIVE"),
+    ]
+    status = [
+        ("Component_name", "component_keyring_file"),
+        ("Implementation_name", "component_keyring_file"),
+        ("Component_status", component),
+        ("Read_only", "No"),
+    ]
+    return {
+        PLUGINS: [*plugins, ("keyring_okv", "KEYRING", plugin)] if plugin else plugins,
+        COMPONENT: [] if component is None else status,
+    }
+
+
 def _mysql_8_4(**changes: str | None) -> dict[str, Any]:
-    """The variables of a MySQL 8.4 server that accepts TLS connections only.
+    """A MySQL 8.4 server that accepts TLS connections only and has a keyring component.
 
     Release 8.4 removed have_ssl, default_authentication_plugin and the
     keyring_file plugin. innodb_encrypt_tables exists only in MariaDB.
@@ -197,7 +253,11 @@ def _mysql_8_4(**changes: str | None) -> dict[str, Any]:
         "tls_version": "TLSv1.2,TLSv1.3",
         **changes,
     }
-    return {"SHOW VARIABLES": [(name, value) for name, value in variables.items() if value is not None]}
+    return {
+        "SHOW VARIABLES": [(name, value) for name, value in variables.items() if value is not None],
+        **_mysql_release("8.4.7"),
+        **_keyring(component="Active"),
+    }
 
 
 def test_mysql_8_4_is_judged_by_the_variables_it_has() -> None:
@@ -244,7 +304,6 @@ def test_mysql_8_4_still_fails_on_a_proven_gap(changes: dict[str, str | None], g
         ("crypto-config", {"authentication_policy": None}, "authentication_policy"),
         ("audit-log", {"general_log": None}, "general_log"),
         ("encryption-at-rest", {"default_table_encryption": None}, "default_table_encryption"),
-        ("encryption-at-rest", {}, "keyring_file_data"),
     ],
 )
 def test_a_deciding_variable_that_mysql_does_not_have_leaves_the_control_open(
@@ -266,6 +325,147 @@ def test_mysql_encryption_that_is_off_fails_without_a_word_about_other_variables
     encryption = findings["encryption-at-rest"]
     assert encryption.compliance_status == ComplianceStatus.FAIL
     assert gaps(encryption) == ["default_table_encryption=off"]
+
+
+# ── MySQL: which keyring the server uses ───────────────────────────
+
+
+def test_mysql_8_4_passes_with_table_encryption_and_a_keyring_component() -> None:
+    findings, manifest = _collect("mysql", answers=_mysql_8_4())
+
+    assert_complete(manifest)
+    encryption = findings["encryption-at-rest"]
+    assert encryption.compliance_status == ComplianceStatus.PASS
+    assert encryption.status == FindingStatus.RESOLVED
+    assert gaps(encryption) == []
+    assert encryption.raw_data is not None
+    assert encryption.raw_data["has_keyring"] is True
+    assert f"keyring loaded: True (component_keyring_file is Active in {COMPONENT})" in encryption.description
+    assert not any("keyring" in warning for warning in manifest.warnings)
+
+
+def test_an_active_keyring_plugin_leaves_nothing_to_ask_about_components() -> None:
+    """MySQL logs a warning when somebody reads the component table and no component is loaded."""
+    findings, manifest = _collect("mysql", refuse=(COMPONENT,), answers={**_mysql_8_4(), **_keyring(plugin="ACTIVE")})
+
+    assert_complete(manifest)
+    encryption = findings["encryption-at-rest"]
+    assert encryption.compliance_status == ComplianceStatus.PASS
+    assert f"keyring loaded: True (keyring_okv is ACTIVE in {PLUGINS})" in encryption.description
+
+
+@pytest.mark.parametrize(
+    ("keyring", "answer"),
+    [
+        (_keyring(), f"no active keyring plugin in {PLUGINS}, no component in {COMPONENT}"),
+        (_keyring(plugin="DISABLED"), f"no active keyring plugin in {PLUGINS}, no component in {COMPONENT}"),
+        (
+            _keyring(component="Disabled"),
+            f"no active keyring plugin in {PLUGINS}, component_keyring_file is Disabled in {COMPONENT}",
+        ),
+    ],
+    ids=["none", "a-plugin-that-is-off", "a-component-that-did-not-start"],
+)
+def test_mysql_encryption_without_a_keyring_is_a_gap(keyring: dict[str, Any], answer: str) -> None:
+    findings, manifest = _collect("mysql", answers={**_mysql_8_4(), **keyring})
+
+    assert_complete(manifest)
+    encryption = findings["encryption-at-rest"]
+    assert encryption.compliance_status == ComplianceStatus.FAIL
+    assert encryption.severity == Severity.HIGH
+    assert gaps(encryption) == [f"no keyring loaded ({answer})"]
+
+
+@pytest.mark.parametrize("table", [PLUGINS, COMPONENT])
+def test_a_keyring_list_that_mysql_refuses_leaves_the_control_open(table: str) -> None:
+    findings, manifest = _collect("mysql", refuse=(table,), answers={**_mysql_8_4(), **_keyring()})
+
+    assert_lost_the_thread(manifest, table)
+    assert "permission denied" in manifest.errors[0]
+    encryption = findings["encryption-at-rest"]
+    assert_not_determined(encryption)
+    assert gaps(encryption) == []
+    assert f"Could not be read: {table}. " in encryption.description
+
+
+def test_a_component_answers_when_the_plugins_could_not_be_read() -> None:
+    findings, manifest = _collect("mysql", refuse=(PLUGINS,), answers=_mysql_8_4())
+
+    assert_lost_the_thread(manifest, PLUGINS)
+    assert findings["encryption-at-rest"].compliance_status == ComplianceStatus.PASS
+
+
+def test_a_plugin_list_without_any_plugin_is_no_answer() -> None:
+    """Every server has plugins, so an empty list was not shown to this login."""
+    findings, manifest = _collect("mysql", answers={**_mysql_8_4(), **_keyring(), PLUGINS: []})
+
+    assert_lost_the_thread(manifest, PLUGINS)
+    assert_not_determined(findings["encryption-at-rest"])
+
+
+@pytest.mark.parametrize("status", ["", "Starting"])
+def test_a_component_status_without_a_known_meaning_leaves_the_control_open(status: str) -> None:
+    findings, manifest = _collect("mysql", answers={**_mysql_8_4(), **_keyring(component=status)})
+
+    assert_complete(manifest)
+    noted = [warning for warning in manifest.warnings if COMPONENT in warning]
+    assert len(noted) == 1
+    assert f"component_keyring_file has the status {status!r}" in noted[0]
+    assert_not_determined(findings["encryption-at-rest"])
+
+
+def test_a_server_without_the_component_table_leaves_the_control_open() -> None:
+    """A server that speaks MySQL's protocol need not have MySQL's tables."""
+    findings, manifest = _collect(
+        "mysql",
+        refuse=(COMPONENT,),
+        error=QueryRefused(1146, "Table 'performance_schema.keyring_component_status' doesn't exist"),
+        answers={**_mysql_8_4(), **_keyring()},
+    )
+
+    assert_complete(manifest)
+    assert any(COMPONENT in warning for warning in manifest.warnings)
+    assert_not_determined(findings["encryption-at-rest"])
+
+
+@pytest.mark.parametrize("version", ["5.7.44-log", "8.0.23"])
+def test_mysql_before_8_0_24_has_no_keyring_components_to_ask_about(version: str) -> None:
+    findings, manifest = _collect(
+        "mysql", refuse=(COMPONENT,), answers={**_mysql_8_4(), **_keyring(), **_mysql_release(version)}
+    )
+
+    assert_complete(manifest)
+    assert gaps(findings["encryption-at-rest"]) == [f"no keyring loaded (no active keyring plugin in {PLUGINS})"]
+
+
+def test_a_server_without_table_encryption_is_not_asked_for_its_keyring() -> None:
+    """The check fails either way, so a login that may not read the lists loses nothing."""
+    findings, manifest = _collect(
+        "mysql", refuse=(PLUGINS, COMPONENT), answers=_mysql_8_4(default_table_encryption="OFF")
+    )
+
+    assert_complete(manifest)
+    encryption = findings["encryption-at-rest"]
+    assert encryption.compliance_status == ComplianceStatus.FAIL
+    assert gaps(encryption) == ["default_table_encryption=off"]
+    assert "keyring loaded: not asked, because table encryption is off. " in encryption.description
+    assert not any("keyring" in warning for warning in manifest.warnings)
+
+
+def test_mariadb_is_not_asked_about_a_keyring_it_cannot_have() -> None:
+    """Its keys are in plugins of another type, which this check does not read."""
+    findings, manifest = _collect(
+        "mysql",
+        refuse=(PLUGINS, COMPONENT),
+        answers={
+            **_mysql_8_4(innodb_encrypt_tables="ON", default_table_encryption=None),
+            **_mysql_release("11.4.5-MariaDB-ubu2404"),
+        },
+    )
+
+    assert_complete(manifest)
+    assert_not_determined(findings["encryption-at-rest"])
+    assert any("keyring_file_data" in warning for warning in manifest.warnings)
 
 
 @pytest.mark.parametrize("value", ["OFF", 0])
@@ -339,11 +539,51 @@ def test_postgres_connection_logging_that_is_off_is_a_gap(value: str) -> None:
     assert gaps(audit) == ["log_connections=off"]
 
 
-@pytest.mark.parametrize("value", ["on", "all", "receipt,authentication,authorization"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "on",
+        "true",
+        "yes",
+        "1",
+        "all",
+        "receipt,authentication,authorization",
+        "authentication",
+        "Receipt, Authorization",
+        "setup_durations,ALL",
+    ],
+)
 def test_postgres_connection_logging_that_is_on_passes(value: str) -> None:
-    findings, _ = _collect("postgres", answers=_postgres_with("log_connections", value))
+    findings, manifest = _collect("postgres", answers=_postgres_with("log_connections", value))
 
     assert findings["audit-log"].compliance_status == ComplianceStatus.PASS
+    assert manifest.warnings == []
+
+
+@pytest.mark.parametrize("value", ["receipt", "setup_durations", "Receipt, Setup_Durations"])
+def test_postgres_connection_logging_without_the_user_is_a_gap(value: str) -> None:
+    """Release 18 can log that a connection came in and leave out who signed in."""
+    findings, manifest = _collect("postgres", answers=_postgres_with("log_connections", value))
+
+    assert_complete(manifest)
+    audit = findings["audit-log"]
+    assert audit.compliance_status == ComplianceStatus.FAIL
+    assert audit.severity == Severity.MEDIUM
+    assert gaps(audit) == [f"log_connections={value!r} (does not log who signed in)"]
+
+
+@pytest.mark.parametrize("value", ["identity", "receipt,identity"])
+def test_postgres_does_not_judge_an_option_it_does_not_know(value: str) -> None:
+    findings, manifest = _collect("postgres", answers=_postgres_with("log_connections", value))
+
+    assert_complete(manifest)
+    audit = findings["audit-log"]
+    assert_not_determined(audit)
+    assert gaps(audit) == []
+    assert f"log_connections={value!r}" in audit.description
+    noted = [warning for warning in manifest.warnings if "log_connections" in warning]
+    assert len(noted) == 1
+    assert "identity" in noted[0]
 
 
 def test_postgres_says_when_it_could_not_look_for_pgaudit() -> None:
@@ -411,6 +651,47 @@ def test_an_encrypted_tablespace_decides_the_oracle_check_without_the_wallet() -
 
     assert_lost_the_thread(manifest, "v$encryption_wallet")
     assert findings["tde-state"].compliance_status == ComplianceStatus.PASS
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[], [("sqlnet.encryption_types_server", "AES256")], [("sqlnet.encryption_server", None)]],
+    ids=["no-row", "another-setting", "no-value"],
+)
+def test_oracle_does_not_judge_network_encryption_that_v_parameter_does_not_show(rows: list[Any]) -> None:
+    """The setting is in sqlnet.ora on the server. V$PARAMETER lists initialization parameters."""
+    findings, manifest = _collect("oracle", answers={"sqlnet.encryption": rows})
+
+    assert_complete(manifest)
+    network = findings["network-encryption"]
+    assert_not_determined(network)
+    assert "V$PARAMETER was asked for sqlnet.encryption_server and does not show it" in network.description
+    assert "sqlnet.ora" in network.description
+    # Oracle's default is not REJECTED: ACCEPTED encrypts when the client asks for it.
+    assert "the default is ACCEPTED" in network.description
+    assert "REJECTED)" not in network.description
+    noted = [warning for warning in manifest.warnings if "sqlnet.encryption_server" in warning]
+    assert len(noted) == 1
+    assert "sqlnet.ora" in noted[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "status"),
+    [
+        ("REQUIRED", ComplianceStatus.PASS),
+        ("requested", ComplianceStatus.PASS),
+        ("ACCEPTED", ComplianceStatus.FAIL),
+        ("rejected", ComplianceStatus.FAIL),
+    ],
+)
+def test_oracle_judges_network_encryption_that_v_parameter_does_show(value: str, status: ComplianceStatus) -> None:
+    findings, manifest = _collect("oracle", answers={"sqlnet.encryption": [("sqlnet.encryption_server", value)]})
+
+    assert_complete(manifest)
+    network = findings["network-encryption"]
+    assert network.compliance_status == status
+    assert f"sqlnet.encryption_server={value.upper()}" in network.title
+    assert manifest.warnings == []
 
 
 @pytest.mark.parametrize("wallet", ["CLOSED", "NOT_AVAILABLE"])

@@ -26,6 +26,7 @@ from evidentia_collectors.vanta import VantaCollector
 from evidentia_core.audit import CollectionManifest
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.finding import ComplianceStatus, SecurityFinding
+from evidentia_core.plugins.collectors import SaaSAuthError
 
 Collected = tuple[list[SecurityFinding], CollectionManifest]
 
@@ -58,11 +59,17 @@ def assert_lost_the_thread(manifest: CollectionManifest, words: str) -> None:
 
 
 def _client(base_url: str, bodies: list[Any], seen: list[httpx.Request]) -> httpx.Client:
-    """An httpx client that answers with ``bodies`` in order and keeps the requests."""
+    """An httpx client that answers with ``bodies`` in order and keeps the requests.
+
+    A body that is a response goes out as it is, and one that is an exception is raised.
+    """
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=bodies[len(seen) - 1])
+        body = bodies[len(seen) - 1]
+        if isinstance(body, Exception):
+            raise body
+        return body if isinstance(body, httpx.Response) else httpx.Response(200, json=body)
 
     return httpx.Client(base_url=base_url, transport=httpx.MockTransport(answer))
 
@@ -93,7 +100,9 @@ class PagedSource:
 
 def _item(number: int) -> dict[str, Any]:
     name = f"vendor-{number}"
-    return {"id": name, "guid": name, "domain": f"{name}.example", "name": name, "inherentRiskLevel": "LOW"}
+    # Vanta documents the first of the two risk fields, Drata the second.
+    risk = {"inherentRiskLevel": "LOW", "risk": "LOW"}
+    return {"id": name, "guid": name, "domain": f"{name}.example", "name": name, **risk}
 
 
 def _vanta_page(items: list[dict[str, Any]], page_info: Any) -> dict[str, Any]:
@@ -106,7 +115,7 @@ def _vanta_body(items: list[dict[str, Any]], page: int, pages: int) -> dict[str,
 
 
 def _drata_body(items: list[dict[str, Any]], page: int, pages: int) -> dict[str, Any]:
-    return {"data": items, **({"nextPageToken": f"cursor-{page}"} if page < pages else {})}
+    return {"data": items, "pagination": {"cursor": f"cursor-{page}" if page < pages else None}}
 
 
 def _bitsight_body(items: list[dict[str, Any]], page: int, pages: int) -> dict[str, Any]:
@@ -217,6 +226,36 @@ def test_entries_that_are_no_objects_are_counted(source: PagedSource) -> None:
     assert [(count.scanned, count.collected) for count in manifest.coverage_counts] == [(2, 2)]
 
 
+@paged
+@pytest.mark.parametrize(
+    ("failure", "words"),
+    [
+        pytest.param(httpx.Response(502), "HTTP 502", id="out-of-service"),
+        pytest.param(httpx.Response(429), "HTTP 429", id="too-many-requests"),
+        pytest.param(httpx.Response(401), "HTTP 401", id="token-expired"),
+        pytest.param(httpx.Response(200, text="<html>Sign in</html>"), "non-JSON", id="page-of-a-proxy"),
+        pytest.param(httpx.ReadTimeout("slow"), "timeout", id="no-answer"),
+        pytest.param({"message": "Your trial has ended"}, "list", id="another-shape"),
+    ],
+)
+def test_the_pages_read_before_a_failure_are_kept(source: PagedSource, failure: Any, words: str) -> None:
+    first, _ = source.pages(2, 1)
+    findings, manifest, requests = source.collect([first, failure], limit=50)
+
+    assert requests == 2
+    assert _collected(findings, source) == 2
+    assert_lost_the_thread(manifest, words)
+    assert [(count.scanned, count.collected) for count in manifest.coverage_counts] == [(2, 2)]
+    assert manifest.total_findings == len(findings)
+
+
+@paged
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_token_that_is_refused_at_once_ends_in_an_error(source: PagedSource, status: int) -> None:
+    with pytest.raises(SaaSAuthError, match=f"HTTP {status}"):
+        source.collect([httpx.Response(status)], limit=50)
+
+
 @pytest.mark.parametrize(
     ("source", "unread"),
     [
@@ -263,8 +302,33 @@ def test_vanta_says_when_the_cursor_repeats() -> None:
     assert_lost_the_thread(manifest, "next page")
 
 
-def test_drata_says_when_the_cursor_repeats() -> None:
-    page = {"data": [_item(1)], "nextPageToken": "same"}
+def _drata_cursor(where: str, cursor: str) -> dict[str, Any]:
+    """Put a cursor where Drata documents it, or where another answer may have it."""
+    block, _, field = where.rpartition(".")
+    return {block: {field: cursor}} if block else {field: cursor}
+
+
+drata_cursors = pytest.mark.parametrize(
+    "where",
+    ["pagination.cursor", "nextPageToken", "next_page_token", "pageInfo.endCursor", "page_info.end_cursor"],
+)
+
+
+@drata_cursors
+def test_drata_asks_for_the_page_that_a_cursor_names(where: str) -> None:
+    seen: list[httpx.Request] = []
+    bodies = [{"data": [_item(1)], **_drata_cursor(where, "next")}, DRATA.body([_item(2)], 2, 2)]
+    with _client(DRATA.base_url, bodies, seen) as client:
+        findings, manifest = DrataCollector(client=client).collect_v2()
+
+    assert [request.url.params.get("cursor") for request in seen] == [None, "next"]
+    assert _collected(findings, DRATA) == 2
+    assert_complete(manifest)
+
+
+@drata_cursors
+def test_drata_says_when_the_cursor_repeats(where: str) -> None:
+    page = {"data": [_item(1)], **_drata_cursor(where, "same")}
     _, manifest, requests = DRATA.collect([page, page], limit=50)
 
     assert requests == 2
@@ -272,8 +336,34 @@ def test_drata_says_when_the_cursor_repeats() -> None:
 
 
 @pytest.mark.parametrize(
+    "paging",
+    [
+        pytest.param({"pagination": {"cursor": 7}}, id="cursor-is-not-text"),
+        pytest.param({"pagination": ["abc"]}, id="list"),
+        pytest.param({"pagination": "abc"}, id="text"),
+        pytest.param({"pagination": {"page": 1, "pages": 5}}, id="no-cursor"),
+        pytest.param({"pageInfo": ["abc"]}, id="list-in-another-place"),
+    ],
+)
+def test_drata_says_when_it_cannot_ask_for_the_next_page(paging: dict[str, Any]) -> None:
+    findings, manifest, requests = DRATA.collect([{"data": [_item(1)], **paging}], limit=50)
+
+    assert requests == 1
+    assert _collected(findings, DRATA) == 1
+    assert_lost_the_thread(manifest, "next page")
+
+
+def test_drata_names_the_limit_even_when_the_paging_details_are_unknown() -> None:
+    findings, manifest, _ = DRATA.collect([{"data": [_item(1), _item(2)], "pagination": ["?"]}], limit=1)
+
+    assert _collected(findings, DRATA) == 1
+    assert_truncated(manifest, "max_vendors", 1)
+
+
+@pytest.mark.parametrize(
     ("body", "read", "reported"),
     [
+        pytest.param({"data": [_item(1)], "pagination": {"cursor": None, "totalCount": 300}}, 1, 300, id="pagination"),
         pytest.param({"data": [_item(1), _item(2)], "total": 9}, 2, 9, id="total"),
         pytest.param({"data": [_item(1)], "totalCount": 4}, 1, 4, id="totalCount"),
     ],
@@ -282,6 +372,14 @@ def test_drata_says_when_the_source_reports_more_than_it_sent(body: dict[str, An
     _, manifest, _ = DRATA.collect([body], limit=50)
 
     assert_lost_the_thread(manifest, f"read {read} of {reported}")
+
+
+def test_drata_holds_the_total_of_the_first_page_against_the_whole_list() -> None:
+    first = {"data": [_item(1), _item(2)], "pagination": {"cursor": "next", "totalCount": 5}}
+    findings, manifest, _ = DRATA.collect([first, DRATA.body([_item(3)], 2, 2)], limit=50)
+
+    assert _collected(findings, DRATA) == 3
+    assert_lost_the_thread(manifest, "read 3 of 5")
 
 
 @pytest.mark.parametrize(
@@ -424,8 +522,10 @@ def _google(users: list[dict[str, Any]], events: list[dict[str, Any]], **options
 
 def _google_page(key: str, count: int, token: str | None = None) -> dict[str, Any]:
     seen = utc_now().isoformat()
-    admin = {"isAdmin": True, "isEnrolledIn2Sv": True, "lastLoginTime": seen, "creationTime": seen}
-    items = [{"id": f"{key}-{n}", **(admin if key == "users" else {})} for n in range(count)]
+    state = {"suspended": False, "archived": False, "isEnrolledIn2Sv": True, "isEnforcedIn2Sv": True}
+    user = {"isAdmin": True, "isDelegatedAdmin": False, **state, "lastLoginTime": seen, "creationTime": seen}
+    entry = user if key == "users" else {"events": [{"name": "login_success"}]}
+    items = [{"id": f"{key}-{n}", **entry} for n in range(count)]
     return {key: items, **({"nextPageToken": token} if token else {})}
 
 

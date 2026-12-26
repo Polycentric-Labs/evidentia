@@ -407,7 +407,13 @@ class DependabotCollector:
                 )
 
             empty_categories: list[str] = []
-            if not findings and record.is_complete:
+            seen = {state: count for state, count in counts_by_state.items() if count}
+            if seen and not findings and record.is_complete:
+                record.warn(
+                    f"dependabot alerts: the filters left out all {sum(seen.values())} that GitHub has "
+                    f"({', '.join(f'{state}: {count}' for state, count in seen.items())})"
+                )
+            if not seen and record.is_complete:
                 empty_categories.append("github-dependabot-alerts")
                 _log.info(
                     action=EventAction.MANIFEST_EMPTY_SET_ATTESTED,

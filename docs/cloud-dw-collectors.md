@@ -138,6 +138,30 @@ if not manifest.is_complete:
 Audit logs, table lineage and network policies are never read. Every
 manifest names them in `warnings`, and they do not count as empty.
 
+### Which cluster runtimes count as outdated
+
+A cluster on a Databricks Runtime release without vendor support gets the
+finding "runtime is outdated" (SI-2, medium). The collector carries two
+lists from the Databricks documentation, as they stood in December 2026:
+
+- The [supported releases](https://docs.databricks.com/aws/en/release-notes/runtime/)
+  and the last day of their support: 14.3 (February 1, 2027), 15.4 (August
+  19, 2027), 16.4 (May 9, 2028), 17.3 (October 22, 2028), 18 LTS (June 10,
+  2029) and 19, which has no last day yet. The clusters API takes 18 LTS
+  under two names, `18.x` and `18.3.x`.
+- The [releases whose support has ended](https://docs.databricks.com/aws/en/release-notes/runtime/eos):
+  15.0 to 15.3, 16.0 to 16.3, 17.0 to 17.2, 18.0 to 18.2 and everything
+  before 14.3.
+
+A release on neither list, such as 17.4 or one newer than 19, is not
+called outdated. The cluster gets the finding "runtime not determined"
+(unknown, low), and a warning in the manifest names it. The same goes for a
+runtime name without a release, which the clusters of managed pipelines have
+(`dlt:17.3.1-delta-pipelines`).
+
+To add supported runtimes, list their names, or how the names start, in
+`DATABRICKS_EXTRA_LTS_RUNTIMES`, for example `20.x,17.2.x-photon`.
+
 ### BLIND_SPOTS
 
 The collector ships an explicit `BLIND_SPOTS` list documenting
