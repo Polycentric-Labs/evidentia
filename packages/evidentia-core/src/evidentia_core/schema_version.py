@@ -32,7 +32,10 @@ import yaml
 from pydantic import ValidationError
 
 # Long enough for a version, and short enough for whatever a damaged file holds instead.
-_shorten = reprlib.Repr(maxstring=80).repr
+# Not Repr(maxstring=80): the fuzz build imports this module with Python 3.11, which has no such argument.
+_short = reprlib.Repr()
+_short.maxstring = 80
+_shorten = _short.repr
 
 # A number such as 2 or 1.9.0, with up to nine digits in each part.
 # A longer row of digits is no version, and int() is slow for it.
