@@ -53,9 +53,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
 
       - name: Set up Python
         run: uv python install 3.12
@@ -89,9 +89,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           # v0.9.5: disable cache on Windows runners — the Post Install
           # uv cache-save step has shown intermittent tar/zstd failures
           # on Windows that mark the whole job red despite all tests
@@ -184,9 +184,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: true
 
       - name: Set up Python
@@ -213,9 +213,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: true
 
       - name: Set up Python
@@ -236,9 +236,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: true
 
       - name: Set up Python
@@ -281,9 +281,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: true
 
       - name: Set up Python
@@ -337,9 +337,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
 
       - name: Set up Python
         run: uv python install 3.12
@@ -374,9 +374,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
 
       - name: Set up Python
         run: uv python install 3.12
@@ -397,9 +397,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: true
 
       - name: Set up Python
@@ -454,7 +454,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -502,6 +502,11 @@ jobs:
       - name: TypeScript typecheck
         working-directory: packages/evidentia-ui
         run: npm run typecheck
+
+      # A rule set to `error` in eslint.config.js fails the job, a `warn` rule does not.
+      - name: ESLint
+        working-directory: packages/evidentia-ui
+        run: npm run lint
 
       - name: Vitest unit tests
         working-directory: packages/evidentia-ui

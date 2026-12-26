@@ -7,7 +7,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No changes yet on the v0.13.4 development branch._
+### Added
+
+- **The weekly rescan reads the committed container pins.** `post-publish-rescan.yml` has a
+  separate job that runs osv-scanner on `docker/requirements.txt` and fails on a known
+  advisory. The drift script and `docs/dockerfile-pinning.md` already described this check,
+  but no workflow ran it.
+- **ESLint runs in CI.** The frontend job now runs the console's lint script, and the
+  verification policy lists the step as mandatory.
+
+### Changed
+
+- **Dependency sweep (supersedes Dependabot PRs 448, 466, 484, 488, 497, 499 to 501 and 509
+  to 515).** The Python lock moves 47 packages, among them pydantic 2.14.4, FastAPI 0.165.0,
+  httpx 0.29.0, litellm 1.113.4, huggingface-hub 2.8.0, sigstore 4.6.0, securesystemslib
+  1.6.0, databricks-sdk 0.176.0, paramiko 5.1.0 and pytest 9.2.0. The console moves to vite
+  8.4.4, vitest 5.1.2, eslint 10.16.0 and current TanStack, Tailwind and Playwright releases.
+  The reviewed exact pins (boto3, botocore, signxml, httpcore) and the MCP, Snowflake, typer
+  and rich caps do not move.
+- **The container pin check covers every package and can fix what it finds.**
+  `scripts/check_requirements_drift.py` compared nine named packages, so
+  `docker/requirements.txt` gathered 31 open advisories in two others while the check passed.
+  It now compares every third-party package that both files pin, reads names with extras and
+  dots, and treats an empty comparison as an error. `--refresh` regenerates the file inside
+  the pinned builder image with `uv.lock` as constraints. Drift stays a warning on pull
+  requests. The release and container workflows are unaffected: they already regenerate the
+  file before they build an image.
+- **FedRAMP upstream re-sync (2026-12-25).** The CR26 pins move to `FedRAMP/rules` release
+  CR26.v33 (commit `43e916b3`) and `FedRAMP/schemas` at `5ab5b8a9`. That clears the drift
+  behind the weekly sentinel's failures since 2026-12-09 (issue 496). The KSI catalog keeps 10
+  families and 46 indicators with the same ids and descriptions, and the 800-53 crosswalk
+  keeps its 393 rows. New is each indicator's force: three are MUST for every certification
+  class, and the other 43 are optional (MAY) for Class A, six of them for Class B too. The
+  guide, `docs/fedramp-ksi.md`, now has a table by class. `fedramp-frr-2026` goes from 179 to
+  177 rules. Added: `CDS-TRC-NAA`, `CDS-TRC-NDA` and `FRC-CLA-KSI`. Removed: `CDS-UTC-AAD`,
+  `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and `FRC-CLA-RFR`. **If a `conmon ksi` status
+  file uses one of the five removed ids, delete that entry**; the command now rejects it as an
+  unknown requirement. Also check the entries for rules you implement only in part:
+  `SDR-CSO-FRR` now asks for both how the rule is implemented and the reason and customer risk
+  for the part that is not. The SDR schema is re-vendored byte-identical at 1.1.2, which
+  changes only the status values of the `securityControls` block. Evidentia does not emit that
+  block, so the emitter is unchanged.
+- **The CR26 catalogs say which certification classes a rule applies to.** Upstream retired
+  its lists of mandatory, recommended and optional Class A rules and records applicability on
+  the rules themselves. Class A is now declared on 71 provider rules; before, 20 declared it
+  and the lists named 31 more. Guidance in `fedramp-frr-2026` therefore names the
+  certification types, paths and classes, for example "Applies to FedRAMP 20x authorizations:
+  Program path, Class A.", and both CR26 catalogs give the force by class. The catalog version
+  strings follow upstream's new release names: `CR26.v33` instead of `2026.11.02.01 (CR26)`.
+  Coverage in `conmon ksi` still counts the whole catalog, whatever class you are seeking.
+- **Workflow tools (supersedes Dependabot PR 505).** Eight action pins move, among them
+  setup-uv 10.4.2, setup-node 7.2.0, CodeQL 4.39.7 and cosign-installer 4.1.4. Every workflow
+  that installs uv now pins 0.13.17, except `uv-pilot-watch.yml`, which tests the newest
+  release on purpose. The scanner downloads in the rescan and recipe workflows retry after a
+  dropped connection.
+- **188 of the 343 findings of GitHub's code quality scan are resolved**, in the packages, the
+  tests, the scripts and the console. Behavior stays the same. The test doubles for untrusted
+  values now also refuse `!=`, so a guard that compares such a value before it checks the type
+  fails its test. The other 155 findings are kept on purpose. Most of them are assignments that
+  release a value as soon as it is no longer needed, and handlers that catch every exception so
+  that cleanup also runs when a collection is cancelled.
+
+### Removed
+
+- **Nine console packages that nothing imported**: `@hookform/resolvers`, `react-hook-form`,
+  `recharts`, `@tanstack/react-virtual` and the Radix dialog, dropdown-menu, select, toast and
+  tooltip packages. The npm lock drops from 448 packages to 365, es-toolkit and its open
+  advisory among them.
+
+### Fixed
+
+- **Requirements that vary by class were missing text.** `fedramp-frr-2026` dropped the lists
+  and notes that upstream records only per class. `IEC-CSO-IIR` and `IEC-CSO-OIR` ended in
+  "for each item:" with nothing after it, `SDR-CSX-KMT` lacked its Class B and Class C lists,
+  and `CDS-CSO-AVR` lacked its notes. The guidance now carries the statement, list and note
+  for each group of classes. Rules that upstream limits to some classes, such as
+  `FRC-CLA-ASF` for Class A, also no longer claim to apply to all FedRAMP authorizations. The
+  catalog still leaves out control lists, impact ratings and deadlines, so `FRC-CSF-BSL`,
+  `IVV-CSF-AIA`, `VER-EVA-EPA` and `VDR-TFR-PVR` end in a colon as before. It also leaves out
+  examples and the artifacts a rule asks for.
+- **Rules with more than one note were missing all of them.** Upstream keeps a single note in
+  one field and two or more in another, and the generator read only the first. The guidance in
+  `fedramp-frr-2026` now shows the notes of all 28 such rules, for example what `VER-EVA-EIR`
+  counts as internet-reachable. It also shows the warnings on `AFC-CSO-INB`, `IEC-CSO-AIR` and
+  `VDR-CSO-DET`.
+- **`conmon ksi` no longer calls every missing indicator a recommendation.** The coverage hint
+  and the help text cited `FRC-CSX-MAS`, a SHOULD about how much of an offering the indicators
+  cover. Whether FedRAMP requires an indicator depends on the certification class. The hint
+  now says so and names the command that shows an indicator's force for each class.
+- **The FedRAMP drift sentinel names every generator to re-run.** Its finding for a rules
+  release pointed only at the KSI generator, although the requirements catalog comes from the
+  same dataset. The re-sync procedure next to the vendored schemas had the same gap.
+- **The wheel check in the Release body and on three pages works.** `pypi-attestations` takes
+  a file name such as `pypi:evidentia-0.13.3-py3-none-any.whl` and compares the repository
+  name case-sensitively. The old commands passed a requirement, a lower-case owner or the
+  output of `pip download`. The Release pages up to v0.13.3 still show the old command.
+- **The fuzz build no longer breaks when a dependency drops Python 3.11.** pip applied
+  `--ignore-requires-python` to every dependency and picked an rpds-py release that has no
+  wheel for 3.11. The build now uses that flag for our own packages only, and it names any
+  direct requirement that has no release left for 3.11.
+- **The keyword sweep in the commit hook blocks the commit when it cannot scan a file.** A
+  failed `grep` used to count as "no match". The refusal text also ran the command that it
+  mentions, because its heredoc was not quoted.
+
+### Security
+
+- **All 38 open dependency alerts are cleared.** They concern the workspace lock, the
+  console's build tools and the committed container preview. The weekly rescan of the
+  published v0.13.3 packages and image was green through 2026-12-21.
+  - orjson has three advisories and no fixed release: GHSA-x24x-6cph-g679 (critical),
+    GHSA-8w9h-qcf8-jg86 (high) and GHSA-xx49-6mph-j9xm (medium). Only compliance-trestle, a
+    test dependency, brought it in. Its maintainers have removed orjson since their 5.2.2
+    release, so the workspace lock builds that upstream commit, fixed by commit and
+    SHA-256, until a release carries the change. No published Evidentia package depends on
+    either one.
+  - transformers moves to 5.25.0 (GHSA-p9cj-vqc4-6qf6, high).
+  - In the console's build tools, vite moves past GHSA-p4f5-76q4-ffq7 (critical) and minimatch
+    past GHSA-3924-r96c-gp9w; es-toolkit (GHSA-mc5p-3gj7-h877, high) is gone. parse5 and
+    semver also move past advisories that osv-scanner reported and Dependabot had not.
+  - The committed container pins take filelock 4.3.2 (30 alerts) and litellm 1.113.4
+    (GHSA-237m-2qxv-ww7c, high).
+- **The published container check verifies the signature again.** With cosign 2.6.3 to 2.6.6
+  and 3.0.2 to 3.1.5, our `cosign verify` command checked only the build provenance and still
+  reported success (GHSA-8984-84r5-8mvx); cosign 3.1.6 rejects it. The new command needs
+  cosign 3.1.6 or newer and works for every image at `ghcr.io/polycentric-labs/evidentia`,
+  v0.9.1 to v0.13.3. The documentation, the Release body and the weekly recipe check now ask
+  for the type `cosign container image signature`; the weekly check had only counted payloads
+  since July 18, 2026. Anyone who ran the old command was still protected, because the
+  provenance is signed by the same release workflow for the same digest.
+- **The workflows no longer use uv 0.12.12.** That version falls under GHSA-hq85-5cpj-mr62
+  (high, a compromised certificate authority in the list that uv bundles),
+  GHSA-2cv4-cqwr-gwf7 (medium, a wheel could write outside the environment on Windows) and
+  GHSA-vjvj-3m3f-fgmm (low, a crafted ZIP file could unpack differently in uv and pip).
+- **The CodeQL action is past GHSA-r4rr-x8p7-qv2x** (high, fixed in 4.39.7). Tokens given to two
+  of its inputs could reach later steps or the Actions cache. No workflow here has used either
+  input.
 
 ## [0.13.3] - 2026-12-01
 

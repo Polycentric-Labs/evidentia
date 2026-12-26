@@ -185,9 +185,11 @@ def test_yaml_and_json_round_trip_preserves_multi_line_fields(
                 "family": "F1",
                 "assessment_objectives": [
                     "Objective 1: verify the implementation exists.",
-                    "Objective 2: verify the implementation is effective.\n"
-                    "  Sub-criterion 2.a: monthly cadence.\n"
-                    "  Sub-criterion 2.b: documented review.",
+                    (
+                        "Objective 2: verify the implementation is effective.\n"
+                        "  Sub-criterion 2.a: monthly cadence.\n"
+                        "  Sub-criterion 2.b: documented review."
+                    ),
                     "Objective 3: verify retention.",
                 ],
                 "parameters": {

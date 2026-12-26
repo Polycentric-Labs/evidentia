@@ -53,29 +53,27 @@ jobs:
       # sync-heavy, and this job handles release artifacts (verification
       # only, but keep the artifact-adjacent-job convention: no shared cache).
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "latest"
+          version: "0.13.17"
           enable-cache: false
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          # cosign >= 2.6 is required to DISCOVER the SLSA provenance
-          # attestation that actions/attest-build-provenance stores via the
-          # OCI 1.1 referrers API (Recipe 3). cosign 2.4.x verifies the image
-          # signature fine but returns "no matching attestations" for the
-          # referrer-stored attestation. gh attestation verify (any version)
-          # also finds it; this recipe uses cosign, so pin a version that can.
-          # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
-          cosign-release: 'v2.6.5'
+          # The oldest version docs/verification.md accepts: since 3.1.6,
+          # `cosign verify` no longer takes a provenance attestation for a
+          # signature (GHSA-8984-84r5-8mvx). Recipe 2 needs the deprecated
+          # --new-bundle-format=false, so check that a newer version still has
+          # it before moving this pin. release.yml signs with its own version.
+          cosign-release: 'v3.1.6'
 
       # Same pinned scanner the osv gate / rescan use (version + SHA256).
       - name: Install osv-scanner (v2.4.0, checksum-verified)
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
+          curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 \
             -o "$HOME/.local/bin/osv-scanner"
           echo "15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0  $HOME/.local/bin/osv-scanner" | sha256sum -c -
           chmod +x "$HOME/.local/bin/osv-scanner"
@@ -99,7 +97,9 @@ jobs:
       # Recipe-drift guard: this workflow re-states the doc's commands (with
       # the version substituted), so the doc must still publish the same
       # command shapes. A doc edit that changes a recipe without updating
-      # this workflow — or vice versa — fails here, loudly.
+      # this workflow, or vice versa, fails here, loudly. For the cosign
+      # commands, tests/unit/test_scripts/test_verify_recipes.py compares every
+      # argument, in Bash and in PowerShell.
       - name: Assert docs still publish the recipes this workflow tests
         run: |
           set -euo pipefail
@@ -115,11 +115,19 @@ jobs:
           require docs/verification.md "pypi-attestations verify pypi"
           require docs/verification.md "--repository https://github.com/Polycentric-Labs/evidentia"
           require docs/verification.md "cosign verify ghcr.io/polycentric-labs/evidentia"
+          # The prose names this flag as well. With the line ending of its shell,
+          # the token matches only the command: Bash first, then PowerShell.
+          require docs/verification.md "--new-bundle-format=false \\"
+          require docs/verification.md '--new-bundle-format=false `'
+          require docs/verification.md "--certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v"
           require docs/verification.md "--certificate-oidc-issuer"
+          require docs/verification.md "cosign container image signature"
           require docs/verification.md "cosign verify-attestation"
           require docs/verification.md "--type slsaprovenance1"
           require docs/verification.md "gh release download"
           require docs/verification.md "osv-scanner scan source -L evidentia-sbom.cdx.json"
+          require .github/workflows/release.yml "--new-bundle-format=false"
+          require .github/workflows/release.yml "cosign container image signature"
           require .github/workflows/release.yml "gh attestation verify oci://ghcr.io/polycentric-labs/evidentia"
           if [ "$fail" -ne 0 ]; then
             echo "::error::update docs/verification.md and this workflow TOGETHER"
@@ -163,12 +171,19 @@ jobs:
         run: |
           set -euo pipefail
           cosign verify "ghcr.io/polycentric-labs/evidentia:${TAG}" \
-            --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/${TAG}" \
+            --new-bundle-format=false \
+            --certificate-identity "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/${TAG}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             > cosign-verify.json
-          # Coverage assertion: at least one verified signature payload came back.
-          python3 -c "import json,sys; sigs=json.load(open('cosign-verify.json')); sys.exit(0 if len(sigs)>=1 else 1)" \
-            || { echo "::error::cosign verify returned no verified signatures"; exit 1; }
+          # Coverage assertion: every payload is the image signature. Counting
+          # them is not enough, because cosign has exited 0 with the build
+          # provenance alone.
+          python3 - <<'PY'
+          import json
+          types = {payload["critical"]["type"] for payload in json.load(open("cosign-verify.json"))}
+          if types != {"cosign container image signature"}:
+              raise SystemExit(f"::error::cosign verify returned {sorted(types)}, not the image signature")
+          PY
           echo "cosign signature verified for ${TAG}."
 
       # docs/verification.md §"Verifying SLSA Provenance v1".
@@ -178,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           cosign verify-attestation "ghcr.io/polycentric-labs/evidentia:${TAG}" \
-            --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/${TAG}" \
+            --certificate-identity "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/${TAG}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --type slsaprovenance1 \
             > cosign-attestation.json
@@ -235,7 +250,7 @@ jobs:
             echo "| Published recipe | Coverage asserted |"
             echo "|---|---|"
             echo "| PEP 740 wheel attestations | 8/8 packages verified OK |"
-            echo "| cosign container signature | >=1 verified signature payload |"
+            echo "| cosign container signature | payload type is the image signature |"
             echo "| cosign SLSA provenance (slsaprovenance1) | attestation body present |"
             echo "| gh attestation verify (Release stanza) | exit 0 |"
             echo "| SBOM download + osv-scan | SBOM parsed by scanner |"

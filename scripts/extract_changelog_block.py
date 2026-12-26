@@ -90,8 +90,8 @@ Sigstore-signed PEP 740 publish attestation. Verify locally:
 ```bash
 pip install pypi-attestations
 pypi-attestations verify pypi \\
-  --repository https://github.com/polycentric-labs/evidentia \\
-  "pypi:evidentia=={version}"
+  --repository https://github.com/Polycentric-Labs/evidentia \\
+  "pypi:evidentia-{version}-py3-none-any.whl"
 ```
 
 Verification confirms the wheel was built + published from

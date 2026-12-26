@@ -102,9 +102,11 @@ half-finished release where the packages shipped but the image did not.
 
 ## Supply-chain integrity
 
-The scoped project CI workflows pin uv to `0.12.12` and use `--locked`
-for project synchronization and ordinary project commands. A stale lockfile
-fails validation instead of being rewritten in CI. The selected extras and
+Every workflow that installs uv pins it to `0.13.17`, with one exception:
+`uv-pilot-watch.yml` runs the newest uv on purpose, because it checks whether
+two preview features have graduated. The scoped project CI workflows use
+`--locked` for project synchronization and ordinary project commands. A stale
+lockfile fails validation instead of being rewritten in CI. The selected extras and
 dependency groups remain job-specific; the no-extras collector guard still
 runs without optional drivers. Commands following an explicit locked setup
 may retain `--no-sync`. Release and consumer installers have separate contracts.

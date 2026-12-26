@@ -104,9 +104,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: false
 
       - name: Set up Python
@@ -158,9 +158,9 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: false
 
       - name: Set up Python
@@ -170,7 +170,7 @@ jobs:
       # packages/evidentia-ui; the hatchling build hook drives `npm run build`
       # during `uv build`, so Node must be provisioned.
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "24"
           # No npm cache in the release build (zizmor cache-poisoning hardening):
@@ -589,9 +589,9 @@ jobs:
       # cache-poisoning vector (zizmor cache-poisoning; same rationale as the
       # disabled docker type=gha cache above — a release builds from scratch).
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.12"
+          version: "0.13.17"
           enable-cache: false
 
       - name: Check distributions
@@ -731,7 +731,7 @@ jobs:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
           cosign-release: 'v2.6.5'
@@ -776,28 +776,32 @@ jobs:
           - `ghcr.io/polycentric-labs/evidentia:latest`
           - Digest: `__DIGEST__`
 
-          **Verify (cosign keyless OIDC):**
+          **Verify the signature (cosign 3.1.6 or newer):**
 
           ```bash
           cosign verify ghcr.io/polycentric-labs/evidentia:__TAG__ \
-            --certificate-identity-regexp 'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+            --new-bundle-format=false \
+            --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/__TAG__' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
           ```
 
-          **Verify (SLSA build provenance):**
+          The JSON output must contain `"type":"cosign container image signature"`.
+          The type `https://slsa.dev/provenance/v1` means that cosign checked the
+          build provenance and not the signature.
+
+          **Verify the build provenance (SLSA):**
 
           ```bash
           gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:__TAG__ \
             -R Polycentric-Labs/evidentia
           ```
 
-          See [docs/sigstore-quickstart.md](https://github.com/polycentric-labs/evidentia/blob/main/docs/sigstore-quickstart.md)
-          for the full verification narrative.
+          See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
+          for every recipe and what its output means.
           STANZA
-          # __TAG__/__DIGEST__ are the only substitutions — the quoted heredoc
-          # kept the backticks + cert-identity regex literal, and the YAML
-          # literal block already stripped the base indent so the stanza is
-          # flush-left.
+          # __TAG__/__DIGEST__ are the only substitutions. The quoted heredoc
+          # kept the backticks literal, and the YAML literal block already
+          # stripped the base indent so the stanza is flush-left.
           sed -i "s|__TAG__|${STEPS_VERSION_OUTPUTS_TAG}|g; s|__DIGEST__|${STEPS_PUSH_OUTPUTS_DIGEST}|g" release-body.md
           echo "---- assembled release-body.md ----"
           cat release-body.md
@@ -807,7 +811,7 @@ jobs:
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
 
       - name: Create the GitHub Release (wheels + container, full body)
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4 # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5 # zizmor: ignore[superfluous-actions]
         with:
           body_path: release-body.md
           files: |

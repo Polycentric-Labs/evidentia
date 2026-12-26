@@ -102,7 +102,7 @@ def install(monkeypatch, stream, headers=None, status=200, *, cleanup=None):
                 raise cleanup
 
     monkeypatch.setattr(_http, "approved_destination", approved)
-    monkeypatch.setattr(_http, "tls_context", lambda: object())
+    monkeypatch.setattr(_http, "tls_context", object)
     monkeypatch.setattr(_http, "OwnedHTTPTransport", Transport)
     return calls
 

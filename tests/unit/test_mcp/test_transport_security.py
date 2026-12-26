@@ -626,7 +626,8 @@ async def test_native_tool_wire_scope_generation_and_recovery(
             if transport == "http":
                 headers = await _initialize_http(client)
                 await exercise(client, "/mcp", headers, None)
-                assert (await client.delete("/mcp", headers=headers)).status_code == 200
+                deleted = await client.delete("/mcp", headers=headers)
+                assert deleted.status_code == 200
             else:
                 async with _sse_stream(configured.app) as stream:
                     endpoint = await _initialize_sse(client, stream)

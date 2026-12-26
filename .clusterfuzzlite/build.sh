@@ -18,9 +18,14 @@
 # must remain importable on 3.11; the preflight below checks each one before
 # packaging. atheris is built against the base interpreter, so do not replace
 # it independently of the fuzzing toolchain.
-pip3 install --ignore-requires-python \
-  "$SRC/evidentia/packages/evidentia-core[ocsf]" \
+# --no-deps: pip applies that flag to every package it resolves, so it would also
+# pick a dependency release that no longer runs on 3.11. The second command
+# installs the dependencies without the flag.
+pip3 install --ignore-requires-python --no-deps \
+  "$SRC/evidentia/packages/evidentia-core" \
   "$SRC/evidentia/packages/evidentia-collectors"
+python3 "$SRC/evidentia/.clusterfuzzlite/install_requirements.py" \
+  "evidentia-core[ocsf]" evidentia-collectors
 
 # ── Compile each harness ─────────────────────────────────────────────────
 # $PYFUZZ_DIR holds the harnesses + the shared _harness_util.py. Building

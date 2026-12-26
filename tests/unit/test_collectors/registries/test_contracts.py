@@ -203,6 +203,12 @@ def test_native_key_subclasses_are_refused_before_hash_callbacks() -> None:
             calls.append("hash")
             return super().__hash__()
 
+        def __eq__(self, other: object) -> bool:
+            calls.append("equality")
+            raise AssertionError("A foreign key must not be compared")
+
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+
     raw: dict[str, object] = {Key("registry"): "tls", "target": {"hostname": "example.com"}}
     calls.clear()
     with pytest.raises(RegistryInputError):

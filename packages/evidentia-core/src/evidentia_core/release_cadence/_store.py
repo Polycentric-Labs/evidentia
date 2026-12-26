@@ -265,8 +265,8 @@ def _handle_path(descriptor: int, expected: Path) -> None:
     if sys.platform != "win32":
         return
     import ctypes
+    import ctypes.wintypes as wintypes
     import msvcrt
-    from ctypes import wintypes
 
     function = ctypes.windll.kernel32.GetFinalPathNameByHandleW
     function.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]

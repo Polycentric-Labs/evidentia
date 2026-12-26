@@ -470,14 +470,16 @@ class _Expat(Protocol):
 class _Parser(Protocol):
     parser: _Expat
 
-    def feed(self, data: bytes) -> None: ...
-    def close(self) -> dict[str, object]: ...
+    def feed(self, data: bytes) -> None:
+        """Parse the next source chunk and report its events to the target."""
+
+    def close(self) -> dict[str, object]:
+        """End the source and return the document that the target built."""
 
 
 class _ParserFactory(Protocol):
-    def __call__(
-        self, *, target: _Target, forbid_dtd: bool, forbid_entities: bool, forbid_external: bool
-    ) -> _Parser: ...
+    def __call__(self, *, target: _Target, forbid_dtd: bool, forbid_entities: bool, forbid_external: bool) -> _Parser:
+        """Build a parser that reports to ``target`` and refuses what the three flags forbid."""
 
 
 def _dependency() -> tuple[_ParserFactory, type[Exception]]:

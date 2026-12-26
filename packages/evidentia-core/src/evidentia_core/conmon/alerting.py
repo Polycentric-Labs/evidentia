@@ -114,7 +114,6 @@ class AlertChannel(Protocol):
         failures; the daemon's callback-exception handler will log
         + continue without retry (operators wire retry/queue in
         their own infrastructure)."""
-        ...
 
 
 # ── deduplication ─────────────────────────────────────────────────

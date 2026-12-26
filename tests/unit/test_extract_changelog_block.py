@@ -140,7 +140,11 @@ def test_render_release_body_includes_required_stanzas() -> None:
     # Required marker stanzas (from references/release-notes-checklist.md):
     assert "## Highlights" in body
     assert "pypi-attestations verify pypi" in body
-    assert "evidentia==0.7.12" in body
+    # The verifier takes a file name, not a requirement, and it compares the
+    # repository name with regard to case.
+    assert (
+        '  --repository https://github.com/Polycentric-Labs/evidentia \\\n  "pypi:evidentia-0.7.12-py3-none-any.whl"\n'
+    ) in body
     assert "CHANGELOG.md" in body
     # The CHANGELOG content must be embedded (not just templated).
     assert block in body

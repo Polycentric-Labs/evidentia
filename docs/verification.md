@@ -68,6 +68,15 @@ foreach ($pkg in 'evidentia','evidentia_ai','evidentia_api','evidentia_collector
 
 ## Verifying the cosign-signed container
 
+The image carries two signed statements, and each needs its own check: a cosign
+signature, covered here, and the build provenance, covered under
+[Verifying SLSA Provenance v1](#verifying-slsa-provenance-v1).
+
+Use cosign 3.1.6 or newer. Older versions can report success after checking only
+the provenance
+([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx)).
+The recipe works for every image at this address, the oldest being v0.9.1.
+
 **Bash / Linux / macOS**
 
 ```bash
@@ -76,10 +85,12 @@ foreach ($pkg in 'evidentia','evidentia_ai','evidentia_api','evidentia_collector
 
 # Verify the container's keyless OIDC signature
 cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
-  --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3" \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Expected output: "The cosign claims were validated" + SLSA Provenance v1 JSON.
+# Expected output: "The cosign claims were validated", and JSON with
+#   "type":"cosign container image signature"
 ```
 
 **PowerShell (Windows)**
@@ -90,11 +101,27 @@ cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
 
 # Verify the container's keyless OIDC signature
 cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 `
-  --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3" `
+  --new-bundle-format=false `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Expected output: "The cosign claims were validated" + SLSA Provenance v1 JSON.
+# Expected output: "The cosign claims were validated", and JSON with
+#   "type":"cosign container image signature"
 ```
+
+**Check the `type` in the JSON.** `cosign container image signature` means that
+cosign verified the signature. `https://slsa.dev/provenance/v1` means that it
+verified the provenance and did not look at the signature. The provenance comes
+from the same release workflow and covers the same digest, so such an image is
+still tied to this repository, but its signature is unchecked. Update cosign and
+run the command again.
+
+**Why `--new-bundle-format=false`?** The signature is stored in cosign's older
+format, as a `sha256-<digest>.sig` tag next to the image. The provenance is a
+Sigstore bundle. Without the flag, cosign 3 looks only at the bundles of this
+image, and 3.1.6 ends with `no matching signatures exist`. With the flag, cosign
+warns that it is deprecated, which is expected. cosign 2.6.3 to 2.6.6 accept the
+flag but ignore it, so they always return the provenance.
 
 ## Verifying the CycloneDX SBOM attached to the Release
 
@@ -126,32 +153,45 @@ osv-scanner scan source -L evidentia-sbom.cdx.json
 
 ## Verifying SLSA Provenance v1
 
-The container's `cosign verify` output above includes the SLSA Provenance v1
-attestation inline. To extract it:
+The provenance is a separate attestation that `actions/attest-build-provenance`
+writes during the release. It records the workflow, commit and tag that the image
+digest was built from. The signature check above does not cover it.
 
-> **Requires cosign ≥ 2.6.** The provenance attestation is stored via the
-> OCI 1.1 referrers API (pushed by `actions/attest-build-provenance`); cosign
-> 2.4.x can verify the image signature but returns `no matching attestations`
-> for the referrer-stored attestation. If you are pinned to an older cosign,
-> use the tool-native `gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:v0.13.3 -R Polycentric-Labs/evidentia`
-> instead (any `gh` version finds it).
+The GitHub CLI verifies it with one command, the same in Bash and PowerShell:
+
+```bash
+gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:v0.13.3 -R Polycentric-Labs/evidentia
+
+# Expected output: "Verification succeeded!", and the signer workflow
+#   .github/workflows/release.yml at this release's tag.
+#   In a script, gh prints nothing and exits 0.
+```
+
+cosign can verify the same attestation. Leave out `--new-bundle-format=false`
+here, because the provenance is stored as a Sigstore bundle:
 
 **Bash / Linux / macOS**
 
 ```bash
 cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 \
-  --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3" \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --type slsaprovenance1
+
+# Expected output: "The cosign claims were validated", and a JSON envelope
+#   with the provenance as its base64 payload
 ```
 
 **PowerShell (Windows)**
 
 ```powershell
 cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
-  --certificate-identity-regexp "https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3" `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   --type slsaprovenance1
+
+# Expected output: "The cosign claims were validated", and a JSON envelope
+#   with the provenance as its base64 payload
 ```
 
 ## Cross-references

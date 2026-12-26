@@ -10,9 +10,10 @@ FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:bb4b09f7376cd0f2188344e8b29
 
 # Digest-pinned (OpenSSF Scorecard Pinned-Dependencies). base-builder-python
 # ships Python 3.11; Evidentia declares requires-python >=3.12, so build.sh
-# installs with --ignore-requires-python and verifies each actual harness import
-# before packaging. atheris is compiled against the base interpreter, so keep
-# the interpreter and fuzzing toolchain together. Bump this digest on a cadence:
+# installs our own packages with --ignore-requires-python, lets pip resolve their
+# dependencies for 3.11, and verifies each actual harness import before
+# packaging. atheris is compiled against the base interpreter, so keep the
+# interpreter and fuzzing toolchain together. Bump this digest on a cadence:
 # OSS-Fuzz rebuilds the base frequently and a stale pin can drift behind CFLite.
 
 # Copy the whole repo into $SRC/evidentia (ClusterFuzzLite mounts the

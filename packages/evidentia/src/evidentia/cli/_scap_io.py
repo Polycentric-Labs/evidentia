@@ -94,4 +94,4 @@ def run_scap(
         failure = ScapFailure()
         _exit(failure.message, failure.cli_exit)
     finally:
-        source_raw = claim_raw = b""
+        del source_raw, claim_raw

@@ -278,7 +278,8 @@ class _CredentialResolution:
 
 
 class _CredentialProvider(Protocol):
-    def resolve(self, group: CredentialGroup) -> _CredentialResolution: ...
+    def resolve(self, group: CredentialGroup) -> _CredentialResolution:
+        """Return the token and its declared auth mode; no token and no diagnostic means ``credentials_missing``."""
 
 
 class _EnvironmentCredentials:

@@ -4,7 +4,8 @@
 Compares the live ``FedRAMP/rules`` + ``FedRAMP/schemas`` repos against
 the pins in ``packages/evidentia-core/src/evidentia_core/fedramp/schemas/
 UPSTREAM.json`` (the same provenance file the vendored SDR schemas and
-``scripts/catalogs/gen_fedramp_ksi.py`` are built from). Both upstream
+both catalog generators, ``scripts/catalogs/gen_fedramp_ksi.py`` and
+``gen_fedramp_frr.py``, are built from). Both upstream
 repos are "2026 Public Preview" drafts that move frequently; the KSI
 emitter's correctness rests on these pins, so drift must surface on a
 cadence, not at the next release.
@@ -152,9 +153,10 @@ def probe_rules(pin: dict[str, Any], findings: list[tuple[str, str]]) -> None:
                 f"`{rules['ksi_section_sha256'][:12]}…`; live dataset "
                 f"version {live_version}, pinned "
                 f"{rules['dataset_version']}). The bundled fedramp-ksi-2026 "
-                f"catalog + crosswalk are stale — re-verify the KSI shape, "
-                f"bump UPSTREAM.json, re-run scripts/catalogs/"
-                f"gen_fedramp_ksi.py + regenerate_manifest.py.",
+                f"catalog + crosswalk are stale, and fedramp-frr-2026 comes "
+                f"from the same dataset. Re-verify the KSI shape, bump "
+                f"UPSTREAM.json, re-run scripts/catalogs/gen_fedramp_ksi.py + "
+                f"gen_fedramp_frr.py + regenerate_manifest.py.",
             )
         )
     elif live_version != rules["dataset_version"]:
@@ -163,8 +165,9 @@ def probe_rules(pin: dict[str, Any], findings: list[tuple[str, str]]) -> None:
                 "NOTICE",
                 f"`{rules['repo']}` dataset version moved "
                 f"{rules['dataset_version']} → {live_version} with the KSI "
-                f"section unchanged (non-KSI rules churn). No action "
-                f"required; bump the pin at the next deliberate re-sync.",
+                f"section unchanged. The bundled fedramp-frr-2026 catalog "
+                f"may be stale; bump the pin and re-run both generators at "
+                f"the next deliberate re-sync.",
             )
         )
 
@@ -352,20 +355,24 @@ def main() -> int:
         return 0
 
     lines = [
-        "FedRAMP upstream drift against the pins in "
-        "`packages/evidentia-core/src/evidentia_core/fedramp/schemas/"
-        "UPSTREAM.json` and `scripts/catalogs/upstream/fedramp-rev5-baselines.json` "
-        "(weekly `fedramp-schema-watch` sentinel):",
+        (
+            "FedRAMP upstream drift against the pins in "
+            "`packages/evidentia-core/src/evidentia_core/fedramp/schemas/"
+            "UPSTREAM.json` and `scripts/catalogs/upstream/fedramp-rev5-baselines.json` "
+            "(weekly `fedramp-schema-watch` sentinel):"
+        ),
         "",
     ]
     lines.extend(f"- **{severity}**: {text}" for severity, text in findings)
     lines += [
         "",
-        "Re-sync procedure: `evidentia_core/fedramp/schemas/README.md` for the schema "
-        "pins, `scripts/catalogs/build_fedramp_baselines.py` "
-        "(`--allow-upstream-change`, then review the diff) for the baseline pins. "
-        "MAJOR findings red the sentinel run until the pins are deliberately "
-        "re-verified and bumped.",
+        (
+            "Re-sync procedure: `evidentia_core/fedramp/schemas/README.md` for the schema "
+            "pins, `scripts/catalogs/build_fedramp_baselines.py` "
+            "(`--allow-upstream-change`, then review the diff) for the baseline pins. "
+            "MAJOR findings red the sentinel run until the pins are deliberately "
+            "re-verified and bumped."
+        ),
     ]
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for severity, text in findings:

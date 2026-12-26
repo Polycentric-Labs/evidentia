@@ -815,6 +815,7 @@ class TestConmonCheckDeprecation:
                 # under some configurations; only the warning matters.
                 pass
             except typer.Exit:
+                # A typer exit is tolerated for the same reason as SystemExit above.
                 pass
 
         dep_warns = [w for w in caught if issubclass(w.category, DeprecationWarning)]

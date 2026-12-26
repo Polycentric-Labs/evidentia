@@ -664,10 +664,18 @@ def test_discovery_classifier_refuses_callback_types_before_lookup(tmp_path, mon
             callbacks.append("bytes equality")
             raise AssertionError("untrusted equality")
 
+        __ne__ = __eq__  # bytes answers != itself, without asking __eq__
+
     class StringTrap(str):
         def __hash__(self):
             callbacks.append("string hash")
             raise AssertionError("untrusted hash")
+
+        def __eq__(self, other):
+            callbacks.append("string equality")
+            raise AssertionError("untrusted equality")
+
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
 
     def check(*args, **kwargs):
         nonlocal calls

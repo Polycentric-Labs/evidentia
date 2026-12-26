@@ -136,27 +136,32 @@ pypi-attestations verify pypi `
 # → OK: evidentia-0.13.3-py3-none-any.whl
 ```
 
-The container image is cosign-signed (if you used the Docker install path):
+The container image is cosign-signed (if you used the Docker install path).
+Verify it with cosign 3.1.6 or newer:
 
 **Bash / Linux / macOS**
 
 ```bash
 cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
-  --certificate-identity-regexp 'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' \
+  --new-bundle-format=false \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-# → "The cosign claims were validated"
+# → JSON with "type":"cosign container image signature"
 ```
 
 **PowerShell (Windows)**
 
 ```powershell
 cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 `
-  --certificate-identity-regexp 'https://github\.com/Polycentric-Labs/evidentia/\.github/workflows/release\.yml@refs/tags/v.*' `
+  --new-bundle-format=false `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-# → "The cosign claims were validated"
+# → JSON with "type":"cosign container image signature"
 ```
 
-Full verification recipes: see [Project → Verification](../6-project/verification.md).
+If the type is `https://slsa.dev/provenance/v1`, cosign checked the build
+provenance and not the signature. For the reason and the full recipes, see
+[Project → Verification](../6-project/verification.md).
 
 ## What's next
 

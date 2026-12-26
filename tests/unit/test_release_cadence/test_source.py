@@ -195,6 +195,36 @@ def test_serializer_cleanup_cannot_replace_primary(monkeypatch):
     assert raised.value is primary
 
 
+def test_an_interruption_after_parsing_keeps_its_error_and_drops_the_document(monkeypatch):
+    import sys
+
+    from evidentia_core.release_cadence import _json
+
+    primary = KeyboardInterrupt("synthetic interruption after parsing")
+    discarded = []
+
+    def interrupt(budget):
+        frame = sys._getframe(1)
+        if frame.f_code.co_name == "load_json" and frame.f_locals.get("result") is not None:
+            raise primary
+
+    def cleanup_failure(value):
+        discarded.append(value)
+        raise RuntimeError("secondary cleanup")
+
+    monkeypatch.setattr(_json, "check_budget", interrupt)
+    monkeypatch.setattr(_json, "_discard", cleanup_failure)
+    with pytest.raises(KeyboardInterrupt) as found:
+        load_json(b'{"x":1}', 1024)
+    assert found.value is primary
+    assert discarded == [{"x": 1}]
+    trace = found.value.__traceback__
+    while trace.tb_frame.f_code.co_name != "load_json":
+        trace = trace.tb_next
+    # A traceback keeps the variables of its frames, and with them the whole document.
+    assert "result" not in trace.tb_frame.f_locals
+
+
 @pytest.mark.parametrize("size", [0, 1, 63, 64, 65, 4095, 4096, 4097, 8193])
 @pytest.mark.parametrize("unit", ["a", "\x00", '"', "\\", "\x7f", "\u0800", "\U0010ffff"])
 def test_bounded_scalar_encoder_exact_independent_size(size, unit):
