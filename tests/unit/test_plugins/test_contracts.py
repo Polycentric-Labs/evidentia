@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 from evidentia_core.plugins import (
@@ -32,7 +33,8 @@ from evidentia_core.plugins.marketplace import (
     LocalDirectoryMarketplaceProvider,
 )
 from evidentia_core.plugins.storage import FilesystemStorageBackend
-from pydantic import BaseModel
+from evidentia_core.schema_version import NewerFormatError
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 # ── ABC abstractness ──────────────────────────────────────────────
 
@@ -175,6 +177,55 @@ class _SampleRecord(BaseModel):
     value: int
 
 
+# Record types with a schema_version of their own.
+class _NamedVersion(BaseModel):
+    schema_version: str = "acme/v3"
+    name: str = ""
+
+
+class _NumberedVersion(BaseModel):
+    schema_version: int = 2
+    name: str = ""
+
+
+class _OpenRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class _OnlyNamedVersion(BaseModel):
+    schema_version: Literal["acme/v3"] = "acme/v3"
+
+
+class _OnlyNumberedVersion(BaseModel):
+    schema_version: Literal[3] = 3
+
+
+class _OnlyDottedVersion(BaseModel):
+    schema_version: Literal["1.9.0"] = "1.9.0"
+
+
+class _OnlyDatedVersion(BaseModel):
+    schema_version: Literal["2026-12-01"] = "2026-12-01"
+
+
+class _OnlyDecimalVersion(BaseModel):
+    schema_version: float = Field(default=1.5, ge=1.5, le=1.5)
+
+
+class _WriteOnly(BaseModel):
+    """Refuses the field that it writes itself."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @computed_field
+    def schema_version(self) -> int:
+        return 3
+
+
+def _backend(record: BaseModel, folder: Path) -> FilesystemStorageBackend[Any]:
+    return FilesystemStorageBackend(base_dir=folder, record_type=type(record))
+
+
 class TestFilesystemStorageBackend:
     def test_save_and_load_roundtrip(self, tmp_path: Path) -> None:
         backend = FilesystemStorageBackend[_SampleRecord](
@@ -258,6 +309,83 @@ class TestFilesystemStorageBackend:
         )
         with pytest.raises(ValueError):
             backend.load("corrupt")
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (_NamedVersion(name="one"), _NamedVersion(name="two")),
+            (_NamedVersion(schema_version="acme5"), _NamedVersion(schema_version="acme")),
+            (_NamedVersion(schema_version="5"), _NamedVersion(schema_version="4" * 5000)),
+            (_NumberedVersion(name="one"), _NumberedVersion(name="two")),
+            (_NumberedVersion(schema_version=5), _NumberedVersion(schema_version=4)),
+            (_OpenRecord(schema_version=2, name="one"), _OpenRecord(schema_version=2, name="two")),
+            (_OnlyNumberedVersion(), _OnlyNumberedVersion()),
+        ],
+        ids=["name", "no number", "long number", "number", "lower number", "unknown fields kept", "one number"],
+    )
+    def test_a_record_with_a_version_of_its_own_can_be_saved_again(
+        self, first: BaseModel, second: BaseModel, tmp_path: Path
+    ) -> None:
+        backend = _backend(first, tmp_path)
+        backend.save(record_id="rec1", record=first)
+        backend.save(record_id="rec1", record=second)
+        assert backend.load("rec1") == second
+
+    @pytest.mark.parametrize(
+        ("record", "stored"),
+        [
+            (_OnlyNamedVersion(), "acme/v2"),
+            (_OnlyNumberedVersion(), 2),
+            (_OnlyDottedVersion(), "1.8.5"),
+            (_OnlyDatedVersion(), "2025-12-31"),
+            (_OnlyDecimalVersion(), 1.0),
+            (_WriteOnly(), 3),
+        ],
+    )
+    def test_a_record_replaces_a_file_that_its_type_cannot_read(
+        self, record: BaseModel, stored: float | str, tmp_path: Path
+    ) -> None:
+        """Only a later version is kept, not an older one or the same."""
+        backend = _backend(record, tmp_path)
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({"schema_version": stored}), encoding="utf-8")
+        with pytest.raises(ValueError):
+            backend.load("rec1")
+        backend.save(record_id="rec1", record=record)
+        assert json.loads(path.read_text(encoding="utf-8")) == record.model_dump()
+
+    @pytest.mark.parametrize(
+        ("record", "later"),
+        [
+            (_OnlyNamedVersion(), "acme/v4"),
+            (_OnlyNumberedVersion(), 4),
+            (_OnlyDottedVersion(), "1.10.0"),
+            (_OnlyDottedVersion(), "2.0.0"),
+            (_OnlyDatedVersion(), "2027-01-01"),
+            (_OnlyDecimalVersion(), 2.0),
+        ],
+    )
+    def test_a_record_does_not_replace_a_later_version_of_its_type(
+        self, record: BaseModel, later: float | str, tmp_path: Path
+    ) -> None:
+        """The type may come from another package, so the error does not advise to upgrade Evidentia."""
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({"schema_version": later}), encoding="utf-8")
+        before = path.read_bytes()
+        known = record.model_dump()["schema_version"]
+        with pytest.raises(NewerFormatError, match=rf"{later}.*new record has .*{known}.*left as it is") as refusal:
+            _backend(record, tmp_path).save(record_id="rec1", record=record)
+        assert "Evidentia" not in refusal.value.public
+        assert path.read_bytes() == before
+
+    def test_a_record_without_a_version_does_not_replace_a_later_one(self, tmp_path: Path) -> None:
+        record = _SampleRecord(name="foo", value=42)
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({**record.model_dump(), "schema_version": 2}), encoding="utf-8")
+        before = path.read_bytes()
+        with pytest.raises(NewerFormatError, match=r"schema_version 2.*Upgrade Evidentia.*left as it is"):
+            _backend(record, tmp_path).save(record_id="rec1", record=record)
+        assert path.read_bytes() == before
 
     def test_name_returns_filesystem(self, tmp_path: Path) -> None:
         backend = FilesystemStorageBackend[_SampleRecord](

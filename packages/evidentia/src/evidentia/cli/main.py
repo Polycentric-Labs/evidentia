@@ -339,6 +339,7 @@ def version() -> None:
 
 @app.command()
 def doctor(
+    ctx: typer.Context,
     check_air_gap: bool = typer.Option(
         False,
         "--check-air-gap",
@@ -431,16 +432,18 @@ def doctor(
 
     if check_air_gap:
         console.print()
-        if _render_air_gap_report():
+        if _render_air_gap_report(config_refused=ctx.obj["config_refused"]):
             raise typer.Exit(code=ExitCode.GATE_FAILED)
 
 
-def _render_air_gap_report() -> list[str]:
+def _render_air_gap_report(config_refused: bool = False) -> list[str]:
     """Print a per-subsystem air-gap posture table; return the subsystems to review.
 
     The rows describe selected configuration, not live network behavior or
     every effective completion option. A positive row does not establish
     isolation. Raw model and endpoint values are omitted from diagnostics.
+    ``config_refused`` says that the configuration file is from a later
+    version. It may name a hosted model, so the LLM client needs a review then.
     """
     import os
     from importlib.util import find_spec
@@ -448,7 +451,12 @@ def _render_air_gap_report() -> list[str]:
     from evidentia_core.config import load_config
     from evidentia_core.network_guard import inspect_llm_endpoint
 
-    cfg = load_config()
+    try:
+        cfg = None if config_refused else load_config()
+    except NewerFormatError as refusal:
+        # The report reads the file in the folder even if --config named another one.
+        typer.echo(f"Warning: {refusal}", err=True)
+        cfg, config_refused = None, True
 
     to_review: list[str] = []
     table = Table(title="Air-gap Posture Report")
@@ -457,8 +465,11 @@ def _render_air_gap_report() -> list[str]:
     table.add_column("Detail")
 
     # 1. LLM client: the configured model and the server its provider would use
-    model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg.llm else None) or "gpt-4o"
+    model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg and cfg.llm else None) or "gpt-4o"
     local, detail = inspect_llm_endpoint(model)
+    if config_refused and not os.environ.get("EVIDENTIA_LLM_MODEL"):
+        local = False
+        detail = "The configuration file is from a later version, so the configured model is not known."
     if not local:
         to_review.append("LLM client")
     table.add_row("LLM client", "CONFIG ONLY" if local else "REVIEW CONFIG", detail)

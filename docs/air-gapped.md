@@ -65,7 +65,7 @@ evidentia --offline risk generate --gap-id GAP-0001 \
 
 Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
 
-The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
+The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. The row also asks for a review when a later version of Evidentia wrote `evidentia.yaml` and `EVIDENTIA_LLM_MODEL` is not set, because the model in that file is not known. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
 
 ## Local inference server configuration
 

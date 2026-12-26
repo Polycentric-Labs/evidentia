@@ -26,7 +26,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from ._pack import PACK, copy_store, expected
+from ._pack import PACK, copy_store, expected, local_client
 
 OLD_FRAMEWORK = "occ-sr-26-02"
 NEW_FRAMEWORK = "occ-sr-26-2"
@@ -131,6 +131,25 @@ def test_a_sent_alert_counts_for_the_renamed_cadence(tmp_path: Path) -> None:
 
     before.pop(f"{OLD_CADENCE}|{state}")
     assert json.loads(file.read_text(encoding="utf-8")) == before | {f"{NEW_CADENCE}|{state}": again.isoformat()}
+
+
+@pytest.mark.parametrize("slug", [OLD_CADENCE, NEW_CADENCE])
+def test_the_dedup_list_finds_a_sent_alert_under_either_slug(
+    slug: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = copy_store("0.11.2", "conmon_alert_dedup", tmp_path) / "alert-dedup.json"
+    monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(file))
+    recorded = [entry for entry in expected("0.11.2", "conmon_alert_dedup") if entry[0] == OLD_CADENCE]
+    assert recorded
+
+    command = CliRunner().invoke(
+        app, ["conmon", "dedup-list", "--alert-dedup-file", str(file), "--slug", slug, "--json"]
+    )
+    answer = local_client().get("/api/conmon/dedup-list", params={"slug": slug})
+
+    for entries in (json.loads(command.stdout), answer.json()["entries"]):
+        found = [[entry["cadence_slug"], entry["state"], entry["last_dispatched_at"]] for entry in entries]
+        assert found == [[NEW_CADENCE, state, sent] for _, state, sent in recorded]
 
 
 def _sdr(version: str, name: str, folder: Path) -> tuple[str, str]:

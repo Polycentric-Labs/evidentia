@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from evidentia.cli.main import app
+from evidentia_core.exit_codes import ExitCode
 from evidentia_mcp.server import build_server
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -117,8 +118,7 @@ def test_every_reader_of_a_stored_gap_report_says_why_it_refuses_a_newer_one(
 
     for method, address, body in routes:
         _assert_named(client.request(method, address, json=body), tmp_path)
-    result = _run("gap", "diff", "--base", newer, "--head", others[0])
-    assert result.exit_code == 1 and "Upgrade Evidentia" in " ".join(result.output.split())
+    _assert_refused(_run("gap", "diff", "--base", newer, "--head", others[0]))
 
 
 def test_the_dedup_list_says_why_it_refuses_a_newer_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,6 +130,25 @@ def test_the_dedup_list_says_why_it_refuses_a_newer_file(tmp_path: Path, monkeyp
 
     _assert_named(client.get("/api/conmon/dedup-list"), tmp_path)
     _assert_refused(_run("conmon", "dedup-list", "--alert-dedup-file", path))
+
+
+def test_the_status_of_the_daemon_is_refused_but_a_scrape_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = copy_store(LATEST, "conmon_daemon_status", tmp_path) / "daemon-status.json"
+    monkeypatch.setenv("EVIDENTIA_CONMON_DAEMON_STATUS_FILE", str(path))
+    client = _client()
+    assert client.get("/api/conmon/daemon-status").status_code == 200
+    assert "evidentia_conmon_daemon" in client.get("/api/metrics").text
+    add_field(path, "schema_version", 2)
+
+    _assert_named(client.get("/api/conmon/daemon-status"), tmp_path)
+    caplog.clear()
+    scrape = client.get("/api/metrics")
+
+    assert scrape.status_code == 200 and "evidentia_uptime_seconds" in scrape.text
+    assert "evidentia_conmon_daemon" not in scrape.text
+    assert [("daemon-status.json" in line, "Upgrade Evidentia" in line) for line in caplog.messages] == [(True, True)]
 
 
 def test_a_newer_state_file_is_named_when_a_cycle_is_completed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -265,15 +284,59 @@ def test_a_version_that_a_person_gave_a_file_does_not_stop_a_command(
     assert result.exit_code == 0 and output.exists() and "schema_version" not in result.output
 
 
+def _assert_one_warning(result: Result) -> None:
+    warnings = [line for line in result.stderr.splitlines() if "Upgrade Evidentia" in line]
+    assert len(warnings) == 1 and warnings[0].startswith("Warning: ") and "schema_version 2" in warnings[0]
+
+
 @pytest.mark.parametrize(
-    ("command", "output"), [("version", "Evidentia"), ("doctor", "Evidentia Diagnostics"), ("init -d new", "new")]
+    ("command", "output"),
+    [
+        ("version", "Evidentia"),
+        ("doctor", "Evidentia Diagnostics"),
+        ("doctor --check-air-gap", "Air-gap Posture Report"),
+        ("init -d new", "new"),
+    ],
 )
-def test_commands_that_need_no_configuration_still_run(command: str, output: str, newer_configuration: Path) -> None:
+def test_commands_that_need_no_configuration_still_run(
+    command: str, output: str, newer_configuration: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EVIDENTIA_LLM_MODEL", "ollama/example")
+
     result = _run(*command.split())
 
     assert result.exit_code == 0 and output in result.stdout
-    warnings = [line for line in result.stderr.splitlines() if "Upgrade Evidentia" in line]
-    assert len(warnings) == 1 and warnings[0].startswith("Warning: ") and "schema_version 2" in warnings[0]
+    _assert_one_warning(result)
+
+
+@pytest.mark.parametrize("place", ["found in the folder", "named with --config", "beside a named file"])
+def test_the_air_gap_report_asks_for_a_review_of_a_model_that_it_could_not_read(
+    place: str, newer_configuration: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file may name a hosted model, so the report must not look as if this was settled."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.delenv("EVIDENTIA_LLM_MODEL", raising=False)
+    global_options: tuple[object, ...] = ()
+    if place == "named with --config":
+        global_options = ("--config", newer_configuration / "evidentia.yaml")
+        monkeypatch.chdir(tmp_path)
+    elif place == "beside a named file":
+        global_options = ("--config", tmp_path / "named.yaml")
+        (tmp_path / "named.yaml").write_text("llm: {model: ollama/example}", encoding="utf-8")
+
+    def posture() -> str:
+        result = _run(*global_options, "doctor", "--check-air-gap")
+        assert result.exit_code != ExitCode.ERROR
+        _assert_one_warning(result)
+        return next(line for line in result.stdout.splitlines() if "LLM client" in line)
+
+    unknown = posture()
+    # The variable wins over the file, so the row does not depend on the file then.
+    monkeypatch.setenv("EVIDENTIA_LLM_MODEL", "ollama/example")
+    known = posture()
+
+    assert "REVIEW CONFIG" in unknown and "later version" in unknown
+    assert "CONFIG ONLY" in known
 
 
 CATALOG_ROUTES = [
@@ -295,6 +358,43 @@ def test_the_catalog_routes_name_a_newer_manifest(tmp_path: Path, monkeypatch: p
     for address in CATALOG_ROUTES:
         _assert_named(client.get(address), tmp_path)
     _assert_named(client.delete("/api/catalog/example-baseline"), tmp_path)
+
+
+def test_a_request_that_needs_a_catalog_names_a_newer_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _use("user_catalogs", tmp_path, monkeypatch)
+    monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(tmp_path / "gaps"))
+    inventory = copy_store(LATEST, "init_wizard", tmp_path) / "my-controls.yaml"
+    analysis = {"frameworks": ["nist-csf-2.0"], "inventory_content": inventory.read_text("utf-8")}
+    client = _client()
+
+    def answers() -> list[Response]:
+        return [
+            client.post("/api/gap/analyze", json=analysis),
+            # The control does not exist, so no language model is asked.
+            client.post("/api/explain/nist-csf-2.0/no-such-control"),
+        ]
+
+    assert [answer.status_code for answer in answers()] == [200, 404]
+    add_field(data / "frameworks.yaml", "version", 2)
+
+    for answer in answers():
+        _assert_named(answer, tmp_path)
+
+
+def test_a_native_source_keeps_its_documented_answer_and_logs_a_newer_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The answer has a closed list of codes that clients decode, so the reason goes to the log."""
+    data = _use("user_catalogs", tmp_path, monkeypatch)
+    address = f"/api/frameworks/cisa-scuba/native-source?bundle_sha256={'0' * 64}"
+    client = _client()
+    assert client.get(address).json() == {"code": "catalog_generation_changed"}
+    add_field(data / "frameworks.yaml", "version", 2)
+
+    answer = client.get(address)
+
+    assert (answer.status_code, answer.json()) == (422, {"code": "native_source_invalid"})
+    assert any("version 2" in message and "Upgrade Evidentia" in message for message in caplog.messages)
 
 
 def test_an_import_keeps_its_documented_answer_and_logs_a_newer_manifest(

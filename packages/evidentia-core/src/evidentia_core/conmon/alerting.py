@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Protocol
 
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
-from evidentia_core.conmon.calendar import DEPRECATED_SLUG_ALIASES
+from evidentia_core.conmon.calendar import DEPRECATED_SLUG_ALIASES, resolve_slug_alias
 from evidentia_core.conmon.daemon import CycleHandler, CycleObservation
 from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
 from evidentia_core.security.atomic_write import atomic_write_text
@@ -320,7 +320,9 @@ class AlertDeduper:
 
         Args:
             slug_filter: Optional cadence-slug filter. Returns only
-                entries whose slug matches exactly. None returns all.
+                entries whose slug matches exactly. A former slug
+                stands for the current one, as in the file. None
+                returns all.
 
         Returns:
             List of (slug, state, last_dispatched_utc) tuples. Empty
@@ -332,6 +334,8 @@ class AlertDeduper:
         state = self._load_state()
         if self._newer_file is not None:
             raise self._newer_file
+        if slug_filter is not None:
+            slug_filter = resolve_slug_alias(slug_filter)
         entries: list[tuple[str, str, datetime]] = []
         for key, ts in state.items():
             # Keys are "<slug>|<state>" per ``_key()``. Handle malformed

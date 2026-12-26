@@ -511,7 +511,7 @@
         "daemon-status.json": {
           "version_field": null,
           "unknown_field": "kept",
-          "newer_version": "skipped"
+          "newer_version": "refused"
         }
       }
     },

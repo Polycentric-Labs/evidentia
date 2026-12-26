@@ -750,7 +750,14 @@ status file. The full list, with the files of each store, is
   A command that needs the file ends with an error. The REST API answers with
   the key `newer_schema_version`: 409 for stored data, 400 for data in the
   request. An operation whose answer has a fixed list of codes, such as
-  catalog import, keeps its code and logs the reason.
+  catalog import, keeps its code and logs the reason. `GET /api/metrics`
+  also goes on. It leaves out the values from the status file of the ConMon
+  daemon and logs the reason.
+- **The exit code for a newer file is 1**, or 2 from a command that uses 2 for
+  every file that it cannot read, such as `conmon ksi`. This is an exception to
+  two descriptions on this page. `collect entra-m365` ends with 1, not 2, for a
+  DLP export of a later version. `collect incident-clock` ends with 1, not 77,
+  for a profile file of a later version.
 - **`schema_version: 1` stands for the first format** in a file that needs no
   number, and `1.0` means the same. Another value there, such as `v1` or a
   date, does not come from Evidentia and counts as an unknown field. A control
@@ -759,9 +766,10 @@ status file. The full list, with the files of each store, is
 - **A newer file is not overwritten** unless you ask for it, for example with
   `--force`. The explanation cache and the status file of the ConMon daemon
   are different: Evidentia can produce them again, so it replaces them.
-- **Some readers ignore the number.** They are the ones for imported catalog
-  JSON files and for formats that other projects define: OCSF, OSCAL and
-  CISO Assistant.
+- **Some readers ignore the number.** They are the ones for imported catalogs
+  of controls and for formats that other projects define: OCSF, OSCAL and CISO
+  Assistant. An imported catalog of techniques, vulnerabilities or obligations
+  is refused if its number is higher.
 
 ## Scope of this document
 
@@ -911,7 +919,7 @@ cycle.
 | **NORMATIVE** | **2026-12-25** | **Completeness of a collection over REST (v0.14).** The 15 routes that read a source system and return a findings list take the optional query parameter `include_manifest`; with `true` they answer `{"findings": [...], "manifest": {...}}`. The default list is unchanged. Their answers carry the header `X-Evidentia-Collection-Complete` and, for an incomplete run, `X-Evidentia-Collection-Reason`. Three request bodies take a new optional limit from 1 to 100000: `max_findings` (`aws`), `max_mfa_users` (`okta`) and `login_history_max_rows` (`snowflake`). A value outside that range gives 400 `invalid_field`. No route, field or status code was removed. |
 | **NORMATIVE** | **2026-12-25** | **Completeness in the Assessment Result (v0.14).** `gap analyze` takes `--collection-manifest PATH` (repeatable) and `--allow-incomplete`, reads `FINDINGS.json.manifest.json` next to the findings, and exits 4 when the embedded evidence is incomplete. `POST /api/gap/export` takes the optional fields `findings` and `collection_manifests`. `gap_report_to_oscal_ar()` and `export_report()` take the optional parameter `collection_manifests`. The document states completeness in the properties `collection-completeness`, `collection-run-id` and `collector-id`, which are PROVISIONAL like the run record. Nothing was removed or renamed. |
 | **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for the commands that check a role. `GET /api/health` gains the nullable `loopback_role`. |
-| **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
+| **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. For such a file `collect entra-m365` ends with 1 instead of 2, and `collect incident-clock` with 1 instead of 77. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
 
 
 ### Public registry collection contract (v0.13)

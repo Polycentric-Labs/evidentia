@@ -34,6 +34,9 @@ from pydantic import ValidationError
 # Long enough for a version, and short enough for whatever a damaged file holds instead.
 _shorten = reprlib.Repr(maxstring=80).repr
 
+# A longer row of digits is no version, and int() is slow for it.
+_NUMBER = re.compile(r"(?<![0-9])[0-9]{1,9}(?![0-9])")
+
 
 class NewerFormatError(ValueError):
     """The data is in a format that this version of Evidentia does not know.
@@ -70,24 +73,31 @@ def refuse_newer_format(document: Mapping[Any, Any], what: str, *, field: str = 
     """Raise :class:`NewerFormatError` if ``document`` names a format after the first."""
     found = document.get(field)
     if is_later_format(found):
-        raise _refusal(what, field, found)
+        raise _refusal(what, _unknown(field, found))
 
 
-def refuse_to_replace_newer(path: Path, parse: Callable[[str], Any] = json.loads) -> None:
+def refuse_to_replace_newer(
+    path: Path, parse: Callable[[str], Any] = json.loads, *, own_version: object = None
+) -> None:
     """Raise :class:`NewerFormatError` if ``path`` holds a file of a later version.
 
-    A file that is missing or damaged does not stop the write.
+    A file that is missing or damaged does not stop the write. ``own_version`` is
+    the ``schema_version`` in the new record, for a type that has versions of its
+    own. Then only a version after that one is a later one, such as ``"1.10"``
+    after ``"1.9"``.
     """
     try:
         document = parse(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError):
         return
-    if isinstance(document, Mapping):
-        try:
-            refuse_newer_format(document, str(path))
-        except NewerFormatError as refusal:
-            kept = "The file was left as it is."
-            raise NewerFormatError(f"{refusal} {kept}", f"{refusal.public} {kept}") from None
+    found = document.get("schema_version") if isinstance(document, Mapping) else None
+    kept = "The file was left as it is."
+    if own_version is None and is_later_format(found):
+        raise _refusal(str(path), f"{_unknown('schema_version', found)} {kept}")
+    if own_version is not None and _is_later(found, own_version):
+        # No advice to upgrade Evidentia, because the type may come from another package.
+        versions = f"has schema_version {_shorten(found)}, and the new record has {_shorten(own_version)}."
+        raise _refusal(str(path), f"{versions} {kept}")
 
 
 def refuse_later_version(found: object, known: int | str, what: str, *, field: str = "schema_version") -> None:
@@ -96,27 +106,30 @@ def refuse_later_version(found: object, known: int | str, what: str, *, field: s
     That is ``2`` after ``1``, or ``"<name>/v2"`` after ``"<name>/v1"``. The
     caller goes on to refuse every other wrong value with an error of its own.
     """
-    if type(found) is type(known) and _is_later(found, known):
-        raise _refusal(what, field, found)
+    if _is_later(found, known):
+        raise _refusal(what, _unknown(field, found))
 
 
-def _is_later(found: object, known: int | str) -> bool:
-    if isinstance(found, int) and isinstance(known, int):
+def _is_later(found: object, known: object) -> bool:
+    """Whether two versions differ only in their numbers, and ``found`` has the higher ones."""
+    if type(found) is not type(known):
+        return False
+    if isinstance(found, int | float) and isinstance(known, int | float):
         return found > known
     if not isinstance(found, str) or not isinstance(known, str):
         return False
-    name = known.rstrip("0123456789")
-    number = found.removeprefix(name)
-    # Nine digits are enough for a version, and int() is slow for a long text.
-    if not found.startswith(name) or not number.isascii() or not number.isdecimal() or len(number) > 9:
-        return False
-    return int(number) > int(known.removeprefix(name))
+    names = [_NUMBER.sub("0", version) for version in (found, known)]
+    numbers = [[int(number) for number in _NUMBER.findall(version)] for version in (found, known)]
+    return names[0] == names[1] and numbers[0] > numbers[1]
 
 
-def _refusal(what: str, field: str, found: object) -> NewerFormatError:
-    reason = (
+def _unknown(field: str, found: object) -> str:
+    return (
         f"has {field} {_shorten(found)}, which this version of Evidentia does not know. Upgrade Evidentia to read it."
     )
+
+
+def _refusal(what: str, reason: str) -> NewerFormatError:
     # PureWindowsPath splits at both kinds of slashes.
     return NewerFormatError(f"{what} {reason}", f"{PureWindowsPath(what).name} {reason}")
 

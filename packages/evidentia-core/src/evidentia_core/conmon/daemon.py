@@ -280,7 +280,9 @@ def read_daemon_status(status_file: Path) -> dict[str, Any] | None:
     exist (daemon hasn't started, or operator hasn't configured
     ``--status-file``). Returns ``None`` also on parse failure
     (file is mid-write or corrupted) so the REST endpoint surfaces
-    a graceful "no status available" instead of a 500.
+    a graceful "no status available" instead of a 500. Raises
+    :class:`~evidentia_core.schema_version.NewerFormatError` for a
+    file of a later version.
     """
     if not status_file.is_file():
         return None
@@ -290,11 +292,7 @@ def read_daemon_status(status_file: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(raw, dict):
         return None
-    try:
-        return without_format_number(raw, str(status_file))
-    except NewerFormatError as refusal:
-        _file_log.warning("No daemon status: %s", refusal)
-        return None
+    return without_format_number(raw, str(status_file))
 
 
 @dataclass

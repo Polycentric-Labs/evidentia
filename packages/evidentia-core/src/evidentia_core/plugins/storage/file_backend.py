@@ -21,8 +21,14 @@ from typing import ClassVar
 from pydantic import BaseModel
 
 from evidentia_core.plugins.storage._base import StorageBackend
-from evidentia_core.schema_version import refuse_to_replace_newer
+from evidentia_core.schema_version import NewerFormatError, refuse_to_replace_newer
 from evidentia_core.security.paths import validate_within
+
+
+def _version(record: BaseModel) -> object:
+    """The ``schema_version`` that the record type writes, if it has one of its own."""
+    document = record.model_dump(mode="json")
+    return document.get("schema_version") if isinstance(document, dict) else None
 
 
 class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
@@ -36,6 +42,10 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
     Generic over a Pydantic model type ``T``. Records are
     serialized via ``model_dump_json()`` and deserialized via
     ``T.model_validate_json()``.
+
+    ``save`` does not replace a file of a later version. If ``T``
+    has a ``schema_version`` of its own, any file that ``T`` can
+    read is replaced, whatever its version is.
 
     Args:
         base_dir: The directory where records live.
@@ -77,8 +87,19 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
 
     def save(self, *, record_id: str, record: T) -> None:
         path = self._path_for(record_id)
-        refuse_to_replace_newer(path)
+        try:
+            refuse_to_replace_newer(path, own_version=_version(record))
+        except NewerFormatError:
+            if not self._reads_with_version(record_id):
+                raise
         path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+
+    def _reads_with_version(self, record_id: str) -> bool:
+        # A type without the field may read a later file as well, but it drops the version.
+        try:
+            return _version(self.load(record_id)) is not None
+        except ValueError:
+            return False
 
     def load(self, record_id: str) -> T:
         path = self._path_for(record_id)
