@@ -310,6 +310,9 @@ docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z
 #   image: ghcr.io/polycentric-labs/evidentia@sha256:abc123...
 ```
 
+The installation page has
+[a Deployment](wiki/1-getting-started/installation.md#kubernetes) to put it in.
+
 Both `cosign verify` and `gh attestation verify` accept a digest
 reference (`@sha256:...`) and verify it identically — the signature
 binding is digest-based, not tag-based.

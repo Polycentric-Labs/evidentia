@@ -113,8 +113,8 @@ def scrub_env(env: dict[str, str]) -> dict[str, str]:
 
     Only keys in :data:`ALLOWED_ENV_KEYS` survive from ``env``; everything
     else (API keys, cloud secrets, tokens, anything user-controlled) is
-    dropped. ``EVIDENTIA_API_OFFLINE=1`` is then force-set so the
-    unauthenticated API, collector token-exfil paths, and LLM-cost paths all
+    dropped. ``EVIDENTIA_API_OFFLINE=1`` is then force-set, so an API server
+    would run in offline mode: collector token-exfil paths and LLM-cost paths
     fail closed even if a verb were somehow coerced into reaching them.
     """
     scrubbed = {k: v for k, v in env.items() if k in ALLOWED_ENV_KEYS}

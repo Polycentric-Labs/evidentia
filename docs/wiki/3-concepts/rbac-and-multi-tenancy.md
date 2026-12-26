@@ -109,7 +109,7 @@ The single-tenant layer is enforced at runtime: operators point `EVIDENTIA_RBAC_
 
 ## Multi-tenant RBAC (`rbac/multi_tenant.py`)
 
-The multi-tenant layer (v0.9.7) adds a per-tenant layer *above* the single-tenant policy — distinct authorization domains within one Evidentia instance — without disturbing the single-tenant surface, which stays frozen and canonical for single-operator deployments. It is an **additive opt-in.**
+The multi-tenant layer puts one policy per tenant *above* the single-tenant one, so that a single Evidentia instance can hold several authorization domains. The CLI and the API decide with it [in the same places](#whats-wired-multi-tenant-and-what-is-not) as with a single-tenant policy. It is an **additive opt-in**: the single-tenant surface stays as it is, frozen and canonical for single-operator deployments.
 
 ### Tenant claims and policy shape
 
@@ -118,13 +118,15 @@ Identity strings can carry a tenant claim using the canonical `@@` separator:
 - `alice@example.com` — no claim.
 - `alice@example.com@@acme-corp` — claims tenant `acme-corp`.
 
-`resolve_tenant_from_identity(identity)` parses an identity into `(bare_identity, tenant_claim)`. The `@@` separator (the `TENANT_CLAIM_SEPARATOR` constant) is chosen to be lexically distinct from any RFC 5322 valid email and not collide with the domain part of normal addresses. Tenant IDs are validated by `validate_tenant_id` against a safe-slug pattern (`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`) so a tenant ID can't escape a filesystem path component (raising `InvalidTenantIdError` otherwise) — this gates the tenant-scoped store path layout.
+`resolve_tenant_from_identity(identity)` parses an identity into `(bare_identity, tenant_claim)`. The `@@` separator (the `TENANT_CLAIM_SEPARATOR` constant) is chosen to be lexically distinct from any RFC 5322 valid email and not collide with the domain part of normal addresses.
+
+Use short slugs as tenant IDs. Where an ID becomes the name of a folder, it has to match `^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`, so that it cannot lead out of the store. Today that is the case in release cadence only. `validate_tenant_id` checks the same pattern for applications that embed the stores, and raises `InvalidTenantIdError`. Loading a policy file does not check it.
 
 `TenantRBACPolicy` (an `EvidentiaModel`) holds:
 
 - `tenants: dict[str, RBACPolicy]` — a complete single-tenant `RBACPolicy` per tenant.
 - `default_tenant: str | None`: the tenant for whoever arrives *without* a claim. The API token does, because its name is always `local-operator`, and so does a caller without a name. `None` means strict claim-enforcement (no-claim → no policy → deny), so the API then refuses the token as well. Set it to a primary tenant for v0.9.5-style backward compatibility, and give `local-operator` a role there.
-- `cross_tenant_admin_role: Role` — default `DENY` (feature disabled). A `field_validator` constrains this to `ADMIN` or `DENY` only; a sub-admin value is rejected because it would be a privilege-widening footgun (finding F-V98-04).
+- `cross_tenant_admin_role: Role`: default `DENY`. `ADMIN` is the only other value that the model accepts, and it [grants nothing yet](#decision-function-and-cross_tenant_admin_role). With a lower role, everybody who holds it in a tenant could do there what only an admin may (finding F-V98-04).
 
 The loader is `load_multi_tenant_policy_from_file(path)`, and `load_rbac_policy_auto(path)` auto-detects single- versus multi-tenant by the presence of a top-level `tenants:` key — the single detection point shared by both enforcement surfaces (a v0.9.8 review, F-V98-02, caught the API side previously lacking the detection the CLI had).
 
@@ -143,26 +145,26 @@ default_tenant: acme-corp
 cross_tenant_admin_role: deny   # default; explicit for clarity
 ```
 
-### Decision function and the v0.9.7 limited semantic
+### Decision function and `cross_tenant_admin_role`
 
-`check_permission_multi_tenant(identity, action, *, policy)` runs: parse the identity → resolve the tenant (claim or `default_tenant`) to a per-tenant `RBACPolicy` (unknown tenant or no-claim-and-no-default → deny) → run the v0.9.5 `check_permission` against that tenant's policy → optionally apply cross-tenant admin escalation. Unknown actions raise `KeyError`, same fail-loud semantic as single-tenant.
+`check_permission_multi_tenant(identity, action, *, policy)` parses the identity, takes the policy of its tenant (the claimed one, or `default_tenant`), and decides by the role that the identity has there. A tenant that the file does not define means deny, and so does an identity without a claim if there is no default. Unknown actions raise `KeyError`, same fail-loud semantic as single-tenant.
 
-**An honest caveat about `cross_tenant_admin_role`.** The field's *intended* full semantic is: an identity holding this role in its assigned **home** tenant is also granted admin in **all other** tenants. That requires re-resolving the identity's home tenant from a server-side claim *independently* of the target tenant, and nothing passes such a claim on yet. The decision function only ever sees **one** tenant: the claimed one, or `default_tenant`. So `admin` grants nothing more than `deny` does today, because whoever holds `admin` in that tenant may do everything there already. Its one effect is on the audit log: each time the tenant's own policy denies a request, the `RBAC_TENANT_BOUNDARY_CROSSED` event is emitted, so SIEM operators get a deterministic record. Leave the field at its default.
+**`cross_tenant_admin_role` grants nothing yet.** It is reserved for people who look after several tenants: whoever holds the role in a **home** tenant would be an admin in **all others** too. For that, the decision function would have to know the home tenant apart from the tenant of the call, and nothing passes on such a claim. It only ever sees **one** tenant. So `admin` grants nothing more than `deny` does today, because whoever holds `admin` in that tenant may do everything there already. Its one effect is on the audit log: each time the tenant's own policy denies a call, the event `RBAC_TENANT_BOUNDARY_CROSSED` is written, always with the outcome `failure`. Leave the field at its default.
 
 ### What's wired (multi-tenant), and what is not
 
 Point `EVIDENTIA_RBAC_POLICY_FILE` at a file with a `tenants:` key. The CLI and the API both load it and decide by tenant, in the same places as with a single-tenant policy.
 
-- **The CLI** takes the tenant from the `@@` claim in the identity, from `--rbac-tenant`, or from `EVIDENTIA_RBAC_TENANT`, which the flag overrides. If the claim names a different tenant than the flag or the variable, a command that checks a role stops with exit code 77. Without an identity, the flag and the variable have no effect.
+- **The CLI** takes the tenant from the `@@` claim in the identity, from `--rbac-tenant`, or from `EVIDENTIA_RBAC_TENANT`, which the flag overrides. It believes what it is told, as it does with the identity. If the claim names a different tenant than the flag or the variable, a command that checks a role stops with exit code 77. Without an identity, the flag and the variable have no effect.
 - **The API** takes it from the `@@` claim in the name of the authenticated caller, which comes from an `AuthProvider` or from [a login of your own](#a-login-of-your-own). A client cannot claim a tenant with a header.
 - **Whoever names no tenant** belongs to `default_tenant`, and is refused if there is none. That includes the API token and every caller without a name.
 
-**A tenant decides the role, not which records it applies to.** All tenants share the same stores, so whoever may read in one tenant also reads what people in another one wrote. Only the release cadence commands and routes keep their evidence apart, under `tenants/<tenant>/` in the evidence store. To separate the data of two organizations, run a server for each, with store directories of its own.
+**A tenant decides the role, not which records it applies to.** All tenants share the same stores, so whoever may read in one tenant also reads what people in another one wrote. Only the release cadence commands and routes keep their evidence apart, under `tenants/<tenant>/` in the evidence store. This is a known limit, and v1.0 will still have it. To separate the data of two organizations, run a server for each, with store directories of its own.
 
-**Not shipped:**
+**Not shipped**, and on the [roadmap](../6-project/roadmap.md) for a time after v1.0:
 
 - **A tenant claim for the API token.** Its name is always `local-operator`.
-- **The full cross-tenant escalation semantic** (see the caveat above).
+- **Admin rights across tenants**, which `cross_tenant_admin_role` is reserved for.
 - **Separate stores per tenant**, beyond release cadence.
 
 ## Related reading

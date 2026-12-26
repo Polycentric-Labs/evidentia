@@ -3,11 +3,11 @@
 V13-15: the model-risk catalog shipped as ``occ-sr-26-02``, but the real
 designators carry no leading zero and no "a" suffix: the Federal Reserve
 letter is SR 26-2 and the OCC bulletin is 2026-13. v0.13 renames the
-catalog to ``occ-sr-26-2`` and keeps the old id as a deprecated alias per
-``docs/deprecation-calendar.md`` (target removal v1.0.0). Per the calendar's
-process rule 5, this test EXERCISES the deprecated surface and asserts the
-warning fires, so the alias path stays covered through its maintenance
-window.
+catalog to ``occ-sr-26-2`` and keeps the old id as a deprecated alias until
+the release that ``docs/deprecation-calendar.md`` gives for its removal. Per
+the calendar's process rule 5, this test EXERCISES the deprecated surface and
+asserts the warning fires, so the alias path stays covered through its
+maintenance window.
 """
 
 from __future__ import annotations

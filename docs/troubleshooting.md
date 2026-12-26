@@ -234,6 +234,18 @@ through a published port comes from outside, even from the same computer.
       serve --host 127.0.0.1
   ```
 
+### A pod restarts because the token file `is a symbolic link`
+
+**Symptom**: on Kubernetes the server stops right after it starts, and
+its log has `AuthProvider token-file at ... is a symbolic link`.
+
+**Why**: the token comes from a Secret that is mounted as a whole volume.
+Kubernetes puts symbolic links into such a volume, and the server refuses
+a token file that is one.
+
+**Fix**: mount the token as a single file with `subPath`. The installation
+page has [a complete Deployment](wiki/1-getting-started/installation.md#kubernetes).
+
 ### Healthcheck reports `unhealthy` even though the API responds
 
 **Symptom**: `docker ps` shows the container as `(unhealthy)`, but

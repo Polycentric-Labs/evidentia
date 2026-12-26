@@ -1,8 +1,8 @@
 """Greenbone GMP report XML ingestion (v0.13 V13-05 second half).
 
 Parses a Greenbone Community Edition (OpenVAS) GMP report export (the
-``<report>`` XML document ``gvm-cli`` or the Greenbone web UI write when
-you export a scan report) into ``SecurityFinding`` records, a
+``<report>`` XML document that the Greenbone web UI writes when you
+download a scan report) into ``SecurityFinding`` records, a
 ``CollectionManifest``, and one scan-report ``EvidenceArtifact`` that
 feeds ``evidentia conmon series``. No network access: the input is
 always a local file or an already-in-memory XML string, matching the
@@ -13,9 +13,10 @@ item describes; ``evidentia_collectors.nessus`` is the first and this
 module deliberately mirrors its shape.
 
 The GMP report document is either a wrapping ``<report id=... format_id=...
-extension="xml">`` around an inner ``<report id=...>`` (the shape
-``gvm-cli``'s ``get_reports`` XML output produces), or a bare inner
-``<report>`` on its own; both are accepted.
+extension="xml">`` around an inner ``<report id=...>`` (the shape of a
+download), or a bare inner ``<report>`` on its own; both are accepted.
+``gvm-cli`` prints the whole ``<get_reports_response>`` instead. That is
+refused, so the ``<report>`` has to be taken out of it first.
 
 XML is parsed with ``defusedxml`` (via the shared
 :mod:`evidentia_collectors._xml` loader) so external entities and entity

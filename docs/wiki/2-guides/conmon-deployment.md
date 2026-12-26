@@ -24,9 +24,8 @@ for commands, result states and uncertain-persistence handling.
 
 ## The bundled cadence library
 
-Evidentia bundles **7 cadences** covering the major federal frameworks. Each
-cadence pairs a stable slug with a frequency and the regulatory citation that
-establishes it:
+Evidentia bundles the cadences below. Each one pairs a stable slug with a
+frequency and the regulatory citation that establishes it:
 
 | Slug | Framework | Frequency | Citation |
 | --- | --- | --- | --- |
@@ -36,7 +35,17 @@ establishes it:
 | `fedramp-conmon-annual` | fedramp-rev5-mod | annual | FedRAMP ConMon Strategy & Guide v3.0 §4 |
 | `cmmc-l2-triennial` | cmmc-v2 | triennial | DoD CMMC Program Rule (32 CFR Part 170) |
 | `dod-rmf-annual` | dod-rmf | annual | DoDI 8510.01 §3.5.b |
-| `occ-2026-13a-model-risk` | occ-2026-13a | annual | OCC Bulletin 2026-13a; FRB SR 26-02 |
+| `occ-2026-13-model-risk` | occ-2026-13 | annual | OCC Bulletin 2026-13 (April 2026); FRB SR 26-2 |
+| `pci-dss-11-6-1-weekly` | pci-dss-v4 | weekly | PCI DSS v4.0.1 Requirement 11.6.1 |
+| `nerc-cip-007-r2-patch-evaluation` | nerc-cip | every 35 days | NERC CIP-007-6 R2 Part 2.2 |
+| `irs-pub-1345-weekly-asv-scan` | irs-pub-1345 | weekly | IRS Publication 1345, Safeguarding IRS e-file |
+| `glba-314-4-d-semiannual-vulnerability-assessment` | glba-safeguards | semiannual | 16 CFR 314.4(d)(2)(ii) |
+| `glba-314-4-d-annual-penetration-test` | glba-safeguards | annual | 16 CFR 314.4(d)(2)(i) |
+
+A state file from before v0.12.1 may name the model-risk cadence
+`occ-2026-13a-model-risk`. Evidentia still reads that slug, but it is
+deprecated. The [deprecation calendar](../6-project/deprecation-policy.md#former-names-in-stored-files)
+says how to replace it.
 
 The bundled cadences are immutable templates. Operators with organization-specific
 review cycles can register additional cadences at runtime
@@ -258,7 +267,7 @@ Configure the web server with the matching `EVIDENTIA_CONMON_DAEMON_STATUS_FILE`
 ## Got stuck?
 
 - **`Unknown CONMON cadence slug`** — run `evidentia conmon list` to confirm the
-  exact slug; only the 7 bundled (plus any runtime-registered) slugs are valid.
+  exact slug; only the bundled slugs and those registered at runtime are valid.
 - **Daemon exits immediately with `ValueError`** — a webhook URL was rejected by
   the SSRF guard. The error names the rejected IP and the opt-in flag that would
   permit it.

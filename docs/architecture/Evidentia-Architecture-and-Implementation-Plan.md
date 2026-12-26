@@ -91,7 +91,7 @@
 > - **Composite action E2E smoke test**
 >   (`.github/workflows/action-smoke-test.yml`) catches future
 >   action.yml ↔ CLI drift.
-> - **SLSA L3 build provenance** via
+> - **SLSA build provenance** (Build Level 2) via
 >   `actions/attest-build-provenance@v2` in `release.yml`. Closes
 >   enterprise-grade H2 + restores `gh attestation verify` as a
 >   working verifier alongside the PEP 740 path.

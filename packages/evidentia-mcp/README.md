@@ -32,7 +32,7 @@ The default transport is stdio. HTTP and SSE are also supported. For bind settin
 | `conmon_series` | Read a cadence evidence series |
 | `get_catalog_native` | Read a validated native catalog bundle at an exact digest |
 
-The [generated tool reference](../../docs/wiki/4-reference/mcp-tools.md) records signatures. Existing tool names and schemas retain the [append-only contract](../../docs/api-stability.md#mcp-tool-contract).
+The [generated tool reference](../../docs/wiki/4-reference/mcp-tools.md) records signatures. Tool names and input schemas follow the [append-only contract](../../docs/api-stability.md#mcp-tool-contract): until a major version, no tool is renamed or removed, and input schemas only grow. Results are not part of it yet, apart from the models that section 1 of the contract freezes.
 
 ## Scope and source handling
 

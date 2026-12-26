@@ -133,15 +133,28 @@ python -c "from evidentia_collectors.nessus import BLIND_SPOTS; \
   `{"findings": [...], "manifest": {...}, "evidence": {"lineage_id", "saved", "collected_at"}}`.
 - Console: the `/collect` page's "Nessus scan (.nessus XML)" tab; a
   textarea for the XML, an optional cadence-slug field, and a
-  save-evidence toggle. Local-only, like the OCSF tab's inline-content
-  mode: not gated behind API authentication.
+  save-evidence toggle. The tab is not locked when the server has no token,
+  because the scan file needs no credentials. The route behind it decides like
+  every other one: with a token configured it asks for the token, and without
+  one it answers only a caller on the server's own machine that has at least
+  the role `editor` (see
+  [who gets in](threat-model.md#serve-posture-who-gets-in-t3)).
 
 ## Greenbone (`collect greenbone`)
 
 Parses a Greenbone Community Edition (OpenVAS) GMP report XML export (the
-`<report>` document `gvm-cli` or the Greenbone web UI write when you export
-a scan report) into one `SecurityFinding` per `<result>` (host, NVT,
-port), plus a `CollectionManifest` and one scan-report `EvidenceArtifact`.
+`<report>` document that the Greenbone web UI writes when you download a
+scan report in the format XML) into one `SecurityFinding` per `<result>`
+(host, NVT, port), plus a `CollectionManifest` and one scan-report
+`EvidenceArtifact`.
+
+`gvm-cli` prints the whole answer of the server instead. Its root is
+`<get_reports_response>`, and the collector refuses a file with that root.
+Take the report out of the saved answer first:
+
+```sh
+xmllint --xpath '/get_reports_response/report' answer.xml > report.xml
+```
 
 ### What the ingest reads
 
@@ -172,7 +185,7 @@ results all come from the inner report.
 | `SecurityFinding` field | Value |
 |---|---|
 | `source_system` | `"greenbone"` |
-| `source_finding_id` | `f"{report_id}:{host_ip}:{nvt_oid}:{port}"`: the model derives the deterministic `id` from `source_system` + this string (see [collector-idempotency-audit.md](collector-idempotency-audit.md) section 4); the collector never sets `id` directly |
+| `source_finding_id` | `f"{report_id}:{host_ip}:{hostname}:{nvt_oid}:{port}"`, with nothing in place of `hostname` when the result names none. Two results for the same address, NVT and port are two findings if their host names differ. The model derives the deterministic `id` from `source_system` + this string (see [collector-idempotency-audit.md](collector-idempotency-audit.md) section 4); the collector never sets `id` directly |
 | `title` | `f"{nvt name} on {host}:{port}"`, where `host` is the `<hostname>` when present, else the IP |
 | `description` | The NVT `summary` tag when non-empty, else the result's `<description>`, trimmed to `description_max_chars` (default 4000) |
 | `severity` | From the numeric `<severity>`: `9.0`+ critical, `7.0`+ high, `4.0`+ medium, above `0` low, `0` informational; falls back to `<threat>` when `<severity>` is absent or unparseable |
@@ -266,8 +279,7 @@ python -c "from evidentia_collectors.greenbone import BLIND_SPOTS; \
   `{"findings": [...], "manifest": {...}, "evidence": {"lineage_id", "saved", "collected_at"}}`.
 - Console: the `/collect` page's "Greenbone report (GMP XML)" tab: a
   textarea for the XML, an optional cadence-slug field, and a
-  save-evidence toggle. Local-only, like the Nessus tab; not gated behind
-  API authentication.
+  save-evidence toggle. Who may use it is decided as for the Nessus tab.
 
 ## Related documents
 

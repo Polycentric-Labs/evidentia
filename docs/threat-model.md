@@ -1069,6 +1069,10 @@ counts, and failure counts.
   `/api/metrics` inherits the same auth requirement as
   `/api/risks`. v0.8.0 review F-V08-S3 documents this
   scope.
+- **Since v0.14.0** the server refuses such a scraper itself.
+  Without a token only a scraper on the same machine gets an
+  answer, and with one every scraper has to send it. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 
 ### Surface 4: DFAH eval harness output (P0.1)
 
@@ -1175,6 +1179,9 @@ finding (`/api/metrics` not auth-gated).
 - **Residual risk**: module-load AuthProvider construction
   (F-V81-S2 LOW) — race window narrow; v0.8.2 switches to
   FastAPI `lifespan` event for cleaner wiring.
+- **Since v0.14.0** a server without an AuthProvider is closed
+  to other machines too. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 
 ### Surface 7: DFAH risk-determinism CLI (P2.1)
 
@@ -2116,12 +2123,11 @@ v0.9.0; the emitter has tracked `OSCAL_SCHEMA_VERSION` since —
 
 **Residual risk**:
 
-- *POA&M item over-disclosure via REST*: open by default,
-  matching existing endpoints. The v0.8.0 P0.5 FastAPI
-  AuthProvider middleware applies optional token-file auth at
-  the app layer — operators wire that for non-loopback
-  deployment per the existing pattern. Documented in the
-  `poam-runbook.md`.
+- *POA&M item over-disclosure via REST*: through v0.13.3 the
+  endpoints answered everybody unless the operator configured a
+  token file. Since v0.14.0 a request from another machine needs
+  the token, and a local one gets the loopback role. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 - *OSCAL POA&M loader (v0.9.0 not in scope)*: the v0.9.0 emit
   is one-way (gap report → OSCAL JSON). The reverse loader
   (OSCAL → ControlGap reconstruction) lands in v0.9.1 if
@@ -2436,6 +2442,15 @@ on failure paths preventing artifact accumulation that an
 attacker could exploit for disk-fill DoS amplification.
 
 **2. RBAC primitives (P3.3, `evidentia_core.rbac` package)**
+
+The permissive defaults in this entry are those of v0.9.5. Since
+v0.14.0 the REST API treats only authenticated callers as admins by
+default. Whoever holds the API token is one, unless a policy file
+gives the token a lower role. Without a token, a caller on the same
+machine gets the loopback role and anybody else a 401. A policy file
+without a `default_role` denies every caller that it does not list,
+the holder of the token included. See
+[What the server decides](#what-the-server-decides).
 
 NEW trust boundary surface:
 
@@ -2782,25 +2797,37 @@ consecutive PROCEED-CLEAN of v0.7.x → v0.8.x → v0.9.x line.
 ## v0.9.8 attack-surface delta — v0.9.7 deferral closure + v1.0-prep integration wiring (SHIPPED 2026-05-21 at tag `v0.9.8`)
 
 v0.9.8 wires v0.9.7's multi-tenant-RBAC and CIMD-signature
-primitives into live CLI / REST / MCP-dispatch / storage surfaces,
+primitives into live CLI / REST / MCP-dispatch surfaces,
 and clears a supply-chain + type-safety delta. Net change: **0 NEW
 unfixed findings**; both v0.9.7 INFO findings CLOSED; 1 in-cycle
 CRITICAL + 1 HIGH caught and fixed before tag.
 
 ### Surface 1: Multi-tenant RBAC integration (NEW v0.9.8 P1.3-P1.6)
 
-The v0.9.7 `evidentia_core.rbac.multi_tenant` primitives are now
-enforced end-to-end: a `--rbac-tenant` CLI flag with tenant-aware
-policy auto-detection; the FastAPI `require_role` dependency derives
-the tenant claim from the authenticated principal; the POA&M and
-evidence stores gain per-tenant directory roots gated by a
-`validate_tenant_id` slug check; a new `RBAC_TENANT_BOUNDARY_CROSSED`
-audit event records cross-tenant attempts.
+The CLI and the API now decide with the v0.9.7
+`evidentia_core.rbac.multi_tenant` primitives. The CLI has a
+`--rbac-tenant` flag and tenant-aware policy auto-detection. The
+FastAPI `require_role` dependency derives the tenant claim from the
+authenticated principal. A new `RBAC_TENANT_BOUNDARY_CROSSED` audit
+event records a call that the tenant's own policy denies while
+`cross_tenant_admin_role` is `admin`.
 
-**Closes F-V97-multi-tenant-claim-spoofing** — the tenant claim is
-now provenance-bound to the authenticated AuthProvider result, not
-operator-asserted env-var input. `cross_tenant_admin_role` is
-constrained to admin/deny to remove a sub-admin escalation foot-gun.
+**The data is not separated.** The functions that resolve the POA&M
+and evidence stores accept a tenant and check it with
+`validate_tenant_id`, but no command, route or MCP tool passes one.
+All tenants share the same stores, so whoever may read in one tenant
+reads the records of all of them. Only release cadence, added in
+v0.13.0, keeps its evidence under `tenants/<tenant>/`. Operators who
+have to separate the data run one server per tenant, each with
+[stores of its own](wiki/3-concepts/rbac-and-multi-tenancy.md#whats-wired-multi-tenant-and-what-is-not).
+
+**Closes F-V97-multi-tenant-claim-spoofing for the API**: there the
+tenant claim is now bound to the authenticated principal and no longer
+comes from operator-asserted env-var input. On the CLI it still does,
+like the identity. The CLI works with the file permissions of whoever
+starts it, and those protect the stores. `cross_tenant_admin_role`
+accepts only admin and deny. With a lower role, everybody who holds it
+in a tenant could do there what only an admin may.
 
 ### Surface 2: MCP dispatch-layer output signing (NEW v0.9.8 P1.1)
 
@@ -3293,10 +3320,12 @@ backlog item, not a hidden delivery commitment.
 
 > **What changed in v0.14.0.** Before this release the container
 > answered everybody who could reach its port, and every caller was an
-> admin. Now an API request from the network needs the token, and
-> nobody is an admin by default. This section tells operators what the
-> server checks, what it cannot see, and how to set it up. It is
-> re-checked each cycle together with the version-delta sections.
+> admin. Now an API request from the network needs the token, and only
+> authenticated callers are admins by default. The token makes its holder
+> one, so guard it like an administrator's password, or give it a lower
+> role in a policy file. This section tells operators what the server
+> checks, what it cannot see, and how to set it up. It is re-checked each
+> cycle together with the version-delta sections.
 
 ### What the server decides
 
@@ -3365,6 +3394,11 @@ the file. Give it to that group with `sudo chgrp 65532 evidentia-token`
 and `chmod 640 evidentia-token`. The server does not start if it cannot
 read the file, or if the file is a symbolic link. Leave out
 `EVIDENTIA_API_OFFLINE=1` if you run collectors.
+
+On Kubernetes, the files of a mounted Secret volume are symbolic links.
+Mount the token as a single file with `subPath`, as the
+[Deployment on the installation page](wiki/1-getting-started/installation.md#kubernetes)
+does.
 
 ### STRIDE summary
 
@@ -3590,6 +3624,12 @@ an operator installs a policy file, and an unloadable policy file now stops
 the server instead of falling back to that default. The CLI mutators outside
 `evidence`, `catalog`, `collect` and `conmon release-series` still rely on the
 operator shell (v0.13.1).
+
+Since v0.14.0 the REST gates hold without a policy file too. A caller on the
+server's own machine then has the loopback role. That is `editor` by default,
+which can neither delete those records nor write the configuration. Only
+authenticated callers, such as the holder of the API token, still pass every
+gate by default. See [What the server decides](#what-the-server-decides).
 
 ### Credential names in request bodies (decision D9)
 

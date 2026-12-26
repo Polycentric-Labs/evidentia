@@ -23,7 +23,7 @@ Design constraints (per v0.9.3 plan P1.1):
   so it remains testable.
 
 State file format (YAML, matching the existing v0.9.0 P3
-``evidentia conmon check --last-completed-file`` schema):
+``evidentia conmon check --state-file`` schema):
 
     nist-800-53-rev5-ca7: 2026-04-01
     fedramp-conmon-poam: 2026-04-15

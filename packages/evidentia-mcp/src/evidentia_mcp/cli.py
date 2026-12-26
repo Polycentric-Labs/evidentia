@@ -100,9 +100,9 @@ def serve(
         True,
         "--stdio/--no-stdio",
         help=(
-            "v0.8.0 backward-compat flag. ``--no-stdio`` errors "
-            "out with a hint to use ``--transport`` instead. "
-            "Will be removed in v1.0."
+            "Kept for scripts from v0.8.0; ``--transport`` replaces it. "
+            "``--stdio`` changes nothing. ``--no-stdio`` exits with code 2 "
+            "unless ``--transport`` selects ``sse`` or ``http``."
         ),
     ),
     # v0.8.2 F-V81-S1: file-path tool input gating.

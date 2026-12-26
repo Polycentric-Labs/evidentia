@@ -517,9 +517,10 @@ anchors:
     line_contains: "evidentia:v"
     follows: latest_final
     desc: >-
-      The four `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` container lines
-      (docker pull, docker run, the mounted-run continuation, and cosign
-      verify). Single in-family literal each. NOTE: the
+      The `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` container lines
+      (docker pull, docker run, the mounted-run continuations, cosign
+      verify, and the image of the Kubernetes Deployment). Single
+      in-family literal each. NOTE: the
       `evidentia-core>=X.Y.Z,<X.(Y+1).0` resolver-pin EXAMPLE further down
       carries TWO in-family literals and is `evidentia-core>` (not `evidentia:v`)
       — it is intentionally NOT matched and stays frozen as a historical pin

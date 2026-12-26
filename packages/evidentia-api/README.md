@@ -27,7 +27,7 @@ evidentia serve
 
 Every endpoint is typed with Pydantic models reused from `evidentia-core`. The server binds to `127.0.0.1` by default; `--host 0.0.0.0` emits a security warning.
 
-Without a token, only callers on the same machine get in, with the `editor` role. `--loopback-role` changes that role; deletes and `PUT /api/config` need `admin`. With an RBAC policy file, its `default_role` applies instead. A request from anywhere else gets a 401, except on `/api/health`, `/api/version` and the API documentation. Set `--auth-token-file` to let other machines in with `Authorization: Bearer <token>`.
+Without a token, only callers on the same machine get in, with the `editor` role. `--loopback-role` changes that role; deletes and `PUT /api/config` need `admin`. With an RBAC policy file, its `default_role` applies instead. A request from anywhere else gets a 401, except on `/api/health`, `/api/version` and the API documentation. Set `--auth-token-file` to let other machines in with `Authorization: Bearer <token>`. Whoever sends the token acts as `local-operator`, which is an `admin` unless a policy file says otherwise.
 
 | Method | Path | Purpose |
 |---|---|---|

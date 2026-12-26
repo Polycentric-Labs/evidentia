@@ -175,7 +175,8 @@ def get_rbac_identity_with_tenant_claim() -> str | None:
     Resolution rules:
 
     1. ``identity = get_rbac_identity()``; if ``None``, return ``None``
-       (anonymous — multi-tenant check denies via no-claim path).
+       (anonymous: the ``default_role`` of the default tenant decides,
+       and without a default tenant the call is denied).
     2. ``tenant = get_rbac_tenant()``; if ``None``, return ``identity``
        unchanged (identity-embedded claim, if any, is preserved; else
        falls through to ``default_tenant`` at decision time).

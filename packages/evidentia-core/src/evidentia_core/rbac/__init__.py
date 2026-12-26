@@ -8,7 +8,7 @@ surfaces. The primitives are deliberately conservative:
   ``default_role`` denies everybody it does not list.
 - Single ``check_permission(identity, action)`` entry point so
   CLI + API enforcement converge on one decision function.
-- FastAPI dependency factory ``require_role(min_role)`` makes
+- FastAPI dependency factory ``require_role(action)`` makes
   router-level enforcement a one-liner.
 
 Scope boundaries:
@@ -17,8 +17,10 @@ Scope boundaries:
   :class:`AuthProvider` (token / mTLS / SSO) — RBAC consumes the
   authenticated identity string + maps it to a role.
 - The policy file is intentionally simple (YAML or JSON dict of
-  ``identity → role``). Group-based + claim-based policies are
-  v0.9.6+ scope.
+  ``identity → role``). A file with a ``tenants:`` key holds one such
+  dict per tenant, and the ``@@<tenant>`` claim in the identity picks
+  it (see :mod:`evidentia_core.rbac.multi_tenant`). There are no
+  groups.
 - Operators opt in by pointing ``EVIDENTIA_RBAC_POLICY_FILE`` at
   their YAML. Without it the CLI lets its user do everything, because
   that user already owns the files. The API does not: there the kind

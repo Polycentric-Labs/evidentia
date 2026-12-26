@@ -17,7 +17,7 @@ the canonical cadences and lets operators query "what's due next?"
 | `evidentia conmon list` | Browse bundled + registered cadences |
 | `evidentia conmon list --framework <fw>` | Filter to one framework |
 | `evidentia conmon next <slug> --last-completed <date>` | Compute the next-due date |
-| `evidentia conmon check --last-completed-file state.yaml` | Report due-soon + overdue cycles from tracked state |
+| `evidentia conmon check --state-file state.yaml` | Report due-soon + overdue cycles from tracked state |
 | `evidentia conmon series <slug> --evidence-store <dir>` | Assert a cadence evidence series from evidence-store artifacts ([below](#cadence-evidence-series)) |
 | `evidentia conmon ksi --status-file ksi.yaml --out sdr.json` | Emit a FedRAMP CR26 SDR with the KSI block ([runbook](fedramp-ksi.md)) |
 
@@ -65,7 +65,7 @@ establishes it.
 
 ```
 $ evidentia conmon list
-                    CONMON cadences (7 total)
+                    CONMON cadences (12 total)
 ┌──────────────────────────────┬─────────────────────┬──────────...
 │ Slug                         │ Framework           │ ...
 ...
@@ -112,7 +112,7 @@ dod-rmf-annual: 2025-11-15
 Then run the check verb:
 
 ```
-$ evidentia conmon check --last-completed-file state.yaml
+$ evidentia conmon check --state-file state.yaml
 OVERDUE cycles (2) as of 2026-05-08
 ...
 
@@ -145,7 +145,7 @@ dashboard, ticket-system bridge, or paging integration:
 
 ```
 $ evidentia conmon check \
-    --last-completed-file state.yaml \
+    --state-file state.yaml \
     --today 2026-05-08 \
     --json > conmon-state.json
 ```

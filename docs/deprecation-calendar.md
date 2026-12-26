@@ -3,9 +3,9 @@
 > **Status**: NORMATIVE (v0.9.7+).
 >
 > **Scope**: enumerates every active deprecation on Evidentia's
-> public surface (CLI flags, env vars, library entry points, REST
-> URIs, model fields, EventAction values, plugin contract methods,
-> MCP tool names). Operators MAY rely on a deprecated surface
+> public surface (CLI flags, env vars, configuration keys, library
+> entry points, REST URIs, model fields, EventAction values, plugin
+> contract methods, MCP tool names). Operators MAY rely on a deprecated surface
 > continuing to work until the target removal release.
 >
 > **Canonical location**: `docs/deprecation-calendar.md`.
@@ -24,18 +24,14 @@
 | OMB **M-24-10** impact leveling on the command line and over REST: `evidentia ai-gov set-omb-impact`, `POST /api/ai-gov/systems/{system_id}/set-omb-impact` and its request model `OMBImpactRequest` | The OMB **M-25-21** high-impact determination: `evidentia ai-gov set-high-impact`, `POST /api/ai-gov/systems/{system_id}/set-high-impact` and `HighImpactRequest` | v0.10.12 (2026-06-23) | **v1.0.0** | OMB M-24-10 was rescinded 2025-04-03 and superseded by M-25-21, so new code should record the M-25-21 determination. Since v0.12.0 the announcement is machine-readable. The command emits a `DeprecationWarning`. The REST operation is marked `deprecated: true` in OpenAPI, so generated SDKs mark it too, and its response carries a `Deprecation: true` header and a `Link` header with `rel="successor-version"` that points to `set-high-impact`. No `Sunset` header is sent: the commitment is to a removal *release*, not to a date. **The library symbols stay, with no removal scheduled**: `OMBImpactCategory`, the `omb_impact` field of a registry entry, and `crosswalk_from_legacy()`. Stored records keep loading, and an old value can still be mapped to the new determination. |
 | Framework id `occ-sr-26-02` (catalog id) | `occ-sr-26-2` | v0.12.1 (2026-09-05) | **v2.0.0** (earliest major) | V13-15 designator correction: the FRB letter is SR 26-2 (no leading zero, matching the SR 11-7 style) and the OCC bulletin is 2026-13 (no "a" suffix). The old id resolves through a loader alias (`evidentia_core.catalogs.loader`) with a `DeprecationWarning`; a regression test exercises the alias per process rule 5. The target was v1.0.0 until 2026-12-25. |
 | ConMon state key `occ-2026-13a-model-risk` (cadence slug in operator `--state-file` YAML) | `occ-2026-13-model-risk` | v0.12.1 (2026-09-05) | **v2.0.0** (earliest major) | Same designator correction, applied to the bundled cadence slug. Both state-file readers (the daemon's `load_state_file` and the CLI loader) migrate the old key to the new one on read with a `DeprecationWarning`; when both keys are present the new key's value wins so a half-migrated file cannot regress a newer completion date. Writes (`conmon mark-completed`) accept the new slug only. The target was v1.0.0 until 2026-12-25. |
+| Nested list `frameworks.default` in `evidentia.yaml` (a key `default:` below `frameworks:`) | The list directly under `frameworks:` | v0.2.1 (2026-04-16) | **v2.0.0** (earliest major) | `evidentia init` wrote the nested form in every release before v0.2.1. It still works, and reading it emits a `DeprecationWarning`. To migrate, delete the `default:` line and indent the list one level less. Before v0.14.0 the warning announced the removal, first for v0.3.0 and later for v0.5.0, but neither release removed it. This row was added on 2026-12-25. |
 
 No other surfaces are currently deprecated as of the v0.14 cycle (current release v0.13.3).
 
-Three notices are older than this calendar and have no row yet. None of them is
-due at v1.0.0:
-
-- The `frameworks.default` key in `evidentia.yaml` still works. The removal
-  release that its own text names has passed, so it has no valid target.
-- The same is true of the sample catalog `nist-800-53-mod`. It gets its row in
-  v0.15 (item V15-06 of the [plan](releases/plans/v0.15-plan.md)).
-- The help text of `evidentia mcp serve --stdio/--no-stdio` says that the flag
-  goes in v1.0. The command never warned about it, so no notice period has run.
+One notice is older than this calendar and has no row yet. The notes of the
+sample catalog `nist-800-53-mod` call it deprecated and announce its removal for
+v0.3.0, but it still works and gives no warning. It gets its row in v0.15 (item
+V15-06 of the [plan](releases/plans/v0.15-plan.md)). It is not due at v1.0.0.
 
 ### Former names in stored files
 

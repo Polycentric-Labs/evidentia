@@ -117,7 +117,7 @@ evidence lineage).
 | # | Item | v0.7.0 status |
 |---|---|---|
 | H1 | Test coverage ≥ 80% line, ≥ 70% branch | ✅ 862 tests passing; coverage documented in CI |
-| H2 | SLSA L2+ reproducible builds + SBOM | ✅ CycloneDX SBOM on release (v0.7.0 Commit 7); SLSA L3 planned for v0.7.x |
+| H2 | SLSA L2+ reproducible builds + SBOM | ✅ CycloneDX SBOM on release (v0.7.0 Commit 7). *Later: signed SLSA build provenance since v0.7.3, at Build Level 2; Evidentia does not claim Level 3.* |
 | H3 | OSCAL Assessment Results output | ✅ `gap_report_to_oscal_ar` ships since v0.2; v0.7.0 adds back-matter resources with digests |
 | H4 | RFC 3161 timestamp authority or Sigstore/Rekor | ✅ Sigstore/Rekor integrated (v0.7.0) |
 | H5 | Collector metadata on every finding | ✅ `CollectionContext` (collector_id, collector_version, run_id, credential_identity, source_system_id, filter_applied, pagination_context) |

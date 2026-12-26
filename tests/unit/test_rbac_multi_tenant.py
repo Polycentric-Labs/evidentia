@@ -26,6 +26,7 @@ from evidentia_core.rbac import (
     load_multi_tenant_policy_from_file,
     resolve_tenant_from_identity,
 )
+from evidentia_core.rbac.policy import ACTION_MIN_ROLE
 
 # ── resolve_tenant_from_identity ───────────────────────────────────
 
@@ -247,12 +248,10 @@ class TestCrossTenantAdminEscalation:
             policy=policy,
         )
 
-    def test_cross_tenant_admin_escalates(self) -> None:
-        # Enable cross-tenant admin escalation. Constructing the
-        # policy validates the model + serves as a smoke test for
-        # the multi-tenant invariant; the full escalation semantics
-        # are exercised via the v1.0 wiring (see module docstring).
-        TenantRBACPolicy(
+    def test_admin_of_one_tenant_is_nobody_in_another(self) -> None:
+        # Nothing tells the decision function that alice's home tenant is
+        # acme-corp, so the setting cannot let her into globex.
+        policy = TenantRBACPolicy(
             tenants={
                 "acme-corp": _make_acme_policy(),
                 "globex": _make_globex_policy(),
@@ -260,22 +259,31 @@ class TestCrossTenantAdminEscalation:
             default_tenant="acme-corp",
             cross_tenant_admin_role=Role.ADMIN,
         )
-        # alice is admin in acme-corp; she gets admin in globex too.
-        # But she's accessing globex via the @@globex claim — her
-        # home tenant policy still gates her; she's not in
-        # globex.identities. The escalation is conceptual: "alice
-        # has admin in HER home tenant, so we grant her admin
-        # everywhere." Wire that semantically: if she has the
-        # escalation role IN HER OWN tenant, she gets admin in
-        # the target tenant.
-        # Note: this v0.9.7 implementation only escalates when
-        # the cross_tenant role IS held in the resolved tenant
-        # (since we resolve to the claim's tenant + check her
-        # role there). For the FULL escalation behavior, v1.0
-        # wiring re-resolves the home tenant from the bare
-        # identity's tenant claim independently. v0.9.7 limited
-        # implementation is documented in the multi_tenant.py
-        # docstring.
+        assert check_permission_multi_tenant("alice@acme.com@@acme-corp", "admin", policy=policy)
+        assert not check_permission_multi_tenant("alice@acme.com@@globex", "read", policy=policy)
+
+    @pytest.mark.parametrize("default_tenant", [None, "acme-corp", "unknown"])
+    def test_admin_decides_exactly_like_deny(self, default_tenant: str | None) -> None:
+        """The setting changes the audit log and no decision."""
+        by_role = {f"{role.value}@example.com": role for role in Role}
+        tenants = {
+            "acme-corp": RBACPolicy(identities=by_role, default_role=Role.DENY),
+            "globex": RBACPolicy(default_role=Role.READER),
+        }
+        off, on = (
+            TenantRBACPolicy(tenants=tenants, default_tenant=default_tenant, cross_tenant_admin_role=role)
+            for role in (Role.DENY, Role.ADMIN)
+        )
+        named = [
+            caller + claim
+            for caller in [*by_role, "stranger@example.com"]
+            for claim in ["", "@@acme-corp", "@@globex", "@@unknown"]
+        ]
+        for identity in [None, *named]:
+            for action in ACTION_MIN_ROLE:
+                assert check_permission_multi_tenant(identity, action, policy=on) == check_permission_multi_tenant(
+                    identity, action, policy=off
+                ), (identity, action)
 
     def test_escalation_role_deny_no_escalation(self) -> None:
         # When cross_tenant_admin_role is DENY (default), no
@@ -383,15 +391,12 @@ class TestSingleTenantUntouched:
 
 
 class TestTenantBoundaryAuditEvent:
-    """v0.9.8 P1.5 closes the v0.9.7 docstring reservation.
+    """:attr:`EventAction.RBAC_TENANT_BOUNDARY_CROSSED` records denied calls.
 
-    :func:`check_permission_multi_tenant` now emits
-    :attr:`EventAction.RBAC_TENANT_BOUNDARY_CROSSED` on every
-    escalation decision (granted or denied via degradation), so SIEM
-    operators see a deterministic record per attempted boundary
-    crossing. The event fires ONLY when the policy has
-    ``cross_tenant_admin_role != Role.DENY`` AND the per-tenant
-    check failed — i.e., the escalation path was actually entered.
+    :func:`check_permission_multi_tenant` emits it when the tenant's
+    own policy denies a call and ``cross_tenant_admin_role`` is
+    ``admin``. The outcome is a failure each time, because the setting
+    grants nothing.
     """
 
     def _policy_with_escalation(self) -> TenantRBACPolicy:
@@ -432,41 +437,30 @@ class TestTenantBoundaryAuditEvent:
         boundary_records = [r for r in caplog.records if r.name == "evidentia.rbac.multi_tenant"]
         assert boundary_records == []
 
-    def test_event_fires_on_successful_escalation(self, caplog: pytest.LogCaptureFixture) -> None:
-        """Identity with escalation role → SUCCESS outcome."""
+    def test_event_fires_when_the_tenant_denies(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A denied call leaves one event with the outcome failure."""
         import logging
 
         policy = self._policy_with_escalation()
-        # alice is ADMIN in acme-corp, but per-tenant default is DENY.
-        # When she requests a write to a tenant where she's NOT default,
-        # the v0.9.7-limited escalation path grants her admin scope.
         with caplog.at_level(logging.WARNING, logger="evidentia.rbac.multi_tenant"):
             result = check_permission_multi_tenant(
-                "bob@example.com",  # not in alice's tenant
+                "bob@example.com",  # not in acme-corp, whose default is DENY
                 "read",
                 policy=policy,
             )
-        # bob is DENY in acme-corp; escalation also denies (bob has no
-        # ADMIN role anywhere) → outcome=failure, but the event still
-        # fires because the escalation path was entered.
         assert result is False
         boundary_records = [r for r in caplog.records if r.name == "evidentia.rbac.multi_tenant"]
         assert len(boundary_records) == 1
+        assert boundary_records[0].ecs_record["event"]["outcome"] == "failure"  # type: ignore[attr-defined]
         msg = boundary_records[0].getMessage()
         assert "denied" in msg.lower()
         assert "bob@example.com" in msg
 
-    def test_event_fires_with_granted_outcome(self, caplog: pytest.LogCaptureFixture) -> None:
-        """Identity holding escalation role → escalation granted."""
+    def test_no_event_when_the_tenant_grants(self, caplog: pytest.LogCaptureFixture) -> None:
+        """An admin of the tenant may do everything there, so no event follows."""
         import logging
 
         policy = self._policy_with_escalation()
-        # alice IS ADMIN in acme-corp. The per-tenant admin path would
-        # grant her admin scope directly, so to enter the escalation
-        # path we need an action that the per-tenant check denies but
-        # the escalation grants. With default_role=DENY and alice as
-        # ADMIN, alice's per-tenant check already grants admin scope —
-        # the escalation path is NOT entered.
         with caplog.at_level(logging.WARNING, logger="evidentia.rbac.multi_tenant"):
             result = check_permission_multi_tenant(
                 "alice@example.com",
@@ -474,7 +468,6 @@ class TestTenantBoundaryAuditEvent:
                 policy=policy,
             )
         assert result is True
-        # Per-tenant ADMIN grants; no escalation path traversed.
         boundary_records = [r for r in caplog.records if r.name == "evidentia.rbac.multi_tenant"]
         assert boundary_records == []
 
@@ -569,10 +562,9 @@ class TestLoadRbacPolicyAuto:
 class TestCrossTenantAdminRoleConstraint:
     """cross_tenant_admin_role must be ADMIN or DENY only.
 
-    F-V98-04: a sub-admin value (editor / reader) would let a
-    target-tenant editor escalate to a denied action under the
-    v0.9.7 limited cross-tenant semantic — a privilege-widening
-    footgun. The field validator rejects it at construction time.
+    F-V98-04: with a lower role, everybody who holds it in a tenant
+    could do there what only an admin may. The field validator refuses
+    it when the policy is built.
     """
 
     def test_admin_accepted(self) -> None:
@@ -591,8 +583,11 @@ class TestCrossTenantAdminRoleConstraint:
     def test_sub_admin_role_rejected(self, bad_role: Role) -> None:
         from pydantic import ValidationError
 
-        with pytest.raises(ValidationError, match="must be 'admin' or 'deny'"):
+        with pytest.raises(ValidationError, match="must be 'admin' or 'deny'") as refused:
             TenantRBACPolicy(cross_tenant_admin_role=bad_role)
+        # The reason has to make sense to whoever wrote the policy file.
+        assert f"got '{bad_role.value}'" in str(refused.value)
+        assert "could do there what only an admin may" in str(refused.value)
 
     def test_sub_admin_role_rejected_from_yaml(self, tmp_path: Path) -> None:
         """The constraint also fires when loading a policy file."""

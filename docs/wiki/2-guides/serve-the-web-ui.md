@@ -105,6 +105,8 @@ root (`http://127.0.0.1:8000/`).
 > and a hardening checklist), see
 > [Web console security](../3-concepts/web-console-security.md).
 
+<a name="open-the-ui"></a>
+
 ## Step 2 — Open the UI
 
 Browse to **`http://127.0.0.1:8000`** (or whatever `--port` you chose). The app
@@ -237,7 +239,7 @@ external state beyond the gap-store files it already wrote.
 - **The browser shows "Page not found"** — you've hit a path outside the app's
   routes (a typo or a stale bookmark). Use the left sidebar to reach a console —
   every implemented route is grouped there and listed in
-  [Step 2](#step-2-open-the-ui).
+  [Step 2](#open-the-ui).
 - **Export fails for `ocsf` / `ocsf-detection`** with an "unavailable / install
   the `[ocsf]` extra" message — those two formats need the server's `[ocsf]`
   extra (`pip install "evidentia-core[ocsf]"`). The other six formats are

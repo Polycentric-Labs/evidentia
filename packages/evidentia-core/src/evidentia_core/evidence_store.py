@@ -182,17 +182,17 @@ def get_evidence_store_dir(
       2. :data:`EVIDENCE_STORE_ENV_VAR` environment variable
       3. ``platformdirs.user_data_dir("evidentia") / "evidence_store"``
 
-    v0.9.8 P1.6: when ``tenant`` is supplied, the resolved base is
-    extended with ``tenants/<tenant>/`` so multi-tenant deployments
-    keep each tenant's evidence physically isolated on disk. The
-    tenant id is validated against
+    With a ``tenant``, the base is extended with ``tenants/<tenant>/``.
+    The tenant id is validated against
     :func:`evidentia_core.rbac.validate_tenant_id` to gate any
     path-traversal attempt via a maliciously-crafted id (slashes,
     dots, etc. would otherwise climb out of the base).
 
-    The single-tenant call (``tenant=None``) preserves the v0.9.7
-    layout — operators with single-tenant deployments see ZERO
-    behavior change.
+    No command, route or MCP tool of Evidentia passes a tenant here,
+    so all tenants of a role policy share the base. The argument is
+    for an application that embeds this library and keeps its tenants
+    apart itself. Release cadence, which does have a store per tenant,
+    builds the same path on its own.
 
     Args:
         override: Optional explicit path that wins over env vars.
@@ -202,7 +202,7 @@ def get_evidence_store_dir(
 
     Returns:
         The resolved store-root path (tenant-scoped when ``tenant``
-        is non-None; v0.9.7-compatible otherwise).
+        is non-None).
 
     Raises:
         InvalidTenantIdError: When ``tenant`` is non-None but fails

@@ -134,17 +134,16 @@ def get_poam_store_dir(
       2. ``EVIDENTIA_POAM_STORE_DIR`` environment variable
       3. Platform default via ``platformdirs.user_data_dir``
 
-    v0.9.8 P1.6: when ``tenant`` is supplied, the resolved base is
-    extended with ``tenants/<tenant>/`` so multi-tenant deployments
-    keep each tenant's POA&M items physically isolated on disk.
-    Mirrors the :func:`evidentia_core.evidence_store.get_evidence_store_dir`
-    pattern. The tenant id is validated via
+    With a ``tenant``, the base is extended with ``tenants/<tenant>/``,
+    as in :func:`evidentia_core.evidence_store.get_evidence_store_dir`.
+    The tenant id is validated via
     :func:`evidentia_core.rbac.validate_tenant_id`; invalid ids raise
     :class:`InvalidTenantIdError`.
 
-    The single-tenant call (``tenant=None``) preserves the v0.9.7
-    layout — operators with single-tenant deployments see ZERO
-    behavior change.
+    No command or route of Evidentia passes a tenant here, so all
+    tenants of a role policy share the base. The argument is for an
+    application that embeds this library and keeps its tenants apart
+    itself.
 
     Args:
         override: Optional explicit path that wins over env vars.

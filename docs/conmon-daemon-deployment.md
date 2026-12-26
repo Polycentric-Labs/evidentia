@@ -37,7 +37,7 @@ evidentia conmon watch \
 
 - `--state-file` — YAML mapping `{cadence_slug: ISO-8601-date}` of
   last-completed dates. Same schema as `evidentia conmon check
-  --last-completed-file`. Re-read every poll.
+  --state-file`. Re-read every poll.
 - `--poll-interval` — seconds between polls; min 60, default 3600
   (1 hour). For CONMON cadences (daily/weekly/monthly), 1 hour is
   the practical sweet spot.

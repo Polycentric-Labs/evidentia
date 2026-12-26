@@ -77,7 +77,7 @@ tears down the server for you over **stdio**.
 | `--host` | `127.0.0.1` | Bind address for HTTP / SSE only. Binding all interfaces with `0.0.0.0` requires an authenticated reverse proxy and an explicit `--allow-root` for file-path tools. |
 | `--port, -p` | `8765` | Bind port for HTTP / SSE only. `8765` is chosen to avoid colliding with `evidentia serve`'s default `8000`. |
 | `--allow-root PATH` | unset | Bounds file-path tool inputs (`gap_analyze`, `gap_diff`) to a directory; out-of-root paths surface as a tool error rather than crashing the server. **Strongly recommended for non-loopback HTTP/SSE.** Unset is appropriate for stdio + loopback. |
-| `--cimd-registry FILE` | unset | Loads a per-client scope registry (see [Step 6](#step-6-optional-gate-tools-per-client-with-cimd)). Pair with `--default-client-id` on stdio. |
+| `--cimd-registry FILE` | unset | Loads a per-client scope registry (see [Step 6](#gate-tools-per-client)). Pair with `--default-client-id` on stdio. |
 | `--default-client-id TEXT` | unset | Fallback identity when request metadata has no `client_id`, or its value is null or an empty string. A request identity takes precedence on every transport. Use a slug in the CIMD registry. |
 
 > **Do not run `evidentia mcp serve` (stdio) in a foreground terminal to "test"
@@ -169,6 +169,8 @@ Confirm the server is registered and reachable with `claude mcp list`.
 > Evidentia does not document here, consult that host's own MCP documentation
 > rather than guessing the key — the launch command itself
 > (`evidentia mcp serve --transport stdio`) does not change.
+
+<a name="gate-tools-per-client"></a>
 
 ## Step 6 — (Optional) Gate tools per client with CIMD
 

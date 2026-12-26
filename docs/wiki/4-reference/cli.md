@@ -567,7 +567,7 @@ Report due-soon + overdue cycles from a tracked-state YAML.
 | Flag / argument | Description |
 | --- | --- |
 | `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates per cycle. Canonical flag (v0.9.6 P1.4 normalized name; matches `conmon watch`, `conmon health`, and `conmon mark-completed`). Unknown slugs are warned about and not checked. |
-| `--last-completed-file` | DEPRECATED v0.9.6: use --state-file. This name is retained for a 6-month deprecation window; removal target = v1.0. Emits a DeprecationWarning when set. |
+| `--last-completed-file` | DEPRECATED since v0.9.6: use --state-file. The old name works until v1.0, which removes it. Emits a DeprecationWarning when set. |
 | `--today` | Override 'today' for deterministic CLI snapshots (YYYY-MM-DD). Production operators omit this flag. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
 | `--json` | Emit JSON instead of human-readable tables. |
@@ -1175,7 +1175,7 @@ Run the MCP server (blocks until the client disconnects).
 | `--transport, -t` | Transport selection. ``stdio`` (default) is the canonical MCP transport — used by Claude Desktop, Claude Code, etc. ``sse`` (server-sent events) and ``http`` (streamable-http) are the non-local transports for browser-based agents and remote MCP clients (v0.8.1 P3.1). |
 | `--host` | Bind address for HTTP / SSE transports. Default ``127.0.0.1`` (loopback only). Use ``0.0.0.0`` to bind all interfaces. Requires an authenticated reverse proxy; set --allow-root to bound file-path tool inputs. |
 | `--port, -p` | Bind port for HTTP / SSE transports. Default 8765 (arbitrary unprivileged port; chosen to avoid collisions with `evidentia serve`'s default 8000). |
-| `--stdio, --no-stdio` | v0.8.0 backward-compat flag. ``--no-stdio`` errors out with a hint to use ``--transport`` instead. Will be removed in v1.0. |
+| `--stdio, --no-stdio` | Kept for scripts from v0.8.0; ``--transport`` replaces it. ``--stdio`` changes nothing. ``--no-stdio`` exits with code 2 unless ``--transport`` selects ``sse`` or ``http``. |
 | `--allow-root` | Bound directory for file-path tool inputs (v0.8.2 F-V81-S1). When set, ``gap_analyze`` + ``gap_diff`` validate their path inputs against this root via ``evidentia_core.security.paths.validate_within``. Out-of-root paths return an MCP tool error with generic SDK text. Strongly RECOMMENDED for non-loopback HTTP / SSE deployments. When unset, file-path tools accept any path the server's UID can read (preserves v0.8.1 behavior; appropriate for stdio + loopback HTTP/SSE). |
 | `--cimd-registry` | v0.8.5 P4: path to a CIMD (Client ID Metadata Document) registry JSON file. When set, the server loads + attaches the registry; per-client scope-gating logic (v0.8.6 P1) consults it via ``server.evidentia_cimd``. Pair with ``--default-client-id`` for stdio. Optional. See ``evidentia_mcp.cimd`` for the file format. |
 | `--default-client-id` | Fallback client_id when request metadata is missing, null or an empty string. A request _meta.client_id takes precedence on every transport, including stdio. Malformed non-string identities are denied. Use a slug in the CIMD registry. CIMD is a scope policy, not authentication; network callers need transport authentication bound to their permitted identity. |

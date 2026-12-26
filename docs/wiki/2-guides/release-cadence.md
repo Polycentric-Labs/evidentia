@@ -115,7 +115,9 @@ The API operations are:
 - `POST /api/collect/release-cadence`
 - `POST /api/conmon/release-series`
 
-Both require configured API authentication and read permission. Poll persistence additionally requires write permission. An absent/malformed policy or changed authority refuses the operation. These requirements apply even though the upstream GitHub requests use no credentials.
+Both require configured API authentication, also from the server's own machine, and read permission. Poll persistence additionally requires write permission. These requirements apply even though the upstream GitHub requests use no credentials.
+
+Without a policy file, whoever has authenticated may use both operations, persistence included. A policy file that cannot be read stops the server at start. The server reads the file only then, so a later edit counts after a restart. In a policy with tenants, the caller has to belong to one, and each tenant ID has to [work as a folder name](../3-concepts/rbac-and-multi-tenancy.md#tenant-claims-and-policy-shape). Otherwise both operations answer 503. They also do if an application that embeds the API changes the policy after `create_app()`.
 
 Use `Content-Type: application/json`. Bodies are closed JSON objects with no extra fields, duplicate keys, query parameters or tenant/store override headers. The fixed profile and schema version are required:
 

@@ -150,9 +150,10 @@ produced, can trust its defaults and its answers. Full plan:
 [`v0.14-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.14-plan.md).
 
 - **Defaults and answers**: a server that other machines can reach refuses
-  callers who have not authenticated, nobody is an administrator by default,
-  every collection leaves a record of what it could not read, each exit code has
-  one meaning, and a check that did not run never reports PASS.
+  callers who have not authenticated; by default only authenticated callers, such
+  as the holder of the API token, are administrators; every collection leaves a
+  record of what it could not read; each exit code has one meaning; and a check
+  that did not run never reports PASS.
 - **Repairs that change a contract or a default**: role checks on the commands
   that change data, the governance actor taken from the authenticated caller, and
   tighter rules for outgoing requests, proxies, POA&M states and concurrent
@@ -188,7 +189,7 @@ series and NERC CIP-007 R2's thirty-five-day clock, with vulnerability-scan inge
 consumer. The owner confirmed this file-import scope on 2026-09-21 and
 explicitly deferred the Tenable.io, Qualys VMDR, Rapid7 InsightVM and
 AWS Inspector API pollers. Their future priority and acceptance design are
-recorded in the [deferred register](#deferred--rejected-items). Around that
+recorded in the [deferred register](#deferred-register). Around that
 primitive, four groups:
 
 - **Collectors, the shared spine**: Microsoft Entra ID / M365 posture (the
@@ -207,7 +208,7 @@ primitive, four groups:
   and the rest of the V13-09 table). The six selected FINOS CCC source and
   normalized catalogs remain excluded from v0.13 under the recorded owner
   disposition. No CSL acceptance is authorized. Future adoption criteria remain
-  in the [deferred register](#deferred--rejected-items).
+  in the [deferred register](#deferred-register).
 - **The correctness debt**: `api-stability.md` §1 repaired with the gate
   extended to cover it; the "cryptographic CIMD signatures" misnomer
   retired; crosswalk and catalog-truth defects; the `catalog pin` phantom
@@ -222,7 +223,7 @@ primitive, four groups:
 - **The permission track**: sending the licensing letters is deferred from
   v0.13 by the owner's 2026-09-21 decision. Existing content and use permission
   gates remain. Corrected owner-reviewed correspondence is a
-  [follow-up](#deferred--rejected-items); it is not a prerequisite for this tag
+  [follow-up](#deferred-register); it is not a prerequisite for this tag
   and does not authorize adoption or license acceptance.
 
 Pulled forward on 2026-09-06 from the provisional v0.14 to v0.16 sketches
@@ -2309,7 +2310,7 @@ See [`docs/v0.7.3-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/m
 finishes the v0.7.1-plan-originated supply-chain items that didn't
 make v0.7.2. P0 SHIPPED: SHA-pin every third-party action across the
 composite action + every workflow file (28 pinned refs), composite
-action E2E smoke test workflow against the Meridian fixture, SLSA L3
+action E2E smoke test workflow against the Meridian fixture, SLSA
 build provenance via `actions/attest-build-provenance@v2.4.0`. P1
 SHIPPED: release-checklist verifier-note refresh, `docs/v0.8.0-plan.md`
 forward release plan, `docs/sigstore-quickstart.md` end-to-end
@@ -2352,7 +2353,7 @@ landed:
   for per-developer working notes and drafts not ready to share.
 
 Shipped without the originally-scoped P0 supply-chain items
-(SHA-pinning, action E2E smoke test, SLSA L3), those moved to
+(SHA-pinning, action E2E smoke test, SLSA build provenance), those moved to
 [`docs/v0.7.3-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.7.3-plan.md) along with the originally-scoped
 docs polish (sigstore-quickstart, v0.8.0-plan, etc.). See the v0.7.2
 plan's "Deferred to v0.7.3" section for the full carry-forward
@@ -2400,7 +2401,7 @@ AI subsystems:
 
 Shipped as **P0-only** by deliberate scope-narrowing decision at ship
 time. P1 (supply-chain polish, SHA-pin composite action, action E2E
-smoke test, SLSA L3 build provenance, OpenSSF Scorecard) and P2/P3
+smoke test, SLSA build provenance, OpenSSF Scorecard) and P2/P3
 (documentation polish + community-driven items) **moved to
 [`docs/v0.7.2-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.7.2-plan.md)** so v0.7.1 could land
 focused on the BLOCKER B3 closure without scope creep.
@@ -2650,6 +2651,8 @@ ROI framing in ways they don't respond to "coverage %".
   an installable app over `evidentia serve`
 - Optional multi-user auth / RBAC for network deployments
   (localhost-only in v0.4.0, v0.7.0+ adds token auth)
+
+<a name="deferred-register"></a>
 
 ## Deferred / rejected items
 

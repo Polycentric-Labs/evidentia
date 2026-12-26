@@ -677,6 +677,12 @@ With `--output findings.json`, the command writes a second file next to the firs
 | `warnings` | What else to know before you rely on the findings: text that was shortened, results that a filter in the source left out, or something this collector never reads. A warning does not make the run incomplete |
 | `validation` | How the collector itself was checked. `fixture` means against recorded answers, not against the live service |
 
+What makes a run incomplete depends on the collector. The two scanner imports
+have a page that lists their cases:
+[Nessus](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/vuln-scan-collectors.md#what-makes-a-nessus-run-incomplete)
+and
+[Greenbone](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/vuln-scan-collectors.md#what-makes-a-greenbone-run-incomplete).
+
 Keep the two files together. Findings without a record, for example from an
 older version, do not tell you whether they are complete. The command first writes
 both files under temporary names in the same folder, so it needs write access to
@@ -814,8 +820,9 @@ anywhere else are refused.
 
 Local parsing stays available without a configured AuthProvider: **Convert**,
 **OCSF ingest** with inline content, the Nessus and Greenbone export tabs, and
-**Entra/M365** with only DLP export selected. Configured read-role checks still
-apply. The **OCSF ingest** *URL* mode *is* networked, so it is
+**Entra/M365** with only DLP export selected. The role still counts: the Nessus
+and Greenbone tabs need `editor`, because they can save evidence, and the others
+need `reader`. The **OCSF ingest** *URL* mode *is* networked, so it is
 auth-gated like the credentialed collectors.
 
 ### Collectors tab

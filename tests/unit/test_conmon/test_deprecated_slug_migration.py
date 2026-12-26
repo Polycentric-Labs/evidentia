@@ -6,10 +6,10 @@ suffix). v0.13 renames the slug to ``occ-2026-13-model-risk``. Operator
 state files are keyed by slug, so every state reader (the daemon's
 ``load_state_file``, the CLI's ``--state-file`` loader and the MCP tool
 ``conmon_check_state``) migrates the old key to the new one on read, with a
-DeprecationWarning, per ``docs/deprecation-calendar.md`` (target removal
-v1.0.0). Writes accept the new slug only. The alert dedup file is keyed by
-slug and state and written by Evidentia alone, so it migrates without a
-warning.
+DeprecationWarning, until the release that ``docs/deprecation-calendar.md``
+gives for its removal. Writes accept the new slug only. The alert dedup file
+is keyed by slug and state and written by Evidentia alone, so it migrates
+without a warning.
 """
 
 from __future__ import annotations

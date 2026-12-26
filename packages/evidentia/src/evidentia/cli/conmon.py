@@ -338,9 +338,9 @@ def conmon_check(
         dir_okay=False,
         readable=True,
         help=(
-            "DEPRECATED v0.9.6: use --state-file. This name is "
-            "retained for a 6-month deprecation window; removal "
-            "target = v1.0. Emits a DeprecationWarning when set."
+            "DEPRECATED since v0.9.6: use --state-file. The old name "
+            "works until v1.0, which removes it. Emits a "
+            "DeprecationWarning when set."
         ),
     ),
     today_override: str | None = typer.Option(

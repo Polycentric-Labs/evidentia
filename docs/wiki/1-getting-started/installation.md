@@ -156,6 +156,79 @@ provenance and not the signature. The reason, and the full artifact-verification
 recipes (wheel PEP 740 attestations, SBOM, SLSA provenance), live in
 [Project → Verification](../6-project/verification.md).
 
+### Kubernetes
+
+Without a command, the image starts the API and the web console on port 8000.
+Since v0.14.0 a request for data from outside the pod needs a token. Keep the
+token in a Secret:
+
+```bash
+(umask 077 && openssl rand -base64 32 > evidentia-token)
+kubectl create secret generic evidentia-token --from-file=token=evidentia-token
+```
+
+Then mount it as a single file, with `subPath`:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evidentia
+spec:
+  selector:
+    matchLabels:
+      app: evidentia
+  template:
+    metadata:
+      labels:
+        app: evidentia
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532           # gives the token file to this group
+      containers:
+        - name: evidentia
+          image: ghcr.io/polycentric-labs/evidentia:v0.13.3
+          env:
+            - name: EVIDENTIA_API_AUTH_TOKEN_FILE
+              value: /run/evidentia/token
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /api/health  # answers without a token
+              port: 8000
+          volumeMounts:
+            - name: token
+              mountPath: /run/evidentia/token
+              subPath: token     # the file, not the whole volume
+              readOnly: true
+      volumes:
+        - name: token
+          secret:
+            secretName: evidentia-token
+            defaultMode: 0440    # the group may read the file
+```
+
+The files in a mounted Secret volume are symbolic links, and the server does not
+start if its token file is one. With `subPath` the container gets the file
+itself. That file belongs to root. The image's user, uid and gid 65532, reads it
+through the group that `fsGroup` sets.
+
+A `subPath` mount does not follow the Secret. After you change the token, run
+`kubectl rollout restart deployment/evidentia`.
+
+The web console sends no token of its own. For people, put a proxy in front that
+signs them in and adds the token:
+[Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
+has a tested nginx configuration. Reports and records go away with the pod unless
+you mount a volume for them.
+
+For `docker run`, the threat model has the
+[command with a token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-container).
+
 ## Air-gapped installation
 
 For offline/disconnected environments, pre-stage the wheels in a local

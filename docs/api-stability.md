@@ -159,7 +159,7 @@ audit log can depend on these values being stable.
 
 **Package**: `evidentia` (the CLI entry point)
 
-Top-level command groups (18+ as of v0.9.7):
+Top-level commands and command groups (22 as of v0.14.0):
 
 ```
 evidentia gap          evidentia catalog      evidentia risk
@@ -168,16 +168,20 @@ evidentia oscal        evidentia tprm         evidentia model-risk
 evidentia governance   evidentia retention    evidentia poam
 evidentia conmon       evidentia ai-gov       evidentia eval
 evidentia mcp          evidentia serve        evidentia evidence (v0.9.6)
+evidentia init         evidentia doctor       evidentia version
+evidentia traceability (v0.10.11)
 ```
 
 **Global flags (frozen across all commands)**:
 
-- `--verbose` / `-v` — DEBUG-level logging
-- `--quiet` / `-q` — ERROR-level only
-- `--config <path>` — explicit `evidentia.yaml` override
-- `--offline` — air-gap guard (v0.4.0)
-- `--json-logs` — ECS 8.11 JSON output (v0.7.0)
-- `--rbac-identity <id>` — per-invocation RBAC identity override (v0.9.6)
+- `--verbose` / `-v`: DEBUG-level logging
+- `--quiet` / `-q`: ERROR-level only
+- `--config <path>`: explicit `evidentia.yaml` override
+- `--offline`: air-gap guard (v0.4.0)
+- `--json-logs`: ECS 8.11 JSON output (v0.7.0)
+- `--rbac-identity <id>`: per-invocation RBAC identity override (v0.9.6)
+- `--rbac-tenant <tenant>`: per-invocation tenant for a role policy with
+  tenants (v0.9.8)
 
 **Stability contract**:
 
@@ -287,9 +291,9 @@ from evidentia_core.gap_analyzer.ocsf_detection import (
 # v0.10.5+ Gap-report CycloneDX 1.6 VEX emit (no extra required)
 from evidentia_core.gap_analyzer.vex import gap_report_to_cyclonedx_vex
 
-# v0.12.0+ Explicit-root gap-report store handle. PROVISIONAL: public and
-# documented, but outside the freeze, so a minor release can change it.
-# The v1.0 candidate review decides whether to freeze it, see
+# v0.12.0+ Explicit-root gap-report store handle. PROVISIONAL, as defined
+# under "Versioning semantics". The register of public surfaces planned for
+# v0.15 decides whether v1.0 freezes it, see
 # docs/v1.0-freeze-candidates.md §4.
 from evidentia_core.gap_store import (
     GapReportRepository, GapStoreRootChangedError,
@@ -514,11 +518,12 @@ All REST endpoints follow the pattern `/api/<resource>` and are
 versioned implicitly (no `/v1/` prefix until a breaking REST
 change necessitates it).
 
-Frozen URI prefixes (23 routers):
+Frozen URI prefixes:
 
 | Prefix | Router module | Purpose |
 |--------|--------------|---------|
 | `/api/health` | `health.py` | Liveness + readiness |
+| `/api/version` | `health.py` | Installed versions of Evidentia and Python |
 | `/api/config` | `config.py` | Configuration state |
 | `/api/doctor` | `doctor.py` | Environment diagnostics |
 | `/api/explain` | `explain.py` | Control explanations |
@@ -530,7 +535,8 @@ Frozen URI prefixes (23 routers):
 | `/api/integrations` | `integrations.py` | Integration status (Jira / ServiceNow / BI) |
 | `/api/tprm` | `tprm.py` | Third-party risk |
 | `/api/model-risk` | `model_risk.py` | AI model risk |
-| `/api/collectors` | `collectors.py` | Collector status |
+| `/api/collectors` | `collectors.py`, `scap.py` | Evidence collection, file imports, collector status |
+| `/api/collect` | `release_cadence.py` | Release cadence collection |
 | `/api/metrics` | `metrics.py` | Prometheus metrics |
 | `/api/poam` | `poam.py` | POA&M management |
 | `/api/conmon` | `conmon.py` | Continuous monitoring |
@@ -576,13 +582,12 @@ stable, additions-only vocabulary (registry:
 texts and site-specific context fields are informative — not frozen.
 FastAPI/Pydantic request-validation 422s keep their array-shape
 ``detail`` (unchanged). Each operation's deliberately-raised 4xx/5xx
-statuses are documented in its OpenAPI ``responses``. The 401 that the
-server sends before a handler runs has the same payload, with
-``error: authentication_required``. If a token is configured,
-``reason`` and ``provider`` stand beside ``detail``.
 statuses are documented in its OpenAPI ``responses``, with one exception:
 any operation that reads stored data can answer 409 with the key
-``newer_schema_version``, see [Persisted data](#persisted-data).
+``newer_schema_version``, see [Persisted data](#persisted-data). The 401
+that the server sends before a handler runs has the same payload, with
+``error: authentication_required``. If a token is configured,
+``reason`` and ``provider`` stand beside ``detail``.
 
 ---
 
@@ -625,15 +630,14 @@ shadows the bundled one under the same framework id, and
 ### Threshold defaults
 
 Default values for scoring thresholds (faithfulness, risk
-determinism, health scoring) may be tuned between releases
-based on empirical calibration results. These changes are
-documented in CHANGELOG but are non-breaking because operators
-can always override via CLI flags:
+determinism) may be tuned between releases based on empirical
+calibration results. These changes are documented in CHANGELOG but
+are non-breaking because operators can always override via CLI
+flags:
 
 - `--faithfulness-threshold`
 - `--faithfulness-threshold-mode {framework-aware,fixed}`
 - `--fail-on-determinism-rate-below`
-- `--health-score-weights`
 
 ### Scripts
 
@@ -860,6 +864,7 @@ cycle.
 
 | Env var | Since | Purpose |
 |---|---|---|
+| `EVIDENTIA_API_AUTH_TOKEN_FILE` | v0.8.1 | File with the bearer token of the API, like `evidentia serve --auth-token-file`. With it, every request for data needs the token |
 | `EVIDENTIA_POAM_STORE_DIR` | v0.9.0 | POA&M JSON store directory |
 | `EVIDENTIA_AI_REGISTRY_DIR` | v0.9.3 | AI-gov registry directory |
 | `EVIDENTIA_TRUST_PROXY_HEADERS` | v0.9.5 | `X-Forwarded-For` ingest gate |
@@ -869,6 +874,13 @@ cycle.
 | `EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM` | v0.9.7 | Gate auto-mirror to cloud WORM |
 | `EVIDENTIA_EVIDENCE_WORM_BACKEND_FACTORY` | v0.9.7 | Dotted-path factory for auto-mirror backend |
 | `EVIDENTIA_API_LOOPBACK_ROLE` | v0.14.0 | Role of a caller on the server's own machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` (the default) or `admin` |
+
+`EVIDENTIA_RBAC_TENANT` (v0.9.8) names the tenant of a CLI call, and
+`--rbac-tenant` overrides it. The variable is PROVISIONAL. The register of
+public surfaces planned for v0.15 decides whether v1.0 freezes it.
+
+[`v1.0-freeze-candidates.md`](v1.0-freeze-candidates.md) lists all other
+variables, with the status proposed for each of them in v1.0.
 
 ---
 
@@ -917,6 +929,8 @@ cycle.
 | **NORMATIVE** | **2026-12-25** | **Completeness in the Assessment Result (v0.14).** `gap analyze` takes `--collection-manifest PATH` (repeatable) and `--allow-incomplete`, reads `FINDINGS.json.manifest.json` next to the findings, and exits 4 when the embedded evidence is incomplete. `POST /api/gap/export` takes the optional fields `findings` and `collection_manifests`. `gap_report_to_oscal_ar()` and `export_report()` take the optional parameter `collection_manifests`. The document states completeness in the properties `collection-completeness`, `collection-run-id` and `collector-id`, which are PROVISIONAL like the run record. Nothing was removed or renamed. |
 | **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for the commands that check a role. `GET /api/health` gains the nullable `loopback_role`. |
 | **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. For such a file `collect entra-m365` ends with 1 instead of 2, and `collect incident-clock` with 1 instead of 77. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
+| **NORMATIVE** | **2026-12-25** | **Additions of v0.14.0.** This row names them in one place, and what joined the release later has a row of its own below. The rows above explain the run record, exit code 4, completeness, access and persisted data. No model field, command, option, route, tool or variable was removed or renamed. Models (section 1): `GapDiff.frameworks_missing_from_head`. CLI (section 3): the options `--allow-incomplete`, `--collection-manifest`, `--max-findings`, `--max-mfa-users`, `--login-history-max-rows` and `--loopback-role`. Exit code 3 means that a check ran and its answer is no, 4 that evidence is missing and 5 that nothing was checked. [exit-codes.md](exit-codes.md) lists the commands, and which of them [used another number before](exit-codes.md#moving-from-a-version-before-v0140). The JSON of `conmon check` and `conmon health` has `left_out_slugs`, `unreadable_records` and `unreadable_files`, that of `conmon series` has `unreadable_records` and `unreadable_files`, and `newer_version_unreadable` for each observation, that of `poam calendar` has `unreadable_records`, and that of `oscal verify` has `status`, `skipped_checks` and `collection_completeness`. `oscal verify` accepts the signing predicate on [both domains](verification.md#two-sets-of-identifiers). Library (section 5): the parameter `create_app(loopback_role=...)`. No new name is in section 5, so none is frozen. The ones that a package exports include `CollectorValidation` in `evidentia_core.audit`; `CadenceEvidence`, `read_cadence_evidence`, `SeriesEvidence`, `read_series_evidence` and `resolve_slug_alias` in `evidentia_core.conmon`; `UnusableFrameworkError` in `evidentia_core.gap_analyzer`; `REMOVED_FRR_IDS` and `removed_requirements` in `evidentia_core.fedramp`; and `CollectionManifestError` and `CompletenessCheck` in `evidentia_core.oscal`. New modules, such as `evidentia_core.exit_codes` with `ExitCode` and `evidentia_core.schema_version`, hold more. REST (section 6): the query parameter `include_manifest` with two response headers, a limit in the body of three collector routes, `findings` and `collection_manifests` in `POST /api/gap/export`, `loopback_role` in `GET /api/health`, the error keys `authentication_required` and `newer_schema_version`, and the report fields named above in the answers of `/api/gap/diff`, `/api/conmon/check`, `/api/conmon/health`, `/api/conmon/series` and `/api/oscal/verify`. MCP: no new tool or parameter; the results of `gap_diff` and `verify_signed_artifact` have the new report fields. Variables: `EVIDENTIA_API_LOOPBACK_ROLE`. |
+| **NORMATIVE** | **2026-12-25** | **Lists compared with the code (v0.14.0).** The commands `init`, `doctor`, `version` and `traceability` and the global option `--rbac-tenant` were missing from section 3. `EVIDENTIA_API_AUTH_TOKEN_FILE`, which the API has read since v0.8.1, joins the table of variables. `EVIDENTIA_RBAC_TENANT` is named as PROVISIONAL. The options for threshold defaults no longer include `--health-score-weights`, which no release had. The prefixes `/api/version` and `/api/collect` were missing from section 6. |
 
 
 ### Public registry collection contract (v0.13)

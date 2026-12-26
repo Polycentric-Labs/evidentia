@@ -99,12 +99,18 @@ markdown_extensions:
 # Build-time validation. nav.omitted_files=warn means every page in docs_dir
 # MUST be wired into the nav below (a forcing function so new wiki pages can't
 # silently orphan); links.not_found=warn fails the build on a broken internal
-# link. Both promote to errors under `mkdocs build --strict` (the Pages gate).
+# link, and links.anchors=warn on a link to an anchor that the page does not
+# have. All promote to errors under `mkdocs build --strict` (the Pages gate).
+# GitHub makes other anchors than this site: a dash or a slash between two
+# words of a heading becomes two hyphens there and one here. Put an anchor of
+# its own above a heading like that, `<a name="..."></a>`, and link to it.
+# tests/unit/test_wiki_anchors.py checks the links by GitHub's rule.
 validation:
   nav:
     omitted_files: warn
   links:
     not_found: warn
+    anchors: warn
 
 nav:
   - Home: index.md

@@ -112,8 +112,8 @@ class EvidentiaConfig(BaseModel):
 
             warnings.warn(
                 "Legacy `frameworks.default` key in evidentia.yaml is "
-                "deprecated; flatten to top-level `frameworks: [...]`. "
-                "v0.5.0 will drop this alias.",
+                "deprecated; flatten to top-level `frameworks: [...]` "
+                "(docs/deprecation-calendar.md gives the release that removes it)",
                 DeprecationWarning,
                 stacklevel=2,
             )
