@@ -34,8 +34,9 @@ from pydantic import ValidationError
 # Long enough for a version, and short enough for whatever a damaged file holds instead.
 _shorten = reprlib.Repr(maxstring=80).repr
 
+# A number such as 2 or 1.9.0, with up to nine digits in each part.
 # A longer row of digits is no version, and int() is slow for it.
-_NUMBER = re.compile(r"(?<![0-9])[0-9]{1,9}(?![0-9])")
+_NUMBER = re.compile(r"(?<![0-9])[0-9]{1,9}(?:\.[0-9]{1,9})*(?![0-9])")
 
 
 class NewerFormatError(ValueError):
@@ -83,8 +84,8 @@ def refuse_to_replace_newer(
 
     A file that is missing or damaged does not stop the write. ``own_version`` is
     the ``schema_version`` in the new record, for a type that has versions of its
-    own. Then only a version after that one is a later one, such as ``"1.10"``
-    after ``"1.9"``.
+    own. Then only a version after that one is a later one, such as ``"1.10"`` or
+    ``2`` after ``"1.9"``.
     """
     try:
         document = parse(path.read_text(encoding="utf-8"))
@@ -106,21 +107,29 @@ def refuse_later_version(found: object, known: int | str, what: str, *, field: s
     That is ``2`` after ``1``, or ``"<name>/v2"`` after ``"<name>/v1"``. The
     caller goes on to refuse every other wrong value with an error of its own.
     """
-    if _is_later(found, known):
+    # A strict reader takes only one type, so a text in place of a number is one of those other values.
+    if type(found) is type(known) and _is_later(found, known):
         raise _refusal(what, _unknown(field, found))
 
 
 def _is_later(found: object, known: object) -> bool:
     """Whether two versions differ only in their numbers, and ``found`` has the higher ones."""
-    if type(found) is not type(known):
-        return False
     if isinstance(found, int | float) and isinstance(known, int | float):
         return found > known
-    if not isinstance(found, str) or not isinstance(known, str):
+    if not isinstance(found, str | int | float) or not isinstance(known, str | int | float):
         return False
-    names = [_NUMBER.sub("0", version) for version in (found, known)]
-    numbers = [[int(number) for number in _NUMBER.findall(version)] for version in (found, known)]
+    versions = [str(found), str(known)]
+    names = [_NUMBER.sub("0", version) for version in versions]
+    numbers = [[_parts(number) for number in _NUMBER.findall(version)] for version in versions]
     return names[0] == names[1] and numbers[0] > numbers[1]
+
+
+def _parts(number: str) -> list[int]:
+    """The parts of a number without the zeros at its end, so that ``2.0`` equals ``2``."""
+    parts = [int(part) for part in number.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return parts
 
 
 def _unknown(field: str, found: object) -> str:

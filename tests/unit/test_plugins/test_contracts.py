@@ -34,7 +34,7 @@ from evidentia_core.plugins.marketplace import (
 )
 from evidentia_core.plugins.storage import FilesystemStorageBackend
 from evidentia_core.schema_version import NewerFormatError
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, RootModel, computed_field
 
 # ── ABC abstractness ──────────────────────────────────────────────
 
@@ -188,8 +188,14 @@ class _NumberedVersion(BaseModel):
     name: str = ""
 
 
-class _OpenRecord(BaseModel):
-    model_config = ConfigDict(extra="allow")
+class _AliasedVersion(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    version: int = Field(alias="schema_version")
+
+
+class _OneOfTwoTypes(RootModel[_NamedVersion | _NumberedVersion]):
+    pass
 
 
 class _OnlyNamedVersion(BaseModel):
@@ -198,6 +204,10 @@ class _OnlyNamedVersion(BaseModel):
 
 class _OnlyNumberedVersion(BaseModel):
     schema_version: Literal[3] = 3
+
+
+class _OnlyShortVersion(BaseModel):
+    schema_version: Literal["2"] = "2"
 
 
 class _OnlyDottedVersion(BaseModel):
@@ -212,14 +222,27 @@ class _OnlyDecimalVersion(BaseModel):
     schema_version: float = Field(default=1.5, ge=1.5, le=1.5)
 
 
-class _WriteOnly(BaseModel):
-    """Refuses the field that it writes itself."""
-
-    model_config = ConfigDict(extra="forbid")
+class _ComputedVersion(BaseModel):
+    """Writes a version, but does not take one from a file."""
 
     @computed_field
     def schema_version(self) -> int:
         return 3
+
+
+class _WriteOnly(_ComputedVersion):
+    """Refuses the field that it writes itself."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# Record types that take a schema_version for one of many unknown fields.
+class _OpenRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class _AnyDocument(RootModel[dict[str, Any]]):
+    pass
 
 
 def _backend(record: BaseModel, folder: Path) -> FilesystemStorageBackend[Any]:
@@ -318,10 +341,22 @@ class TestFilesystemStorageBackend:
             (_NamedVersion(schema_version="5"), _NamedVersion(schema_version="4" * 5000)),
             (_NumberedVersion(name="one"), _NumberedVersion(name="two")),
             (_NumberedVersion(schema_version=5), _NumberedVersion(schema_version=4)),
+            (_AliasedVersion(schema_version=5), _AliasedVersion(schema_version=4)),
+            (_OneOfTwoTypes(_NumberedVersion(schema_version=5)), _OneOfTwoTypes(_NumberedVersion(schema_version=4))),
             (_OpenRecord(schema_version=2, name="one"), _OpenRecord(schema_version=2, name="two")),
             (_OnlyNumberedVersion(), _OnlyNumberedVersion()),
         ],
-        ids=["name", "no number", "long number", "number", "lower number", "unknown fields kept", "one number"],
+        ids=[
+            "name",
+            "no number",
+            "long number",
+            "number",
+            "lower number",
+            "lower number in a field with an alias",
+            "lower number in a root model",
+            "unknown fields kept",
+            "one number",
+        ],
     )
     def test_a_record_with_a_version_of_its_own_can_be_saved_again(
         self, first: BaseModel, second: BaseModel, tmp_path: Path
@@ -340,6 +375,14 @@ class TestFilesystemStorageBackend:
             (_OnlyDatedVersion(), "2025-12-31"),
             (_OnlyDecimalVersion(), 1.0),
             (_WriteOnly(), 3),
+            # Older, with more parts than the version that the type knows.
+            (_OnlyShortVersion(), "1.10"),
+            (_OnlyDottedVersion(), "1.8.0.1"),
+            # The same version, written in another way.
+            (_OnlyShortVersion(), "2.0"),
+            (_OnlyShortVersion(), 2),
+            (_OnlyDottedVersion(), "1.9"),
+            (_OnlyNumberedVersion(), "3.0"),
         ],
     )
     def test_a_record_replaces_a_file_that_its_type_cannot_read(
@@ -363,6 +406,21 @@ class TestFilesystemStorageBackend:
             (_OnlyDottedVersion(), "2.0.0"),
             (_OnlyDatedVersion(), "2027-01-01"),
             (_OnlyDecimalVersion(), 2.0),
+            # More or fewer parts than the version that the type knows.
+            (_OnlyShortVersion(), "2.1"),
+            (_OnlyShortVersion(), "2.0.1"),
+            (_OnlyDottedVersion(), "1.10"),
+            (_OnlyDottedVersion(), "2"),
+            (_OnlyNamedVersion(), "acme/v3.1"),
+            # A number instead of a text, or the other way around.
+            (_OnlyShortVersion(), 3),
+            (_OnlyNumberedVersion(), "3.1"),
+            (_OnlyNumberedVersion(), 3.1),
+            (_OnlyDecimalVersion(), 2),
+            # The type reads the file, but it does not know the version.
+            (_ComputedVersion(), 4),
+            (_OpenRecord(schema_version=3), 4),
+            (_AnyDocument({"schema_version": 3}), 4),
         ],
     )
     def test_a_record_does_not_replace_a_later_version_of_its_type(
@@ -378,13 +436,20 @@ class TestFilesystemStorageBackend:
         assert "Evidentia" not in refusal.value.public
         assert path.read_bytes() == before
 
-    def test_a_record_without_a_version_does_not_replace_a_later_one(self, tmp_path: Path) -> None:
-        record = _SampleRecord(name="foo", value=42)
+    @pytest.mark.parametrize(
+        "record",
+        [_SampleRecord(name="foo", value=42), _OpenRecord(name="foo"), _AnyDocument({"name": "foo"})],
+        ids=["unknown fields dropped", "unknown fields kept", "any document"],
+    )
+    def test_a_record_without_a_version_does_not_replace_a_later_one(self, record: BaseModel, tmp_path: Path) -> None:
+        """Each of these types reads the later file, but none of them knows the version."""
+        backend = _backend(record, tmp_path)
         path = tmp_path / "rec1.json"
         path.write_text(json.dumps({**record.model_dump(), "schema_version": 2}), encoding="utf-8")
         before = path.read_bytes()
+        backend.load("rec1")
         with pytest.raises(NewerFormatError, match=r"schema_version 2.*Upgrade Evidentia.*left as it is"):
-            _backend(record, tmp_path).save(record_id="rec1", record=record)
+            backend.save(record_id="rec1", record=record)
         assert path.read_bytes() == before
 
     def test_name_returns_filesystem(self, tmp_path: Path) -> None:

@@ -254,6 +254,37 @@ def test_the_collect_commands_name_a_newer_file(tmp_path: Path, monkeypatch: pyt
         _assert_refused(_run("collect", *command))
 
 
+@pytest.mark.parametrize(
+    ("store", "file", "command", "code"),
+    [
+        ("evidence_file", "evidence.yaml", "evidence save", 2),
+        ("ksi_status_file", "ksi-status.yaml", "conmon ksi --out sdr.json --status-file", 2),
+        (
+            "conmon_state",
+            "conmon-state.yaml",
+            "conmon ksi --out sdr.json --status-file ksi-status.yaml --state-file",
+            1,
+        ),
+    ],
+    ids=["evidence save", "conmon ksi, status file", "conmon ksi, state file"],
+)
+def test_a_newer_file_gives_the_exit_code_of_a_damaged_one(
+    store: str, file: str, command: str, code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(tmp_path / "evidence"))
+    monkeypatch.chdir(copy_store(LATEST, "ksi_status_file", tmp_path))
+    path = copy_store(LATEST, store, tmp_path / "input") / file
+    good = _run(*command.split(), path)
+    add_field(path, "schema_version", 2)
+    newer = _run(*command.split(), path)
+    path.write_text("{", encoding="utf-8")
+    damaged = _run(*command.split(), path)
+
+    assert (good.exit_code, newer.exit_code, damaged.exit_code) == (0, code, code)
+    assert "Upgrade Evidentia" in " ".join(newer.output.split())
+    assert "Upgrade Evidentia" not in " ".join(damaged.output.split())
+
+
 @pytest.fixture
 def newer_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The working directory holds an evidentia.yaml of a later version."""

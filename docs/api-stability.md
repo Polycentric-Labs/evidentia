@@ -754,11 +754,12 @@ status file. The full list, with the files of each store, is
   catalog import, keeps its code and logs the reason. `GET /api/metrics`
   also goes on. It leaves out the values from the status file of the ConMon
   daemon and logs the reason.
-- **The exit code for a newer file is 1**, or 2 from a command that uses 2 for
-  every file that it cannot read, such as `conmon ksi`. This is an exception to
-  two descriptions on this page. `collect entra-m365` ends with 1, not 2, for a
-  DLP export of a later version. `collect incident-clock` ends with 1, not 77,
-  for a profile file of a later version.
+- **The exit code for a newer file is 1.** It is 2 if the command also ends with
+  2 for a damaged file in its place, as `evidence save` does for its file and
+  `conmon ksi` for its status file. There are two exceptions to the descriptions
+  on this page. `collect entra-m365` ends with 1, not 2, for a DLP export of a
+  later version. `collect incident-clock` ends with 1, not 77, for a profile
+  file of a later version.
 - **`schema_version: 1` stands for the first format** in a file that needs no
   number, and `1.0` means the same. Another value there, such as `v1` or a
   date, does not come from Evidentia and counts as an unknown field. A control

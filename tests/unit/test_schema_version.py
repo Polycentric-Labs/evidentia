@@ -162,6 +162,9 @@ def test_a_model_that_hides_input_still_hides_it() -> None:
         ("example/v1", "example/v2"),
         ("example-v9", "example-v10"),
         ("example/v1.9", "example/v2.0"),
+        ("1", "1.1"),
+        ("example/v1", "example/v1.1"),
+        ("example/v1.9.2", "example/v1.10"),
     ],
 )
 def test_a_strict_reader_names_a_later_version_of_its_format(known: int | str, found: int | str) -> None:
@@ -194,6 +197,9 @@ def test_a_strict_reader_names_a_later_version_of_its_format(known: int | str, f
         ("example/v1", "other/v2"),
         ("example/v1", "example/v2-draft"),
         ("example/v2.0", "example/v1.9"),
+        ("1", "1.0"),
+        ("example/v1.1", "example/v1"),
+        ("example/v2", "example/v1.9.2"),
         ("1", "9" * 10_000),
     ],
 )
