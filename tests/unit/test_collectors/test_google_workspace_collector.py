@@ -7,6 +7,7 @@ required.
 
 from __future__ import annotations
 
+import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -767,10 +768,17 @@ def test_control_mappings_carry_authored_relationship() -> None:
     assert inv.control_mappings[0].framework == "nist-800-53-rev5"
 
 
-def test_user_agent_header_set() -> None:
+def test_user_agent_header_set(monkeypatch: pytest.MonkeyPatch) -> None:
     """The collector identifies itself in the UA header (mirrors the
-    Okta collector's equivalent test, avoiding DNS via a real public
-    hostname that never gets an actual request sent to it)."""
+    Okta collector's equivalent test)."""
+    # Resolve the host locally; this test only inspects headers.
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443))
+        ],
+    )
     collector = GoogleWorkspaceCollector(api_token="t")
     client = collector._ensure_client()
     ua = client.headers.get("User-Agent")

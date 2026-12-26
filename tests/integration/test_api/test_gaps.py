@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -87,7 +88,9 @@ class TestGapAnalyze:
         assert r.status_code == 200, r.text
         assert r.json()["inventory_source"] is None
         assert r.json()["inventory_sha256"] == hashlib.sha256(meridian_inventory.encode("utf-8")).hexdigest()
-        assert Path(tempfile.gettempdir()).name not in r.text
+        # With its separators, because on macOS the folder is called "T", and every timestamp has one.
+        folder = f"{os.sep}{Path(tempfile.gettempdir()).name}{os.sep}"
+        assert json.dumps(folder)[1:-1] not in r.text
 
     def test_an_inventory_on_the_server_keeps_its_path(
         self, api_client: TestClient, meridian_inventory: str, tmp_path: Path

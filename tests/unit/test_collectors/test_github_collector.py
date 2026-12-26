@@ -463,10 +463,9 @@ class TestRepoReadErrors:
     @pytest.mark.parametrize("name", ["acme/.github", "acme-inc/platform.wiki", "octo_acme/a", "Acme/_x-1", "0/..."])
     def test_constructor_accepts_the_names_that_github_allows(self, name: str) -> None:
         owner, repo = name.split("/", 1)
-        with GitHubCollector(owner=owner, repo=repo, token="x") as collector:
-            assert collector.slug == name
-        with DependabotCollector(owner=owner, repo=repo, token="x") as collector:
-            assert collector.slug == name
+        client = _client(httpx.Response(200))  # A client of its own would look up api.github.com.
+        assert GitHubCollector(owner=owner, repo=repo, client=client).slug == name
+        assert DependabotCollector(owner=owner, repo=repo, client=client).slug == name
 
     def test_api_error_does_not_leak_token(self) -> None:
         """The GitHubApiError must not carry the Authorization header value."""
