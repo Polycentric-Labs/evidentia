@@ -12,6 +12,7 @@ import sys
 import types
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -409,6 +410,23 @@ class TestOcsfCollectEndpoint:
         detail = r.json()["detail"]
         assert detail["error"] == "invalid_body"
         assert "ocsf" in detail["message"].lower()
+
+    @pytest.mark.parametrize("mode", ["content", "url"])
+    def test_content_that_is_nested_too_deeply_returns_400(self, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+        """Python reads JSON that it cannot write out again, and nothing limits the document behind a URL."""
+        from evidentia_api.routers.collectors import ocsf_collect
+        from evidentia_collectors import ocsf
+        from evidentia_collectors.ocsf.collector import _convert_ocsf_payload
+
+        nested: list[object] = []
+        for _ in range(200_000):
+            nested = [nested]
+        monkeypatch.setattr(ocsf, "collect_ocsf_url", lambda url, **_: _convert_ocsf_payload("[" * 200_000, source=url))
+        # A request cannot carry this content on every version of Python, so the route is called directly.
+        with pytest.raises(HTTPException) as refused:
+            ocsf_collect({"content": nested} if mode == "content" else {"url": "https://example.org/ocsf.json"})
+        assert refused.value.status_code == 400
+        assert refused.value.detail == {"error": "invalid_body", "message": "The OCSF JSON is nested too deeply."}
 
     def test_url_mode_rejects_http(self, api_client: TestClient) -> None:
         r = api_client.post(

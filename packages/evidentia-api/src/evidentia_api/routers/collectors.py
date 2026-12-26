@@ -1724,6 +1724,9 @@ def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             findings = collect_ocsf_url(url, block_private_ips=_block_private_ips(payload))
     except OCSFIngestError as e:
         raise api_error(400, "invalid_body", str(e)) from e
+    except RecursionError as e:
+        # Python stops writing nested JSON at a lower depth than reading it.
+        raise api_error(400, "invalid_body", "The OCSF JSON is nested too deeply.") from e
 
     return findings
 
