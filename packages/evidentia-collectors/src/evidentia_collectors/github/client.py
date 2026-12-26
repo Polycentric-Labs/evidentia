@@ -80,6 +80,9 @@ class GitHubClient:
         with GitHubClient(token="ghp_...") as gh:
             repo = gh.get_repo("polycentric-labs", "evidentia")
             protection = gh.get_branch_protection("polycentric-labs", "evidentia", "main")
+
+    A method that takes ``owner`` and ``repo`` raises ``ValueError`` for a name
+    that GitHub does not allow, and sends no request.
     """
 
     BASE_URL = "https://api.github.com"
@@ -270,7 +273,7 @@ class GitHubClient:
     def get_branch_protection(self, owner: str, repo: str, branch: str) -> dict[str, Any] | None:
         """Return branch protection rules, or ``None`` if branch is unprotected.
 
-        Every error raises :class:`GitHubApiError`. That includes a 404 with
+        A failed request raises :class:`GitHubApiError`. That includes a 404 with
         any other message than "Branch not protected": GitHub answers 404 for
         a branch that does not exist too, and to a token that may not read
         the rules.
@@ -293,7 +296,7 @@ class GitHubClient:
         """Return every active rule that a ruleset applies to a branch.
 
         Rulesets of the organization count too. Any token that may see the
-        repository can read them. Every error raises :class:`GitHubApiError`.
+        repository can read them. A failed request raises :class:`GitHubApiError`.
         """
         path = f"{_repository(owner, repo)}/rules/branches/{quote(branch, safe='')}"
         rules: list[dict[str, Any]] = []
@@ -313,9 +316,13 @@ class GitHubClient:
         """Return file contents metadata or ``None`` if the path doesn't exist.
 
         GitHub answers with a list of files for a directory. It comes back
-        under the key ``_raw``.
+        under the key ``_raw``. A ``path`` with ``..`` in it raises
+        ``ValueError``, because it could lead out of the repository.
         """
-        body = self.request("GET", f"{_repository(owner, repo)}/contents/{path}", expected_status={404})
+        if ".." in path.split("/"):
+            raise ValueError("The path of a file in a repository cannot contain '..'.")
+        address = f"{_repository(owner, repo)}/contents/{quote(path)}"
+        body = self.request("GET", address, expected_status={404})
         return {"_raw": body} if isinstance(body, list) else body
 
     # ── v0.10.6 additive surface (OSPS extension) ───────────────────

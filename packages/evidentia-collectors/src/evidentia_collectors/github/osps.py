@@ -69,6 +69,10 @@ A 403 or 404 is not always an answer. GitHub sends the same status to a
 token that may not look, so for the branch protection rule, Dependabot
 alerts and code scanning only the message counts. Without one that
 settles the question, the control is UNKNOWN.
+
+An ``owner`` or ``repo`` that GitHub does not allow as a name is a mistake
+in the call and says nothing about a control. It raises ``ValueError``, and
+no request goes out.
 """
 
 from __future__ import annotations

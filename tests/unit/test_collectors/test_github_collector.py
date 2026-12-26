@@ -502,6 +502,21 @@ def test_a_directory_is_there() -> None:
     assert _client(httpx.Response(200, json=files)).get_contents("acme", "platform", "LICENSES") == {"_raw": files}
 
 
+def test_asks_for_the_file_whatever_its_name() -> None:
+    asked: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        asked.append(req.url.raw_path.decode())
+        return httpx.Response(200, json={"type": "file"})
+
+    client = GitHubClient(http=httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(handler)))
+    client.get_contents("acme", "platform", "docs/C# 100%.md")
+    with pytest.raises(ValueError, match=r"cannot contain '\.\.'"):
+        client.get_contents("acme", "platform", "docs/../../../other/contents/README.md")
+
+    assert asked == ["/repos/acme/platform/contents/docs/C%23%20100%25.md"]
+
+
 @pytest.mark.parametrize(
     "answer",
     [httpx.Response(200, html="<html>Please sign in</html>"), httpx.Response(404, text="404 page not found")],
