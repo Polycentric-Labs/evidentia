@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
@@ -271,7 +271,8 @@ class GitHubClient:
         A ruleset can protect the branch without any of these rules. Ask
         :meth:`get_branch_rules` as well before calling it unprotected.
         """
-        path = f"/repos/{owner}/{repo}/branches/{branch}/protection"
+        # The name can contain "#" or "%", which mean something else in an address.
+        path = f"/repos/{owner}/{repo}/branches/{quote(branch, safe='')}/protection"
         try:
             return self._request("GET", path)
         except GitHubApiError as e:
@@ -287,7 +288,7 @@ class GitHubClient:
         Rulesets of the organization count too. Any token that may see the
         repository can read them. Every error raises :class:`GitHubApiError`.
         """
-        path = f"/repos/{owner}/{repo}/rules/branches/{branch}"
+        path = f"/repos/{owner}/{repo}/rules/branches/{quote(branch, safe='')}"
         rules: list[dict[str, Any]] = []
         asked: list[dict[str, Any]] = []
         query: dict[str, Any] | None = {"per_page": 100}

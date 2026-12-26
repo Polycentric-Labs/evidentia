@@ -123,6 +123,32 @@ class TestVisibility:
 
 
 class TestBranchProtection:
+    @pytest.mark.parametrize(
+        ("branch", "in_the_address"),
+        [
+            pytest.param("feature/x", "feature%2Fx", id="slash"),
+            # Without the escape, these two ask about the branches "release" and "main1".
+            pytest.param("release#1", "release%231", id="number-sign"),
+            pytest.param("main%31", "main%2531", id="percent-sign"),
+        ],
+    )
+    def test_asks_about_the_default_branch_whatever_its_name(self, branch: str, in_the_address: str) -> None:
+        asked: list[str] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            asked.append(req.url.raw_path.decode().partition("?")[0])
+            if req.url.path == "/repos/acme/platform":
+                return httpx.Response(200, json=_repo(default_branch=branch))
+            if req.url.path.endswith("/protection"):
+                return httpx.Response(200, json=_protection_full())
+            return httpx.Response(200, json=[])
+
+        with _make_collector(handler) as c:
+            c.collect()
+
+        assert f"/repos/acme/platform/branches/{in_the_address}/protection" in asked
+        assert f"/repos/acme/platform/rules/branches/{in_the_address}" in asked
+
     def test_unprotected_default_branch_is_high_severity(self) -> None:
         def handler(req: httpx.Request) -> httpx.Response:
             if req.url.path == "/repos/acme/platform":
