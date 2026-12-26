@@ -9,7 +9,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
 import yaml
+from evidentia_core._python_support import missing_release
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -38,8 +40,14 @@ def _load_readers() -> ModuleType:
 readers = _load_readers()
 
 
+# The commands that read these files convert OCSF, and its library has no release for every Python yet.
+NEED_OCSF = ("findings_file", "ocsf_bundle_file")
+
+
 def copy_store(version: str, store: str, target: Path) -> Path:
     """Copy one recorded store and return its data directory."""
+    if store in NEED_OCSF and (reason := missing_release("py-ocsf-models")):
+        pytest.skip(reason)
     shutil.copytree(PACK / version / store, target / store)
     return target / store / "data"
 
