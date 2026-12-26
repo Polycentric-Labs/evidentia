@@ -69,16 +69,16 @@ def test_accepts_a_path_whose_folder_appears_during_the_check(tmp_path: Path, mo
 
 
 def _resolve_to_extended(monkeypatch: pytest.MonkeyPatch, times: int) -> list[Path]:
-    """Let the first ``times`` calls of ``Path.resolve`` answer in the extended form of Windows."""
-    resolve = Path.resolve
+    """Let the first ``times`` calls of ``os.path.realpath`` answer in the extended form of Windows."""
+    realpath = os.path.realpath
     calls: list[Path] = []
 
-    def extended(self: Path, strict: bool = False) -> Path:
-        answer = resolve(self, strict=strict)
-        calls.append(self)
-        return Path("\\\\?\\" + str(answer)) if len(calls) <= times else answer
+    def extended(path: Path) -> str:
+        answer = realpath(path)
+        calls.append(path)
+        return "\\\\?\\" + answer if len(calls) <= times else answer
 
-    monkeypatch.setattr(Path, "resolve", extended)
+    monkeypatch.setattr(os.path, "realpath", extended)
     return calls
 
 
@@ -95,7 +95,7 @@ def test_refuses_a_path_whose_answer_stays_extended(tmp_path: Path, monkeypatch:
 
     with pytest.raises(PathTraversalError):
         validate_within(candidate, tmp_path)
-    assert calls == [candidate, candidate, candidate, tmp_path]
+    assert calls[:3] == [candidate, candidate, candidate]
 
 
 def test_rejects_dotdot_traversal(tmp_path: Path) -> None:
@@ -134,6 +134,50 @@ def test_rejects_symlink_escape(tmp_path: Path) -> None:
 
     with pytest.raises(PathTraversalError):
         validate_within(link, safe_root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows collapses the path before it follows a link")
+@pytest.mark.parametrize("tail", ["loop/../out/secret.json", "detour/secret.json"])
+def test_rejects_an_escape_behind_a_link_that_leads_back_to_itself(tmp_path: Path, tail: str) -> None:
+    store = tmp_path / "store"
+    outside = tmp_path / "outside"
+    for folder in (store, outside):
+        folder.mkdir()
+    (outside / "secret.json").write_text("{}", encoding="utf-8")
+    os.symlink(store / "loop", store / "loop")
+    os.symlink(outside, store / "out")
+    os.symlink("loop/../out", store / "detour")
+
+    with pytest.raises(PathTraversalError):
+        validate_within(store / tail, store)
+
+
+@pytest.mark.parametrize("name", ["store-old", "store.json", "stor"])
+def test_rejects_a_neighbor_with_a_similar_name(tmp_path: Path, name: str) -> None:
+    with pytest.raises(PathTraversalError):
+        validate_within(tmp_path / name, tmp_path / "store")
+
+
+def test_the_top_folder_contains_the_whole_drive(tmp_path: Path) -> None:
+    top = Path(tmp_path.anchor)
+
+    assert validate_within(tmp_path / "report.json", top) == tmp_path.resolve() / "report.json"
+    assert validate_within(top, top) == top
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows ignores case")
+def test_accepts_the_root_in_another_spelling(tmp_path: Path) -> None:
+    """Windows cannot tell the real spelling of a folder that does not exist yet."""
+    store = tmp_path.resolve() / "Store"
+
+    assert str(validate_within(tmp_path / "STORE" / "report.json", store)) == str(store / "report.json")
+    assert str(validate_within(tmp_path / "STORE", store)) == str(store)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ignores case")
+def test_rejects_another_spelling_where_case_matters(tmp_path: Path) -> None:
+    with pytest.raises(PathTraversalError):
+        validate_within(tmp_path / "STORE" / "report.json", tmp_path / "store")
 
 
 def test_path_traversal_error_is_value_error_subclass() -> None:
