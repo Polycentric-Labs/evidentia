@@ -496,6 +496,67 @@ Acceptance:
 
 ---
 
+## Step 5.7 - Rehearsal on TestPyPI (prepared, not in use)
+
+The preflight uploads nothing, so the first upload of a release is the real one. `release.yml` could
+send a candidate to TestPyPI before its tag exists. It has no job for that, because the job can only
+fail until the maintainer has done this setup once:
+
+1. **GitHub environment.** Open
+   `https://github.com/Polycentric-Labs/evidentia/settings/environments`.
+   - Click **New environment**, enter the name `testpypi` and click **Configure environment**.
+   - Select **Required reviewers**, enter your own name and click **Save protection rules**.
+   - Under the deployment branches choose **Selected branches and tags**. Click
+     **Add deployment branch or tag rule**, choose the ref type **Branch**, enter the name pattern
+     `main` and click **Add rule**. The rehearsal runs on `main`, before the tag.
+2. **TestPyPI account.** An account on PyPI does not work there. The new one needs a confirmed email
+   address and two-factor authentication, or the token page, the publisher pages and the upload in
+   steps 3 and 4 refuse it.
+   - Register at `https://test.pypi.org/account/register/` and open the link in the email that you get.
+   - At `https://test.pypi.org/manage/account/two-factor/` click **Generate recovery codes**. Store the
+     codes, click **Continue**, enter one of them and click **Verify**. That code is then used up.
+   - Click **Add 2FA with authentication application**, scan the QR code, enter the six digits from the
+     app and click **Set up application**. The button for a security device works as well.
+3. **The eight projects.** Upload the latest final release once by hand. All eight names were free on
+   2026-12-25.
+   - At `https://test.pypi.org/manage/account/token/` enter a token name, choose the scope
+     **Entire account (all projects)** and create the token.
+   - Run these commands and paste the token when `twine` asks for it:
+
+     ```bash
+     for name in evidentia evidentia-{ai,api,collectors,core,eval,integrations,mcp}; do
+       pip download --no-deps --dest first-upload "${name}==X.Y.Z"
+     done
+     uvx twine upload --repository testpypi first-upload/*
+     ```
+
+   - Remove the token at `https://test.pypi.org/manage/account/`: **Options** in its row, then
+     **Remove token**.
+4. **Trusted publishers.** For each of the eight projects open
+   `https://test.pypi.org/manage/project/<name>/settings/publishing/`. For GitHub, enter the owner
+   `Polycentric-Labs`, the repository name `evidentia`, the workflow name `release.yml` and the
+   environment name `testpypi`, then click **Add**.
+
+Pending publishers cannot replace step 3. An account can have three of them at a time, and TestPyPI
+takes only one for the same repository, workflow and environment.
+
+The job then needs a dispatch input of its own, the environment `testpypi`, `id-token: write`, and
+the publish action with `repository-url: https://test.pypi.org/legacy/`. It has to refuse a final
+version, and it must not loosen the condition of the two real publish jobs.
+
+| The rehearsal shows | It does not show |
+|---|---|
+| An index accepts the sixteen files with their metadata, README and attestations | The publisher entries on PyPI and the `pypi` environment are right |
+| `release.yml` can publish without a stored token | The tag guard accepts the tag |
+| A plain install keeps the final release while a candidate is newer | The image, its signature and the Release page |
+
+A file name can be uploaded only once, on TestPyPI as well, so a second rehearsal needs the next
+candidate number. To install from TestPyPI, download our eight files with
+`pip download --no-deps --index-url https://test.pypi.org/simple/` and take everything else from PyPI.
+Anybody can upload a package there under the name of one of our dependencies.
+
+---
+
 ## Step 6 - Inconsistency scour
 
 Per the testing-playbook 3-pass scour pattern. Passes 2 and 3 are for final
@@ -864,6 +925,51 @@ introduced this practice retroactively.
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:latest --raw | grep -i digest
       # both should print the same sha256:... line
       ```
+
+### Step 9.7 - Release candidates in the workflows
+
+A tag `vX.Y.ZrcN` goes through the same jobs, checks and approvals as `vX.Y.Z`. The tag guard in
+`release.yml` accepts these two forms and nothing else. What differs afterwards:
+
+| | Final release | Candidate |
+|---|---|---|
+| Image tags | `:vX.Y.Z` and `:latest` | `:vX.Y.ZrcN` only |
+| GitHub Release | the latest one | marked as a pre-release; the first lines say what it is and how to install it |
+| `post-publish-smoke.yml` | installs the packages and runs the image | the same, and checks that the final release is still the current one |
+| `post-publish-rescan.yml`, every week | scans the latest one | scans the newest one while it is newer than the final release |
+| `verify-recipes.yml`, every week | checks the latest one | checks one only when a dispatch names it |
+| `container-build.yml` | builds the latest one | never builds one |
+
+After `release.yml` has published a candidate:
+
+- [ ] `post-publish-smoke.yml` is green for its tag. The job **Candidate is not the current release**
+      looks at the pre-release mark, the latest Release, a plain `pip install evidentia` and the
+      digest behind `:latest`.
+- [ ] The verification commands work for it. After explicit dispatch approval:
+
+      ```bash
+      gh workflow run verify-recipes.yml --ref main -f version=X.Y.ZrcN
+      ```
+
+- [ ] Steps 9.5 and 9.6 are done with its version, without the `:latest` item.
+
+Before the tag of the final release:
+
+- [ ] Its image gets the third-party packages that the last candidate was tested with. Every Release
+      has the resolved requirements of its image as `evidentia-container-requirements.txt`, and a
+      preflight (Step 5.6) keeps the same file for seven days:
+
+      ```bash
+      gh release download vX.Y.ZrcN --repo Polycentric-Labs/evidentia \
+        --pattern evidentia-container-requirements.txt --dir candidate
+      gh run download <run id> --repo Polycentric-Labs/evidentia \
+        --name 'release-dist-preflight-<run id>' --dir preflight
+      diff <(grep '==' candidate/evidentia-container-requirements.txt | grep -v '^evidentia') \
+           <(grep '==' preflight/evidentia-container-requirements.txt | grep -v '^evidentia')
+      ```
+
+      No output means the same set. A line in the output is a dependency that changed on PyPI in the
+      meantime. Decide whether that needs another candidate before you tag.
 
 ---
 

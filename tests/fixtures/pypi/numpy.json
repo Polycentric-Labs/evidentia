@@ -1,0 +1,31 @@
+{
+  "info": {
+    "name": "numpy",
+    "version": "2.5.5",
+    "yanked": false
+  },
+  "last_serial": 44771769,
+  "releases": {
+    "2.5.4": [
+      {
+        "filename": "numpy-2.5.4-cp312-cp312-macosx_10_13_x86_64.whl",
+        "upload_time_iso_8601": "2026-10-10T20:02:40.843976Z",
+        "yanked": false
+      }
+    ],
+    "2.5.5": [
+      {
+        "filename": "numpy-2.5.5-cp312-cp312-macosx_10_13_x86_64.whl",
+        "upload_time_iso_8601": "2026-11-15T21:30:10.113098Z",
+        "yanked": false
+      }
+    ],
+    "2.6.0rc1": [
+      {
+        "filename": "numpy-2.6.0rc1-cp312-cp312-macosx_10_13_x86_64.whl",
+        "upload_time_iso_8601": "2026-12-08T10:05:07.976658Z",
+        "yanked": false
+      }
+    ]
+  }
+}

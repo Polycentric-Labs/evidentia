@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ._workflow_step import Outcome, run_step
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ".github/workflows/verify-recipes.yml"
 PAGE = "docs/verification.md"
@@ -90,3 +92,48 @@ def test_the_guard_notices_a_command_without_the_flag(continuation: str) -> None
     changed = page.replace(f"  --new-bundle-format=false {continuation}", "")
     assert changed != page
     assert [token for name, token in required() if name == PAGE and token not in changed]
+
+
+def resolve(root: Path, asked_for: str = "", latest: str = "v0.13.3") -> Outcome:
+    gh = f"""
+        [ "$1 $3 $4" = "api --jq .tag_name" ] || exit 98
+        case "$2" in
+          repos/Polycentric-Labs/evidentia/releases/latest) echo {latest} ;;
+          repos/Polycentric-Labs/evidentia/releases/tags/v0.13.2) echo v0.13.2 ;;
+          repos/Polycentric-Labs/evidentia/releases/tags/v0.14.0rc1) echo v0.14.0rc1 ;;
+          *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+        esac
+    """
+    given = {"secrets.GITHUB_TOKEN": "a-token", "github.event.inputs.version": asked_for}
+    runner = {"GITHUB_REPOSITORY": "Polycentric-Labs/evidentia"}
+    return run_step(
+        root, "verify-recipes.yml", "verify-published-recipes", "Resolve", given=given, runner=runner, tools={"gh": gh}
+    )
+
+
+def test_the_weekly_run_takes_the_latest_release(tmp_path: Path) -> None:
+    outcome = resolve(tmp_path)
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.outputs == {"tag": "v0.13.3", "version": "0.13.3"}
+
+
+def test_the_weekly_run_refuses_a_candidate_as_the_latest_release(tmp_path: Path) -> None:
+    outcome = resolve(tmp_path, latest="v0.14.0rc1")
+    assert outcome.returncode != 0
+    assert "::error::" in outcome.log
+    assert outcome.outputs == {}
+
+
+@pytest.mark.parametrize("version", ["0.13.2", "0.14.0rc1"])
+def test_a_dispatch_takes_the_version_that_it_names(tmp_path: Path, version: str) -> None:
+    outcome = resolve(tmp_path, version)
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.outputs == {"tag": f"v{version}", "version": version}
+
+
+@pytest.mark.parametrize("version", ["9.9.9", "v0.13.2", "0.14.0-rc.1"])
+def test_a_dispatch_for_a_version_without_a_release_fails(tmp_path: Path, version: str) -> None:
+    outcome = resolve(tmp_path, version)
+    assert outcome.returncode != 0
+    assert "Not Found" in outcome.log
+    assert outcome.outputs == {}

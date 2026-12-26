@@ -163,9 +163,12 @@ jobs:
         id: pin
         if: steps.relevant.outputs.relevant == 'true'
         run: |
+          # Relies on PyPI naming the newest final release in info.version while the
+          # project has one, so a newer release candidate does not change this build.
+          #
           # Pure-python fetch+parse (NOT `curl ... | python3`) so the OpenSSF
           # Scorecard Pinned-Dependencies "download-then-run" heuristic does not
-          # flag a pipe into an interpreter — urllib here only parses PyPI's
+          # flag a pipe into an interpreter: urllib here only parses PyPI's
           # JSON metadata, it executes no downloaded code.
           VERSION=$(python3 -c "import json, urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/evidentia/json', timeout=30))['info']['version'])")
           if [ -z "${VERSION}" ]; then

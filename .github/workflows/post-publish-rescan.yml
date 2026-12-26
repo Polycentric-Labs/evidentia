@@ -5,9 +5,10 @@
 # python:3.13-slim container base — AFTER a release is invisible until the next
 # release: post-publish-smoke.yml is a one-shot install+`version` smoke (not a
 # re-scan), and safeguards-resweep.yml only opens a tracking issue (it scans
-# nothing). This workflow closes that day-N window. Weekly, it:
+# nothing). This workflow closes that day-N window. Weekly, for the latest final
+# release and also for a release candidate while that is newer, it:
 #
-#   1. fresh-installs the latest PUBLISHED `evidentia` from PyPI into a clean
+#   1. fresh-installs the PUBLISHED `evidentia` from PyPI into a clean
 #      venv, rebuilds a CycloneDX SBOM from the installed closure (the exact
 #      `cyclonedx-py` command release.yml uses), and re-runs the SAME pinned,
 #      checksum-verified osv-scanner via the SSOT `scripts/run_osv_scan.py`
@@ -23,7 +24,10 @@
 #      permanently red on day-N "No fix available" distro CVEs — the project's
 #      own chronically-red anti-pattern (docs/engineering-practices.md, "Fail
 #      closed" + lesson #2). Surface reduction (a minimal glibc base + a
-#      scheduled rebuild) is the companion roadmap item;
+#      scheduled rebuild) is the companion roadmap item.
+#
+# Once for all versions, it also:
+#
 #   3. osv-scans the committed docker/requirements.txt. release.yml regenerates
 #      that file before it builds an image, so the release path never scans this
 #      copy, but `docker build .` from a checkout installs it.
@@ -46,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Published version to rescan (no leading v, e.g. 0.10.13). Blank = latest on PyPI."
+        description: "Published version to rescan, final or candidate (no leading v, e.g. 0.13.3 or 0.14.0rc1). Blank = the latest final release and a newer candidate."
         required: false
 
 # Least-privilege default: jobs only read the tree + (for the image) GHCR.
@@ -58,8 +62,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  targets:
+    name: Choose the versions to rescan
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.choose.outputs.versions }}
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Choose the versions
+        id: choose
+        env:
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          case "$VERSION_INPUT" in
+            "")
+              # pip names the newest version first: the newest final release, and with --pre
+              # the newest of all, which is a candidate only until its final release is out.
+              # It leaves out a version that was yanked.
+              final=$(pip index versions evidentia | sed -n '1s/.*(\(.*\))/\1/p')
+              newest=$(pip index versions --pre evidentia | sed -n '1s/.*(\(.*\))/\1/p')
+              versions="\"${final}\""
+              if [ "$newest" != "$final" ]; then versions+=", \"${newest}\""; fi
+              ;;
+            [!0-9]* | *[!0-9a-z.]*)
+              echo "::error::'${VERSION_INPUT}' is not a version such as 0.13.3 or 0.14.0rc1"
+              exit 1
+              ;;
+            *) versions="\"${VERSION_INPUT}\"" ;;
+          esac
+          echo "versions=[${versions}]" >> "$GITHUB_OUTPUT"
+          echo "Rescanning ${versions}"
+
   pypi-rescan:
-    name: Rescan published PyPI closure (osv SSOT)
+    name: Rescan published PyPI closure (osv SSOT, ${{ matrix.version }})
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.targets.outputs.versions) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (for osv-scanner.toml + run_osv_scan.py)
@@ -92,24 +137,24 @@ jobs:
       - name: Fresh-install the published release into a clean venv
         id: install
         env:
-          # Pass the dispatch input via env, never interpolated directly into
-          # the run-block script text (template-injection — zizmor High).
-          VERSION_INPUT: ${{ github.event.inputs.version }}
+          # Via env, never interpolated directly into the run-block script text
+          # (template-injection, zizmor High).
+          VERSION: ${{ matrix.version }}
         run: |
           set -euo pipefail
-          VERSION="${VERSION_INPUT}"
-          python -m venv /tmp/rescan
+          python -m venv "${RUNNER_TEMP}/rescan"
           # [gui,mcp] + the meta base deps = all 8 published packages (the
-          # prior `[ai,api,collectors]` extras never existed — pip silently
+          # prior `[ai,api,collectors]` extras never existed: pip silently
           # skipped them, so the rescanned closure omitted evidentia-api).
-          if [ -n "$VERSION" ]; then
-            SPEC="evidentia[gui,mcp]==${VERSION}"
-          else
-            SPEC="evidentia[gui,mcp]"
+          SPEC=("evidentia[gui,mcp]==${VERSION}")
+          # By every name, as the Release page of a candidate says. By one name the other
+          # packages could come from a later candidate.
+          if [[ "$VERSION" == *rc* ]]; then
+            SPEC+=(evidentia-{ai,api,collectors,core,eval,integrations,mcp}"==${VERSION}")
           fi
-          echo "Installing ${SPEC} from PyPI ..."
-          /tmp/rescan/bin/pip install --quiet "${SPEC}"
-          INSTALLED=$(/tmp/rescan/bin/python -c "import importlib.metadata as m; print(m.version('evidentia'))")
+          echo "Installing ${SPEC[*]} from PyPI ..."
+          "${RUNNER_TEMP}/rescan/bin/pip" install --quiet "${SPEC[@]}"
+          INSTALLED=$("${RUNNER_TEMP}/rescan/bin/python" -c "import importlib.metadata as m; print(m.version('evidentia'))")
           echo "Re-scanning published evidentia==${INSTALLED}"
           echo "version=${INSTALLED}" >> "$GITHUB_OUTPUT"
 
@@ -124,7 +169,7 @@ jobs:
             --of JSON \
             --sv 1.7 \
             --pyproject packages/evidentia-core/pyproject.toml \
-            /tmp/rescan/bin/python
+            "${RUNNER_TEMP}/rescan/bin/python"
           echo "SBOM:"; ls -la /tmp/published-sbom.cdx.json
 
       - name: Re-scan the published SBOM (SSOT scanner + osv-scanner.toml)
@@ -136,7 +181,12 @@ jobs:
           python scripts/run_osv_scan.py --skip-sbom-gen --sbom /tmp/published-sbom.cdx.json
 
   container-rescan:
-    name: Rescan published container image (osv)
+    name: Rescan published container image (osv, ${{ matrix.version }})
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.targets.outputs.versions) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -172,14 +222,10 @@ jobs:
       - name: Resolve image reference
         id: img
         env:
-          # Dispatch input via env, never interpolated into a run block
-          # (template-injection — zizmor High).
-          VERSION_INPUT: ${{ github.event.inputs.version }}
+          VERSION: ${{ matrix.version }}
         run: |
           set -euo pipefail
-          VERSION="${VERSION_INPUT}"
-          if [ -n "$VERSION" ]; then TAG="v${VERSION}"; else TAG="latest"; fi
-          echo "ref=ghcr.io/polycentric-labs/evidentia:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ref=ghcr.io/polycentric-labs/evidentia:v${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Pull the published image
         env:

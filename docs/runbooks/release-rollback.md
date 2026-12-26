@@ -250,6 +250,27 @@ slot is consumed but which published nothing. Recovery:
    as the safety system working; an unexplained gap reads as history
    editing.
 
+### A bad release candidate
+
+A candidate `vX.Y.ZrcN` is out to be tested, so a defect in it is a normal result. It reaches only the
+people who ask for that version: `pip install evidentia`, `:latest` and the latest Release stay on the
+last final release. A security issue takes the security track (§6) all the same.
+
+1. **Yank the candidate** in all eight PyPI projects (§4.1). The reason names the defect and the next
+   candidate. A yank also takes the candidate out of `pip install --pre` and of the weekly rescan.
+2. **Fix it and publish the next number.** `rc2` follows `rc1`, through the normal PR flow, and it is
+   tested again before the final release. Never use a number twice: the tag cannot be deleted or moved
+   (§1), and PyPI does not take the same file name again, even after a deletion. A candidate whose run
+   failed before it published anything has used up its number too.
+3. **Leave the rest in place.** The signed image `:vX.Y.ZrcN` stays unless nobody may pull it any more
+   (§5.2). The GitHub Release stays as well, because its tag and its assets are locked.
+
+If something did move to the candidate, the job **Candidate is not the current release** in
+`post-publish-smoke.yml` is red and says what. Point `:latest` back to the digest of the last final
+release (§5.1). If the Release is not marked as a pre-release, set the mark on its page: GitHub
+[allows that](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+on an immutable Release.
+
 ---
 
 ## 4. PyPI yank + ship-a-patch (the standard ladder, detailed)
@@ -334,7 +355,8 @@ build failed *after* the PyPI publish).
 Key facts about the GHCR surface:
 
 - The image is published to `ghcr.io/polycentric-labs/evidentia` under
-  two tags pushed at the same digest: `:vX.Y.Z` and `:latest`.
+  two tags pushed at the same digest: `:vX.Y.Z` and `:latest`. A release
+  candidate gets only its own tag, `:vX.Y.ZrcN`.
 - It is **cosign-signed (keyless OIDC)** and carries a **SLSA build
   provenance** attestation on the digest.
 
@@ -475,6 +497,7 @@ Match the channel to the severity:
 | Smoke test fails at release | Nothing to roll back — `build` failed pre-publish | Add auto-yank on smoke (§3) |
 | Pinned consumer of bad version | They keep working by design (PEP 592, §2) | Expect yank to break their pin |
 | User goes back to the last good version | Restore the stores from before the upgrade (§3) | Expect the earlier version to read newer records |
+| Bad release candidate | Yank it, fix, publish the next `rcN` (§3) | Use its number again; go to the final release with an untested fix |
 
 **Invariants:** tags are immutable and signature-required (§1) ·
 Immutable Releases is on (§1) · yank ≠ delete and preserves provenance
