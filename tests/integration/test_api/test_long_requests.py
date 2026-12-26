@@ -208,6 +208,33 @@ def test_native_catalogs_are_written_out_one_after_the_other(
     assert max(deadlines) - min(deadlines) >= 1
 
 
+@pytest.mark.parametrize("other", ["page", "analysis"])
+def test_an_analysis_waits_for_its_turn(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch, native_catalog: ControlCatalog, other: str
+) -> None:
+    """It takes the processor from a native catalog, and the clock of the catalog runs meanwhile."""
+    page, verification = _native_request("page", native_catalog)
+    analysis = _request("gap-analyze", "")[1:]
+    monkeypatch.setattr(FrameworkRegistry, "get_catalog", lambda *_: native_catalog)
+    side_by_side = threading.Barrier(2)
+
+    def after_the_other_has_begun(function: Any) -> Any:
+        def work(*args: Any, **kwargs: Any) -> Any:
+            with contextlib.suppress(threading.BrokenBarrierError):
+                side_by_side.wait(timeout=1)
+            return function(*args, **kwargs)
+
+        return work
+
+    for where in (verification, f"{ROUTERS}.gaps.GapAnalyzer.analyze"):
+        monkeypatch.setattr(where, after_the_other_has_begun(pkgutil.resolve_name(where)))
+    requests = [analysis, {"page": ("GET", page, None), "analysis": analysis}[other]]
+    with api_client as client, ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(lambda request: client.request(*request[:2], json=request[2]), requests))
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert side_by_side.broken
+
+
 @pytest.mark.parametrize(
     ("module", "path", "status"),
     [

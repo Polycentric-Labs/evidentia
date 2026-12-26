@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 from evidentia_core._python_support import missing_release
+from evidentia_core.catalogs.registry import native_turn
 from evidentia_core.gap_analyzer import export_report
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
@@ -259,7 +260,10 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             inventory.system_name = payload.system_name
 
         try:
-            report = GapAnalyzer().analyze(inventory, payload.frameworks)
+            # Several analyses at once would take so much processor time from a native catalog that it misses its
+            # clock. They are not faster side by side either.
+            with native_turn:
+                report = GapAnalyzer().analyze(inventory, payload.frameworks)
         except UnusableFrameworkError as e:
             # Only this: any other ValueError is a bug, not a wrong request.
             raise api_error(400, "invalid_field", str(e), field="frameworks") from e
