@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,7 @@ _ERROR_CATEGORIES: tuple[str, ...] = (
     "Sigstore verification rejected",
     "DSSE envelope found",
     "DSSE verification failed",
+    "Collection completeness mismatch",
 )
 _OTHER_CATEGORY = "Verification error"
 
@@ -178,7 +180,8 @@ def _api_offline() -> bool:
         }
     ),
 )
-async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
+# Not async: FastAPI then runs it in a thread, and a large document does not hold up other requests.
+def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
     """Verify an inline OSCAL Assessment Result document. READ-ONLY.
 
     Runs the chain-of-custody check: back-matter SHA-256 digests, then a
@@ -338,6 +341,8 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             if report.dsse_signature_valid is None
             else ("valid" if report.dsse_signature_valid else "invalid")
         ),
+        # Taken from the posted document, with nothing of the server in it.
+        "collection_completeness": asdict(report.collection_completeness) if report.collection_completeness else None,
         "errors": [_public_text(message) for message in report.errors],
         "warnings": report.warnings,
         "digest_checks": [

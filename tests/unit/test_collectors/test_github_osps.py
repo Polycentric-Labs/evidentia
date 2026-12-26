@@ -28,11 +28,13 @@ For every helper we assert:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
-from evidentia_collectors.github.client import GitHubApiError
+from evidentia_collectors.github.client import GitHubApiError, GitHubClient
 from evidentia_collectors.github.osps import (
     OSPS_COVERAGE,
     _file_present_at_any,
@@ -185,6 +187,131 @@ class TestOspsAc0302:
             control_id="OSPS-AC-03.02",
             expected_status=ComplianceStatus.FAIL,
         )
+
+
+# ── The rulesets count for the three branch controls ───────────────────
+
+_NO_PROTECTION_RULE = httpx.Response(404, json={"message": "Branch not protected"})
+# Only an admin may read the protection rule. The rulesets are open to every reader.
+_NOT_AN_ADMIN = httpx.Response(404, json={"message": "Not Found"})
+_CHECKS = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci/tests"}]}}
+_WORKFLOW = {
+    "type": "workflows",
+    "parameters": {"workflows": [{"path": ".github/workflows/ci.yml", "repository_id": 42}]},
+}
+
+Helper = Callable[[GitHubClient, str, str], SecurityFinding]
+
+branch_controls = pytest.mark.parametrize(
+    "helper",
+    [
+        pytest.param(populate_osps_ac_03_01, id="AC-03.01"),
+        pytest.param(populate_osps_ac_03_02, id="AC-03.02"),
+        pytest.param(populate_osps_qa_03_01, id="QA-03.01"),
+    ],
+)
+
+
+def _branch_client(protection: httpx.Response, rules: httpx.Response | list[dict[str, Any]]) -> GitHubClient:
+    answers = {
+        f"/repos/{OWNER}/{REPO}": httpx.Response(200, json=_repo_dict()),
+        f"/repos/{OWNER}/{REPO}/branches/main/protection": protection,
+        f"/repos/{OWNER}/{REPO}/rules/branches/main": (
+            httpx.Response(200, json=rules) if isinstance(rules, list) else rules
+        ),
+    }
+    transport = httpx.MockTransport(lambda request: answers[request.url.path])
+    return GitHubClient(http=httpx.Client(base_url="https://api.github.com", transport=transport))
+
+
+class TestRulesetsOnThePrimaryBranch:
+    @pytest.mark.parametrize(
+        ("protection", "hidden"),
+        [
+            pytest.param(_NO_PROTECTION_RULE, False, id="no-protection-rule"),
+            pytest.param(_NOT_AN_ADMIN, True, id="protection-rule-hidden"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("helper", "rule", "evidence"),
+        [
+            pytest.param(populate_osps_ac_03_01, {"type": "pull_request"}, "pull_request", id="AC-03.01-pull-request"),
+            pytest.param(populate_osps_ac_03_01, {"type": "merge_queue"}, "merge_queue", id="AC-03.01-merge-queue"),
+            pytest.param(populate_osps_ac_03_01, {"type": "update"}, "update", id="AC-03.01-update"),
+            pytest.param(populate_osps_ac_03_01, _WORKFLOW, "workflows", id="AC-03.01-workflow"),
+            pytest.param(populate_osps_ac_03_02, {"type": "deletion"}, "deletion", id="AC-03.02-deletion"),
+            pytest.param(populate_osps_qa_03_01, _CHECKS, "ci/tests", id="QA-03.01-check"),
+            pytest.param(populate_osps_qa_03_01, _WORKFLOW, ".github/workflows/ci.yml", id="QA-03.01-workflow"),
+        ],
+    )
+    def test_a_ruleset_can_meet_the_control(
+        self, helper: Helper, rule: dict[str, Any], evidence: str, protection: httpx.Response, hidden: bool
+    ) -> None:
+        finding = helper(_branch_client(protection, [{"type": "non_fast_forward"}, rule]), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert evidence in finding.description
+        assert ("/branches/main/protection" in finding.raw_data.get("not_read", "")) is hidden
+
+    @pytest.mark.parametrize(
+        ("helper", "rules"),
+        [
+            # GitHub accepts a direct push of a commit whose checks passed on another branch.
+            pytest.param(populate_osps_ac_03_01, [_CHECKS, {"type": "deletion"}], id="AC-03.01"),
+            pytest.param(populate_osps_ac_03_02, [_CHECKS, {"type": "pull_request"}], id="AC-03.02"),
+            pytest.param(populate_osps_qa_03_01, [{"type": "pull_request"}, {"type": "deletion"}], id="QA-03.01"),
+        ],
+    )
+    def test_a_rule_for_another_control_does_not_meet_this_one(
+        self, helper: Helper, rules: list[dict[str, Any]]
+    ) -> None:
+        finding = helper(_branch_client(_NO_PROTECTION_RULE, rules), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.FAIL
+
+    @branch_controls
+    @pytest.mark.parametrize(
+        ("protection", "rules", "unread"),
+        [
+            pytest.param(_NO_PROTECTION_RULE, httpx.Response(502), "/rules/branches/main", id="rulesets"),
+            pytest.param(_NOT_AN_ADMIN, [], "/branches/main/protection", id="protection-rule"),
+        ],
+    )
+    def test_the_control_stays_open_when_one_of_the_two_could_not_be_read(
+        self, helper: Helper, protection: httpx.Response, rules: httpx.Response | list[dict[str, Any]], unread: str
+    ) -> None:
+        finding = helper(_branch_client(protection, rules), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.UNKNOWN
+        assert unread in finding.description
+
+    @branch_controls
+    def test_a_protection_rule_that_meets_the_control_needs_no_ruleset(self, helper: Helper) -> None:
+        protection = httpx.Response(200, json={"required_status_checks": {"contexts": ["ci/tests"]}})
+        finding = helper(_branch_client(protection, httpx.Response(502)), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+        assert "/rules/branches/main" in finding.raw_data["not_read"]
+
+    def test_a_ruleset_guards_a_branch_whose_protection_rule_allows_deletion(self) -> None:
+        protection = httpx.Response(200, json={"allow_deletions": {"enabled": True}})
+        finding = populate_osps_ac_03_02(_branch_client(protection, [{"type": "deletion"}]), OWNER, REPO)
+
+        assert finding.compliance_status == ComplianceStatus.PASS
+
+    def test_the_checks_of_both_are_listed(self) -> None:
+        protection = httpx.Response(200, json={"required_status_checks": {"contexts": ["ci/lint", "ci/tests"]}})
+        finding = populate_osps_qa_03_01(_branch_client(protection, [_CHECKS, _WORKFLOW]), OWNER, REPO)
+
+        assert finding.title.startswith("OSPS-QA-03.01 PASS: 3 required status check(s)")
+        assert finding.raw_data == {
+            "contexts": ["ci/lint", "ci/tests", "workflow .github/workflows/ci.yml of repository 42"]
+        }
+
+    def test_a_count_from_only_one_of_the_two_is_a_lower_limit(self) -> None:
+        finding = populate_osps_qa_03_01(_branch_client(_NOT_AN_ADMIN, [_CHECKS]), OWNER, REPO)
+
+        assert finding.title.startswith("OSPS-QA-03.01 PASS: at least 1 required status check(s)")
 
 
 # ── OSPS-BR-06.01 — Releases signed / attested ─────────────────────────

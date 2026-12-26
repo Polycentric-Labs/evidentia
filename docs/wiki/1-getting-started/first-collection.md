@@ -151,12 +151,21 @@ evidentia gap analyze `
   --output assessment-results.json
 ```
 
-When the findings are embedded you will see a confirmation line on the console:
+When the findings are embedded you will see this on the console:
 
 ```
 Loaded 3 finding(s) from findings.json for AR evidence embedding.
+github-repo-scan run 01KDAGQ4T9V0M3S1Y7Z8XWNR5B: incomplete. branch protection: [HTTP 404] GET /repos/octocat/Hello-World/branches/master/protection: not found, or the token may not read it
 Report exported: assessment-results.json (oscal-ar)
+The report is written, but some of its evidence is missing. Exiting 4. Use --allow-incomplete to exit 0 instead.
 ```
+
+The second line comes from the run record, which the command reads from
+`findings.json.manifest.json`. This run could not read the branch protection. The
+report says so too, in the property `collection-completeness`. For a run that read
+everything, the line ends with `complete, 3 finding(s).` and the exit code is 0.
+[Whether the evidence is complete](../2-guides/run-gap-analysis.md#whether-the-evidence-is-complete)
+explains the rest.
 
 (Don't have an inventory yet? `evidentia init --preset nist-moderate-starter`
 scaffolds `evidentia.yaml` + `my-controls.yaml` you can edit — see the

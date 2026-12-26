@@ -90,7 +90,7 @@ specific closures:
 |---|---|---|
 | CWE-22 (path traversal) | OSCAL artifact path inputs, vendor-store IDs, SQLite collector paths | `evidentia_core.security.paths.validate_within`; UUID-shape validation in `vendor_store`; mandatory `safe_root` on the SQLite collector REST surface (closed in v0.7.7 P0.5 S1) |
 | CWE-78 (OS command injection) | subprocess calls in release-pipeline + git-helper paths | All subprocess calls use `shell=False` + argv-list invocation; no shell interpolation of operator-controlled strings |
-| CWE-89 (SQL injection) | Snowflake INFORMATION_SCHEMA queries (defensive even though Snowflake doesn't allow `"` in identifiers by convention) | `_quote_snowflake_identifier()` static helper escapes literal `"` per Snowflake's documented double-up convention (v0.7.9 carry-over fix) |
+| CWE-89 (SQL injection) | Snowflake collector queries | Every statement is constant text and the login history window and row limit are bound parameters, so no name read from the account reaches a statement (`test_nothing_read_from_the_account_reaches_a_statement`) |
 | CWE-117 (log injection) | New collectors + integrations (v0.7.8 + v0.7.9) | `%r` format on user-controlled values in `_log` calls (v0.7.8 P0.5 S2); _scrub continues to redact secret-shaped patterns |
 | CWE-200 (info disclosure) | Stack-trace + URI quoting on error paths | F-002 / F-003 (v0.7.7) closed stack-trace exposure on REST error paths; collectors return `type(e).__name__` driver-class-name only, never the raw exception body |
 | CWE-209 (error-message disclosure) | Same as CWE-200 | Same closure |

@@ -346,6 +346,25 @@ class TestVerifySignedArtifact:
         assert result["sigstore_signature_valid"] is True
         assert any("UnsafeNoOp" in w for w in result["warnings"])
 
+    def test_the_report_says_whether_the_evidence_is_complete(
+        self, tiny_report_paths: tuple[Path, Path], tmp_path: Path
+    ) -> None:
+        from evidentia_core.models.common import Severity
+        from evidentia_core.models.finding import SecurityFinding
+        from evidentia_core.models.gap import GapAnalysisReport
+        from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
+
+        finding = SecurityFinding(title="t", description="d", severity=Severity.HIGH, source_system="okta")
+        ar_path = tmp_path / "audit.oscal-ar.json"
+        report = GapAnalysisReport.model_validate_json(tiny_report_paths[0].read_bytes())
+        ar_path.write_text(json.dumps(gap_report_to_oscal_ar(report, findings=[finding])), encoding="utf-8")
+
+        result = _invoke_tool(build_server(), "verify_signed_artifact", ar_path=str(ar_path), require_signature=False)
+
+        assert result["overall_valid"] is True
+        assert result["collection_completeness"]["value"] == "not-recorded"
+        assert result["collection_completeness"]["problems"] == []
+
 
 # ── 2.5 v0.8.2 F-V81-S1 path-input gating ─────────────────────────
 

@@ -258,7 +258,8 @@ observation and not a second one. The Nessus and Greenbone importers
 record two provenance keys on the artifact: `metadata.collection_complete`
 (false when the export shows no completed scan: a zero-host Nessus export,
 one whose hosts never reached `HOST_END`, or a Greenbone report without
-`scan_end`) and `metadata.timestamp_source`
+`scan_end`, with a run status other than `Done`, or without a scanned
+host) and `metadata.timestamp_source`
 (`record` when `collected_at` came from the scan file, `collection_time`
 when the importer had to use its own clock). An artifact marked incomplete
 or collection-time dated stays in the store but is left out of the series

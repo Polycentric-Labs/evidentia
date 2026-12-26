@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
-from evidentia_collectors.okta import OktaCollector, OktaCollectorError
+from evidentia_collectors.okta import BLIND_SPOTS, OktaCollector, OktaCollectorError
 from evidentia_core.audit import CollectionManifest
 from evidentia_core.models.common import deterministic_finding_id, utc_now
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding, Severity
@@ -21,6 +21,7 @@ from .test_collection_limits import assert_complete, assert_lost_the_thread, ass
 
 ENROLLED = [{"id": "factor", "status": "ACTIVE"}]
 NOT_ENROLLED: list[Any] = []
+PENDING = [{"id": "factor", "status": "PENDING_ACTIVATION"}]
 RULES = "/api/v1/policies/sign-on/rules"
 
 
@@ -147,6 +148,16 @@ def test_an_unknown_answer_is_not_an_empty_user_list() -> None:
     assert_lost_the_thread(manifest, "/api/v1/users")
 
 
+@pytest.mark.parametrize("last_login", ["yesterday", "", {"at": "yesterday"}], ids=["words", "empty", "object"])
+def test_a_sign_in_time_nobody_can_read_is_recorded(last_login: Any) -> None:
+    """The user is neither inactive nor known to be in use."""
+    odd = [{**user, "lastLogin": last_login} for user in _users(2, first=2) + _users(1, first=4, status="SUSPENDED")]
+    findings, manifest = FakeOkta({"/api/v1/users": [_users(1) + odd]}).collect()
+
+    assert_lost_the_thread(manifest, "inactive accounts: 2 of 3 active users")
+    assert not [f for f in findings if "inactive accounts" in f.title]
+
+
 def test_the_missing_deprovisioned_users_are_announced() -> None:
     _, manifest = FakeOkta().collect()
     assert manifest.warnings == ["users: Okta leaves deprovisioned users out of this list, so they were not read"]
@@ -264,6 +275,61 @@ def test_a_failed_lookup_is_unknown_and_not_a_user_without_mfa() -> None:
     assert (mfa.scanned, mfa.matched_filter, mfa.collected) == (23, 23, 19)
 
 
+def test_a_started_enrollment_is_no_mfa() -> None:
+    """Okta asks for an activation to complete it, so these users sign in without the factor."""
+    factors = {"u1": PENDING, "u2": PENDING, "u3": [*PENDING, *ENROLLED], "u4": NOT_ENROLLED}
+    findings, manifest = FakeOkta({"/api/v1/users": [_users(5)]}, factors).collect()
+
+    assert_complete(manifest)
+    assert _mfa_facts(findings) == {
+        "sample_size": 5,
+        "users_with_factors": 2,
+        "users_without_factors": 3,
+        "users_unknown": 0,
+        "enrollment_rate": 0.4,
+    }
+    assert _facts(findings, "mfa-enrollment")["users_enrollment_not_finished"] == 2
+    finding = _one(findings, "mfa-enrollment")
+    assert (finding.compliance_status, finding.severity) == (ComplianceStatus.FAIL, Severity.HIGH)
+    assert finding.title == "Okta MFA enrollment: 2/5 active users (40.0%), enrollment not finished for 2"
+    assert "Without one: 3, of whom 2 started an enrollment without finishing it" in finding.description
+
+
+def test_nobody_with_an_open_enrollment_is_said_so() -> None:
+    findings, _ = FakeOkta().collect()
+
+    assert _facts(findings, "mfa-enrollment")["users_enrollment_not_finished"] == 0
+    assert "not finished" not in _one(findings, "mfa-enrollment").title
+
+
+@pytest.mark.parametrize("state", ["DISABLED", "EXPIRED", "INACTIVE", "NOT_SETUP"])
+def test_a_factor_that_cannot_be_used_is_no_mfa(state: str) -> None:
+    findings, manifest = FakeOkta(factors={"u1": [{"id": "factor", "status": state}]}).collect()
+
+    assert_complete(manifest)
+    assert _mfa_facts(findings)["users_without_factors"] == 1
+    assert _facts(findings, "mfa-enrollment")["users_enrollment_not_finished"] == 0
+
+
+@pytest.mark.parametrize("state", ["ENROLLED", "A_STATE_FROM_LATER", None])
+def test_a_factor_state_okta_does_not_explain_leaves_the_user_unknown(state: str | None) -> None:
+    unclear = {"id": "factor", "status": state}
+    findings, manifest = FakeOkta(
+        {"/api/v1/users": [_users(3)]}, {"u1": [*PENDING, unclear], "u2": [unclear, *ENROLLED]}
+    ).collect()
+
+    facts = _mfa_facts(findings)
+    assert (facts["users_with_factors"], facts["users_without_factors"], facts["users_unknown"]) == (2, 0, 1)
+    assert_lost_the_thread(manifest, f"unknown for 1 of 3 active users (1 with a factor in state {state})")
+
+
+def test_the_blind_spot_does_not_call_a_pending_factor_enrolled() -> None:
+    [spot] = [s for s in BLIND_SPOTS if s["id"] == "EVIDENTIA-OKTA-USER-MFA-FACTOR-LIFECYCLE"]
+
+    assert "counts as without MFA" in spot["description"]
+    assert "reported as enrolled" not in spot["description"]
+
+
 def test_the_rate_leaves_the_unknown_users_out() -> None:
     factors = {"u1": NOT_ENROLLED, "u2": 403, "u3": 403}
     findings, _ = FakeOkta({"/api/v1/users": [_users(4)]}, factors).collect()
@@ -280,6 +346,85 @@ def test_when_nothing_is_known_the_status_is_unknown() -> None:
     assert finding.status == FindingStatus.ACTIVE
     assert _mfa_facts(findings)["enrollment_rate"] is None
     assert_lost_the_thread(manifest, "unknown for 2 of 2 active users")
+
+
+def _verdict(findings: list[SecurityFinding]) -> tuple[ComplianceStatus, FindingStatus]:
+    finding = _one(findings, "mfa-enrollment")
+    assert ("not determined" in finding.title) is (finding.compliance_status == ComplianceStatus.UNKNOWN)
+    return finding.compliance_status, finding.status
+
+
+def test_one_answer_does_not_speak_for_249_users_nobody_could_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVIDENTIA_TEST_MODE", "1")
+    pages = [_users(200), _users(50, first=201)]
+    findings, manifest = FakeOkta({"/api/v1/users": pages}, {f"u{n}": 500 for n in range(2, 251)}).collect()
+
+    assert _verdict(findings) == (ComplianceStatus.UNKNOWN, FindingStatus.ACTIVE)
+    assert "1/1 known active users (100.0%), 249 unknown" in _one(findings, "mfa-enrollment").title
+    assert _mfa_facts(findings)["users_unknown"] == 249
+    assert_lost_the_thread(manifest, "unknown for 249 of 250 active users")
+
+
+@pytest.mark.parametrize(
+    ("enrolled", "without", "unknown", "status"),
+    [
+        (95, 0, 5, ComplianceStatus.PASS),
+        (94, 0, 6, ComplianceStatus.UNKNOWN),
+        (94, 1, 5, ComplianceStatus.UNKNOWN),
+        (0, 1, 19, ComplianceStatus.UNKNOWN),
+        (0, 1, 18, ComplianceStatus.FAIL),
+        (90, 6, 4, ComplianceStatus.FAIL),
+    ],
+)
+def test_unknown_users_must_not_be_able_to_change_the_result(
+    enrolled: int, without: int, unknown: int, status: ComplianceStatus
+) -> None:
+    """A pass holds when none of them has MFA, and a failure when all of them do."""
+    refused = enrolled + without + 1
+    factors = {
+        **{f"u{n}": NOT_ENROLLED for n in range(enrolled + 1, refused)},
+        **{f"u{n}": 403 for n in range(refused, refused + unknown)},
+    }
+    findings, _ = FakeOkta({"/api/v1/users": [_users(enrolled + without + unknown)]}, factors).collect()
+
+    assert _verdict(findings)[0] == status
+    assert _mfa_facts(findings)["users_unknown"] == unknown
+
+
+@pytest.mark.parametrize("limit", ["max_users", "max_mfa_users"])
+def test_a_limit_that_hides_users_leaves_the_mfa_check_open(limit: str) -> None:
+    findings, manifest = FakeOkta({"/api/v1/users": [_users(250)]}).collect(**{limit: 100})
+
+    assert_truncated(manifest, limit, 100)
+    assert _verdict(findings) == (ComplianceStatus.UNKNOWN, FindingStatus.ACTIVE)
+    finding = _one(findings, "mfa-enrollment")
+    assert finding.title.endswith(f"cut short at {limit}=100")
+    assert f"cut short at {limit}=100" in finding.description
+
+
+def test_both_limits_are_named_in_the_mfa_finding() -> None:
+    findings, _ = FakeOkta({"/api/v1/users": [_users(250)]}).collect(max_users=200, max_mfa_users=100)
+
+    assert "cut short at max_users=200 and max_mfa_users=100" in _one(findings, "mfa-enrollment").title
+
+
+def test_a_limit_that_leaves_out_a_few_users_can_still_pass() -> None:
+    """Without the two who were not asked it is still 98 of 100. After max_users nobody knows how many follow."""
+    pages = {"/api/v1/users": [_users(100)]}
+    findings, _ = FakeOkta(pages).collect(max_mfa_users=98)
+    assert _verdict(findings) == (ComplianceStatus.PASS, FindingStatus.RESOLVED)
+
+    findings, _ = FakeOkta(pages).collect(max_users=98)
+    assert _verdict(findings) == (ComplianceStatus.UNKNOWN, FindingStatus.ACTIVE)
+
+
+@pytest.mark.parametrize("limit", ["max_users", "max_mfa_users"])
+def test_users_without_mfa_still_fail_a_list_that_was_cut_short(limit: str) -> None:
+    factors = {f"u{n}": NOT_ENROLLED for n in range(1, 51)}
+    findings, _ = FakeOkta({"/api/v1/users": [_users(120)]}, factors).collect(**{limit: 100})
+
+    assert _verdict(findings) == (ComplianceStatus.FAIL, FindingStatus.ACTIVE)
+    assert f"cut short at {limit}=100" in _one(findings, "mfa-enrollment").title
 
 
 def test_an_org_without_active_users_is_unknown_and_complete() -> None:
@@ -328,7 +473,9 @@ def test_one_answer_starts_the_count_of_failures_again(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize(
-    "factors", [{}, {"u1": NOT_ENROLLED}, {"u1": 403}], ids=["enrolled", "not enrolled", "unknown"]
+    "factors",
+    [{}, {"u1": NOT_ENROLLED}, {"u1": PENDING}, {"u1": 403}],
+    ids=["enrolled", "not enrolled", "not finished", "unknown"],
 )
 def test_the_finding_keeps_its_id(factors: dict[str, Any]) -> None:
     findings, _ = FakeOkta(factors=factors).collect()

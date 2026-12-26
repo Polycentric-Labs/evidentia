@@ -82,7 +82,8 @@ artifacts from publishing.
 
 ### 2.2 Hashed back-matter resources
 
-Each `SecurityFinding` + each `Vendor` (TPRM v0.7.9) +
+Each `SecurityFinding` + each collection run record
+(`CollectionManifest`) + each `Vendor` (TPRM v0.7.9) +
 each `ReasoningTrace` (PRT v0.8.0) embedded in an OSCAL AR
 travels with:
 
@@ -96,6 +97,17 @@ fails `evidentia oscal verify` independent of the Sigstore
 signature. The dual integrity model (Sigstore-signed
 container + per-resource hash) is robust against partial
 tampering.
+
+Hashes and signatures show that the evidence was not changed.
+They do not show that it is complete. For that, the AR carries
+the run records of its findings and the property
+`collection-completeness`, which reads `complete`,
+`incomplete` or `not-recorded`. See
+[Whether the evidence is complete](wiki/2-guides/run-gap-analysis.md#whether-the-evidence-is-complete).
+No digest covers a property, so `evidentia oscal verify`
+works this one out again from the records and fails when the
+AR says something else. Every other property, for example a
+severity, is protected by a signature only.
 
 ### 2.3 Retention metadata + WORM backends
 

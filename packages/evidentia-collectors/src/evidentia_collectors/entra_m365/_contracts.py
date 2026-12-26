@@ -27,6 +27,8 @@ from pydantic import (
     model_validator,
 )
 
+from evidentia_collectors.validation import validation_for
+
 from .mapping import FindingRule, control_mappings, get_rule, rule_specs
 
 CapabilityName = Literal[
@@ -580,6 +582,17 @@ type DiagnosticCode = Literal[
 NON_PARTIAL_CODES = frozenset({"future_timestamp", "timestamp_precision_unrepresentable", "source_retention_limited"})
 
 
+# The codes that stand for a limit of this collector, not for a read that failed.
+LIMIT_CODES: tuple[DiagnosticCode, ...] = (
+    "page_limit",
+    "item_limit",
+    "byte_limit",
+    "response_limit",
+    "capability_budget",
+    "run_budget",
+)
+
+
 class EntraM365InputError(ValueError):
     """A fixed public error code without source data or library diagnostics."""
 
@@ -1109,6 +1122,8 @@ def _strict_core_fields(value: object) -> dict[str, object]:
     data = dict(value)
     if type(data.get("total_findings")) is not int or type(data.get("is_complete")) is not bool:
         raise ValueError("invalid_manifest_types")
+    if data.get("truncated") is not None and type(data["truncated"]) is not bool:
+        raise ValueError("invalid_manifest_types")
     counts = data.get("coverage_counts")
     if not isinstance(counts, list):
         raise ValueError("invalid_manifest_types")
@@ -1285,6 +1300,11 @@ def _errors(capabilities: Sequence[EntraM365CapabilityResult]) -> list[str]:
     ]
 
 
+def _limits(capabilities: Sequence[EntraM365CapabilityResult]) -> list[str]:
+    met = {item.code for cap in capabilities for item in cap.diagnostics}
+    return [code for code in LIMIT_CODES if code in met]
+
+
 class EntraM365CollectResult(_WireModel):
     schema_version: Literal["entra-m365-collection/v1"]
     status: Literal["complete", "partial", "unavailable"]
@@ -1340,6 +1360,10 @@ class EntraM365CollectResult(_WireModel):
             raise ValueError("incomplete_reason_required")
         if manifest.errors != errors or manifest.incomplete_reason != ("; ".join(errors) if errors else None):
             raise ValueError("invalid_manifest_errors")
+        limits = _limits(active)
+        # None means "not recorded": a result stored before the field existed still loads.
+        if manifest.truncated is not None and (manifest.truncated, manifest.truncated_by) != (bool(limits), limits):
+            raise ValueError("invalid_manifest_truncation")
         if manifest.empty_categories != [cap.name for cap in active if cap.state == "complete" and cap.collected == 0]:
             raise ValueError("invalid_empty_categories")
         started = _utc_clock(manifest.collection_started_at)
@@ -1802,6 +1826,7 @@ class EntraM365RunContext:
         findings = [_EntraM365Finding.model_validate(finding) for read in ordered for finding in read.findings]
         errors = _errors(active)
         warnings = _warnings(active)
+        limits = _limits(active)
         finished = self.utc_now()
         manifest = CollectionManifest(
             run_id=self.run_id,
@@ -1823,9 +1848,12 @@ class EntraM365RunContext:
             total_findings=len(findings),
             is_complete=complete,
             incomplete_reason="; ".join(errors) if errors else None,
+            truncated=bool(limits),
+            truncated_by=limits,
             empty_categories=[cap.name for cap in active if cap.state == "complete" and cap.collected == 0],
             warnings=warnings,
             errors=errors,
+            validation=validation_for(COLLECTOR_ID),
         )
         return EntraM365CollectResult(
             schema_version="entra-m365-collection/v1",

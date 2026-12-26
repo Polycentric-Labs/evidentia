@@ -323,11 +323,19 @@ evidentia collect vanta --output vanta-findings.json
 
 Auth: Vanta Personal Access Token OR OAuth 2.0 client-credentials
 access token, scoped to `vendors:read`. Both pass `Authorization:
-Bearer <token>`. Cursor-based pagination via `pageInfo.endCursor`
-with 2000-vendor default cap (`--max-vendors`). Defensive across
-4 high-risk field-shape variants (`riskTier` / `risk_tier` /
-`riskLevel` / `risk_level` / nested `riskAssessment.{tier,level,
-severity}`).
+Bearer <token>`. Cursor-based pagination via
+`results.pageInfo.endCursor` with 2000-vendor default cap
+(`--max-vendors`).
+
+Each vendor gives one inventory finding. A vendor that Vanta rates `HIGH`
+or `CRITICAL` gives a second one with the source ID
+`vendor-high-risk:<vendor id>`. The collector reads both ratings that Vanta
+documents, `inherentRiskLevel` and `residualRiskLevel`, and one high rating
+is enough. It also accepts names that exported or reshaped records use, such
+as `riskTier`, `risk_level` or a nested `riskAssessment` block. A vendor
+without a rating that the collector can read could be a high risk that does
+not show, so a warning in the run record counts these vendors and names the
+first five. Vendors that Vanta reports as `UNSCORED` are among them.
 
 ### Drata
 

@@ -1,10 +1,12 @@
 """httpx-based GitHub REST client — minimal surface for evidence collection.
 
-v0.5.0 covers three endpoints:
+It covers these endpoints:
 
 - ``GET /repos/{owner}/{repo}`` — repo metadata (default branch, visibility)
-- ``GET /repos/{owner}/{repo}/branches/{branch}/protection`` — branch
+- ``GET /repos/{owner}/{repo}/branches/{branch}/protection``: branch
   protection rules (404 if not protected)
+- ``GET /repos/{owner}/{repo}/rules/branches/{branch}``: the rules that
+  rulesets of the repository or the organization apply to the branch
 - ``GET /repos/{owner}/{repo}/contents/{path}`` — test CODEOWNERS
   existence at ``.github/CODEOWNERS``, ``docs/CODEOWNERS``, or root
 
@@ -20,7 +22,6 @@ outbound headers.
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -28,12 +29,13 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-# A 404 body for something the token may not see, or that does not exist.
-_HIDDEN = re.compile(r'"message"\s*:\s*"Not Found"')
-
 
 class GitHubApiError(Exception):
-    """Raised on GitHub REST API non-2xx responses."""
+    """Raised when GitHub refuses a request, or answers with something else than it documents.
+
+    ``api_message`` is the reason that GitHub gave. The error page of a proxy
+    has none.
+    """
 
     def __init__(
         self,
@@ -41,9 +43,11 @@ class GitHubApiError(Exception):
         *,
         status_code: int,
         body_excerpt: str | None = None,
+        api_message: str | None = None,
     ) -> None:
         self.status_code = status_code
         self.body_excerpt = body_excerpt
+        self.api_message = api_message
         super().__init__(f"[HTTP {status_code}] {message}")
 
 
@@ -147,40 +151,31 @@ class GitHubClient:
         with pin_resolved_host(self._pinned_host, self._pinned_ips):
             return self._http.request(method, path, params=params)
 
-    def _request(
-        self,
-        method: str,
-        path: str,
-        *,
-        expected_status: set[int] | None = None,
-    ) -> dict[str, Any] | None:
-        """Issue a request; translate non-2xx into :class:`GitHubApiError`.
-
-        ``expected_status`` lets callers treat specific non-2xx codes
-        (e.g. 404 for "not found, that's informative") as signal —
-        those return ``None`` instead of raising.
-        """
+    def _send(self, method: str, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+        """Issue a request; translate everything but a 2xx answer into :class:`GitHubApiError`."""
         try:
-            response = self._pinned_request(method, path)
+            response = self._pinned_request(method, path, params=params)
         except httpx.HTTPError as e:
             raise GitHubApiError(f"GitHub request failed: {e}", status_code=0) from e
-
         if 200 <= response.status_code < 300:
-            try:
-                body = response.json()
-                return body if isinstance(body, dict) else {"_raw": body}
-            except ValueError:
-                return None
-
-        if expected_status and response.status_code in expected_status:
-            return None
-
-        excerpt = response.text[:200]
+            return response
+        try:
+            refusal = response.json()
+        except ValueError:
+            refusal = None
         raise GitHubApiError(
             f"{method.upper()} {path}",
             status_code=response.status_code,
-            body_excerpt=excerpt,
+            body_excerpt=response.text[:200],
+            api_message=str(refusal["message"]) if isinstance(refusal, dict) and refusal.get("message") else None,
         )
+
+    def _request(self, method: str, path: str) -> dict[str, Any]:
+        """Issue a request that GitHub answers with one JSON object; any other answer raises."""
+        body = self.request(method, path)
+        if not isinstance(body, dict):
+            raise GitHubApiError(f"{method.upper()} {path}: expected a JSON object", status_code=200)
+        return body
 
     def request(
         self,
@@ -198,27 +193,32 @@ class GitHubClient:
         :meth:`_request` only handled dict responses; this method
         returns whatever httpx decodes (list or dict) and honors
         ``params`` for query-string pagination.
+
+        ``expected_status`` lets callers treat specific non-2xx codes
+        (e.g. 404 for "not found, that's informative") as signal: those
+        return ``None`` instead of raising, as does a 204. The code alone is
+        not enough, because a proxy has 404 pages too. GitHub gives a reason
+        with every refusal, and only such an answer is about the repository.
         """
         try:
-            response = self._pinned_request(method, path, params=params)
-        except httpx.HTTPError as e:
-            raise GitHubApiError(f"GitHub request failed: {e}", status_code=0) from e
-
-        if 200 <= response.status_code < 300:
-            try:
-                return response.json()
-            except ValueError:
+            response = self._send(method, path, params)
+        except GitHubApiError as e:
+            if e.api_message and expected_status and e.status_code in expected_status:
                 return None
-
-        if expected_status and response.status_code in expected_status:
+            raise
+        if response.status_code == 204:
             return None
-
-        excerpt = response.text[:200]
-        raise GitHubApiError(
-            f"{method.upper()} {path}",
-            status_code=response.status_code,
-            body_excerpt=excerpt,
-        )
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if body is None:
+            raise GitHubApiError(
+                f"{method.upper()} {path}: expected JSON data",
+                status_code=response.status_code,
+                body_excerpt=response.text[:200],
+            )
+        return body
 
     def request_page(
         self,
@@ -232,12 +232,7 @@ class GitHubClient:
         the ``Link`` header, and only the query of that link is used, so a
         page never comes from another path or host.
         """
-        try:
-            response = self._pinned_request("GET", path, params=params)
-        except httpx.HTTPError as e:
-            raise GitHubApiError(f"GitHub request failed: {e}", status_code=0) from e
-        if not 200 <= response.status_code < 300:
-            raise GitHubApiError(f"GET {path}", status_code=response.status_code, body_excerpt=response.text[:200])
+        response = self._send("GET", path, params)
         try:
             body = response.json()
         except ValueError:
@@ -249,17 +244,18 @@ class GitHubClient:
 
     def get_repo(self, owner: str, repo: str) -> dict[str, Any]:
         """Return repo metadata (default branch, visibility, pushed_at, etc)."""
-        result = self._request("GET", f"/repos/{owner}/{repo}")
-        if result is None:
-            raise GitHubApiError(f"Empty response for repo {owner}/{repo}", status_code=0)
-        return result
+        return self._request("GET", f"/repos/{owner}/{repo}")
 
     def get_branch_protection(self, owner: str, repo: str, branch: str) -> dict[str, Any] | None:
         """Return branch protection rules, or ``None`` if branch is unprotected.
 
-        Every error raises :class:`GitHubApiError`. That includes the 404
-        that GitHub gives to a token which may not read the rules: only its
-        message tells it apart from the 404 for an unprotected branch.
+        Every error raises :class:`GitHubApiError`. That includes a 404 with
+        any other message than "Branch not protected": GitHub answers 404 for
+        a branch that does not exist too, and to a token that may not read
+        the rules.
+
+        A ruleset can protect the branch without any of these rules. Ask
+        :meth:`get_branch_rules` as well before calling it unprotected.
         """
         path = f"/repos/{owner}/{repo}/branches/{branch}/protection"
         try:
@@ -267,21 +263,46 @@ class GitHubClient:
         except GitHubApiError as e:
             if e.status_code != 404:
                 raise
-            if _HIDDEN.search(e.body_excerpt or ""):
-                raise GitHubApiError(
-                    f"GET {path}: not found, or the token may not read it",
-                    status_code=404,
-                    body_excerpt=e.body_excerpt,
-                ) from e
-            return None
+            if e.api_message == "Branch not protected":
+                return None
+            reason = e.api_message or "the answer did not come from GitHub"
+            if reason == "Not Found":
+                reason = "not found, or the token may not read it"
+            raise GitHubApiError(
+                f"GET {path}: {reason}",
+                status_code=404,
+                body_excerpt=e.body_excerpt,
+                api_message=e.api_message,
+            ) from e
+
+    def get_branch_rules(self, owner: str, repo: str, branch: str) -> list[dict[str, Any]]:
+        """Return every active rule that a ruleset applies to a branch.
+
+        Rulesets of the organization count too. Any token that may see the
+        repository can read them. Every error raises :class:`GitHubApiError`.
+        """
+        path = f"/repos/{owner}/{repo}/rules/branches/{branch}"
+        rules: list[dict[str, Any]] = []
+        asked: list[dict[str, Any]] = []
+        query: dict[str, Any] | None = {"per_page": 100}
+        while query is not None:
+            if query in asked:
+                raise GitHubApiError(f"GET {path}: GitHub repeated a page", status_code=200)
+            asked.append(query)
+            page, query = self.request_page(path, params=query)
+            if not isinstance(page, list) or not all(isinstance(rule, dict) for rule in page):
+                raise GitHubApiError(f"GET {path}: expected a list of rules", status_code=200)
+            rules.extend(page)
+        return rules
 
     def get_contents(self, owner: str, repo: str, path: str) -> dict[str, Any] | None:
-        """Return file contents metadata or ``None`` if the path doesn't exist."""
-        return self._request(
-            "GET",
-            f"/repos/{owner}/{repo}/contents/{path}",
-            expected_status={404},
-        )
+        """Return file contents metadata or ``None`` if the path doesn't exist.
+
+        GitHub answers with a list of files for a directory. It comes back
+        under the key ``_raw``.
+        """
+        body = self.request("GET", f"/repos/{owner}/{repo}/contents/{path}", expected_status={404})
+        return {"_raw": body} if isinstance(body, list) else body
 
     # ── v0.10.6 additive surface (OSPS extension) ───────────────────
 

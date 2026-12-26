@@ -15,7 +15,7 @@ Each test mirrors one harness:
   ----------------------------  -------------------------------
   catalog import                fuzz_catalog_import.py
   oscal profile                 fuzz_oscal_profile.py
-  oscal verify (digests)        fuzz_oscal_verify.py
+  oscal verify                  fuzz_oscal_verify.py
   ocsf ingest                   fuzz_ocsf_ingest.py
   gap report loader             fuzz_gap_report.py
   tprm questionnaire            fuzz_tprm_questionnaire.py
@@ -28,6 +28,7 @@ still including raw-text and wrong-type inputs.
 
 from __future__ import annotations
 
+import base64
 import csv
 import json
 from pathlib import Path
@@ -155,14 +156,42 @@ def test_oscal_verify_digests_robustness() -> None:
     # _extract_expected_digest hash chain. verify_digests is now fully hardened
     # to return a verdict list rather than raise on ANY parsed-JSON input; this
     # asserts that invariant directly (no exception is swallowed).
+    from evidentia_core.oscal.completeness import CompletenessCheck, check_completeness
     from evidentia_core.oscal.verify import verify_digests
+
+    # Content that reads like a finding or a run record, and a statement about it.
+    _content = st.one_of(
+        st.fixed_dictionaries({"collection_context": st.fixed_dictionaries({"run_id": _json_values})}),
+        st.fixed_dictionaries(
+            {"run_id": _json_values, "collector_id": _json_values, "collection_started_at": _json_values},
+            optional={"is_complete": _json_values, "total_findings": _json_values, "errors": _json_values},
+        ),
+    )
+    _statement = st.fixed_dictionaries(
+        {
+            "name": st.sampled_from(["collection-completeness", "collection-run-id", "evidence-digest"]),
+            "ns": st.just("https://evidentia.dev/oscal"),
+            "value": _json_values,
+        }
+    )
+    _evidence = st.fixed_dictionaries(
+        {
+            "base64": _content.map(lambda c: {"value": base64.b64encode(json.dumps(c).encode()).decode()}),
+            "rlinks": st.just([{"hashes": [{"algorithm": "SHA-256", "value": "0" * 64}]}]),
+            "props": st.lists(_statement, max_size=3),
+        }
+    )
 
     # verify_digests takes an already-parsed dict; feed arbitrary dicts
     # plus partially-shaped OSCAL AR documents.
     _ar_like = st.fixed_dictionaries(
         {
             "assessment-results": st.fixed_dictionaries(
-                {"back-matter": st.fixed_dictionaries({"resources": st.lists(_json_values, max_size=4)})}
+                {
+                    "back-matter": st.fixed_dictionaries(
+                        {"resources": st.lists(st.one_of(_json_values, _evidence), max_size=4)}
+                    )
+                }
             )
         }
     )
@@ -175,6 +204,7 @@ def test_oscal_verify_digests_robustness() -> None:
         # exactly the class F-V1012-1 fixed). An uncaught raise fails the test.
         result = verify_digests(doc)
         assert isinstance(result, list)
+        assert isinstance(check_completeness(doc), CompletenessCheck | None)
 
     _check()
 

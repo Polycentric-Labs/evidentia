@@ -294,10 +294,9 @@ overwrites in place (Tableau) or full-refreshes (Power BI default).
 ## Troubleshooting
 
 - **Snowflake `account_usage` views return empty** — the audit
-  principal lacks `MONITOR USAGE` on the account, OR it's been
-  fewer than 45 minutes since the data was generated (account_usage
-  has up to 45-minute latency for most views, up to 3 hours for
-  LOGIN_HISTORY).
+  principal lacks `MONITOR USAGE` on the account, OR the data is less
+  than 2 hours old (the views the collector reads can lag the account
+  by that much).
 - **Databricks PAT-inventory only shows the audit principal's own
   PATs** — the principal lacks `token_management` permission. Either
   grant it (recommended) or accept the partial coverage as a

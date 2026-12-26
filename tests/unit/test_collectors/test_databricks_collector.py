@@ -165,11 +165,16 @@ class TestPublicSurface:
         assert COLLECTOR_ID == "databricks-scan"
 
     def test_blind_spots_documented(self) -> None:
-        # v0.7.8 P0.1 ships 7 BLIND_SPOTS entries covering the
-        # account-vs-workspace split, UC system-table grants, PAT
-        # management permission, init-script content, notebook
-        # source content, DLT internals, and cloud-IAM scope.
-        assert len(BLIND_SPOTS) == 7
+        assert [entry["id"].removeprefix("EVIDENTIA-DATABRICKS-") for entry in BLIND_SPOTS] == [
+            "ACCOUNT-API-VS-WORKSPACE",
+            "UC-SYSTEM-TABLES-PERMISSION",
+            "PAT-MANAGEMENT-PERMISSION",
+            "CLUSTER-TERMINATED-30-DAYS",
+            "CLUSTER-INIT-SCRIPT-CONTENT",
+            "NOTEBOOK-CONTENT",
+            "DELTA-LIVE-TABLES-INTERNAL",
+            "CLOUD-PROVIDER-IAM",
+        ]
         for entry in BLIND_SPOTS:
             assert {"id", "title", "description"} <= set(entry.keys())
             assert entry["id"].startswith("EVIDENTIA-DATABRICKS-")
@@ -283,20 +288,17 @@ class TestManifest:
         resource_types = [cc.resource_type for cc in manifest.coverage_counts]
         assert "databricks-pat" in resource_types
 
-    def test_manifest_flags_other_sub_checks_as_empty(self) -> None:
-        # v0.7.8 P0.1 (post-3-follow-up-sources): PAT + cluster + SP +
-        # secret-scope all implemented; only audit log + lineage +
-        # network policy remain in empty_categories.
+    def test_manifest_does_not_call_unread_sources_empty(self) -> None:
+        # "Empty" means read and found empty. Audit logs, lineage and
+        # network policies are never read, so they are a warning.
         client = _make_mock_client(pats=[])
         with DatabricksCollector(client=client) as c:
             _findings, manifest = c.collect_v2()
 
-        expected_pending = {
-            "workspace_audit_log",
-            "table_lineage",
-            "network_policy",
-        }
-        assert expected_pending == set(manifest.empty_categories)
+        assert not {"workspace_audit_log", "table_lineage", "network_policy"} & set(manifest.empty_categories)
+        assert manifest.warnings == [
+            "not read by this collector: workspace audit logs, table lineage, network policies",
+        ]
 
 
 # ── Lifecycle tests ───────────────────────────────────────────────
@@ -509,18 +511,16 @@ class TestManifestAfterAllSubChecks:
             "databricks-secret-scope",
         }
 
-    def test_manifest_only_lists_remaining_3_as_empty(self) -> None:
-        client = _make_mock_client()
+    def test_manifest_lists_only_the_read_lists_as_empty(self) -> None:
+        client = _make_mock_client(clusters=[_make_mock_cluster(cluster_id="c-1")])
         with DatabricksCollector(client=client) as c:
             _findings, manifest = c.collect_v2()
 
-        # After the 3 follow-up commits land, only audit logs +
-        # lineage + network_policy remain in empty_categories.
-        assert set(manifest.empty_categories) == {
-            "workspace_audit_log",
-            "table_lineage",
-            "network_policy",
-        }
+        assert manifest.empty_categories == [
+            "databricks-pat",
+            "databricks-service-principal",
+            "databricks-secret-scope",
+        ]
 
 
 # ── v0.7.14 P1.3: DATABRICKS_EXTRA_LTS_RUNTIMES env-var ───────────

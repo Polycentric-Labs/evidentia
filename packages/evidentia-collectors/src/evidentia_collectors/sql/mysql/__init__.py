@@ -14,12 +14,17 @@ Public surface::
         connection_uri="mysql://reader@db.example.com:3306/app",
         password=os.environ["EVIDENTIA_MYSQL_PASSWORD"],
     )
-    findings = collector.collect()
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager::
 
     with MySQLCollector(connection_uri=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
 

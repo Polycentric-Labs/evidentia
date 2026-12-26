@@ -38,7 +38,8 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
-from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._run_record import RunRecord, listed
+from evidentia_collectors.sql._settings import judge_settings
 from evidentia_collectors.sql.mssql.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -52,6 +53,20 @@ from evidentia_collectors.sql.mssql.mapping import (
 _log = get_logger("evidentia.collectors.sql.mssql")
 
 COLLECTOR_ID = "sql-mssql-scan"
+
+# Without these permissions SQL Server leaves rows out of its catalog views and
+# raises no error, so an empty view would read as a server without audits.
+_SEE_DEFINITIONS = "VIEW ANY DEFINITION"
+_SEE_DATABASES = "VIEW ANY DATABASE"
+
+# The states of sys.dm_database_encryption_keys besides 0 and 1 (not encrypted)
+# and 3 (encrypted). In 2 and 5 a part of the data is not encrypted.
+_TDE_CHANGES = {
+    2: "encryption in progress",
+    4: "key change in progress",
+    5: "decryption in progress",
+    6: "protection change in progress",
+}
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -161,6 +176,7 @@ class MSSQLCollector:
         self._block_private_ips = block_private_ips
         self._cached_user: str | None = None
         self._record = RunRecord()
+        self._permissions: frozenset[str] = frozenset()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -324,6 +340,36 @@ class MSSQLCollector:
         finally:
             cur.close()
 
+    def _held_permissions(self, conn: Any) -> frozenset[str]:
+        """Which of the permissions that make the catalog views complete the login holds."""
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DEFINITION'), "
+                "HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE')"
+            )
+            row = cur.fetchone() or (None, None)
+        except Exception as e:
+            self._record.error(
+                f"permissions: could not ask whether the login has {_SEE_DEFINITIONS} and {_SEE_DATABASES}, "
+                f"so SQL Server may hide rows from it: {e}"
+            )
+            return frozenset()
+        finally:
+            cur.close()
+        held = set()
+        for permission, answer, rows in (
+            (_SEE_DEFINITIONS, row[0], "logins and audits"),
+            (_SEE_DATABASES, row[1], "databases"),
+        ):
+            if answer == 1:
+                held.add(permission)
+            else:
+                self._record.error(
+                    f"permissions: the server does not confirm {permission} for the login, so it may hide {rows}"
+                )
+        return frozenset(held)
+
     # ── High-level orchestration ────────────────────────────────────
 
     def collect(self, *, dry_run: bool = False) -> list[SecurityFinding]:
@@ -381,6 +427,7 @@ class MSSQLCollector:
 
             conn = self._connection
             assert conn is not None
+            self._permissions = self._held_permissions(conn)
             for sub_check in (
                 self._user_role_inventory_findings,
                 self._privilege_grant_findings,
@@ -488,6 +535,12 @@ class MSSQLCollector:
             },
         )
 
+    def _hidden_rows(self, permission: str) -> str:
+        """A sentence for a description when the view behind it may be cut, or nothing."""
+        if permission in self._permissions:
+            return ""
+        return f"SQL Server may hide entries, because the login has no confirmed {permission} permission. "
+
     def _user_role_inventory_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
         cur = conn.cursor()
         try:
@@ -515,7 +568,8 @@ class MSSQLCollector:
                         f"sys.server_principals has {len(rows)} entries: "
                         f"SQL_LOGINs={len(sql_logins)} (sample: "
                         f"{sql_logins[:5]}), disabled={disabled_count}. "
-                        "AC-2 evidence — operators should review the "
+                        + self._hidden_rows(_SEE_DEFINITIONS)
+                        + "AC-2 evidence: operators should review the "
                         "SQL_LOGIN list against the inventory of "
                         "DBA-tier human + automation principals; "
                         "Windows / Azure AD logins are typically "
@@ -556,9 +610,23 @@ class MSSQLCollector:
             except Exception as e:
                 raise MSSQLQueryError(f"Could not enumerate server-role members: {e}") from e
 
+            if not sysadmin_count:
+                self._record.error("sysadmin role: the server shows no member, and every server has at least one")
+            # v0.10.0: excessive sysadmin grants fail the AC-6
+            # least-privilege check; a small (<=2) membership
+            # passes.
+            verdict = judge_settings(
+                [f"{sysadmin_count} members"] if sysadmin_count > 2 else [],
+                [] if sysadmin_count else ["sys.server_role_members"],
+                severity=Severity.HIGH if sysadmin_count > 5 else Severity.MEDIUM,
+            )
             return [
                 SecurityFinding(
-                    title=(f"MSSQL sysadmin role has {sysadmin_count} members"),
+                    title=(
+                        f"MSSQL sysadmin role has {sysadmin_count} members"
+                        if sysadmin_count
+                        else "MSSQL sysadmin role: not determined, because the server shows no member"
+                    ),
                     description=(
                         f"{sysadmin_count} principals are members of "
                         "the server-level sysadmin fixed role. AC-6 "
@@ -567,18 +635,9 @@ class MSSQLCollector:
                         "minimal (1-2 break-glass + automation "
                         "service principals)."
                     ),
-                    severity=(
-                        Severity.HIGH
-                        if sysadmin_count > 5
-                        else Severity.MEDIUM
-                        if sysadmin_count > 2
-                        else Severity.INFORMATIONAL
-                    ),
-                    status=(FindingStatus.ACTIVE if sysadmin_count > 2 else FindingStatus.RESOLVED),
-                    # v0.10.0: excessive sysadmin grants fail the AC-6
-                    # least-privilege check; a small (<=2) membership
-                    # passes.
-                    compliance_status=ComplianceStatus.FAIL if sysadmin_count > 2 else ComplianceStatus.PASS,
+                    severity=verdict.severity,
+                    status=verdict.status,
+                    compliance_status=verdict.compliance_status,
                     source_system="mssql",
                     source_finding_id=(f"sysadmin-membership:{self._cached_db}"),
                     resource_type="MSSQL::ServerRole",
@@ -606,23 +665,34 @@ class MSSQLCollector:
 
             audit_configured = total_audits > 0
             audit_enabled = enabled_audits > 0
+            # An enabled audit that shows is proof. No enabled audit is a gap
+            # only when the server would have shown one.
+            undetermined = not audit_enabled and _SEE_DEFINITIONS not in self._permissions
+            verdict = judge_settings(
+                [] if audit_enabled or undetermined else ["no enabled audit"],
+                ["sys.server_audits"] if undetermined else [],
+                severity=Severity.MEDIUM,
+            )
             return [
                 SecurityFinding(
-                    title=(f"MSSQL SQL Audit: {total_audits} configured, {enabled_audits} enabled"),
+                    title=(
+                        f"MSSQL SQL Audit: not determined ({total_audits} visible, {enabled_audits} enabled)"
+                        if undetermined
+                        else f"MSSQL SQL Audit: {total_audits} configured, {enabled_audits} enabled"
+                    ),
                     description=(
                         f"sys.server_audits returned {total_audits} "
                         f"audit configurations; {enabled_audits} are "
-                        f"currently enabled (is_state_enabled=1). AU-2 "
-                        "Event Logging — production deployments "
+                        f"currently enabled (is_state_enabled=1). "
+                        + self._hidden_rows(_SEE_DEFINITIONS)
+                        + "AU-2 Event Logging: production deployments "
                         "should have at least one enabled SQL Audit "
                         "writing to a tamper-resistant target (file "
                         "share, Application Log, Security Log)."
                     ),
-                    severity=(Severity.INFORMATIONAL if audit_enabled else Severity.MEDIUM),
-                    status=(FindingStatus.RESOLVED if audit_enabled else FindingStatus.ACTIVE),
-                    # v0.10.0: audit-disabled fails the AU-2 check;
-                    # at least one enabled audit passes.
-                    compliance_status=ComplianceStatus.PASS if audit_enabled else ComplianceStatus.FAIL,
+                    severity=verdict.severity,
+                    status=verdict.status,
+                    compliance_status=verdict.compliance_status,
                     source_system="mssql",
                     source_finding_id=(f"server-audit:{self._cached_db}"),
                     resource_type="MSSQL::Server",
@@ -655,22 +725,28 @@ class MSSQLCollector:
             except Exception as e:
                 raise MSSQLQueryError(f"Could not query TDE state: {e}") from e
 
-            # encryption_state values:
-            # 0 = no DEK present, no encryption
-            # 1 = unencrypted
-            # 2 = encryption in progress
-            # 3 = encrypted
-            # 4 = key change
-            # 5 = decryption in progress
-            # 6 = protection change in progress
-            unencrypted_dbs = [r[0] for r in rows if int(r[1]) in (0, 1)]
-            encrypted_dbs = [r[0] for r in rows if int(r[1]) == 3]
+            states = [(str(r[0]), int(r[1])) for r in rows]
+            unencrypted_dbs = [name for name, state in states if state in (0, 1)]
+            encrypted_dbs = [name for name, state in states if state == 3]
+            changing_dbs = {
+                name: _TDE_CHANGES.get(state, f"state {state}") for name, state in states if state not in (0, 1, 3)
+            }
+            # The check passes only when every user database is encrypted. A
+            # server without one, or that may hide one, leaves it open.
+            exposed = [name for name, state in states if state in (0, 1, 2, 5)]
+            unsettled = list(changing_dbs)
+            if not states or _SEE_DATABASES not in self._permissions:
+                unsettled.append("sys.databases")
+            verdict = judge_settings(exposed, unsettled, severity=Severity.MEDIUM)
+            undetermined = verdict.compliance_status == ComplianceStatus.UNKNOWN
             return [
                 SecurityFinding(
                     title=(
-                        f"MSSQL TDE state: {len(encrypted_dbs)} encrypted, "
-                        f"{len(unencrypted_dbs)} unencrypted "
-                        f"(of {len(rows)} user databases)"
+                        f"MSSQL TDE state{' not determined' if undetermined else ''}: "
+                        f"{len(encrypted_dbs)} encrypted, "
+                        f"{len(unencrypted_dbs)} unencrypted"
+                        + (f", {len(changing_dbs)} changing" if changing_dbs else "")
+                        + f" (of {len(rows)} user databases)"
                     ),
                     description=(
                         f"sys.dm_database_encryption_keys reports "
@@ -678,15 +754,20 @@ class MSSQLCollector:
                         f"and {len(unencrypted_dbs)} without TDE. "
                         f"Unencrypted: {unencrypted_dbs[:5]}"
                         + ("..." if len(unencrypted_dbs) > 5 else "")
-                        + ". SC-28 Protection of Information at Rest — "
+                        + ". "
+                        + (
+                            f"Changing: {listed([f'{name} ({words})' for name, words in changing_dbs.items()])}. "
+                            if changing_dbs
+                            else ""
+                        )
+                        + self._hidden_rows(_SEE_DATABASES)
+                        + "SC-28 Protection of Information at Rest: "
                         "production user databases storing sensitive "
                         "data should have TDE enabled."
                     ),
-                    severity=(Severity.MEDIUM if unencrypted_dbs else Severity.INFORMATIONAL),
-                    status=(FindingStatus.ACTIVE if unencrypted_dbs else FindingStatus.RESOLVED),
-                    # v0.10.0: unencrypted user databases fail the
-                    # SC-28 check; all-encrypted passes.
-                    compliance_status=ComplianceStatus.FAIL if unencrypted_dbs else ComplianceStatus.PASS,
+                    severity=verdict.severity,
+                    status=verdict.status,
+                    compliance_status=verdict.compliance_status,
                     source_system="mssql",
                     source_finding_id=(f"tde-state:{self._cached_db}"),
                     resource_type="MSSQL::Server",
@@ -696,6 +777,7 @@ class MSSQLCollector:
                     raw_data={
                         "encrypted_databases": encrypted_dbs,
                         "unencrypted_databases": unencrypted_dbs,
+                        "databases_changing_state": changing_dbs,
                         "total_user_databases": len(rows),
                     },
                 )

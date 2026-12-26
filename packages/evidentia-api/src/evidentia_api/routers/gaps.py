@@ -269,15 +269,17 @@ def _safe_filename_stem(organization: str) -> str:
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
                 "Unsupported/unavailable ``format``, ambiguous report "
-                "source, or a malformed report key (``error: "
-                "unsupported_format`` / ``feature_unavailable`` / "
-                "``invalid_body`` / ``invalid_id``)."
+                "source, a malformed report key, evidence with a format "
+                "other than ``oscal-ar``, or a run record that does not "
+                "belong to the findings (``error: unsupported_format`` / "
+                "``feature_unavailable`` / ``invalid_body`` / ``invalid_id``)."
             ),
             404: "Unknown ``report_key`` (``error: not_found``).",
         }
     ),
 )
-async def export(payload: GapExportRequest) -> Response:
+# Not async: FastAPI then runs it in a thread, and a large document does not hold up other requests.
+def export(payload: GapExportRequest) -> Response:
     """Export a gap report in an engine-supported format as a download.
 
     Reuses :func:`evidentia_core.gap_analyzer.export_report` — the exact
@@ -289,6 +291,10 @@ async def export(payload: GapExportRequest) -> Response:
     The report source is either an inline ``report`` body (what the GUI
     holds after running an analysis) or a ``report_key`` referencing a
     saved gap-store report. Exactly one must be supplied.
+
+    For ``oscal-ar``, ``findings`` and ``collection_manifests`` add evidence
+    and the records of the runs that collected it. The document says in its
+    ``collection-completeness`` props whether that evidence is complete.
     """
     fmt = payload.format
     if fmt not in GAP_EXPORT_FORMATS:
@@ -313,6 +319,10 @@ async def export(payload: GapExportRequest) -> Response:
             "invalid_body",
             "vex_spec_version is only valid for cyclonedx-vex.",
         )
+
+    for field in ("findings", "collection_manifests"):
+        if getattr(payload, field) and fmt != "oscal-ar":
+            raise api_error(400, "invalid_body", f"{field} is only valid for oscal-ar.")
 
     report: GapAnalysisReport
     if payload.report is not None:
@@ -350,6 +360,14 @@ async def export(payload: GapExportRequest) -> Response:
         try:
             if fmt == "cyclonedx-vex":
                 export_report(report, tmp_path, format="cyclonedx-vex", vex_spec_version=payload.vex_spec_version)
+            elif fmt == "oscal-ar":
+                export_report(
+                    report,
+                    tmp_path,
+                    format="oscal-ar",
+                    findings=payload.findings,
+                    collection_manifests=payload.collection_manifests,
+                )
             else:
                 export_report(report, tmp_path, format=fmt)  # type: ignore[arg-type]
         except OCSFMappingError as exc:

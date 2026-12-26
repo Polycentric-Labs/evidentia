@@ -225,7 +225,7 @@ class DrataCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, record: RunRecord, **params: Any) -> list[dict[str, Any]]:
+    def _paginate(self, path: str, record: RunRecord, **params: Any) -> list[Any]:
         """Pull a paginated endpoint to its natural end or the hard cap.
 
         Drata uses cursor-based pagination: responses carry a
@@ -235,7 +235,7 @@ class DrataCollector(BaseSaaSCollector):
         too. Stopping for any other reason goes into ``record``, and so
         does a reported total above what was read.
         """
-        out: list[dict[str, Any]] = []
+        out: list[Any] = []
         cursor: str | None = None
         while True:
             page_params = dict(params)
@@ -257,7 +257,7 @@ class DrataCollector(BaseSaaSCollector):
             else:
                 record.error(f"vendors: GET {path} answered without a vendor list this collector knows")
                 return out
-            out.extend(r for r in results if isinstance(r, dict))
+            out.extend(results)
             # Drata top-level cursor field
             next_cursor = data.get("nextPageToken") or data.get("next_page_token")
             # Fallback to Vanta-style nested pageInfo for forward
@@ -308,7 +308,7 @@ class DrataCollector(BaseSaaSCollector):
         record.warn("not read by this collector: control tests, ongoing monitoring events")
         scanned = 0
         try:
-            vendors = self._paginate("/public/v1/vendors", record)
+            vendors = record.objects(self._paginate("/public/v1/vendors", record), "vendors")
             scanned = len(vendors)
             for v in vendors:
                 findings.extend(self._vendor_to_findings(v, context))

@@ -59,15 +59,19 @@ def _page_response(
 ) -> MagicMock:
     """Build a MagicMock response whose .json() returns a Vanta page.
 
-    Mirrors Vanta's documented `results` + `pageInfo` shape.
+    Mirrors the answer that Vanta documents for ``GET /v1/vendors``.
     """
     response = MagicMock(spec=httpx.Response)
     response.status_code = 200
     response.json.return_value = {
-        "results": vendors,
-        "pageInfo": {
-            "endCursor": end_cursor,
-            "hasNextPage": has_next_page,
+        "results": {
+            "data": vendors,
+            "pageInfo": {
+                "startCursor": None,
+                "endCursor": end_cursor,
+                "hasNextPage": has_next_page,
+                "hasPreviousPage": False,
+            },
         },
     }
     response.raise_for_status = MagicMock()
@@ -131,6 +135,59 @@ def test_collect_emits_high_risk_on_critical_tier() -> None:
     findings = collector.collect()
 
     assert any((f.source_finding_id or "").startswith("vendor-high-risk:") for f in findings)
+
+
+def _documented_vendor(vendor_id: str, *, inherent: str, residual: str) -> dict[str, Any]:
+    """A vendor with the fields that Vanta documents for its API."""
+    return {
+        "id": vendor_id,
+        "name": f"{vendor_id} Inc.",
+        "websiteUrl": "https://vendor.example",
+        "isRiskAutoScored": True,
+        "riskAttributeIds": [],
+        "categoryId": None,
+        "status": "MANAGED",
+        "inherentRiskLevel": inherent,
+        "residualRiskLevel": residual,
+        "latestDecision": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("inherent", "residual", "high_risk"),
+    [
+        ("CRITICAL", "MEDIUM", True),
+        ("HIGH", "UNSCORED", True),
+        ("UNSCORED", "CRITICAL", True),
+        ("MEDIUM", "HIGH", True),
+        ("MEDIUM", "LOW", False),
+        ("UNSCORED", "UNSCORED", False),
+    ],
+)
+def test_both_risk_levels_that_vanta_documents_are_read(inherent: str, residual: str, high_risk: bool) -> None:
+    vendor = _documented_vendor("v-1", inherent=inherent, residual=residual)
+
+    findings = VantaCollector(api_token="vt_test", client=_make_client([_page_response([vendor])])).collect()
+
+    assert ("vendor-high-risk:v-1" in [f.source_finding_id for f in findings]) is high_risk
+
+
+def test_a_vendor_whose_risk_nobody_can_tell_is_named_in_a_warning() -> None:
+    vendors = [
+        _documented_vendor("Rated", inherent="LOW", residual="LOW"),
+        _documented_vendor("Unscored", inherent="UNSCORED", residual="UNSCORED"),
+        _vendor_record(vendor_id="v-1", name="No Field Ltd.", risk_tier=None),
+        _vendor_record(vendor_id="v-2", name="Other Scale Ltd.", risk_tier="tier-1"),
+    ]
+
+    _, manifest = VantaCollector(api_token="vt_test", client=_make_client([_page_response(vendors)])).collect_v2()
+
+    # Nothing was lost, so the run stays complete.
+    assert manifest.is_complete is True
+    assert manifest.warnings[1:] == [
+        "vendors: 3 of 4 have no risk level that this collector can read, so a high risk would not show: "
+        "Unscored Inc., No Field Ltd., Other Scale Ltd."
+    ]
 
 
 def test_high_risk_detection_handles_alternative_field_shapes() -> None:
@@ -245,8 +302,21 @@ def test_collect_paginates_via_endCursor() -> None:
     # 2 pages → 2 inventory findings (one per vendor record)
     inventory = [f for f in findings if (f.source_finding_id or "").startswith("vendor-inventory:")]
     assert len(inventory) == 2
-    # And the client was called twice
-    assert mock_client.get.call_count == 2
+    # The second call asks for the page that the first answer named
+    assert [call.kwargs["params"] for call in mock_client.get.call_args_list] == [
+        {"pageSize": 100},
+        {"pageSize": 100, "pageCursor": "cursor-page-2"},
+    ]
+
+
+def test_a_flat_list_of_vendors_is_read_too() -> None:
+    page = _page_response([])
+    page.json.return_value = {"results": [_vendor_record(vendor_id="v-1")], "pageInfo": {"hasNextPage": False}}
+
+    findings, manifest = VantaCollector(api_token="vt_test", client=_make_client([page])).collect_v2()
+
+    assert [f.source_finding_id for f in findings] == ["vendor-inventory:v-1"]
+    assert manifest.is_complete is True
 
 
 def test_collect_respects_max_vendors_ceiling() -> None:

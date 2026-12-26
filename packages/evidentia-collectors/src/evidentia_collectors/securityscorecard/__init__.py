@@ -27,6 +27,8 @@ Public surface::
         portfolio_id="<portfolio-id>",  # optional
     ) as c:
         findings, manifest = c.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 The API token is sourced from the ``SECURITYSCORECARD_API_TOKEN``
 env var per the secret-handling protocol — SSC uses

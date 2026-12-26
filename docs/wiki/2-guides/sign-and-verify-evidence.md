@@ -350,8 +350,21 @@ To hand an auditor a fully verifiable package:
    above) to confirm *who* signed and *when*.
 4. If findings were folded in (`--findings`), the auditor recomputes the SHA-256
    of each OSCAL back-matter resource and confirms it matches the embedded
-   digest.
-5. For chain-of-custody over time, the evidence store's `history` shows the full
+   digest. `evidentia oscal verify` does this for findings and run records alike.
+5. The auditor reads whether the evidence is all there. `evidentia oscal verify`
+   works that out again from the embedded run records and prints it as
+   `Collection completeness`
+   ([the three values](run-gap-analysis.md#whether-the-evidence-is-complete)).
+   Verification fails when the property `collection-completeness` says something
+   else, or when a finding names a run whose record is not in the document. An
+   `incomplete` document passes. It is authentic, and it admits what is missing.
+6. The auditor insists on a signature. The digests cover the embedded findings and
+   run records and nothing else in the file. Titles, severities, remarks and all
+   other properties are protected by a signature only. So is the record of a run:
+   if somebody takes it out together with every reference to it, the rest looks
+   like a document that was exported without it. It passes as `not-recorded`, and
+   a run without findings leaves no trace at all.
+7. For chain-of-custody over time, the evidence store's `history` shows the full
    append-only lineage; the cloud-WORM backend proves no version was deleted.
 
 ## What's next

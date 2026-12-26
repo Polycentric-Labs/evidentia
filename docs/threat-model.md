@@ -428,7 +428,9 @@ suppress duplicates via `--no-security-headers`.
 - **Snowflake quoted-identifier escape** via `_quote_snowflake_
   identifier()` static helper (Snowflake's documented double-up
   convention; defensive against operator-controlled inputs in
-  third-party-managed Snowflake accounts).
+  third-party-managed Snowflake accounts). v0.14 removed the helper
+  with the only query that needed it: the policy inventory now reads
+  the account-wide views with constant statements.
 - **Snowflake masking-policy + row-access-policy count separation**:
   manifest reflects distinct CoverageCount per evidence source.
 - **Databricks PermissionDenied typed catch** replaces v0.7.8

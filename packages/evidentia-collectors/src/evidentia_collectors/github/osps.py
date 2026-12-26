@@ -53,7 +53,10 @@ side-by-side in any future composite collector.
 inner call returns a finding with
 :class:`ComplianceStatus.UNKNOWN` — operators get a complete run with
 the indeterminate items flagged, rather than an aborted run with no
-evidence. Endpoint-specific 404s (e.g., branch-not-protected) are
+evidence. The branch controls (AC-03.01, AC-03.02, QA-03.01) have two
+sources, the branch protection rule and the rulesets. When one of them
+cannot be read, they still pass if the other meets the control.
+Endpoint-specific 404s (e.g., branch-not-protected) are
 **signal**, not errors, and the underlying ``GitHubClient`` methods
 already return ``None`` / empty list in those cases. The same asymmetry
 applies to the multi-path file probes (CONTRIBUTING / LICENSE /
@@ -83,6 +86,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors.github._branch_rules import required_checks
 from evidentia_collectors.github.client import (
     GitHubApiError,
     GitHubClient,
@@ -380,6 +384,38 @@ def _file_present_at_any(
     return _FileProbeResult(outcome=_FileProbeOutcome.ABSENT)
 
 
+def _read_branch_rules(
+    client: GitHubClient, owner: str, repo: str, branch: str
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], GitHubApiError | None]:
+    """Return the branch protection rule, the rules of the rulesets, and the first error.
+
+    GitHub applies both kinds together, so one of them can meet a control
+    while the other could not be read. To call a control failed takes both.
+    """
+    protection: dict[str, Any] | None = None
+    rules: list[dict[str, Any]] = []
+    error: GitHubApiError | None = None
+    try:
+        protection = client.get_branch_protection(owner, repo, branch)
+    except GitHubApiError as e:
+        error = e
+    try:
+        rules = client.get_branch_rules(owner, repo, branch)
+    except GitHubApiError as e:
+        error = error or e
+    return protection, rules, error
+
+
+def _with_unread(raw: dict[str, Any], error: GitHubApiError | None) -> dict[str, Any]:
+    """Add to the evidence of a control which of its two sources could not be read."""
+    return raw if error is None else {**raw, "not_read": str(error)}
+
+
+#: The types of ruleset rules that reject every direct commit. Others, such as
+#: required status checks, accept a commit that meets them.
+_NO_DIRECT_COMMITS = ("pull_request", "merge_queue", "update", "workflows")
+
+
 # ─── Helpers ───────────────────────────────────────────────────────────
 
 
@@ -388,9 +424,10 @@ def populate_osps_ac_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
 
     PASS iff the default branch has any branch-protection rule in place
     (presence of the protection object is the OSPS-AC-03.01 evidence —
-    GitHub's response is non-empty when *any* protection rule exists).
-    FAIL iff the protection object is absent (404 → ``None``).
-    UNKNOWN if the API call fails.
+    GitHub's response is non-empty when *any* protection rule exists), or a
+    ruleset has a rule for it that rejects every direct commit.
+    FAIL iff GitHub has neither for the branch.
+    UNKNOWN if a failed API call leaves that open.
     """
     try:
         repo_meta = client.get_repo(owner, repo)
@@ -406,38 +443,40 @@ def populate_osps_ac_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
 
     default_branch = str(repo_meta.get("default_branch") or "main")
 
-    try:
-        protection = client.get_branch_protection(owner, repo, default_branch)
-    except GitHubApiError as e:
-        return _unknown_finding(
-            owner=owner,
-            repo=repo,
-            control_id="OSPS-AC-03.01",
-            scope=default_branch,
-            reason="Branch-protection probe failed",
-            error=e,
-            justification="Branch-protection state could not be read.",
-        )
+    protection, rules, error = _read_branch_rules(client, owner, repo, default_branch)
+    rule_types = sorted({str(rule.get("type")) for rule in rules})
+    blocking = [rule_type for rule_type in rule_types if rule_type in _NO_DIRECT_COMMITS]
 
-    if protection is None:
+    if protection is None and not blocking:
+        if error is not None:
+            return _unknown_finding(
+                owner=owner,
+                repo=repo,
+                control_id="OSPS-AC-03.01",
+                scope=default_branch,
+                reason="Branch-protection probe failed",
+                error=error,
+                justification="Branch-protection state could not be read.",
+            )
         return _make_finding(
             owner=owner,
             repo=repo,
             control_id="OSPS-AC-03.01",
             scope=default_branch,
-            title=(f"OSPS-AC-03.01 FAIL: {default_branch!r} unprotected in {owner}/{repo}"),
+            title=(f"OSPS-AC-03.01 FAIL: {default_branch!r} open to direct commits in {owner}/{repo}"),
             description=(
                 "OSPS-AC-03.01 requires an enforcement mechanism that "
                 "prevents direct modification of the primary branch. "
-                "GitHub returned 404 on the branch-protection endpoint, "
-                "indicating no protection rules are in place."
+                "GitHub has no branch protection rule for the branch, and "
+                "no ruleset applies a rule to it that keeps direct commits "
+                f"out ({', '.join(_NO_DIRECT_COMMITS)})."
             ),
             status=ComplianceStatus.FAIL,
             mappings=[
                 _osps_mapping(
                     "OSPS-AC-03.01",
-                    "Primary branch lacks any GitHub branch-protection "
-                    "rule, violating the OSPS-AC-03.01 evidence requirement.",
+                    "Primary branch lacks a branch-protection rule or ruleset "
+                    "that would meet the OSPS-AC-03.01 evidence requirement.",
                 ),
                 _nist_53_mapping(
                     "AC-3",
@@ -450,22 +489,24 @@ def populate_osps_ac_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
                     relationship=OLIRRelationship.SUBSET_OF,
                 ),
             ],
+            raw={"default_branch": default_branch, "ruleset_rules": rule_types},
             remediation=(
                 f"Enable branch protection on the default branch at https://github.com/{owner}/{repo}/settings/branches"
             ),
         )
 
+    mechanism = (
+        f"Branch protection is configured on the default branch {default_branch!r}."
+        if protection is not None
+        else f"Rulesets keep direct commits off the default branch {default_branch!r} (rules: {', '.join(blocking)})."
+    )
     return _make_finding(
         owner=owner,
         repo=repo,
         control_id="OSPS-AC-03.01",
         scope=default_branch,
         title=(f"OSPS-AC-03.01 PASS: {default_branch!r} protected in {owner}/{repo}"),
-        description=(
-            f"Branch protection is configured on the default branch "
-            f"{default_branch!r}. OSPS-AC-03.01 evidence is satisfied; "
-            "review the specific rules separately."
-        ),
+        description=f"{mechanism} OSPS-AC-03.01 evidence is satisfied; review the specific rules separately.",
         status=ComplianceStatus.PASS,
         mappings=[
             _osps_mapping(
@@ -478,16 +519,24 @@ def populate_osps_ac_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
                 relationship=OLIRRelationship.SUBSET_OF,
             ),
         ],
-        raw={"default_branch": default_branch, "protection_keys": sorted(protection.keys())},
+        raw=_with_unread(
+            {
+                "default_branch": default_branch,
+                "protection_keys": sorted(protection or {}),
+                "ruleset_rules": rule_types,
+            },
+            error,
+        ),
     )
 
 
 def populate_osps_ac_03_02(client: GitHubClient, owner: str, repo: str) -> SecurityFinding:
     """OSPS-AC-03.02 — Branch deletion requires explicit intent.
 
-    PASS iff branch protection exists AND ``allow_deletions.enabled`` is
-    falsy (deletion is gated). FAIL if protection is missing or deletion
-    is explicitly enabled.
+    PASS iff a ruleset has a ``deletion`` rule for the branch, or branch
+    protection exists AND ``allow_deletions.enabled`` is falsy (deletion is
+    gated). FAIL if neither holds. UNKNOWN if a failed API call leaves that
+    open.
     """
     try:
         repo_meta = client.get_repo(owner, repo)
@@ -503,30 +552,35 @@ def populate_osps_ac_03_02(client: GitHubClient, owner: str, repo: str) -> Secur
 
     default_branch = str(repo_meta.get("default_branch") or "main")
 
-    try:
-        protection = client.get_branch_protection(owner, repo, default_branch)
-    except GitHubApiError as e:
+    protection, rules, error = _read_branch_rules(client, owner, repo, default_branch)
+    deletion_rule = any(rule.get("type") == "deletion" for rule in rules)
+    allow_deletions = (protection or {}).get("allow_deletions") or {}
+    deletion_enabled = bool(allow_deletions.get("enabled", False))
+    guarded = deletion_rule or (protection is not None and not deletion_enabled)
+
+    if not guarded and error is not None:
         return _unknown_finding(
             owner=owner,
             repo=repo,
             control_id="OSPS-AC-03.02",
             scope=default_branch,
             reason="Branch-protection probe failed",
-            error=e,
+            error=error,
             justification="Branch-protection state could not be read.",
         )
 
-    if protection is None:
+    if not guarded and protection is None:
         return _make_finding(
             owner=owner,
             repo=repo,
             control_id="OSPS-AC-03.02",
             scope=default_branch,
-            title=(f"OSPS-AC-03.02 FAIL: {default_branch!r} unprotected — deletion guard absent in {owner}/{repo}"),
+            title=(f"OSPS-AC-03.02 FAIL: deletion guard absent on {default_branch!r} in {owner}/{repo}"),
             description=(
                 "OSPS-AC-03.02 requires the VCS to treat primary-branch "
-                "deletion as a sensitive action. With no branch "
-                "protection, the deletion guard is absent."
+                "deletion as a sensitive action. With no branch protection "
+                "rule and no deletion rule in a ruleset, the deletion guard "
+                "is absent."
             ),
             status=ComplianceStatus.FAIL,
             mappings=[
@@ -537,10 +591,13 @@ def populate_osps_ac_03_02(client: GitHubClient, owner: str, repo: str) -> Secur
             ],
         )
 
-    allow_deletions = protection.get("allow_deletions") or {}
-    deletion_enabled = bool(allow_deletions.get("enabled", False))
-    status = ComplianceStatus.PASS if not deletion_enabled else ComplianceStatus.FAIL
+    status = ComplianceStatus.PASS if guarded else ComplianceStatus.FAIL
     title_verb = "PASS" if status is ComplianceStatus.PASS else "FAIL"
+    evidence = (
+        "A ruleset has a deletion rule for the branch."
+        if deletion_rule
+        else f"allow_deletions.enabled = {deletion_enabled!r}."
+    )
     return _make_finding(
         owner=owner,
         repo=repo,
@@ -548,17 +605,23 @@ def populate_osps_ac_03_02(client: GitHubClient, owner: str, repo: str) -> Secur
         scope=default_branch,
         title=(f"OSPS-AC-03.02 {title_verb}: deletion-guard on {owner}/{repo}@{default_branch}"),
         description=(
-            f"allow_deletions.enabled = {deletion_enabled!r}. "
+            f"{evidence} "
             f"OSPS-AC-03.02 evidence is {'satisfied' if status is ComplianceStatus.PASS else 'NOT satisfied'}."
         ),
         status=status,
         mappings=[
             _osps_mapping(
                 "OSPS-AC-03.02",
-                "Branch-protection.allow_deletions inspected.",
+                "Branch-protection.allow_deletions and the rulesets inspected.",
             ),
         ],
-        raw={"allow_deletions": deletion_enabled},
+        raw=_with_unread(
+            {
+                "allow_deletions": deletion_enabled if protection is not None else None,
+                "deletion_rule": deletion_rule,
+            },
+            error,
+        ),
     )
 
 
@@ -1108,8 +1171,9 @@ def populate_osps_qa_02_01(client: GitHubClient, owner: str, repo: str) -> Secur
 def populate_osps_qa_03_01(client: GitHubClient, owner: str, repo: str) -> SecurityFinding:
     """OSPS-QA-03.01 — Status checks on primary branch.
 
-    PASS iff branch protection on the default branch lists at least
-    one required status-check context. FAIL otherwise.
+    PASS iff branch protection or a ruleset on the default branch lists at
+    least one required status-check context or workflow. FAIL otherwise.
+    UNKNOWN if a failed API call leaves that open.
     """
     try:
         repo_meta = client.get_repo(owner, repo)
@@ -1124,33 +1188,17 @@ def populate_osps_qa_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
         )
     default_branch = str(repo_meta.get("default_branch") or "main")
 
-    try:
-        protection = client.get_branch_protection(owner, repo, default_branch)
-    except GitHubApiError as e:
-        return _unknown_finding(
-            owner=owner,
-            repo=repo,
-            control_id="OSPS-QA-03.01",
-            scope=default_branch,
-            reason="Branch-protection probe failed",
-            error=e,
-            justification="Branch-protection state could not be read.",
-        )
-
-    contexts: list[str] = []
-    if protection is not None:
-        status_checks = protection.get("required_status_checks") or {}
-        raw_contexts = status_checks.get("contexts") or []
-        if isinstance(raw_contexts, list):
-            contexts = [str(c) for c in raw_contexts]
+    protection, rules, error = _read_branch_rules(client, owner, repo, default_branch)
+    contexts = required_checks(protection, rules)
 
     if contexts:
+        count = f"{'at least ' if error is not None else ''}{len(contexts)}"
         return _make_finding(
             owner=owner,
             repo=repo,
             control_id="OSPS-QA-03.01",
             scope=default_branch,
-            title=(f"OSPS-QA-03.01 PASS: {len(contexts)} required status check(s) on {owner}/{repo}@{default_branch}"),
+            title=(f"OSPS-QA-03.01 PASS: {count} required status check(s) on {owner}/{repo}@{default_branch}"),
             description=(
                 f"Required status-check contexts: {', '.join(contexts[:5])}{'...' if len(contexts) > 5 else ''}."
             ),
@@ -1166,7 +1214,18 @@ def populate_osps_qa_03_01(client: GitHubClient, owner: str, repo: str) -> Secur
                     relationship=OLIRRelationship.SUBSET_OF,
                 ),
             ],
-            raw={"contexts": contexts},
+            raw=_with_unread({"contexts": contexts}, error),
+        )
+
+    if error is not None:
+        return _unknown_finding(
+            owner=owner,
+            repo=repo,
+            control_id="OSPS-QA-03.01",
+            scope=default_branch,
+            reason="Branch-protection probe failed",
+            error=error,
+            justification="Branch-protection state could not be read.",
         )
 
     return _make_finding(

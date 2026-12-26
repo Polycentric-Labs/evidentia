@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,6 +55,7 @@ from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.models.finding import SecurityFinding
 
 from evidentia_collectors._paths import is_reserved_device_name
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors._xml import parse_defused_xml
 from evidentia_collectors.nessus.mapping import (
     VULNERABILITY_SCAN_MAPPINGS,
@@ -91,6 +93,14 @@ _MAX_INPUT_BYTES = 50 * 1024 * 1024
 # without a custom format string per day-of-month width.
 _TIMESTAMP_FORMAT = "%a %b %d %H:%M:%S %Y"
 _WHITESPACE_RE = re.compile(r"\s+")
+
+# What an item can lack without losing its place in the findings, and what the
+# finding shows instead.
+_ITEM_PROBLEMS = {
+    "severity": "without a readable severity, recorded as informational",
+    "severity_range": "with a severity outside 0 to 4, recorded as the nearest level",
+    "port": "without a readable port, recorded as port 0",
+}
 
 BLIND_SPOTS: list[dict[str, str]] = [
     {
@@ -135,9 +145,10 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "A scan that times out, loses network connectivity mid-run, "
             "or is manually stopped still exports whatever ReportHost / "
             "ReportItem data it collected before the interruption. The "
-            "manifest's is_complete flag reflects only whether every "
-            "host in THIS export has a parseable HOST_END timestamp, not "
-            "whether the scan covered everything the policy intended."
+            "manifest's is_complete flag reflects only what THIS export "
+            "shows: hosts without a parseable HOST_END timestamp and items "
+            "without a readable severity or port. It does not say whether "
+            "the scan covered everything the policy intended."
         ),
     },
 ]
@@ -193,6 +204,7 @@ class NessusReportItem:
     cve: list[str] = field(default_factory=list)
     cvss3_base_score: float | None = None
     solution: str = ""
+    problems: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -239,6 +251,15 @@ def _child_text(element: ET.Element, tag: str) -> str:
     if child is None or child.text is None:
         return ""
     return child.text.strip()
+
+
+def _int_attribute(element: ET.Element, name: str, problems: list[str]) -> int:
+    """Return an attribute as a number, or 0 and a note in ``problems``."""
+    try:
+        return int(element.get(name) or "")
+    except ValueError:
+        problems.append(name)
+        return 0
 
 
 def parse_nessus(xml_bytes: bytes) -> ParsedScan:
@@ -293,14 +314,11 @@ def parse_nessus(xml_bytes: bytes) -> ParsedScan:
                     cvss3_score = float(cvss3_raw) if cvss3_raw else None
                 except ValueError:
                     cvss3_score = None
-                try:
-                    port = int(item_el.get("port") or 0)
-                except ValueError:
-                    port = 0
-                try:
-                    severity = int(item_el.get("severity") or 0)
-                except ValueError:
-                    severity = 0
+                problems: list[str] = []
+                port = _int_attribute(item_el, "port", problems)
+                severity = _int_attribute(item_el, "severity", problems)
+                if not 0 <= severity <= 4:
+                    problems.append("severity_range")
 
                 items.append(
                     NessusReportItem(
@@ -320,6 +338,7 @@ def parse_nessus(xml_bytes: bytes) -> ParsedScan:
                         cve=cve_list,
                         cvss3_base_score=cvss3_score,
                         solution=_child_text(item_el, "solution"),
+                        problems=tuple(problems),
                     )
                 )
 
@@ -358,6 +377,8 @@ def _build_finding(
         "cvss3_base_score": item.cvss3_base_score,
         "plugin_output": trimmed_output,
     }
+    if len(item.plugin_output) > plugin_output_max_chars:
+        raw_data["plugin_output_full_length"] = len(item.plugin_output)
     return SecurityFinding(
         title=f"{item.plugin_name} on {item.host_name}:{item.port}/{item.protocol}",
         description=description,
@@ -427,23 +448,28 @@ def _collect_from_bytes(
         for item in parsed.items
     ]
 
+    record = RunRecord()
     hosts_missing_end = [host.name for host in parsed.hosts if host.host_end is None]
-    is_complete = bool(parsed.hosts) and not hosts_missing_end
-    warnings: list[str] = []
-    incomplete_reason: str | None = None
     if hosts_missing_end:
-        warnings.append(
+        record.warn(
             "host(s) missing or unparseable HOST_END; used the collection "
             f"time as a fallback: {', '.join(hosts_missing_end)}"
         )
-        incomplete_reason = (
-            f"{len(hosts_missing_end)} of {len(parsed.hosts)} host(s) had no parseable HOST_END timestamp"
-        )
+        record.error(f"{len(hosts_missing_end)} of {len(parsed.hosts)} host(s) had no parseable HOST_END timestamp")
     elif not parsed.hosts:
         # A zero-host export proves nothing ran against anything; it is
         # stored, but it must not satisfy a cadence interval.
-        warnings.append("report contains no hosts; recorded as an incomplete run")
-        incomplete_reason = "report contains no hosts"
+        record.warn("report contains no hosts; recorded as an incomplete run")
+        record.error("report contains no hosts")
+    problem_counts = Counter(problem for item in parsed.items for problem in item.problems)
+    for problem, text in _ITEM_PROBLEMS.items():
+        if problem_counts[problem]:
+            record.error(f"report items: {problem_counts[problem]} {text}")
+    shortened = sum(len(item.plugin_output) > plugin_output_max_chars for item in parsed.items)
+    if shortened:
+        record.warn(
+            f"report items: {shortened} plugin output(s) shortened to plugin_output_max_chars={plugin_output_max_chars}"
+        )
     empty_categories = ["report_items"] if parsed.hosts and not parsed.items else []
 
     manifest = CollectionManifest(
@@ -469,10 +495,8 @@ def _collect_from_bytes(
             ),
         ],
         total_findings=len(findings),
-        is_complete=is_complete,
-        incomplete_reason=incomplete_reason,
         empty_categories=empty_categories,
-        warnings=warnings,
+        **record.manifest_fields(COLLECTOR_ID),
     )
 
     items_by_severity: dict[str, int] = {}
@@ -495,6 +519,8 @@ def _collect_from_bytes(
             "scan_start": (parsed.earliest_host_start.isoformat() if parsed.earliest_host_start else None),
             "scan_end": (parsed.latest_host_end.isoformat() if parsed.latest_host_end else None),
             "run_id": run_id,
+            "is_complete": manifest.is_complete,
+            "incomplete_reason": manifest.incomplete_reason,
         },
         content_format="json",
         metadata={

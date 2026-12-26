@@ -18,6 +18,8 @@ Public surface::
     from evidentia_collectors.greenbone import collect_greenbone_file
 
     findings, manifest, artifact = collect_greenbone_file("report.xml")
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Introspect blind spots (documentation, not consumed programmatically)::
 

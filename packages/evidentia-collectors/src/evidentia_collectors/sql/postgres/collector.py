@@ -23,6 +23,7 @@ Mirrors the v0.7.0 enterprise-grade collector pattern:
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Collection
 from typing import Any
 
 from evidentia_core.audit import (
@@ -62,6 +63,10 @@ from evidentia_collectors.sql.postgres.mapping import (
 _log = get_logger("evidentia.collectors.sql.postgres")
 
 COLLECTOR_ID = "sql-postgres-scan"
+
+# Since release 18 log_connections is a list of what to log. The empty list,
+# its default, logs nothing, and the server keeps these other words as written.
+_LOG_CONNECTIONS_OFF = frozenset({"", "off", "false", "no", "0"})
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -155,6 +160,8 @@ class PostgresCollector:
         with PostgresCollector(connection_uri="postgres://reader@db/app",
                                password=os.environ["EVIDENTIA_POSTGRES_PASSWORD"]) as c:
             findings, manifest = c.collect_v2()
+        if not manifest.is_complete:
+            print(manifest.incomplete_reason)
     """
 
     def __init__(
@@ -670,16 +677,8 @@ class PostgresCollector:
             cur.close()
 
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, unread = self._read_pg_settings(
-            conn,
-            [
-                "log_connections",
-                "log_disconnections",
-                "log_statement",
-                "log_line_prefix",
-                "log_destination",
-            ],
-        )
+        deciding = ("log_connections", "log_disconnections", "log_statement")
+        settings = self._read_pg_settings(conn, [*deciding, "log_line_prefix", "log_destination"], deciding)
 
         # pgaudit detection (best-effort; non-fatal on permission denied)
         pgaudit_installed = self._extension_installed(conn, "pgaudit")
@@ -689,14 +688,13 @@ class PostgresCollector:
         # log_statement='none' → AU-2 gap
         # pgaudit absent on a regulated-DB pattern → MEDIUM
         gaps: list[str] = []
-        if settings.get("log_connections", "").lower() == "off":
+        if "log_connections" in settings and settings["log_connections"].lower() in _LOG_CONNECTIONS_OFF:
             gaps.append("log_connections=off")
         if settings.get("log_disconnections", "").lower() == "off":
             gaps.append("log_disconnections=off")
         if settings.get("log_statement", "").lower() == "none":
             gaps.append("log_statement=none")
-        deciding = ("log_connections", "log_disconnections", "log_statement")
-        verdict = judge_settings(gaps, [key for key in deciding if key in unread], severity=Severity.MEDIUM)
+        verdict = judge_settings(gaps, [key for key in deciding if key not in settings], severity=Severity.MEDIUM)
 
         return [
             SecurityFinding(
@@ -729,29 +727,21 @@ class PostgresCollector:
         ]
 
     def _crypto_config_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, unread = self._read_pg_settings(
-            conn,
-            [
-                "password_encryption",
-                "ssl",
-                "ssl_min_protocol_version",
-                "ssl_ciphers",
-            ],
-        )
+        deciding = ("password_encryption", "ssl")
+        settings = self._read_pg_settings(conn, [*deciding, "ssl_min_protocol_version", "ssl_ciphers"], deciding)
 
         # Modern Postgres should be scram-sha-256 (post-10).
         # md5 is deprecated; plain is unsafe.
-        password_enc = settings.get("password_encryption", "").lower()
+        password_enc = settings.get("password_encryption", "?").lower()
         is_secure_hash = password_enc in {"scram-sha-256"}
         ssl_on = settings.get("ssl", "").lower() in {"on", "true"}
 
         gaps: list[str] = []
-        if not is_secure_hash and "password_encryption" not in unread:
+        if "password_encryption" in settings and not is_secure_hash:
             gaps.append(f"password_encryption={password_enc!r} (should be scram-sha-256)")
-        if not ssl_on and "ssl" not in unread:
+        if "ssl" in settings and not ssl_on:
             gaps.append("ssl=off (TLS not enabled at server)")
-        deciding = ("password_encryption", "ssl")
-        verdict = judge_settings(gaps, [key for key in deciding if key in unread], severity=Severity.HIGH)
+        verdict = judge_settings(gaps, [key for key in deciding if key not in settings], severity=Severity.HIGH)
 
         return [
             SecurityFinding(
@@ -818,11 +808,9 @@ class PostgresCollector:
         ]
 
     def _connection_limit_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, _unread = self._read_pg_settings(
-            conn,
-            ["max_connections", "superuser_reserved_connections"],
-        )
-        max_conn = int(settings["max_connections"]) if settings["max_connections"].isdecimal() else None
+        settings = self._read_pg_settings(conn, ["max_connections", "superuser_reserved_connections"])
+        limit = settings.get("max_connections", "")
+        max_conn = int(limit) if limit.isdecimal() else None
         shown = "unknown" if max_conn is None else max_conn
 
         return [
@@ -856,16 +844,17 @@ class PostgresCollector:
 
     # ── Helpers ─────────────────────────────────────────────────────
 
-    def _read_pg_settings(self, conn: Any, keys: list[str]) -> tuple[dict[str, str], list[str]]:
-        """Read server settings, and name the ones that could not be read.
+    def _read_pg_settings(self, conn: Any, keys: list[str], deciding: Collection[str] = ()) -> dict[str, str]:
+        """Read server settings, and leave out the ones without a value.
 
-        A setting the server does not know maps to an empty string. So does
-        one that could not be read (cloud-managed Postgres restricts certain
-        settings), and that one is recorded as an error and returned.
+        PostgreSQL does not list what the login may not see, just as it does
+        not list what the server does not have. So a missing setting is an
+        error in the run record when a check decides by it, and a warning
+        otherwise. One that the server refused is always an error.
         """
         cur = conn.cursor()
-        result: dict[str, str] = {k: "" for k in keys}
-        unread: list[str] = []
+        found: dict[str, str] = {}
+        refused: list[str] = []
         try:
             placeholders = ",".join(["%s"] * len(keys))
             try:
@@ -873,16 +862,7 @@ class PostgresCollector:
                     f"SELECT name, setting FROM pg_settings WHERE name IN ({placeholders})",
                     keys,
                 )
-                listed = {str(row[0]): str(row[1]) for row in cur.fetchall()}
-                result.update(listed)
-                unlisted = [key for key in keys if key not in listed]
-                if unlisted:
-                    # pg_settings leaves out what the login may not see, just
-                    # as it leaves out what the server does not have.
-                    self._record.warn(
-                        f"server settings: pg_settings does not list {', '.join(unlisted)}. "
-                        "The login may need the pg_read_all_settings role"
-                    )
+                found = {str(row[0]): str(row[1]) for row in cur.fetchall()}
             except Exception:
                 # Fall back to per-setting current_setting() with
                 # missing_ok so we get partial coverage.
@@ -892,15 +872,25 @@ class PostgresCollector:
                         cur.execute("SELECT current_setting(%s, true)", (key,))
                         row = cur.fetchone()
                         if row and row[0] is not None:
-                            result[key] = str(row[0])
+                            found[key] = str(row[0])
                     except Exception as e:
-                        unread.append(key)
+                        refused.append(key)
                         refusal = e
-                if unread:
-                    self._record.error(f"server settings: could not read {', '.join(unread)}: {refusal}")
-            return result, unread
+                if refused:
+                    self._record.error(f"server settings: could not read {', '.join(refused)}: {refusal}")
         finally:
             cur.close()
+        missing = [key for key in keys if key not in found and key not in refused]
+        for names, note in (
+            ([key for key in missing if key in deciding], self._record.error),
+            ([key for key in missing if key not in deciding], self._record.warn),
+        ):
+            if names:
+                note(
+                    f"server settings: the server does not list {', '.join(names)}. "
+                    "The login may need the pg_read_all_settings role"
+                )
+        return {key: found[key] for key in keys if key in found}
 
     def _extension_installed(self, conn: Any, ext_name: str) -> bool | None:
         """Whether an extension is installed, or ``None`` when that could not be read."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from evidentia_core.audit.provenance import CollectionManifest
@@ -57,6 +58,13 @@ class RunRecord:
         if isinstance(reported, int) and not isinstance(reported, bool) and reported > read:
             self.error(f"{what}: read {read} of {reported} that the source reports")
 
+    def objects(self, entries: Sequence[Any], what: str) -> list[dict[str, Any]]:
+        """Return the entries that are JSON objects, and record an error that counts the others."""
+        found = [entry for entry in entries if isinstance(entry, dict)]
+        if lost := len(entries) - len(found):
+            self.error(f"{what}: {lost} of {len(entries)} entries were not JSON objects, so they were not read")
+        return found
+
     def warn(self, message: str) -> None:
         _append_once(self.warnings, message)
 
@@ -71,6 +79,12 @@ class RunRecord:
             "errors": list(self.errors),
             "validation": validation_for(collector_id),
         }
+
+
+def listed(names: Sequence[str], shown: int = 5) -> str:
+    """Name the first few and count the rest, so that a message stays readable."""
+    more = f" and {len(names) - shown} more" if len(names) > shown else ""
+    return ", ".join(names[:shown]) + more
 
 
 def _append_once(values: list[str], value: str) -> None:

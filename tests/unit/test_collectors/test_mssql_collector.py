@@ -75,6 +75,8 @@ def _baseline_responses() -> dict[str, Any]:
         ),
         # _probe_write_privilege
         "IS_SRVROLEMEMBER('sysadmin')": (0, 0, 0),
+        # _held_permissions: VIEW ANY DEFINITION, VIEW ANY DATABASE
+        "HAS_PERMS_BY_NAME": (1, 1),
         # _privilege_grant_findings — match BEFORE the broader
         # sys.server_principals key since this query contains
         # "sys.server_role_members rm JOIN sys.server_principals r"

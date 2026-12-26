@@ -16,7 +16,7 @@ public-surface walkthrough and credential handling.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from evidentia_core.audit import (
@@ -49,6 +49,7 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._mfa_share import NOT_DETERMINED, PASSED, failed, judge_share
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.google_workspace.mapping import (
     ADMIN_2SV_MAPPINGS,
@@ -94,15 +95,20 @@ RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 # The Directory API `fields` mask (developers.google.com, fetched
 # 2026-09-06): keeps the response to exactly the fields this collector
-# reads, which also keeps quota usage down on large tenants.
+# reads, which also keeps quota usage down on large tenants. `kind` tells an
+# empty page, where Google may leave `users` out, from an answer of another sort.
 _DIRECTORY_FIELDS = (
-    "nextPageToken,users(id,primaryEmail,suspended,suspensionReason,"
+    "kind,nextPageToken,users(id,primaryEmail,suspended,suspensionReason,"
     "archived,isAdmin,isDelegatedAdmin,isEnrolledIn2Sv,isEnforcedIn2Sv,"
     "lastLoginTime,creationTime,orgUnitPath)"
 )
 
 _DIRECTORY_PATH = "/admin/directory/v1/users"
 _REPORTS_LOGIN_PATH = "/admin/reports/v1/activity/users/all/applications/login"
+
+# What an answer says it is. Google's description of the Reports API gives two forms.
+_DIRECTORY_KINDS = ("admin#directory#users",)
+_REPORTS_KINDS = ("admin#reports#activities", "reports#activities")
 
 # Reports API login event names the collector treats as suspicious. Every
 # event name seen is counted in `by_event`; this subset drives severity.
@@ -204,28 +210,42 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "title": "Directory and Reports enumeration are capped",
         "description": (
             "max_users and max_login_events truncate very large tenants at "
-            "an operator-configured ceiling. The user-inventory and "
-            "login-activity findings both record `truncated`, and the run "
-            "manifest is incomplete and names the limit, so a reviewer can "
-            "tell a capped run from a complete one."
+            "an operator-configured ceiling. The user-inventory, 2-Step "
+            "Verification and login-activity findings record `truncated`, "
+            "and the run manifest is incomplete and names the limit, so a "
+            "reviewer can tell a capped run from a complete one. A 2-Step "
+            "Verification check cannot pass on a capped user list."
         ),
     },
 ]
 
 
+def _rows(body: dict[str, Any], key: str, kinds: tuple[str, ...]) -> list[Any] | None:
+    """The list of one page, or ``None`` when the answer is no page of this kind.
+
+    Google may leave an empty list out. Only an answer that says what it is
+    can mean by this that there is nothing.
+    """
+    if key not in body and body.get("kind") in kinds:
+        return []
+    rows = body.get(key)
+    return rows if isinstance(rows, list) else None
+
+
 def _parse_timestamp(value: Any) -> datetime | None:
-    """Parse an RFC 3339 Google timestamp; unparseable values are skipped.
+    """Parse an RFC 3339 Google timestamp.
 
     Returns ``None`` for a missing, non-string, or unparseable value
-    rather than raising: an unparseable timestamp is skipped, never
-    counted toward a finding.
+    rather than raising. The callers record the accounts that they could
+    not judge for that reason.
     """
     if not isinstance(value, str) or not value:
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _is_active(user: dict[str, Any]) -> bool:
@@ -238,14 +258,18 @@ def _never_signed_in(user: dict[str, Any]) -> bool:
 
     Missing lastLoginTime, or a lastLoginTime year before 1971, both mean
     never signed in: Google's sentinel for the never-signed-in case is
-    the 1970-01-01 epoch timestamp.
+    the 1970-01-01 epoch timestamp. A value that cannot be read means neither.
     """
-    last_login = _parse_timestamp(user.get("lastLoginTime"))
-    return last_login is None or last_login.year < 1971
+    if not user.get("lastLoginTime"):
+        return True
+    last_login = _parse_timestamp(user["lastLoginTime"])
+    return last_login is not None and last_login.year < 1971
 
 
-def _is_inactive(user: dict[str, Any], threshold: datetime) -> bool:
+def _is_inactive(user: dict[str, Any], threshold: datetime) -> bool | None:
     """Return True when an active account is inactive against the threshold.
+
+    ``None`` means that the time which decides it cannot be read.
 
     Inactive means active, and either (never signed in, with a
     creationTime older than the threshold) or (has signed in before, with
@@ -256,11 +280,12 @@ def _is_inactive(user: dict[str, Any], threshold: datetime) -> bool:
     """
     if not _is_active(user):
         return False
-    if _never_signed_in(user):
-        created = _parse_timestamp(user.get("creationTime"))
-        return created is not None and created < threshold
-    last_login = _parse_timestamp(user.get("lastLoginTime"))
-    return last_login is not None and last_login < threshold
+    deciding = _parse_timestamp(user.get("creationTime" if _never_signed_in(user) else "lastLoginTime"))
+    return None if deciding is None else deciding < threshold
+
+
+def _active_super_admins(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [user for user in users if user.get("isAdmin") and _is_active(user)]
 
 
 def _sample_emails(users: list[dict[str, Any]]) -> list[str]:
@@ -383,10 +408,11 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
     def _fetch_directory_users(self, record: RunRecord) -> tuple[list[dict[str, Any]], bool]:
         """Paginate the Directory API's users.list until exhausted or max_users.
 
-        The second value says whether the list may be cut short. Why goes
-        into ``record``.
+        The second value says whether users may be missing from the list. Why
+        goes into ``record``.
         """
         users: list[dict[str, Any]] = []
+        lost = False
         page_token: str | None = None
         page_index = 0
         while True:
@@ -400,7 +426,12 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 params["pageToken"] = page_token
             data = self._get_retrying(_DIRECTORY_PATH, **params)
             page_index += 1
-            page_users = data.get("users") or []
+            rows = _rows(data, "users", _DIRECTORY_KINDS)
+            if rows is None:
+                record.error("users: the Directory API answered without a list of users")
+                return users, True
+            page_users = record.objects(rows, "users")
+            lost = lost or len(page_users) < len(rows)
             _log.info(
                 action=EventAction.COLLECT_PAGE_FETCHED,
                 message=(f"Google Workspace Directory page {page_index} fetched: {len(page_users)} user(s)"),
@@ -417,7 +448,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             if record.reached("max_users", self._max_users, len(users), more=bool(next_token), what="users"):
                 return users[: self._max_users], True
             if not next_token:
-                return users, False
+                return users, lost
             if next_token == page_token:
                 # Stuck-token guard (the sibling SaaS collectors carry the
                 # same defense): a page that hands back the token it was
@@ -437,6 +468,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         """Paginate the Reports API's login activity feed, like the directory."""
         start_time = (self._now - timedelta(days=self._login_window_days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         events: list[dict[str, Any]] = []
+        lost = False
         page_token: str | None = None
         page_index = 0
         while True:
@@ -445,7 +477,12 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 params["pageToken"] = page_token
             data = self._get_retrying(_REPORTS_LOGIN_PATH, **params)
             page_index += 1
-            page_items = data.get("items") or []
+            rows = _rows(data, "items", _REPORTS_KINDS)
+            if rows is None:
+                record.error("login-activity: the Reports API answered without a list of events")
+                return events, True
+            page_items = record.objects(rows, "login-activity")
+            lost = lost or len(page_items) < len(rows)
             _log.info(
                 action=EventAction.COLLECT_PAGE_FETCHED,
                 message=(f"Google Workspace Reports page {page_index} fetched: {len(page_items)} event(s)"),
@@ -463,7 +500,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             if record.reached("max_login_events", limit, len(events), more=bool(next_token), what="login-activity"):
                 return events[:limit], True
             if not next_token:
-                return events, False
+                return events, lost
             if next_token == page_token:
                 _log.warning(
                     action=EventAction.COLLECT_ABORTED,
@@ -618,13 +655,24 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         """Fetch the Directory users once and derive the five Directory findings."""
         users, truncated = self._fetch_directory_users(record)
         self._last_directory_scanned = len(users)
+        if not truncated and not _active_super_admins(users):
+            record.error(
+                f"users: no active super admin among the {len(users)} listed, "
+                "and every account has one, so the token does not see all users"
+            )
+            truncated = True
+        gap = ""
+        if truncated:
+            limit = f"cut short at max_users={self._max_users}"
+            gap = f"user list {limit if 'max_users' in record.limits else 'incomplete'}"
+
         findings: list[SecurityFinding] = [
             self._user_inventory_finding(users, truncated, context),
         ]
-        findings.extend(self._inactive_accounts_finding(users, context))
+        findings.extend(self._inactive_accounts_finding(users, context, record))
         findings.append(self._admin_accounts_finding(users, context))
-        findings.append(self._admin_2sv_finding(users, context))
-        findings.append(self._two_sv_enrollment_finding(users, context))
+        findings.append(self._admin_2sv_finding(users, gap, context))
+        findings.append(self._two_sv_enrollment_finding(users, gap, context))
         return findings
 
     def _login_activity_findings(self, context: CollectionContext, record: RunRecord) -> list[SecurityFinding]:
@@ -637,6 +685,8 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         """
         events, truncated = self._fetch_login_events(record)
         self._last_login_scanned = len(events)
+        if truncated and not events:
+            return []
         return [self._login_activity_finding(events, truncated, context)]
 
     def _user_inventory_finding(
@@ -690,10 +740,16 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
         )
 
     def _inactive_accounts_finding(
-        self, users: list[dict[str, Any]], context: CollectionContext
+        self, users: list[dict[str, Any]], context: CollectionContext, record: RunRecord
     ) -> list[SecurityFinding]:
         threshold = self._now - timedelta(days=self._inactive_threshold_days)
         inactive = [u for u in users if _is_inactive(u, threshold)]
+        if not_judged := sum(_is_inactive(u, threshold) is None for u in users):
+            active = sum(_is_active(u) for u in users)
+            record.error(
+                f"inactive accounts: {not_judged} of {active} active users have no readable sign-in or "
+                "creation time, so nobody can tell whether they are inactive"
+            )
         if not inactive:
             return []
         count = len(inactive)
@@ -768,30 +824,36 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
             },
         )
 
-    def _admin_2sv_finding(self, users: list[dict[str, Any]], context: CollectionContext) -> SecurityFinding:
-        active_super_admins = [u for u in users if u.get("isAdmin") and _is_active(u)]
+    def _admin_2sv_finding(self, users: list[dict[str, Any]], gap: str, context: CollectionContext) -> SecurityFinding:
+        """Judge the active super admins. ``gap`` says why users may be missing from the list."""
+        active_super_admins = _active_super_admins(users)
         without_2sv = [u for u in active_super_admins if not u.get("isEnrolledIn2Sv")]
         not_enforced = [u for u in active_super_admins if not u.get("isEnforcedIn2Sv")]
-        any_without = len(without_2sv) > 0
+        if without_2sv:
+            verdict = failed(Severity.HIGH)
+        elif gap:
+            verdict = NOT_DETERMINED
+        else:
+            verdict = PASSED
+        counted = "no active super admin seen"
+        if active_super_admins:
+            counted = f"{len(without_2sv)} of {len(active_super_admins)} active super admin(s) not enrolled"
+        more = f"There may be more: {gap}. " if gap else ""
 
         return SecurityFinding(
-            title=(
-                f"Google Workspace super admin 2-Step Verification: "
-                f"{len(without_2sv)} of {len(active_super_admins)} active "
-                "super admin(s) not enrolled"
-            ),
+            title=verdict.title("Google Workspace super admin 2-Step Verification", counted, gap),
             description=(
                 f"{len(without_2sv)} of {len(active_super_admins)} active "
                 f"super admin account(s) for customer {self._customer} do "
                 f"not have isEnrolledIn2Sv set; {len(not_enforced)} do not "
-                "have isEnforcedIn2Sv set. IA-2 requires multi-factor "
+                f"have isEnforcedIn2Sv set. {more}IA-2 requires multi-factor "
                 "authentication for privileged accounts; an unenrolled "
                 "super admin is the highest-value target in the tenant and "
                 "should be remediated first."
             ),
-            severity=Severity.HIGH if any_without else Severity.INFORMATIONAL,
-            status=(FindingStatus.ACTIVE if any_without else FindingStatus.RESOLVED),
-            compliance_status=(ComplianceStatus.FAIL if any_without else ComplianceStatus.PASS),
+            severity=verdict.severity,
+            status=verdict.status,
+            compliance_status=verdict.compliance_status,
             source_system=SOURCE_SYSTEM,
             source_finding_id=f"admin-2sv:{context.source_system_id}",
             resource_type="GoogleWorkspace::Customer",
@@ -803,48 +865,38 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 "super_admins_without_2sv": len(without_2sv),
                 "super_admins_not_enforced": len(not_enforced),
                 "sample_without_2sv": _sample_emails(without_2sv),
+                "truncated": bool(gap),
             },
         )
 
-    def _two_sv_enrollment_finding(self, users: list[dict[str, Any]], context: CollectionContext) -> SecurityFinding:
+    def _two_sv_enrollment_finding(
+        self, users: list[dict[str, Any]], gap: str, context: CollectionContext
+    ) -> SecurityFinding:
+        """Judge all active users. ``gap`` says why users may be missing from the list."""
         active = [u for u in users if _is_active(u)]
         enrolled = [u for u in active if u.get("isEnrolledIn2Sv")]
         enforced = [u for u in active if u.get("isEnforcedIn2Sv")]
         n_active = len(active)
 
-        enrollment_rate: float | None
-        enforcement_rate: float | None
-        if n_active == 0:
-            enrollment_rate = None
-            enforcement_rate = None
-            severity = Severity.INFORMATIONAL
-            status = FindingStatus.RESOLVED
-            compliance = ComplianceStatus.UNKNOWN
-        else:
-            enrollment_rate = round(len(enrolled) / n_active, 4)
-            enforcement_rate = round(len(enforced) / n_active, 4)
-            if enrollment_rate < 0.80:
-                severity = Severity.HIGH
-            elif enrollment_rate < 0.95:
-                severity = Severity.MEDIUM
-            else:
-                severity = Severity.INFORMATIONAL
-            status = FindingStatus.ACTIVE if enrollment_rate < 0.95 else FindingStatus.RESOLVED
-            compliance = ComplianceStatus.PASS if enrollment_rate >= 0.95 else ComplianceStatus.FAIL
+        verdict = judge_share(len(enrolled), n_active - len(enrolled), 0, more_users=bool(gap))
+        enrollment_rate = round(len(enrolled) / n_active, 4) if n_active else None
+        enforcement_rate = round(len(enforced) / n_active, 4) if n_active else None
         pct = f"{enrollment_rate * 100:.1f}%" if enrollment_rate is not None else "n/a"
+        counted = f"{len(enrolled)}/{n_active} active users ({pct})"
+        more = f"There may be more: {gap}. " if gap else ""
 
         return SecurityFinding(
-            title=(f"Google Workspace 2-Step Verification enrollment: {len(enrolled)}/{n_active} active users ({pct})"),
+            title=verdict.title("Google Workspace 2-Step Verification enrollment", counted, gap),
             description=(
                 f"{len(enrolled)} of {n_active} active account(s) for "
                 f"customer {self._customer} have isEnrolledIn2Sv set ({pct}); "
-                f"{len(enforced)} have isEnforcedIn2Sv set. IA-2 requires "
+                f"{len(enforced)} have isEnforcedIn2Sv set. {more}IA-2 requires "
                 "multi-factor authentication; an enrollment rate below 95% "
                 "indicates partial coverage and warrants operator follow-up."
             ),
-            severity=severity,
-            status=status,
-            compliance_status=compliance,
+            severity=verdict.severity,
+            status=verdict.status,
+            compliance_status=verdict.compliance_status,
             source_system=SOURCE_SYSTEM,
             source_finding_id=f"2sv-enrollment:{context.source_system_id}",
             resource_type="GoogleWorkspace::Customer",
@@ -857,6 +909,7 @@ class GoogleWorkspaceCollector(BaseSaaSCollector):
                 "enforced": len(enforced),
                 "enrollment_rate": enrollment_rate,
                 "enforcement_rate": enforcement_rate,
+                "truncated": bool(gap),
             },
         )
 

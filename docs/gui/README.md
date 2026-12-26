@@ -207,7 +207,10 @@ Under the hood the control posts the in-memory report to
 second serialization implementation) and streams the bytes back with a
 `Content-Disposition: attachment` header. An export from the console is therefore
 byte-for-byte what `evidentia gap analyze --format <id>` produces on the same
-report. The dropdown offers the same eight formats the CLI honors:
+report. It sends no collector findings, so an OSCAL AR from the console holds no
+evidence. An API client can add them in `findings`, with the records of the runs
+that collected them in `collection_manifests`. The dropdown offers the same eight
+formats the CLI honors:
 
 | Format | `--format` id | Notes |
 | --- | --- | --- |

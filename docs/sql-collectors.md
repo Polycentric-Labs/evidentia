@@ -7,13 +7,20 @@ from running SQL databases and emit `SecurityFinding` objects mapped
 to NIST 800-53 Rev 5 controls. Each adapter is a separate optional
 extra so you only install what you need.
 
-| Adapter | Extra | Driver | DB versions tested |
+| Adapter | Extra | Driver | DB versions targeted |
 |---|---|---|---|
 | PostgreSQL | `[sql-postgres]` | `psycopg[binary]>=3.1` | 14, 15, 16 |
 | MySQL / MariaDB | `[sql-mysql]` | `PyMySQL>=1.1` | MySQL 8.0+, MariaDB 10.x+ |
 | SQLite | `[sql-sqlite]` (empty) | stdlib `sqlite3` | 3.x (stdlib) |
 | MS SQL Server | `[sql-mssql]` | `pyodbc>=5.0` + ODBC Driver 18 | 2017, 2019, 2022, Azure SQL |
 | Oracle | `[sql-oracle]` | `oracledb>=2.0` (thin) | 19c, 21c, 23c, Database Free |
+
+The queries are written for these versions. The adapters are checked against
+recorded or authored responses, not against live servers, and every run record
+says so in `validation`
+([what the field means](api-stability.md#collection-run-record-v014-provisional)).
+The repository also has one optional test that runs the PostgreSQL adapter
+against a `postgres:16-alpine` container.
 
 Or pull all five at once with the umbrella `[sql]` extra.
 
@@ -59,6 +66,16 @@ A query the server refuses is recorded as an error in the
 `CollectionManifest`, and the run is then incomplete. A check that
 depends on a value nobody could read is `UNKNOWN`, never a pass or a
 fail, unless another setting already proves a gap.
+
+Two servers leave rows out instead of refusing the query:
+
+- PostgreSQL does not list a setting that the login may not see. When a
+  check decides by that setting, it counts as unread. For any other
+  setting the run record has a warning.
+- SQL Server returns fewer rows from its catalog views. The collector
+  therefore asks first whether the login has `VIEW ANY DEFINITION` and
+  `VIEW ANY DATABASE`. Without them the run is incomplete, and a check
+  passes or fails only on what the server did show.
 
 ### Secret handling
 
@@ -215,13 +232,18 @@ collector focuses on file + extension-level evidence:
   standalone download from Microsoft.
 - Required privileges: `GRANT VIEW SERVER STATE TO evidentia_reader;`
   + `GRANT VIEW ANY DEFINITION TO evidentia_reader;` plus
-  `db_datareader` membership on each database in scope.
+  `db_datareader` membership on each database in scope. The login also
+  needs `VIEW ANY DATABASE`, which SQL Server grants to every login
+  unless it was revoked.
 - Collected evidence: `sys.server_principals` + `sys.database_principals`
   for AC-2 inventory, `sys.server_role_members` for sysadmin
   count, `sys.server_audits` + `is_state_enabled` for AU-2,
   `sys.dm_database_encryption_keys.encryption_state` for TDE
   (state=3 means encrypted), `CONNECTIONPROPERTY` for connection
-  encryption posture.
+  encryption posture. The TDE check passes only when every user
+  database is in state 3. A database that is still being encrypted or
+  decrypted fails it, and during a change of its key or of the key's
+  protection the check is `UNKNOWN`.
 - BLIND_SPOTS:
   - `EVIDENTIA-MSSQL-EXTENDED-EVENTS` — XE sessions used for
     audit are not enumerated; out-of-band collection required
@@ -292,8 +314,19 @@ Append `?sslmode=require` to the connection URI.
 Some `SHOW VARIABLES` outputs are restricted on RDS / Aurora /
 Cloud SQL. When a variable cannot be read, the run is incomplete, its
 record names the variable, and the check that needs it is `UNKNOWN`.
-A variable the server does not have, such as one of an audit plugin
-that is not loaded, counts as not set.
+
+A variable the server does not have is no error, but it is no evidence
+either. MySQL 8.4, for example, no longer has `have_ssl` and
+`default_authentication_plugin`. The run record names such a variable
+as a warning, and the check uses the variables that answer the same
+question: `tls_version` and `require_secure_transport` for TLS,
+`authentication_policy` for the password plugin. If the server has none
+of them, the check is `UNKNOWN`. The variables of an audit plugin that
+is not loaded decide nothing and are left out.
+
+The encryption-at-rest check looks for `keyring_file_data`, a variable
+of the `keyring_file` plugin that MySQL 8.4 no longer has. With any other
+keyring the check is `UNKNOWN`, unless table encryption is off.
 
 ### MSSQL: `[Microsoft][ODBC Driver Manager] Data source name not found`
 

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import get_args
 
 import pytest
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.incident_clock._contracts import IncidentClockManifest
 from evidentia_collectors.registries._contracts import RegistryManifest
+from evidentia_collectors.retention._contracts import COLLECTOR_ID as RETENTION_COLLECTOR_ID
 from evidentia_collectors.retention._contracts import _StrictManifest
+from evidentia_collectors.scap._contracts import ScapCollectionManifest
 from evidentia_collectors.validation import validation_for
 from evidentia_core.audit.provenance import CollectionManifest
+from evidentia_core.oscal import collection_runs
 from pydantic import ValidationError
 
 _PUBLISHED_KEYS = {
@@ -147,6 +151,20 @@ def test_closed_results_keep_the_manifest_keys_they_published(model: type[Collec
     assert set(model.model_fields) == _PUBLISHED_KEYS
     for mode in ("validation", "serialization"):
         assert set(model.model_json_schema(mode=mode)["properties"]) == _PUBLISHED_KEYS
+
+
+def test_the_export_knows_every_record_that_has_no_place_for_a_limit() -> None:
+    """It calls any other record without ``truncated`` one whose completeness is not recorded."""
+    assert set(ScapCollectionManifest.model_fields) == _PUBLISHED_KEYS
+    closed = {
+        RETENTION_COLLECTOR_ID,
+        *(
+            collector_id
+            for model in (IncidentClockManifest, RegistryManifest, ScapCollectionManifest)
+            for collector_id in get_args(model.model_fields["collector_id"].annotation)
+        ),
+    }
+    assert closed == collection_runs._SILENT_ABOUT_LIMITS
 
 
 @pytest.mark.parametrize("key", ["truncated", "truncated_by", "validation"])

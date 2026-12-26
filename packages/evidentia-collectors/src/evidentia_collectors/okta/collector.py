@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -42,6 +43,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._mfa_share import judge_share
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.okta.mapping import (
     INACTIVE_ACCOUNT_MAPPINGS,
@@ -68,6 +70,13 @@ DEFAULT_MAX_USERS = 10_000
 # reset. After this many in a row Okta has stopped answering, and asking for
 # each remaining user would take hours without an answer.
 _MFA_FAILURES_BEFORE_STOPPING = 3
+
+# Factor states in which nobody is asked for the factor. Okta's API description
+# says that a pending factor still needs an activation to complete the
+# enrollment. It also lists ENROLLED, but not what that means, so a state that
+# is neither here nor ACTIVE decides nothing about the user.
+_FACTOR_NOT_FINISHED = "PENDING_ACTIVATION"
+_FACTOR_NOT_USABLE = frozenset({_FACTOR_NOT_FINISHED, "DISABLED", "EXPIRED", "INACTIVE", "NOT_SETUP"})
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -167,24 +176,38 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "instead of the whole run failing. The MFA check asks for "
             "the factors of each active user: a user whose lookup fails "
             "counts as unknown, and the check stops asking after three "
-            "such failures in a row."
+            "such failures in a row. It passes or fails only when the "
+            "unknown users cannot change the result."
         ),
     },
     {
         "id": "EVIDENTIA-OKTA-USER-MFA-FACTOR-LIFECYCLE",
         "title": ("MFA factor lifecycle (PENDING_ACTIVATION) state"),
         "description": (
-            "Users with factors in PENDING_ACTIVATION (enrolled "
-            "but not yet verified) are reported as enrolled but "
-            "have a finite window to complete activation before "
-            "the factor lapses. The collector reports the count "
-            "but cannot judge per-user activation deadlines."
+            "A factor in PENDING_ACTIVATION cannot be used yet, because "
+            "the user has not finished the enrollment. A user who has "
+            "nothing else counts as without MFA, and the finding gives "
+            "the number of these users apart. The collector cannot judge "
+            "how long an activation stays open. Okta also lists a factor "
+            "state ENROLLED without saying what it means: a user who has "
+            "no active factor but one in that state, or in a state that "
+            "Okta does not list, counts as unknown."
         ),
     },
 ]
 
 
 # ── Main collector class ────────────────────────────────────────────
+
+
+@dataclass
+class _Enrollment:
+    """How many of the asked users have MFA. ``not_finished`` is a part of ``without``."""
+
+    enrolled: int = 0
+    without: int = 0
+    not_finished: int = 0
+    unknown: Counter[str] = field(default_factory=Counter)
 
 
 class OktaCollector:
@@ -578,6 +601,7 @@ class OktaCollector:
 
         threshold = utc_now() - timedelta(days=self._inactive_threshold_days)
         inactive: list[dict[str, Any]] = []
+        not_judged = 0
         for u in active:
             last_login = u.get("lastLogin")
             if last_login is None:
@@ -592,7 +616,12 @@ class OktaCollector:
                 if ll_dt < threshold:
                     inactive.append(u)
             except (ValueError, TypeError):
-                continue
+                not_judged += 1
+        if not_judged:
+            self._record.error(
+                f"inactive accounts: {not_judged} of {len(active)} active users have no readable lastLogin, "
+                "so nobody can tell whether they are inactive"
+            )
 
         out: list[SecurityFinding] = []
         out.append(
@@ -741,34 +770,39 @@ class OktaCollector:
             )
         ]
 
-    def _mfa_enrollment(self, users: list[dict[str, Any]]) -> tuple[int, int, Counter[str]]:
-        """Count the users with a factor and without one, and why the others are unknown.
+    def _mfa_enrollment(self, users: list[dict[str, Any]]) -> _Enrollment:
+        """Count the users with a usable factor and without one, and why the others are unknown.
 
         A failed lookup says nothing about the user, so it counts on neither side.
         """
-        enrolled = without = failures = 0
-        unknown: Counter[str] = Counter()
+        result = _Enrollment()
+        failures = 0
         for number, user in enumerate(users):
             if failures == _MFA_FAILURES_BEFORE_STOPPING:
-                unknown[f"not asked after {failures} failures in a row"] = len(users) - number
+                result.unknown[f"not asked after {failures} failures in a row"] = len(users) - number
                 break
             user_id = user.get("id")
             if not user_id:
-                unknown["without a user id"] += 1
+                result.unknown["without a user id"] += 1
                 continue
             try:
                 factors = self._list(f"/api/v1/users/{user_id}/factors", what="MFA factors")
             except (OktaConnectionError, OktaQueryError) as exc:
                 failures = failures + 1 if _is_retryable(exc) else 0
                 status = getattr(exc, "status_code", None)
-                unknown[f"HTTP {status}" if status else "without a usable answer"] += 1
+                result.unknown[f"HTTP {status}" if status else "without a usable answer"] += 1
                 continue
             failures = 0
-            if any(f.get("status") in {"ACTIVE", "PENDING_ACTIVATION"} for f in factors):
-                enrolled += 1
+            states = {str(f.get("status")) for f in factors}
+            unexplained = sorted(states - _FACTOR_NOT_USABLE)
+            if "ACTIVE" in states:
+                result.enrolled += 1
+            elif unexplained:
+                result.unknown[f"with a factor in state {unexplained[0]}"] += 1
             else:
-                without += 1
-        return enrolled, without, unknown
+                result.without += 1
+                result.not_finished += _FACTOR_NOT_FINISHED in states
+        return result
 
     def _mfa_findings(self, context: CollectionContext) -> list[SecurityFinding]:
         active = [u for u in self._users_of_this_run() if u.get("status") == "ACTIVE"]
@@ -778,49 +812,57 @@ class OktaCollector:
                 "max_mfa_users", self._max_mfa_users, len(asked), more=len(active) > len(asked), what="MFA factors"
             )
 
-        enrolled, without, causes = self._mfa_enrollment(asked)
+        counted = self._mfa_enrollment(asked)
+        enrolled, without, not_finished = counted.enrolled, counted.without, counted.not_finished
         known = enrolled + without
-        unknown = causes.total()
+        unknown = counted.unknown.total()
         self._mfa_users_asked = len(asked)
         self._mfa_users_known = known
         if unknown:
-            listed = ", ".join(f"{count} {cause}" for cause, count in causes.items())
+            listed = ", ".join(f"{count} {cause}" for cause, count in counted.unknown.items())
             self._record.error(f"MFA factors: unknown for {unknown} of {len(asked)} active users ({listed})")
 
-        # The rate counts the known users only. With none it does not exist,
-        # and neither does a pass or a fail.
+        limits = (("max_users", self._max_users), ("max_mfa_users", self._max_mfa_users))
+        reached = " and ".join(f"{name}={value}" for name, value in limits if name in self._record.limits)
+        gap = f"cut short at {reached}" if reached else ""
+        verdict = judge_share(
+            enrolled,
+            without,
+            unknown + len(active) - len(asked),
+            more_users="max_users" in self._record.limits,
+        )
+
+        # The rate counts the known users only. With none it does not exist.
         rate = enrolled / known if known else None
         if rate is None:
             summary = f"unknown for {unknown} active users" if unknown else "no active users"
-            verdict = "None of them could be checked, so IA-2 cannot be assessed from this run."
-            compliance_status, severity = ComplianceStatus.UNKNOWN, Severity.MEDIUM
+            meaning = "None of them could be checked, so IA-2 cannot be assessed from this run."
         else:
-            summary = f"{enrolled}/{known} active users ({rate * 100:.1f}%)"
+            summary = f"{enrolled}/{known} {'known ' if unknown else ''}active users ({rate * 100:.1f}%)"
+            if not_finished:
+                summary += f", enrollment not finished for {not_finished}"
             if unknown:
                 summary += f", {unknown} unknown"
-            verdict = (
-                f"The enrollment rate of the known users is {rate * 100:.1f}%. IA-2 requires MFA for "
-                "privileged and remote access; a rate below 95% indicates partial coverage and "
-                "warrants operator follow-up."
+            meaning = f"The enrollment rate of the known users is {rate * 100:.1f}%. " + (
+                "The other users could change the result, so IA-2 cannot be assessed from this run."
+                if verdict.is_open
+                else "IA-2 requires MFA for privileged and remote access; a rate below 95% indicates "
+                "partial coverage and warrants operator follow-up."
             )
-            # Below 95% fails the IA-2 MFA check.
-            if rate >= 0.95:
-                compliance_status, severity = ComplianceStatus.PASS, Severity.INFORMATIONAL
-            else:
-                compliance_status = ComplianceStatus.FAIL
-                severity = Severity.HIGH if rate < 0.80 else Severity.MEDIUM
 
+        started = f", of whom {not_finished} started an enrollment without finishing it" if not_finished else ""
         return [
             SecurityFinding(
-                title=f"Okta MFA enrollment: {summary}",
+                title=verdict.title("Okta MFA enrollment", summary, gap),
                 description=(
-                    f"Asked for the MFA factors of {len(asked)} of {len(active)} active users. "
-                    f"With at least one factor in ACTIVE or PENDING_ACTIVATION state: {enrolled}. "
-                    f"Without one: {without}. Unknown: {unknown}. {verdict}"
+                    f"Set out to read the MFA factors of {len(asked)} of {len(active)} active users"
+                    f"{f', {gap}' if gap else ''}. "
+                    f"With at least one factor in ACTIVE state: {enrolled}. "
+                    f"Without one: {without}{started}. Unknown: {unknown}. {meaning}"
                 ),
-                severity=severity,
-                status=(FindingStatus.RESOLVED if compliance_status is ComplianceStatus.PASS else FindingStatus.ACTIVE),
-                compliance_status=compliance_status,
+                severity=verdict.severity,
+                status=verdict.status,
+                compliance_status=verdict.compliance_status,
                 source_system="okta",
                 source_finding_id=(f"mfa-enrollment:{context.source_system_id}"),
                 resource_type="Okta::Org",
@@ -832,6 +874,7 @@ class OktaCollector:
                     "sample_size": len(asked),
                     "users_with_factors": enrolled,
                     "users_without_factors": without,
+                    "users_enrollment_not_finished": not_finished,
                     "users_unknown": unknown,
                     "enrollment_rate": None if rate is None else round(rate, 4),
                 },

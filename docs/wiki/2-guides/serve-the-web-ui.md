@@ -203,7 +203,9 @@ produces; a failed export surfaces the server's error message inline.
 
 Because every format is the engine's own emitter, an export from the UI is
 byte-for-byte what you'd get from the CLI's `evidentia gap analyze --format <id>`
-on the same report.
+on the same report. The UI sends no collector findings, so an OSCAL AR from here
+holds no evidence. To embed some, use the CLI
+([Folding in collector findings](run-gap-analysis.md#folding-in-collector-findings)).
 
 ## Step 5 — Stop the server
 
@@ -240,7 +242,9 @@ external state beyond the gap-store files it already wrote.
 - **`POST /api/gap/export` returns 400** — the request must carry exactly one of
   an inline `report` or a `report_key`, and a supported `format`. The in-browser
   control always sends the current in-memory report, so this surfaces only for
-  hand-crafted API calls.
+  hand-crafted API calls. With `oscal-ar` a request may also carry `findings` and
+  their run records in `collection_manifests`. Any other format refuses them, and
+  a run record that does not belong to the findings is refused as well.
 - **Port already in use** — pass a different `--port` (for example
   `evidentia serve --port 8137`).
 - **`/api/*` returns 401** — you started the server with `--auth-token-file`;

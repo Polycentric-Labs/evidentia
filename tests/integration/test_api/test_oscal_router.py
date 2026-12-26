@@ -146,6 +146,21 @@ class TestVerifyValidAR:
         assert body["signature_valid"] is None
         assert body["sigstore_signature_valid"] is None
 
+    def test_the_response_says_whether_the_evidence_is_complete(self, oscal_client: TestClient) -> None:
+        r = oscal_client.post("/api/oscal/verify", json={"content": json.dumps(_valid_ar_doc())})
+        assert r.status_code == 200, r.text
+        completeness = r.json()["collection_completeness"]
+        # The finding came without a run record, so nobody can say.
+        assert completeness["value"] == "not-recorded"
+        assert "1 embedded finding(s) came without a run record" in completeness["remarks"]
+        assert completeness["problems"] == []
+
+    def test_a_document_without_evidence_has_no_completeness(self, oscal_client: TestClient) -> None:
+        document = gap_report_to_oscal_ar(_make_report())
+        r = oscal_client.post("/api/oscal/verify", json={"content": json.dumps(document)})
+        assert r.status_code == 200, r.text
+        assert r.json()["collection_completeness"] is None
+
     def test_response_does_not_leak_temp_path(self, oscal_client: TestClient) -> None:
         """G-9: the structured result must not echo the server-side temp
         file path back to the client (no filesystem-path leak)."""
@@ -180,6 +195,22 @@ class TestVerifyTamperedAR:
         assert body["digests_valid"] is False
         assert body["digest_checks"][0]["valid"] is False
         assert body["digest_checks"][0]["expected_digest"] != body["digest_checks"][0]["actual_digest"]
+
+    def test_a_changed_completeness_statement_is_invalid(self, oscal_client: TestClient) -> None:
+        """No digest covers the property, so the digests alone would let this pass."""
+        document = _valid_ar_doc()
+        result = document["assessment-results"]["results"][0]
+        result["props"][0]["value"] = "complete"
+        r = oscal_client.post("/api/oscal/verify", json={"content": json.dumps(document)})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["overall_valid"] is False
+        assert body["digests_valid"] is True
+        assert body["errors"] == ["Collection completeness mismatch"]
+        assert body["collection_completeness"]["value"] == "not-recorded"
+        assert body["collection_completeness"]["problems"] == [
+            f"the document states complete, the evidence shows not-recorded (result {result['uuid']})"
+        ]
 
 
 # ── POST /api/oscal/verify — bad input ─────────────────────────────

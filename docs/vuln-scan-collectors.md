@@ -41,7 +41,8 @@ plus a `CollectionManifest` and one scan-report `EvidenceArtifact`.
 | `source_system` | `"nessus"` |
 | `source_finding_id` | `f"{report_name}:{host_name}:{pluginID}:{port}/{protocol}"`: the model derives the deterministic `id` from `source_system` + this string (see [collector-idempotency-audit.md](collector-idempotency-audit.md) section 4); the collector never sets `id` directly |
 | `title` | `f"{pluginName} on {host_name}:{port}/{protocol}"` |
-| `severity` | From the numeric `severity` attribute: `0` informational, `1` low, `2` medium, `3` high, `4` critical (out-of-range values clamp to the nearest end) |
+| `severity` | From the numeric `severity` attribute: `0` informational, `1` low, `2` medium, `3` high, `4` critical (out-of-range values clamp to the nearest end, and a missing one reads as informational; the manifest counts both) |
+| `raw_data` | `plugin_family`, `risk_factor`, `cve` (list), `cvss3_base_score`, `plugin_output`; `plugin_output_full_length` when the output was trimmed |
 | `compliance_status` | Left at its default (`unknown`): a vulnerability observation is not a pass/fail control check |
 | `resource_type` / `resource_id` | `"host"` / the host's IP (or its `ReportHost` name when no `host-ip` tag is present) |
 | `control_mappings` | `nist-800-53-rev5` `RA-5` (vulnerability scan output) + `SI-2` (flaw remediation input), both `subset-of` |
@@ -64,6 +65,22 @@ series against a window: see
 verdict vocabulary. A gap-free series is evidence of cadence and nothing
 more.
 
+### What makes a Nessus run incomplete
+
+The reason is in the manifest and in the evidence artifact (`is_complete`,
+`incomplete_reason`). The last column says whether the artifact still
+counts as a scan in `conmon series`.
+
+| The export shows | In the manifest | Counts as a scan |
+|---|---|---|
+| Some hosts without a readable `HOST_END` | An error with their number, and a warning with their names | Yes |
+| No host with a readable `HOST_END` | The same | No |
+| No host at all | An error | No |
+| Items without a readable `severity` or `port`, or with a `severity` outside 0 to 4 | An error with their number; the findings are kept | Yes |
+
+Plugin output trimmed to `plugin_output_max_chars` leaves the run complete.
+The number of trimmed outputs is in `warnings`.
+
 ### Blind spots
 
 ```sh
@@ -84,9 +101,9 @@ python -c "from evidentia_collectors.nessus import BLIND_SPOTS; \
   looks identical, on the wire, to a scan against a current one.
 - **A partial scan still produces a report.** A scan that times out or is
   manually stopped still exports whatever it collected before the
-  interruption. The manifest's `is_complete` flag reflects only whether
-  every host in *this* export has a parseable `HOST_END`, not whether the
-  scan covered everything the policy intended.
+  interruption. The manifest's `is_complete` flag reflects only what
+  *this* export shows, not whether the scan covered everything the policy
+  intended.
 
 ### Security notes
 
@@ -147,6 +164,8 @@ results all come from the inner report.
 | `<threat>` (Log/Low/Medium/High/Critical), `<severity>` (float) | Severity; see the mapping table below |
 | `<qod><value>` | Quality of Detection percentage |
 | `<description>` | Fallback description when the NVT `summary` tag is absent |
+| `<scan_run_status>`, `<results start max>`, `<result_count>` (`<compliance_count>` in an audit), `<hosts><count>`, `<errors><count>` | What the report says about its own completeness; see [below](#what-makes-a-greenbone-run-incomplete) |
+| `<filters><term>` | `CollectionManifest.filters_applied["report_filter"]` |
 
 ### Finding mapping
 
@@ -160,7 +179,7 @@ results all come from the inner report.
 | `compliance_status` | Left at its default (`unknown`): a vulnerability observation is not a pass/fail control check |
 | `resource_type` / `resource_id` | `"host"` / the host's IP |
 | `control_mappings` | The same `nist-800-53-rev5` `RA-5` + `SI-2` `subset-of` mappings Nessus uses, reused directly rather than redefined |
-| `raw_data` | `family`, `cvss_base`, `cvss_base_vector`, `qod`, `cve` (list), `solution_type` |
+| `raw_data` | `family`, `cvss_base`, `cvss_base_vector`, `qod`, `cve` (list), `solution_type`; `description_full_length` when the description was trimmed |
 | `collection_context.collected_at`, `first_observed`, `last_observed` | The report's `<scan_end>` (report-level, shared by every finding); falls back to `<scan_start>`, then the collection time, with a manifest warning on either fallback |
 
 ### The evidence artifact + `conmon series`
@@ -174,6 +193,30 @@ choice: the CLI saves it by default (`--no-save-evidence` to skip); the
 API's `save_evidence` body field defaults to `true`. It reads into
 `evidentia conmon series <slug>` exactly like the Nessus artifact does;
 see [conmon-runbook.md](conmon-runbook.md#cadence-evidence-series).
+
+### What makes a Greenbone run incomplete
+
+A run is incomplete when the report itself shows that something is
+missing. The reason is in the manifest and in the evidence artifact
+(`is_complete`, `incomplete_reason`). The last column says whether the
+artifact still counts as a scan in `conmon series`: a scan that ran to its
+end counts, even when the report lists only part of it.
+
+| The report shows | In the manifest | Counts as a scan |
+|---|---|---|
+| A `<scan_run_status>` other than `Done`, such as `Stopped` or `Interrupted` (gvmd writes an end time for these scans too) | An error that names the status | No |
+| No `<scan_end>` | An error | No |
+| No scanned host and no result | An error | No |
+| One page of the results (the filter keywords `rows` and `first`) | `truncated`, with the keyword in `truncated_by` and the number of results read | Yes |
+| Fewer results than its own count, without a page limit | An error with both numbers | Yes |
+| No `<results>` section, because it was exported without details | An error | Yes |
+| Errors of the scanner, such as checks that timed out | An error with their number | Yes, if the report has a host or a result |
+| A comparison of two scans (a delta report) | An error | Yes |
+| Results without a readable severity or threat level | An error with their number; the findings are recorded as informational | Yes |
+
+Two things leave the run complete and appear in `warnings`: the number of
+results that the report's own filter left out, and the number of
+descriptions trimmed to `description_max_chars`.
 
 ### Blind spots
 
@@ -192,7 +235,8 @@ python -c "from evidentia_collectors.greenbone import BLIND_SPOTS; \
 - **Results below the report's QoD threshold are hidden.** Greenbone's
   Quality of Detection score reflects detection confidence. A report
   generated with a QoD filter never includes results under that floor;
-  this ingest sees only what the report already chose to include.
+  this ingest sees only what the report already chose to include. When the
+  report counts what its filter left out, the manifest carries the number.
 - **NVT feed staleness is not in the export.** The GMP report XML does not
   carry the NVT feed's publish or sync date; a scan against a stale feed
   looks identical, on the wire, to one run the day an NVT shipped.

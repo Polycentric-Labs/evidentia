@@ -40,6 +40,7 @@ from evidentia_core.models.finding import (
 )
 
 from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors.sql._settings import judge_settings
 from evidentia_collectors.sql.oracle.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -735,17 +736,19 @@ class OracleCollector:
     def _tde_encryption_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
         cur = conn.cursor()
         try:
-            wallet_status = ""
+            # A failed read says nothing about the wallet: Oracle answers
+            # ORA-00942 for a view that the login may not see, too.
+            wallet_status = "UNAVAILABLE"
+            wallet_read = False
             try:
                 cur.execute("SELECT status FROM v$encryption_wallet WHERE ROWNUM = 1")
                 row = cur.fetchone()
-                wallet_status = str(row[0] or "UNKNOWN") if row else "UNKNOWN"
+                if row and row[0]:
+                    wallet_status, wallet_read = str(row[0]), True
+                else:
+                    self._record.error("encryption wallet: v$encryption_wallet returned no status")
             except Exception as e:
-                # v$encryption_wallet requires Advanced Security Option;
-                # absence means unlicensed or feature-disabled. The finding
-                # says UNAVAILABLE, so the run is not incomplete for it.
-                self._record.warn(f"encryption wallet: v$encryption_wallet could not be read: {e}")
-                wallet_status = "UNAVAILABLE"
+                self._record.error(f"encryption wallet: could not read v$encryption_wallet: {e}")
 
             encrypted_tablespaces = 0
             try:
@@ -756,24 +759,32 @@ class OracleCollector:
                 raise OracleQueryError(f"Could not query dba_tablespaces: {e}") from e
 
             tde_active = wallet_status.upper() == "OPEN" or encrypted_tablespaces > 0
+            # v0.10.0: TDE inactive fails the SC-28 check;
+            # an open wallet or encrypted tablespaces pass.
+            verdict = judge_settings(
+                ["TDE inactive"] if wallet_read and not tde_active else [],
+                [] if wallet_read or tde_active else ["v$encryption_wallet"],
+                severity=Severity.MEDIUM,
+            )
+            undetermined = verdict.compliance_status == ComplianceStatus.UNKNOWN
             return [
                 SecurityFinding(
-                    title=(f"Oracle TDE: wallet={wallet_status}, {encrypted_tablespaces} encrypted tablespaces"),
+                    title=(
+                        f"Oracle TDE: wallet={wallet_status}, {encrypted_tablespaces} encrypted tablespaces"
+                        + (", not determined" if undetermined else "")
+                    ),
                     description=(
                         f"v$encryption_wallet.status = {wallet_status}; "
                         f"{encrypted_tablespaces} tablespaces have "
                         "encrypted = 'YES'. SC-28 Protection of "
                         "Information at Rest — TDE requires Oracle "
                         "Advanced Security Option (separately "
-                        "licensed). UNAVAILABLE wallet status often "
-                        "indicates the option is unlicensed or "
-                        "the wallet is unconfigured."
+                        "licensed). UNAVAILABLE means that the wallet "
+                        "status could not be read."
                     ),
-                    severity=(Severity.INFORMATIONAL if tde_active else Severity.MEDIUM),
-                    status=(FindingStatus.RESOLVED if tde_active else FindingStatus.ACTIVE),
-                    # v0.10.0: TDE inactive fails the SC-28 check;
-                    # an open wallet or encrypted tablespaces pass.
-                    compliance_status=ComplianceStatus.PASS if tde_active else ComplianceStatus.FAIL,
+                    severity=verdict.severity,
+                    status=verdict.status,
+                    compliance_status=verdict.compliance_status,
                     source_system="oracle",
                     source_finding_id=f"tde-state:{self._cached_db}",
                     resource_type="Oracle::Database",

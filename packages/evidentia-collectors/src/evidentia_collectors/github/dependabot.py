@@ -346,6 +346,11 @@ class DependabotCollector:
             "dismissed": 0,
             "auto_dismissed": 0,
         }
+        left_out = {
+            state
+            for state, included in (("dismissed", include_dismissed), ("auto_dismissed", include_auto_dismissed))
+            if not included
+        }
 
         with _log.scope(
             trace_id=run_id,
@@ -372,9 +377,7 @@ class DependabotCollector:
                     counts_by_state[state] = counts_by_state.get(state, 0) + 1
 
                     # Apply inclusion filters.
-                    if state == "dismissed" and not include_dismissed:
-                        continue
-                    if state == "auto_dismissed" and not include_auto_dismissed:
+                    if state in left_out:
                         continue
 
                     findings.append(self._alert_to_finding(alert, context))
@@ -427,7 +430,7 @@ class DependabotCollector:
                     CoverageCount(
                         resource_type=f"github-dependabot-alert-{state}",
                         scanned=count,
-                        matched_filter=count,
+                        matched_filter=0 if state in left_out else count,
                         collected=sum(1 for f in findings if (f.raw_data or {}).get("state") == state),
                     )
                     for state, count in counts_by_state.items()

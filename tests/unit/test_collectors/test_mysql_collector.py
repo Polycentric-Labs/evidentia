@@ -1,8 +1,7 @@
 """Unit tests for the MySQL evidence collector (v0.7.7 P0.2).
 
-Mocks the pymysql connection at the cursor level — no real MySQL
-required. Integration tests against a real Docker MySQL live under
-tests/integration/test_sql/test_mysql_real.py.
+Mocks the pymysql connection at the cursor level, so no real MySQL is
+required. The repository has no test against a real one.
 """
 
 from __future__ import annotations

@@ -1,8 +1,8 @@
 """Databricks evidence collector — main module (v0.7.8 P0.1).
 
 Read-only collector that surfaces compliance-relevant evidence from a
-Databricks workspace + Unity Catalog and emits NIST-mapped
-SecurityFinding objects for each observation.
+Databricks workspace and emits NIST-mapped SecurityFinding objects for
+each observation.
 
 See ``evidentia_collectors.databricks.__init__`` for the public-
 surface walkthrough + credential handling protocol.
@@ -18,13 +18,10 @@ Mirrors the v0.7.7 SQL collector pattern:
   ``evidentia_core.audit.get_logger("evidentia.collectors.databricks")``
 - Explicit ``BLIND_SPOTS`` list documenting coverage gaps
 
-v0.7.8 P0.1 ships the foundational scaffolding + ONE complete
-evidence source (Personal Access Token inventory). The other 6
-evidence sources from the v0.7.8-plan P0.1 table (workspace audit
-logs, table+column lineage, cluster compliance, network policies,
-service-principal usage, secret scopes) land in subsequent commits
-within the v0.7.8 cycle as they each require their own SQL
-warehouse plumbing or Account API auth path.
+Four lists are read: access tokens, clusters, service principals and
+secret scopes. Workspace audit logs and table lineage need a SQL
+warehouse, and network policies need the Account API. The manifest
+names those three in a warning.
 """
 
 from __future__ import annotations
@@ -55,6 +52,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.databricks.mapping import (
     CLUSTER_INIT_SCRIPT_MAPPINGS,
     CLUSTER_INVENTORY_MAPPINGS,
@@ -124,25 +122,36 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "column/table lineage (system.access.audit, "
             "system.access.column_lineage, system.access.table_lineage) "
             "require explicit USE CATALOG + SELECT grants on the "
-            "`system` catalog. Many production deployments leave this "
-            "ungranted and only metastore admins can read them. The "
-            "collector reports CollectionManifest.errors[] when a "
-            "system-table query fails with permission-denied; "
-            "operators must request the grant or run the audit-log "
-            "sub-check under a metastore-admin principal."
+            "`system` catalog, and a SQL warehouse to run the query. "
+            "The collector does not read them, and every manifest "
+            "says so in a warning. Operators must collect audit logs "
+            "and lineage separately."
         ),
     },
     {
         "id": "EVIDENTIA-DATABRICKS-PAT-MANAGEMENT-PERMISSION",
         "title": "PAT inventory requires `token_management` permission",
         "description": (
-            "Listing all workspace PATs (not just the calling user's) "
-            "requires the `token_management` workspace permission OR "
-            "workspace-admin role. Without this permission the SDK's "
-            "tokens.list() returns the calling user's tokens only. "
-            "The collector emits an EVIDENTIA-DATABRICKS-PAT-PARTIAL "
-            "finding when that's detected so operators know the "
-            "evidence is partial."
+            "The collector lists the PATs of every user through the "
+            "token management API, which Databricks reserves for "
+            "administrators. A principal without the "
+            "`token_management` permission or the workspace-admin "
+            "role is refused. The run then has no PAT evidence at "
+            "all: the manifest is incomplete, names the refused call "
+            "and carries no PAT count."
+        ),
+    },
+    {
+        "id": "EVIDENTIA-DATABRICKS-CLUSTER-TERMINATED-30-DAYS",
+        "title": "Clusters terminated more than 30 days ago are not listed",
+        "description": (
+            "The clusters API returns pinned clusters, active clusters "
+            "and clusters terminated within the last 30 days. Older "
+            "ones are left out by Databricks, not by the collector, so "
+            "the manifest still says complete. To show what ran "
+            "earlier in an audit period, operators must collect on a "
+            "schedule shorter than 30 days or use the workspace audit "
+            "logs."
         ),
     },
     {
@@ -167,9 +176,9 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "Notebooks are first-class Databricks resources but their "
             "source contains arbitrary user code (Python/SQL/Scala/R) "
             "and is not compliance-relevant per se. The collector does "
-            "not enumerate notebook contents. Audit-relevant notebook "
-            "operations (executions, sharing changes) ARE captured "
-            "via the audit-log sub-check when run."
+            "not enumerate notebooks. Audit-relevant notebook "
+            "operations (executions, sharing changes) are in the "
+            "workspace audit logs, which it does not read either."
         ),
     },
     {
@@ -177,11 +186,10 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "title": "DLT pipeline internals + lakehouse storage layer",
         "description": (
             "Delta Live Tables pipelines, materialized views, and the "
-            "underlying Delta Lake storage are not enumerated. DLT "
-            "schemas and lineage ARE captured indirectly via the "
-            "system.access.table_lineage sub-check. For deeper DLT "
-            "evidence (pipeline definitions, expectations, etc.), "
-            "operators query the dlt API surface separately."
+            "underlying Delta Lake storage are not enumerated, and "
+            "neither is their lineage (system.access.table_lineage). "
+            "For DLT evidence (pipeline definitions, expectations, "
+            "lineage), operators query those surfaces separately."
         ),
     },
     {
@@ -295,6 +303,8 @@ class DatabricksCollector:
 
         with DatabricksCollector(host="https://...") as c:
             findings, manifest = c.collect_v2()
+        if not manifest.is_complete:
+            print(manifest.incomplete_reason)
     """
 
     def __init__(
@@ -329,6 +339,7 @@ class DatabricksCollector:
         self._cached_user_name: str | None = None
         self._cached_workspace_url: str | None = None
         self._cached_sdk_version: str | None = None
+        self._record = RunRecord()
 
     # ── Lifecycle ───────────────────────────────────────────────────
 
@@ -439,7 +450,7 @@ class DatabricksCollector:
 
     # ── Sub-check: PAT inventory (v0.7.8 P0.1 first slice) ──────────
 
-    def _pat_inventory_findings(self, client: Any, context: CollectionContext) -> list[SecurityFinding]:
+    def _pat_inventory_findings(self, client: Any, context: CollectionContext) -> tuple[list[SecurityFinding], int]:
         """List workspace PATs and emit findings for security posture.
 
         Emits:
@@ -450,9 +461,8 @@ class DatabricksCollector:
           expiry > 90 days from creation.
         - PAT_NEVER_EXPIRES finding (severity=HIGH) — for any PAT
           with no expiry set.
-        - EVIDENTIA-DATABRICKS-PAT-PARTIAL finding (severity=LOW) —
-          if the SDK call returns scope=user instead of scope=admin
-          (operator lacks token_management permission).
+
+        Returns the findings and the number of tokens listed.
 
         See PAT-management API:
         https://docs.databricks.com/api/workspace/tokenmanagement
@@ -497,6 +507,7 @@ class DatabricksCollector:
         # Per-PAT inventory findings — RESOLVED status because each
         # entry is just an enumeration (not a problem). Long-lived /
         # never-expires sub-findings emit as ACTIVE separately.
+        undated = 0
         for tok in tokens:
             tok_id = getattr(tok, "token_id", "unknown")
             owner = getattr(tok, "owner_id", "unknown")
@@ -566,7 +577,9 @@ class DatabricksCollector:
                 )
                 continue
 
-            if created_at_ms is not None and expiry_ms is not None:
+            if created_at_ms is None:
+                undated += 1
+            else:
                 lifetime_ms = int(expiry_ms) - int(created_at_ms)
                 lifetime_days = lifetime_ms / (1000 * 60 * 60 * 24)
                 if lifetime_days > _LONG_LIVED_THRESHOLD_DAYS:
@@ -606,11 +619,17 @@ class DatabricksCollector:
                         )
                     )
 
-        return findings
+        if undated:
+            self._record.error(
+                f"access tokens: {undated} of {len(tokens)} have no creation time, so their lifetime was not checked"
+            )
+        return findings, len(tokens)
 
     # ── Sub-check: cluster compliance ───────────────────────────────
 
-    def _cluster_compliance_findings(self, client: Any, context: CollectionContext) -> list[SecurityFinding]:
+    def _cluster_compliance_findings(
+        self, client: Any, context: CollectionContext
+    ) -> tuple[list[SecurityFinding], int]:
         """List workspace clusters and emit configuration-management findings.
 
         Emits:
@@ -625,6 +644,8 @@ class DatabricksCollector:
           informational; init scripts are inventoried for CM-3 even though
           their content can't be collected from this surface (see
           EVIDENTIA-DATABRICKS-CLUSTER-INIT-SCRIPT-CONTENT BLIND_SPOT).
+
+        Returns the findings and the number of clusters listed.
         """
         findings: list[SecurityFinding] = []
         try:
@@ -635,6 +656,7 @@ class DatabricksCollector:
                 raise DatabricksPermissionError(f"Cluster inventory denied: {e}") from e
             raise DatabricksCollectorError(f"Cluster inventory call failed: {e}") from e
 
+        without_runtime = 0
         for cl in clusters:
             cluster_id = getattr(cl, "cluster_id", "unknown")
             name = getattr(cl, "cluster_name", "unknown")
@@ -673,7 +695,9 @@ class DatabricksCollector:
                 )
             )
 
-            if not _is_current_lts(runtime):
+            if not runtime:
+                without_runtime += 1
+            elif not _is_current_lts(runtime):
                 findings.append(
                     SecurityFinding(
                         title=(f"Databricks cluster {name} runtime is outdated"),
@@ -744,11 +768,15 @@ class DatabricksCollector:
                     )
                 )
 
-        return findings
+        if without_runtime:
+            self._record.error(
+                f"clusters: {without_runtime} of {len(clusters)} report no runtime version, so it was not checked"
+            )
+        return findings, len(clusters)
 
     # ── Sub-check: service principals ───────────────────────────────
 
-    def _service_principal_findings(self, client: Any, context: CollectionContext) -> list[SecurityFinding]:
+    def _service_principal_findings(self, client: Any, context: CollectionContext) -> tuple[list[SecurityFinding], int]:
         """List workspace service principals and emit AC-2 + AC-3 findings.
 
         Emits:
@@ -758,6 +786,8 @@ class DatabricksCollector:
           Maps to AC-2 + AC-3.
         - Inactive-SP finding (ACTIVE, MEDIUM) — fires when active=false.
           Maps to AC-2(3) Disable Inactive Accounts.
+
+        Returns the findings and the number of service principals listed.
         """
         findings: list[SecurityFinding] = []
         try:
@@ -768,11 +798,15 @@ class DatabricksCollector:
                 raise DatabricksPermissionError(f"Service principal inventory denied: {e}") from e
             raise DatabricksCollectorError(f"Service principal inventory call failed: {e}") from e
 
+        without_state = 0
         for sp in principals:
             sp_id = getattr(sp, "id", "unknown")
             app_id = getattr(sp, "application_id", "unknown")
             display_name = getattr(sp, "display_name", "unknown")
-            active = getattr(sp, "active", True)
+            # The SDK leaves this at None when the answer has no such field.
+            active = getattr(sp, "active", None)
+            if active is None:
+                without_state += 1
             groups = getattr(sp, "groups", None) or []
 
             findings.append(
@@ -782,7 +816,7 @@ class DatabricksCollector:
                         f"Service principal {sp_id} "
                         f"(application_id={app_id}, "
                         f"display_name={display_name!r}) is "
-                        f"active={active}. "
+                        f"active={'unknown' if active is None else active}. "
                         f"group_memberships_count={len(groups)}."
                     ),
                     severity=Severity.INFORMATIONAL,
@@ -798,7 +832,7 @@ class DatabricksCollector:
                         "id": str(sp_id),
                         "application_id": str(app_id),
                         "display_name": str(display_name),
-                        "active": bool(active),
+                        "active": None if active is None else bool(active),
                         "group_memberships_count": len(groups),
                     },
                     control_mappings=(SERVICE_PRINCIPAL_INVENTORY_MAPPINGS),
@@ -806,7 +840,7 @@ class DatabricksCollector:
                 )
             )
 
-            if not active:
+            if active is not None and not active:
                 findings.append(
                     SecurityFinding(
                         title=(f"Inactive service principal {display_name} still enabled"),
@@ -838,11 +872,15 @@ class DatabricksCollector:
                     )
                 )
 
-        return findings
+        if without_state:
+            self._record.error(
+                f"service principals: {without_state} of {len(principals)} do not say whether they are active"
+            )
+        return findings, len(principals)
 
     # ── Sub-check: secret scopes ────────────────────────────────────
 
-    def _secret_scope_findings(self, client: Any, context: CollectionContext) -> list[SecurityFinding]:
+    def _secret_scope_findings(self, client: Any, context: CollectionContext) -> tuple[list[SecurityFinding], int]:
         """List workspace secret scopes and emit SC-12 findings.
 
         Emits:
@@ -854,6 +892,8 @@ class DatabricksCollector:
           assurance deployments.
         - Key-Vault-backed scope finding (RESOLVED, INFORMATIONAL) —
           positive finding; documents the preferred SC-12 posture.
+
+        Returns the findings and the number of secret scopes listed.
         """
         findings: list[SecurityFinding] = []
         try:
@@ -864,6 +904,7 @@ class DatabricksCollector:
                 raise DatabricksPermissionError(f"Secret scope inventory denied: {e}") from e
             raise DatabricksCollectorError(f"Secret scope inventory call failed: {e}") from e
 
+        without_backend = 0
         for sc in scopes:
             name = getattr(sc, "name", "unknown")
             backend_type = getattr(sc, "backend_type", None)
@@ -951,8 +992,16 @@ class DatabricksCollector:
                         collection_context=context,
                     )
                 )
+            else:
+                # The SDK also turns a backend type it does not know into None.
+                without_backend += 1
 
-        return findings
+        if without_backend:
+            self._record.error(
+                f"secret scopes: {without_backend} of {len(scopes)} report no known backend type, "
+                "so their storage was not checked"
+            )
+        return findings, len(scopes)
 
     # ── High-level orchestration ────────────────────────────────────
 
@@ -977,11 +1026,10 @@ class DatabricksCollector:
     def collect_v2(self, *, run_id: str | None = None) -> tuple[list[SecurityFinding], CollectionManifest]:
         """Run every enabled sub-check and return findings + manifest.
 
-        v0.7.8 P0.1 ships ONE complete sub-check (PAT inventory).
-        Each sub-check is independently fault-tolerant: a
-        DatabricksPermissionError gets recorded in manifest.errors[]
-        and overall collection continues. Future commits add the
-        remaining 6 sub-checks per the v0.7.8 P0.1 plan table.
+        A sub-check that fails does not stop the others. Its reason goes
+        into the manifest, which then says the run is incomplete, and it
+        has no entry in ``coverage_counts``: a list that could not be
+        read is not an empty one.
         """
         if run_id is None:
             run_id = new_run_id()
@@ -995,8 +1043,10 @@ class DatabricksCollector:
 
         client = self._ensure_client()
         context = self._build_context(run_id)
-        errors: list[str] = []
+        self._record = record = RunRecord()
+        record.warn("not read by this collector: workspace audit logs, table lineage, network policies")
         findings: list[SecurityFinding] = []
+        coverage: list[CoverageCount] = []
 
         with _log.scope(
             trace_id=run_id,
@@ -1020,23 +1070,27 @@ class DatabricksCollector:
             # F-V1010-S1: hold the validated-resolution pin across every
             # sub-check's SDK calls (the SDK re-resolves the host per new
             # connection). No-op when _pinned_ips is empty.
-            for sub_check in (
-                self._pat_inventory_findings,
-                self._cluster_compliance_findings,
-                self._service_principal_findings,
-                self._secret_scope_findings,
-                # v0.7.8 P0.1 follow-up commits land (need additional
-                # plumbing — SQL Warehouse for system tables, Account
-                # API auth for network configurations):
-                # self._workspace_audit_log_findings,
-                # self._table_lineage_findings,
-                # self._network_policy_findings,
+            for resource_type, sub_check in (
+                ("databricks-pat", self._pat_inventory_findings),
+                ("databricks-cluster", self._cluster_compliance_findings),
+                ("databricks-service-principal", self._service_principal_findings),
+                ("databricks-secret-scope", self._secret_scope_findings),
             ):
                 try:
                     with self._resolution_pin():
-                        findings.extend(sub_check(client, context))
+                        found, listed = sub_check(client, context)
+                    findings.extend(found)
+                    # Nothing is filtered out: every listed resource matches.
+                    coverage.append(
+                        CoverageCount(
+                            resource_type=resource_type,
+                            scanned=listed,
+                            matched_filter=listed,
+                            collected=len(found),
+                        )
+                    )
                 except DatabricksPermissionError as e:
-                    errors.append(f"{sub_check.__name__}: {e}")
+                    record.error(f"{sub_check.__name__}: {e}")
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -1047,7 +1101,7 @@ class DatabricksCollector:
                         },
                     )
                 except DatabricksCollectorError as e:
-                    errors.append(f"{sub_check.__name__}: {e}")
+                    record.error(f"{sub_check.__name__}: {e}")
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -1058,35 +1112,14 @@ class DatabricksCollector:
                         },
                     )
 
-            outcome = EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE
+            outcome = EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
                 outcome=outcome,
-                message=(f"Databricks collection completed: {len(findings)} findings, {len(errors)} errors"),
+                message=(f"Databricks collection completed: {len(findings)} findings, {len(record.errors)} errors"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
             )
-
-        # Coverage tracking: single-pass grouping by resource_type
-        # (closes F-V08-CR-MEDIUM #3 — was O(4N) with 4 separate sum()
-        # generator passes; now O(N) with a single dict accumulator).
-        # PAT/cluster/service-principal/secret-scope are the four
-        # resource types enumerated in v0.7.8 P0.1; scanned, matched,
-        # and collected are all equal because there's no resource-side
-        # filtering (we report every PAT/cluster/etc. we see).
-        _coverage_buckets = {
-            "Databricks::PAT": "databricks-pat",
-            "Databricks::Cluster": "databricks-cluster",
-            "Databricks::ServicePrincipal": "databricks-service-principal",
-            "Databricks::SecretScope": "databricks-secret-scope",
-        }
-        _counts: dict[str, int] = {v: 0 for v in _coverage_buckets.values()}
-        for f in findings:
-            if f.resource_type is None:
-                continue
-            bucket = _coverage_buckets.get(f.resource_type)
-            if bucket:
-                _counts[bucket] += 1
 
         manifest = CollectionManifest(
             run_id=run_id,
@@ -1101,27 +1134,10 @@ class DatabricksCollector:
                 "user": self._cached_user_name or "unknown",
                 "workspace": self._cached_workspace_url or "unknown",
             },
-            coverage_counts=[
-                CoverageCount(
-                    resource_type=name,
-                    scanned=_counts[name],
-                    matched_filter=_counts[name],
-                    collected=_counts[name],
-                )
-                for name in _coverage_buckets.values()
-            ],
+            coverage_counts=coverage,
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                # Sub-checks not yet implemented in v0.7.8 P0.1 —
-                # flagged so consumers know this manifest is PARTIAL
-                # evidence until the follow-up commits land them:
-                "workspace_audit_log",  # needs SQL Warehouse plumbing
-                "table_lineage",  # needs SQL Warehouse plumbing
-                "network_policy",  # needs Account API auth path
-            ],
-            errors=errors,
+            empty_categories=[count.resource_type for count in coverage if count.collected == 0],
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         with contextlib.suppress(Exception):
@@ -1131,7 +1147,8 @@ class DatabricksCollector:
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
                 message=(
-                    f"Databricks manifest emitted: run_id={run_id}, findings={len(findings)}, errors={len(errors)}"
+                    f"Databricks manifest emitted: run_id={run_id}, findings={len(findings)}, "
+                    f"errors={len(record.errors)}"
                 ),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.INFO],

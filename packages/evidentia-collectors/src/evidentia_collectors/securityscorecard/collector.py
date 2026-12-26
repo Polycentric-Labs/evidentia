@@ -337,14 +337,14 @@ class SecurityScorecardCollector(BaseSaaSCollector):
             record.error(f"companies: read 1 of {len(entries)} portfolios because no portfolio_id was given")
         return portfolio_id
 
-    def _paginate_portfolio(self, portfolio_id: str, record: RunRecord) -> list[dict[str, Any]]:
+    def _paginate_portfolio(self, portfolio_id: str, record: RunRecord) -> list[Any]:
         """Walk the portfolio companies endpoint via page+per_page.
 
         A response without ``page_count`` is the last page. Stopping for
         any other reason goes into ``record``, and so does a reported
         total above what was read.
         """
-        out: list[dict[str, Any]] = []
+        out: list[Any] = []
         page = 1
         prev_count = 0
         while True:
@@ -366,7 +366,7 @@ class SecurityScorecardCollector(BaseSaaSCollector):
                     f"companies: expected `entries` or `companies` "
                     f"to be a list; neither was present or non-list."
                 )
-            out.extend(e for e in entries if isinstance(e, dict))
+            out.extend(entries)
             page_count = data.get("page_count")
             more = isinstance(page_count, int) and page < page_count
             if record.reached("max_companies", self._max_companies, len(out), more=more, what="companies"):
@@ -415,7 +415,7 @@ class SecurityScorecardCollector(BaseSaaSCollector):
         portfolio_id: str | None = None
         try:
             portfolio_id = self._resolve_portfolio_id(record)
-            companies = self._paginate_portfolio(portfolio_id, record)
+            companies = record.objects(self._paginate_portfolio(portfolio_id, record), "companies")
             scanned = len(companies)
             for c in companies:
                 findings.extend(self._company_to_findings(c, context))

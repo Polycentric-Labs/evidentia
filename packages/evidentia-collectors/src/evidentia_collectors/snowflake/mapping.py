@@ -190,6 +190,24 @@ MFA_DISABLED_MAPPINGS: list[ControlMapping] = [
     ),
 ]
 
+MFA_NOT_DETERMINED_MAPPINGS: list[ControlMapping] = [
+    _m(
+        "IA-2(1)",
+        OLIRRelationship.RELATED_TO,
+        "IA-2(1) Multi-Factor Authentication to Privileged Accounts: "
+        "`account_usage.USERS` leaves open whether this user has a "
+        "password or an MFA enrollment, so it is no evidence for or "
+        "against the control.",
+    ),
+    _m(
+        "IA-2(2)",
+        OLIRRelationship.RELATED_TO,
+        "IA-2(2) Multi-Factor Authentication to Non-Privileged "
+        "Accounts: the same gap applies when the user holds no "
+        "privileged role.",
+    ),
+]
+
 
 # ── Masking + row-access policies — AC-3, SC-28 ────────────────────
 

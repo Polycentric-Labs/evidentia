@@ -60,6 +60,13 @@ A transport/5xx error on one check yields a finding with status `UNKNOWN`
 (flagged, not dropped); a genuine absence (e.g. no `SECURITY.md`) is a definitive
 `FAIL`.
 
+The checks on the default branch (`OSPS-AC-03.01`, `OSPS-AC-03.02` and
+`OSPS-QA-03.01`) read both the branch protection rule and the rulesets. Only a
+token with admin rights on the repository can read the branch protection rule.
+The rulesets are open to every token that can see the repository. Without admin
+rights, a branch whose rulesets do not meet the control is therefore `UNKNOWN`,
+not `FAIL`.
+
 **Gap analysis against the OSPS catalog** measures your control inventory
 against the full Baseline at a chosen maturity level — including the controls
 that are *not* observable from the GitHub API (process + policy controls you

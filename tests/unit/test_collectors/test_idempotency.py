@@ -261,8 +261,10 @@ def _github_handler() -> Any:
         if "/contents/" in req.url.path:
             if req.url.path.endswith(".github/CODEOWNERS"):
                 return httpx.Response(200, json={"path": ".github/CODEOWNERS"})
-            return httpx.Response(404)
-        return httpx.Response(404)
+            return httpx.Response(404, json={"message": "Not Found"})
+        if req.url.path.endswith("/rules/branches/main"):
+            return httpx.Response(200, json=[{"type": "deletion", "ruleset_id": 1}])
+        return httpx.Response(404, json={"message": "Not Found"})
 
     return handler
 

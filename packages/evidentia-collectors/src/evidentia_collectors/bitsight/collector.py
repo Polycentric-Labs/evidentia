@@ -254,7 +254,7 @@ class BitSightCollector(BaseSaaSCollector):
         encoded = base64.b64encode(f"{self._api_token}:".encode("ascii")).decode("ascii")
         return f"Basic {encoded}"
 
-    def _paginate_portfolio(self, record: RunRecord) -> list[dict[str, Any]]:
+    def _paginate_portfolio(self, record: RunRecord) -> list[Any]:
         """Walk the portfolio paginated response.
 
         BitSight returns ``{"results": [...], "next": "<url>" | null,
@@ -262,16 +262,15 @@ class BitSightCollector(BaseSaaSCollector):
         null or hard cap. Stopping for any other reason goes into
         ``record``, and so does a ``count`` above what was read.
         """
-        out: list[dict[str, Any]] = []
+        out: list[Any] = []
         next_url = DEFAULT_PORTFOLIO_PATH
         while True:
             data = self._get(next_url)
-            results = data.get("results", [])
+            results = data.get("results")
             if not isinstance(results, list):
-                raise BitSightQueryError(
-                    f"BitSight API: expected `results` to be a list on GET {next_url}; got {type(results).__name__}"
-                )
-            out.extend(r for r in results if isinstance(r, dict))
+                record.error(f"companies: GET {next_url} answered without a company list this collector knows")
+                return out
+            out.extend(results)
             raw_next = data.get("next")
             if record.reached("max_companies", self._max_companies, len(out), more=bool(raw_next), what="companies"):
                 return out[: self._max_companies]
@@ -358,7 +357,7 @@ class BitSightCollector(BaseSaaSCollector):
         record.warn("not read by this collector: factor scores, historical ratings")
         scanned = 0
         try:
-            companies = self._paginate_portfolio(record)
+            companies = record.objects(self._paginate_portfolio(record), "companies")
             scanned = len(companies)
             for c in companies:
                 findings.extend(self._company_to_findings(c, context))

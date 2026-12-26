@@ -13,13 +13,17 @@ Public surface::
         connection_uri="postgresql://reader@db.example.com/app",
         password=os.environ["EVIDENTIA_POSTGRES_PASSWORD"],
     )
-    findings = collector.collect()
-    # -> list[SecurityFinding]
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager (recommended; cleans up the connection)::
 
     with PostgresCollector(connection_uri=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
 

@@ -48,9 +48,9 @@ Required principal privileges:
 - ``MONITOR USAGE`` on the account (or ACCOUNTADMIN role) — required
   for ``account_usage`` views to return data instead of empty
   result sets.
-- For ``INFORMATION_SCHEMA`` policy queries: ``USAGE`` on each
-  database whose policies the collector should inventory; the
-  collector iterates over every database the principal can see.
+- Snowflake lists masking policies and network policies only to a
+  role that holds a privilege on them. The collector cannot see the
+  others, and the run record says so when a list comes back empty.
 
 The recommended hardened setup is::
 
@@ -81,13 +81,15 @@ Auth modes supported (per the snowflake-connector-python driver):
 The collector does NOT support MFA-prompt auth (interactive flow)
 — it's designed for unattended scheduled collection.
 
-Note on `account_usage` view latency: Snowflake's `account_usage`
-shared database has a documented data-latency window of up to 45
-minutes for most views and up to 3 hours for some (LOGIN_HISTORY +
-ACCESS_HISTORY in particular). This means the collector observes a
-sliding window of recent-but-not-real-time evidence; for incident-
-response use, supplement with `INFORMATION_SCHEMA` views
-(real-time but only the last 7 days).
+What a run could not read is in the manifest: a query that failed, a
+login history cut by ``login_history_max_rows``, a user flag that
+Snowflake leaves NULL. ``manifest.is_complete`` is then False and
+``manifest.incomplete_reason`` says why, so check it before relying on
+the findings.
+
+Note on `account_usage` view latency: the views read here can be up to
+2 hours behind the account. For incident-response use, supplement with
+`INFORMATION_SCHEMA` equivalents (real-time but only the last 7 days).
 """
 
 from evidentia_collectors.snowflake.collector import (

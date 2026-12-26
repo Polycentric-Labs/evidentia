@@ -360,6 +360,22 @@ manifest keys they published in v0.13, without `truncated`, `truncated_by` and
 `validation`: their models and the console's parsers refuse unknown keys.
 Enterprise retention and SCAP have manifest shapes of their own.
 
+An OSCAL Assessment Result that embeds findings also embeds their run records. It
+says in the property `collection-completeness` whether the evidence is `complete`,
+`incomplete` or `not-recorded`. A record that leaves `truncated` open counts as
+`not-recorded`. The exceptions are the storage retention, incident clock, public
+registry and SCAP records: a limit makes those runs incomplete or stops them, so
+their silence hides nothing. `collection-run-id` joins a finding to its record,
+and `collector-id` names the collector on the record. These three properties are
+PROVISIONAL, like the record itself. `evidentia oscal verify` works the value out
+again from the embedded records and fails when the document says something else.
+Its report has the result in `collection_completeness`, also over REST and MCP:
+`value`, `remarks` and `problems`, or `null` when the document embeds no collector
+evidence or a digest does not fit. `evidentia gap analyze` takes records with
+`--collection-manifest` and exits 4 when the embedded evidence is incomplete, or 0
+with `--allow-incomplete`. `POST /api/gap/export` takes the optional fields
+`findings` and `collection_manifests`, for `oscal-ar` only.
+
 ### Entra/M365 collection contract (v0.13)
 
 The `evidentia_collectors.entra_m365` exports `EntraM365Collector`,

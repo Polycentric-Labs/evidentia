@@ -18,8 +18,12 @@ Public surface::
         repo="evidentia",
         token=os.environ["GITHUB_TOKEN"],
     )
-    findings = collector.collect()
-    # -> list[SecurityFinding]
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 Credentials:
 - ``GITHUB_TOKEN`` env var (personal access token or GITHUB_TOKEN from

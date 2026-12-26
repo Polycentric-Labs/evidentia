@@ -19,6 +19,8 @@ between adjacent OSCAL minor versions.
 """
 
 from evidentia_core.oscal._version import OSCAL_SCHEMA_VERSION
+from evidentia_core.oscal.collection_runs import CollectionManifestError
+from evidentia_core.oscal.completeness import CompletenessCheck
 from evidentia_core.oscal.digest import (
     DIGEST_ALGO,
     digest_bytes,
@@ -90,6 +92,8 @@ __all__ = [
     "DIGEST_ALGO",
     "EVIDENTIA_OSCAL_NS",
     "OSCAL_SCHEMA_VERSION",
+    "CollectionManifestError",
+    "CompletenessCheck",
     "DSSEVerifyResult",
     "DigestCheck",
     "GPGError",

@@ -27,7 +27,9 @@ fails the digest check (someone rewrote an embedded finding). A
 "forged" AR passes digests but fails the signature check (someone
 regenerated the export on a different machine). A "replayed" AR
 passes everything but is stale — freshness is the operator's
-responsibility, not this module's.
+responsibility, not this module's. An AR that calls its evidence more
+complete than the embedded run records show fails, too: see
+:mod:`evidentia_core.oscal.completeness`.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from evidentia_core.oscal.completeness import CompletenessCheck, check_completeness, property_values
 from evidentia_core.oscal.digest import digest_bytes, parse_digest
 
 
@@ -67,6 +70,8 @@ class VerifyReport:
 
     ar_path: Path
     digest_checks: list[DigestCheck] = field(default_factory=list)
+    # None = no collector evidence, or not checked because a digest does not fit.
+    collection_completeness: CompletenessCheck | None = field(default=None, kw_only=True)
     signature_valid: bool | None = None  # None = not checked (GPG)
     signature_signer: str | None = None
     signature_fingerprint: str | None = None
@@ -122,6 +127,8 @@ class VerifyReport:
           nothing failed")
         - Every signature that was checked verified (``None`` means not
           checked, not "missing"; ``False`` means found but invalid)
+        - The document says about the completeness of its evidence what the
+          evidence shows. ``incomplete`` is a valid answer.
 
         v0.7.5 R2 fix: pre-v0.7.5 used ``if not self.digests_valid``
         which returned True only when at least one digest existed AND
@@ -133,6 +140,8 @@ class VerifyReport:
         if self.errors:
             return False
         if any(not check.valid for check in self.digest_checks):
+            return False
+        if self.collection_completeness is not None and not self.collection_completeness.valid:
             return False
         if self.signature_valid is False:
             return False
@@ -224,6 +233,8 @@ def verify_digests(ar_doc: dict[str, Any]) -> list[DigestCheck]:
             continue
 
         actual_hex = digest_bytes(content)
+        # Evidentia repeats the digest in a property, which has to fit as well.
+        expected_hex = next((d for d in _repeated_digests(resource) if d != actual_hex), expected_hex)
         checks.append(
             DigestCheck(
                 resource_uuid=uuid_,
@@ -314,6 +325,14 @@ def verify_ar_file(
         return report
 
     report.digest_checks = verify_digests(ar_doc)
+
+    # Content that does not fit its digest could show anything.
+    if all(check.valid for check in report.digest_checks):
+        report.collection_completeness = check_completeness(ar_doc)
+    if report.collection_completeness is not None:
+        report.errors += [
+            f"Collection completeness mismatch: {problem}" for problem in report.collection_completeness.problems
+        ]
 
     # ── GPG signature path ──────────────────────────────────────────────
     sig_path = Path(signature_path) if signature_path else ar_path.with_suffix(ar_path.suffix + ".asc")
@@ -461,3 +480,14 @@ def _extract_expected_digest(rlinks: list[dict[str, Any]]) -> str | None:
                         continue
                 return raw_value
     return None
+
+
+def _repeated_digests(resource: dict[str, Any]) -> list[str]:
+    """Return the hex digest of each ``evidence-digest`` property, or what stands in its place."""
+    digests = []
+    for value in property_values(resource, "evidence-digest"):
+        try:
+            digests.append(parse_digest(value)[1])
+        except (AttributeError, TypeError, ValueError):
+            digests.append(str(value))
+    return digests

@@ -16,12 +16,15 @@ the JSON + signature artifacts.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 
 import typer
 from evidentia_core.oscal.verify import DigestCheck, VerifyReport, verify_ar_file
 from rich.console import Console
 from rich.table import Table
+
+from evidentia.cli._console_text import printable
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -143,6 +146,10 @@ def verify(
 ) -> None:
     """Verify digests + optional GPG and/or Sigstore signatures of an OSCAL AR document.
 
+    Also says whether the collected evidence is complete, worked out from the
+    embedded run records, and fails when the document states something else. An
+    authentic document with incomplete evidence passes.
+
     Exits 0 on successful verification, 1 otherwise. Useful in CI
     pipelines that pull a signed AR from storage and need to fail the
     job if the chain of custody is broken.
@@ -168,6 +175,7 @@ def verify(
         _emit_json(report)
     else:
         _render_rich(report)
+        _render_completeness(report)
 
     raise typer.Exit(code=0 if report.overall_valid else 1)
 
@@ -236,6 +244,14 @@ def _render_rich(report: VerifyReport) -> None:
         console.print("[dim]No DSSE signature checked.[/dim]")
 
 
+def _render_completeness(report: VerifyReport) -> None:
+    """Say whether the evidence is all there. An authentic document can say that it is not."""
+    check = report.collection_completeness
+    if check is not None:
+        console.print(f"Collection completeness: [bold]{check.value}[/bold]")
+        console.print(f"  {printable(check.remarks, console)}", emoji=False)
+
+
 def _render_digest_table(checks: list[DigestCheck]) -> None:
     """Tabulate per-resource digest outcomes."""
     total = len(checks)
@@ -271,6 +287,7 @@ def _emit_json(report: VerifyReport) -> None:
         "dsse_signature_valid": report.dsse_signature_valid,
         "dsse_signer_key_id": report.dsse_signer_key_id,
         "dsse_algorithm": report.dsse_algorithm,
+        "collection_completeness": asdict(report.collection_completeness) if report.collection_completeness else None,
         "errors": report.errors,
         "warnings": report.warnings,
         "digest_checks": [
@@ -284,4 +301,5 @@ def _emit_json(report: VerifyReport) -> None:
             for c in report.digest_checks
         ],
     }
-    console.print_json(data=payload)
+    # Titles and remarks quote the source system, and a pipe on Windows is rarely UTF-8.
+    console.print_json(data=payload, ensure_ascii=True)

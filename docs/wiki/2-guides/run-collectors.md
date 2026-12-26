@@ -757,6 +757,11 @@ back-matter with a SHA-256 digest for chain-of-custody:
 evidentia gap analyze --inventory my-controls.yaml --frameworks nist-800-53-rev5-moderate --findings findings.json --format oscal-ar --output assessment-results.json
 ```
 
+The run record next to the findings file goes into the document as well. The
+document then says whether its evidence is complete, and the command exits 4 when
+it is not
+([details](run-gap-analysis.md#whether-the-evidence-is-complete)).
+
 See [Run a gap analysis](run-gap-analysis.md) for the full workflow.
 
 ## Step 5 — Ingest or emit OCSF

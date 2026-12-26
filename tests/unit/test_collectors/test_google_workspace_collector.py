@@ -195,14 +195,15 @@ def _baseline_reports_pages() -> list[httpx.Response]:
 
 def _active_users(n: int, enrolled: int) -> list[dict[str, Any]]:
     """n active (not suspended/archived) users; the first `enrolled` of
-    them carry isEnrolledIn2Sv and isEnforcedIn2Sv True."""
+    them carry isEnrolledIn2Sv and isEnforcedIn2Sv True. The first one is
+    the super admin that every account has."""
     return [
         {
             "id": f"u{i:03d}",
             "primaryEmail": f"user{i}@example.com",
             "suspended": False,
             "archived": False,
-            "isAdmin": False,
+            "isAdmin": i == 0,
             "isDelegatedAdmin": False,
             "isEnrolledIn2Sv": i < enrolled,
             "isEnforcedIn2Sv": i < enrolled,
@@ -555,8 +556,9 @@ def test_two_sv_enrollment_no_active_users_yields_unknown() -> None:
     f = _finding(findings, "2sv-enrollment")
     assert f.raw_data["enrollment_rate"] is None
     assert f.raw_data["active_users"] == 0
-    assert f.severity == Severity.INFORMATIONAL
-    assert f.status == FindingStatus.RESOLVED
+    assert "not determined" in f.title
+    assert f.severity == Severity.MEDIUM
+    assert f.status == FindingStatus.ACTIVE
     assert f.compliance_status == ComplianceStatus.UNKNOWN
 
 

@@ -13,17 +13,23 @@ from evidentia_collectors.aws.access_analyzer import (
     AccessAnalyzerCollector,
     AccessAnalyzerCollectorError,
 )
-from evidentia_core.models.common import OLIRRelationship
-from evidentia_core.models.finding import SecurityFinding
+from evidentia_core.models.common import OLIRRelationship, Severity
+from evidentia_core.models.finding import ComplianceStatus, SecurityFinding
+
+from .test_collection_limits import assert_complete, assert_lost_the_thread
 
 
 def _make_collector(
     *,
     findings_pages: list[list[dict[str, Any]]] | None = None,
     fail_with: Exception | None = None,
+    analyzer: dict[str, Any] | Exception | None = None,
 ) -> AccessAnalyzerCollector:
     """Build a collector with a mocked accessanalyzer client."""
     client = MagicMock()
+    client.get_analyzer.side_effect = [
+        analyzer if isinstance(analyzer, Exception) else {"analyzer": analyzer or {"status": "ACTIVE"}}
+    ]
     if fail_with is not None:
         client.list_findings.side_effect = fail_with
     else:
@@ -256,6 +262,96 @@ def test_collect_v2_captures_exception_in_manifest() -> None:
     assert "simulated AWS error" in (manifest.incomplete_reason or "")
 
 
+# ── resources that Access Analyzer could not analyze ─────────────────────
+
+
+def _error_finding(resource: str, error: str = "ACCESS_DENIED", **overrides: Any) -> dict[str, Any]:
+    return _make_raw_finding(
+        id=f"error-{resource}", resource=resource, resourceType="AWS::IAM::Role", error=error, **overrides
+    )
+
+
+def test_a_resource_that_could_not_be_analyzed_is_unknown() -> None:
+    """An error finding says that AWS could not look, not that it found access."""
+    role = "arn:aws:iam::111122223333:role/x"
+
+    findings, manifest = _make_collector(findings_pages=[[_error_finding(role)]]).collect_v2()
+
+    (finding,) = findings
+    assert finding.compliance_status == ComplianceStatus.UNKNOWN
+    assert finding.severity == Severity.LOW
+    assert finding.title == f"Not analyzed (ACCESS_DENIED): {role}"
+    assert "ACCESS_DENIED" in finding.description
+    assert "is not known" in finding.description
+    assert finding.source_finding_id == f"error-{role}"
+    assert_lost_the_thread(manifest, "access-analyzer: 1 resource(s) could not be analyzed")
+    assert f"{role} (ACCESS_DENIED)" in manifest.errors[0]
+
+
+def test_each_resource_that_could_not_be_analyzed_counts_once() -> None:
+    page = [
+        _make_raw_finding(id="ext-1"),
+        _error_finding("role/a", principal={"AWS": "444455556666"}),
+        _error_finding("role/a", principal={"AWS": "777788889999"}),
+        _error_finding("role/b", "INTERNAL_ERROR"),
+    ]
+
+    findings, manifest = _make_collector(findings_pages=[page]).collect_v2()
+
+    assert [finding.compliance_status for finding in findings] == ["fail", "unknown", "unknown", "unknown"]
+    assert_lost_the_thread(manifest, "access-analyzer: 2 resource(s) could not be analyzed")
+    assert "role/a (ACCESS_DENIED), role/b (INTERNAL_ERROR)" in manifest.errors[0]
+
+
+def test_an_analysis_that_works_again_is_no_gap() -> None:
+    page = [_error_finding("role/a", status="RESOLVED")]
+
+    (finding,), manifest = _make_collector(findings_pages=[page]).collect_v2(include_archived=True)
+
+    assert finding.status == "resolved"
+    assert finding.compliance_status == ComplianceStatus.UNKNOWN
+    assert_complete(manifest)
+
+
+# ── state of the analyzer ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("analyzer", "words"),
+    [
+        (
+            {"status": "DISABLED", "statusReason": {"code": "AWS_SERVICE_ACCESS_DISABLED"}},
+            "AWS_SERVICE_ACCESS_DISABLED",
+        ),
+        ({"status": "FAILED", "statusReason": {"code": "SERVICE_LINKED_ROLE_CREATION_FAILED"}}, "FAILED"),
+        ({"status": "CREATING"}, "CREATING"),
+    ],
+)
+def test_an_analyzer_that_is_not_active_makes_the_run_incomplete(analyzer: dict[str, Any], words: str) -> None:
+    findings, manifest = _make_collector(analyzer=analyzer).collect_v2()
+
+    assert findings == []
+    assert_lost_the_thread(manifest, "access-analyzer: the analyzer is ")
+    assert words in manifest.errors[0]
+    assert manifest.empty_categories == []
+
+
+def test_an_unreadable_state_is_a_warning_and_nothing_is_attested() -> None:
+    _, manifest = _make_collector(analyzer=RuntimeError("AccessDeniedException")).collect_v2()
+
+    assert_complete(manifest)
+    assert any("GetAnalyzer" in warning and "AccessDeniedException" in warning for warning in manifest.warnings)
+    assert manifest.empty_categories == []
+
+
+def test_the_state_is_asked_for_by_the_name_in_the_arn() -> None:
+    collector = _make_collector()
+
+    collector.collect_v2()
+
+    collector._client("accessanalyzer").get_analyzer.assert_called_once_with(analyzerName="grc")
+
+
 # ── dry-run ──────────────────────────────────────────────────────────────
 
 
@@ -268,7 +364,7 @@ def test_dry_run_returns_empty_without_api_calls() -> None:
     )
     findings = collector.collect(dry_run=True)
     assert findings == []
-    client.list_findings.assert_not_called()
+    assert client.mock_calls == []
 
 
 # ── blind-spot disclosures ───────────────────────────────────────────────
@@ -306,8 +402,6 @@ def test_blind_spots_cover_known_coverage_gaps() -> None:
 
 def test_access_analyzer_findings_are_fail() -> None:
     """Every Access Analyzer finding is an access-control concern."""
-    from evidentia_core.models.finding import ComplianceStatus
-
     for finding_type in ("ExternalAccess", "UnusedIAMRole", "UnusedPermission"):
         raw = _make_raw_finding(findingType=finding_type)
         finding = _make_collector(findings_pages=[[raw]]).collect()[0]

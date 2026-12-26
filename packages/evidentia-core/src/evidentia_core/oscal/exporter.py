@@ -19,6 +19,11 @@ The digest is computed from the finding's canonical JSON serialization
 (``model_dump(mode="json")`` → ``json.dumps(sort_keys=True, separators=(",", ":"))``)
 so :mod:`evidentia_core.oscal.verify` can recompute it deterministically
 for a chain-of-custody integrity check.
+
+The run records of the embedded findings are stored the same way, and the
+document states in ``collection-completeness`` props whether its evidence is
+everything the collection runs set out to read: ``complete``, ``incomplete``
+or ``not-recorded``. See :mod:`evidentia_core.oscal.collection_runs`.
 """
 
 from __future__ import annotations
@@ -27,13 +32,20 @@ import base64
 import json
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from evidentia_core.models.gap import ControlGap, GapAnalysisReport
 from evidentia_core.oscal._version import OSCAL_SCHEMA_VERSION
+from evidentia_core.oscal.collection_runs import (
+    NOT_RECORDED,
+    CollectionRun,
+    match_collection_runs,
+    whole_result_completeness,
+)
 from evidentia_core.oscal.digest import digest_bytes, format_digest
 
 if TYPE_CHECKING:
+    from evidentia_core.audit.provenance import CollectionManifest
     from evidentia_core.models.finding import SecurityFinding
     from evidentia_core.models.risk import RiskStatement
     from evidentia_core.models.tprm import Vendor
@@ -52,6 +64,7 @@ def gap_report_to_oscal_ar(
     blind_spots: list[dict[str, str]] | None = None,
     vendor_inventory: list[Vendor] | None = None,
     risk_statements_with_traces: list[RiskStatement] | None = None,
+    collection_manifests: list[CollectionManifest] | None = None,
 ) -> dict[str, Any]:
     """Convert a Evidentia gap report to an OSCAL Assessment Results dict.
 
@@ -107,8 +120,23 @@ def gap_report_to_oscal_ar(
         comprehensive third-party inventory in the assessment artifact.
         OSCAL AR + vendor-inventory back-matter satisfies that
         expectation in a tool-portable, integrity-protected format.
+    collection_manifests:
+        Optional run records of the embedded findings, matched on ``run_id``.
+        Each becomes a hashed back-matter resource like a finding. The
+        document then says in ``collection-completeness`` props whether each
+        run, each finding's run and the result as a whole are ``complete`` or
+        ``incomplete``, or ``not-recorded`` when a record leaves that open.
+        Findings of a run without a record are always marked ``not-recorded``,
+        also when this argument is left out. Pass the record of a run without
+        findings too: it is the only trace of a source that refused everything.
 
     The output is a Python dict ready to be serialized as OSCAL JSON.
+
+    Raises
+    ------
+    CollectionManifestError
+        When a run record does not belong to the findings, see
+        :func:`evidentia_core.oscal.collection_runs.match_collection_runs`.
     """
     now_iso = _now_iso()
     ar_uuid = str(uuid4())
@@ -119,12 +147,18 @@ def gap_report_to_oscal_ar(
     # cross-referencing below.
     resource_by_control: dict[str, list[dict[str, Any]]] = {}
     back_matter_resources: list[dict[str, Any]] = []
+    runs = match_collection_runs(findings or [], collection_manifests or [])
+    unrecorded_findings = 0
     if findings:
         for finding in findings:
-            resource = _finding_to_oscal_resource(finding)
+            run = runs.get(finding.collection_context.run_id)
+            if run is None:
+                unrecorded_findings += 1
+            resource = _finding_to_oscal_resource(finding, run)
             back_matter_resources.append(resource)
             for control_id in finding.control_ids:
                 resource_by_control.setdefault(control_id, []).append(resource)
+    back_matter_resources.extend(_collection_run_to_oscal_resource(run) for run in runs.values())
 
     # v0.7.0: blind-spot disclosures. Standalone back-matter resources
     # (no observation cross-references — they're scope-limit declarations,
@@ -187,6 +221,9 @@ def gap_report_to_oscal_ar(
         result_entry["observations"] = observations
     if findings_output:
         result_entry["findings"] = findings_output
+    if runs or unrecorded_findings:
+        completeness, remarks = whole_result_completeness(list(runs.values()), unrecorded_findings)
+        result_entry["props"] = [_completeness_prop(completeness, remarks=remarks)]
 
     ar_doc: dict[str, Any] = {
         "assessment-results": {
@@ -277,7 +314,7 @@ def _blind_spot_to_oscal_resource(bs: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def _finding_to_oscal_resource(finding: SecurityFinding) -> dict[str, Any]:
+def _finding_to_oscal_resource(finding: SecurityFinding, run: CollectionRun | None = None) -> dict[str, Any]:
     """Convert a SecurityFinding to an OSCAL back-matter resource.
 
     The resource embeds:
@@ -288,6 +325,9 @@ def _finding_to_oscal_resource(finding: SecurityFinding) -> dict[str, Any]:
       Standard OSCAL integrity mechanism.
     - ``props[]`` — Evidentia-namespaced metadata (source system,
       severity) so downstream filters can triage without decoding.
+
+    ``run`` is the recorded collection run the finding came from. Without one
+    the resource says that its completeness is not recorded.
     """
     # Canonical JSON → same serialization the verifier re-computes from.
     canonical = _finding_canonical_json(finding)
@@ -320,6 +360,8 @@ def _finding_to_oscal_resource(finding: SecurityFinding) -> dict[str, Any]:
                 "value": format_digest(hex_digest),
                 "class": "integrity",
             },
+            _completeness_prop(run.completeness if run else NOT_RECORDED),
+            *([_run_id_prop(run)] if run else []),
         ],
         # OSCAL rlinks[] with hashes[] is the standards-track integrity
         # mechanism. Tools that don't speak the Evidentia ns above will
@@ -337,7 +379,8 @@ def _finding_to_oscal_resource(finding: SecurityFinding) -> dict[str, Any]:
             }
         ],
         "base64": {
-            "filename": f"{finding.id}.json",
+            # OSCAL types this as a token, which cannot start with a digit.
+            "filename": f"finding-{finding.id}.json",
             "media-type": "application/json",
             "value": base64.b64encode(canonical).decode("ascii"),
         },
@@ -353,6 +396,97 @@ def _finding_canonical_json(finding: SecurityFinding) -> bytes:
     """
     payload = finding.model_dump(mode="json")
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+# Seeds the resource ids of run records. Changing it would give every run a new
+# id in documents that are exported again.
+_COLLECTION_RUN_NAMESPACE = uuid5(NAMESPACE_URL, "https://evidentiagrc.com/oscal/collection-run/v1")
+
+
+def _collection_run_to_oscal_resource(run: CollectionRun) -> dict[str, Any]:
+    """Convert a run record to a back-matter resource, stored like a finding."""
+    canonical = run.canonical_json
+    hex_digest = digest_bytes(canonical)
+    collector = _one_line(run.manifest.collector_id) or "unknown"
+    resource_uuid = str(uuid5(_COLLECTION_RUN_NAMESPACE, run.manifest.run_id))
+    return {
+        "uuid": resource_uuid,
+        "title": _one_line(f"Collection run record: {collector}, run {run.manifest.run_id}"),
+        "description": (
+            f"What one run of the {collector} collector read, and whether that was everything. "
+            "The embedded file is the record that the run wrote about itself."
+        ),
+        "props": [
+            _completeness_prop(
+                run.completeness, remarks=run.shortfall or run.open_question or _complete_run_remarks(run)
+            ),
+            _run_id_prop(run),
+            {
+                "name": "collector-id",
+                "ns": EVIDENTIA_OSCAL_NS,
+                "value": collector,
+                "class": "collection",
+            },
+            {
+                "name": "evidence-digest",
+                "ns": EVIDENTIA_OSCAL_NS,
+                "value": format_digest(hex_digest),
+                "class": "integrity",
+            },
+        ],
+        "rlinks": [
+            {
+                "href": f"#{resource_uuid}",
+                "media-type": "application/json",
+                "hashes": [
+                    {
+                        "algorithm": "SHA-256",
+                        "value": hex_digest,
+                    }
+                ],
+            }
+        ],
+        "base64": {
+            "filename": f"collection-manifest-{resource_uuid}.json",
+            "media-type": "application/json",
+            "value": base64.b64encode(canonical).decode("ascii"),
+        },
+    }
+
+
+def _complete_run_remarks(run: CollectionRun) -> str:
+    if not run.embedded_findings:
+        return "The run read everything it set out to read and reported no findings."
+    return (
+        f"The run read everything it set out to read, and this document embeds all {run.embedded_findings} finding(s)."
+    )
+
+
+def _completeness_prop(completeness: str, *, remarks: str | None = None) -> dict[str, Any]:
+    prop: dict[str, Any] = {
+        "name": "collection-completeness",
+        "ns": EVIDENTIA_OSCAL_NS,
+        "value": completeness,
+        "class": "collection",
+    }
+    if remarks:
+        prop["remarks"] = remarks
+    return prop
+
+
+def _run_id_prop(run: CollectionRun) -> dict[str, Any]:
+    """The value that leads from a finding to the record of its run."""
+    return {
+        "name": "collection-run-id",
+        "ns": EVIDENTIA_OSCAL_NS,
+        "value": run.stated_run_id,
+        "class": "collection",
+    }
+
+
+def _one_line(text: str) -> str:
+    """OSCAL allows no line break in a title or a prop value."""
+    return " ".join(text.split())
 
 
 def _reasoning_trace_canonical_json(stmt: RiskStatement) -> bytes:

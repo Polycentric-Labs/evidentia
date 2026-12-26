@@ -5,16 +5,91 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
+from evidentia_core.exit_codes import ExitCode
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
 from evidentia_core.models.gap import GapAnalysisReport
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._console_text import printable
+
+if TYPE_CHECKING:
+    from evidentia_core.audit.provenance import CollectionManifest
+    from evidentia_core.models.finding import SecurityFinding
+    from evidentia_core.oscal.collection_runs import CollectionRun
+
 app = typer.Typer(help="Gap analysis commands.")
 console = Console()
+
+
+def _load_collection_runs(
+    findings_path: Path | None, findings: list[SecurityFinding], extra_records: list[Path]
+) -> list[CollectionRun]:
+    """Read the run records of the findings, or stop when one does not fit.
+
+    ``evidentia collect`` writes the record of FINDINGS.json to
+    FINDINGS.json.manifest.json. A record in that place that belongs to other
+    findings is an error and not a reason to go on without it: the report would
+    then hide that the evidence may be incomplete.
+    """
+    from evidentia_core.oscal.collection_runs import CollectionManifestError, match_collection_runs
+
+    manifests = [_read_run_record(path) for path in extra_records]
+    sibling = Path(f"{findings_path}.manifest.json") if findings_path else None
+    if sibling and sibling.exists():
+        manifest = _read_run_record(sibling)
+        if findings and manifest.run_id not in {finding.collection_context.run_id for finding in findings}:
+            _stop(
+                f"{sibling} is the record of run {manifest.run_id}, but no finding in {findings_path} comes from "
+                "that run. Collect again, or remove the record if it is left over from an earlier collection."
+            )
+        manifests.insert(0, manifest)
+
+    try:
+        runs = list(match_collection_runs(findings, manifests).values())
+    except CollectionManifestError as exc:
+        _stop(str(exc))
+
+    for run in runs:
+        name = printable(f"{run.manifest.collector_id} run {run.manifest.run_id}", console)
+        if run.shortfall:
+            console.print(f"[yellow]{name}: incomplete.[/yellow] {printable(run.shortfall, console)}", emoji=False)
+        elif run.open_question:
+            console.print(
+                f"[yellow]{name}: completeness not recorded.[/yellow] {printable(run.open_question, console)}",
+                emoji=False,
+            )
+        else:
+            console.print(f"[dim]{name}: complete, {run.embedded_findings} finding(s).[/dim]", emoji=False)
+    unrecorded = len(findings) - sum(len(run.findings) for run in runs)
+    if unrecorded:
+        console.print(
+            f"[yellow]Note:[/yellow] {unrecorded} finding(s) came without a run record, so the report says that "
+            "their completeness is not recorded. Pass the record with --collection-manifest."
+        )
+    return runs
+
+
+def _read_run_record(path: Path) -> CollectionManifest:
+    from evidentia_core.audit.provenance import CollectionManifest
+    from pydantic import ValidationError
+
+    try:
+        return CollectionManifest.model_validate_json(path.read_bytes())
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        _stop(f"{path} is not a run record: {f'{where}: ' if where else ''}{first['msg']}")
+    except OSError as exc:
+        _stop(f"cannot read the run record {path}: {exc.strerror or exc}")
+
+
+def _stop(problem: str) -> NoReturn:
+    console.print(f"[red]Error:[/red] {printable(problem, console)}", emoji=False)
+    raise typer.Exit(code=ExitCode.ERROR)
 
 
 @app.command("analyze")
@@ -99,7 +174,33 @@ def analyze(
             "--format oscal-ar, each finding is embedded in the AR's "
             "back-matter with a SHA-256 digest and cross-referenced from "
             "observations sharing a control ID. Produce with `evidentia "
-            "collect aws --output ...` or `evidentia collect github ...`."
+            "collect aws --output ...` or `evidentia collect github ...`. "
+            "The run record next to the file (FINDINGS.json.manifest.json) "
+            "is read too."
+        ),
+    ),
+    collection_manifest: list[Path] | None = typer.Option(
+        None,
+        "--collection-manifest",
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        readable=True,
+        help=(
+            "Run record (collection manifest) of a collection run whose "
+            "findings are embedded, or of a run that has none. Repeat it for "
+            "several runs. "
+            "Only valid with --format oscal-ar. The report then states "
+            "whether its evidence is complete, and the command exits 4 when "
+            "it is not."
+        ),
+    ),
+    allow_incomplete: bool = typer.Option(
+        False,
+        "--allow-incomplete",
+        help=(
+            "Exit 0 instead of 4 when some of the embedded evidence is missing. "
+            "The report still says what is missing and why."
         ),
     ),
     vendor_inventory: Path | None = typer.Option(
@@ -184,6 +285,8 @@ def analyze(
             raise typer.BadParameter("Expected exactly 1.6 or 1.7.", param_hint="--vex-spec-version")
         if format != "cyclonedx-vex":
             raise typer.BadParameter("Only valid with --format cyclonedx-vex.", param_hint="--vex-spec-version")
+    if collection_manifest and format != "oscal-ar":
+        raise typer.BadParameter("Only valid with --format oscal-ar.", param_hint="--collection-manifest")
 
     # v0.2.1: resolve inputs via the config-aware precedence chain:
     # CLI flag > evidentia.yaml > required-or-error.
@@ -294,6 +397,10 @@ def analyze(
                 f"[dim]Loaded {len(findings_list)} finding(s) from {findings} for AR evidence embedding.[/dim]"
             )
 
+    runs: list[CollectionRun] = []
+    if format == "oscal-ar":
+        runs = _load_collection_runs(findings, findings_list or [], collection_manifest or [])
+
     # v0.7.9 P0.5: load optional TPRM vendor inventory for OSCAL AR
     # vendor-inventory back-matter embedding.
     vendor_list: list[Any] | None = None
@@ -348,6 +455,7 @@ def analyze(
         output,
         format=format,  # type: ignore[arg-type]
         findings=findings_list,
+        collection_manifests=[run.manifest for run in runs],
         vendor_inventory=vendor_list,
         gpg_key_id=sign_with_gpg,
         sign_with_sigstore=sign_with_sigstore,
@@ -379,6 +487,13 @@ def analyze(
         console.print(f"[dim]Gap store snapshot: {store_path} (used by `risk generate --gap-id`)[/dim]")
     except Exception as exc:
         console.print(f"[yellow]Note: could not write gap store snapshot: {exc}[/yellow]")
+
+    if any(run.shortfall for run in runs) and not allow_incomplete:
+        console.print(
+            "[yellow]The report is written, but some of its evidence is missing.[/yellow] "
+            "Exiting 4. Use --allow-incomplete to exit 0 instead."
+        )
+        raise typer.Exit(code=ExitCode.INCOMPLETE)
 
 
 # ---------------------------------------------------------------------------

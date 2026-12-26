@@ -35,6 +35,7 @@ section 4).
 
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -62,9 +63,11 @@ from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.models.finding import SecurityFinding
 
 from evidentia_collectors._paths import is_reserved_device_name
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors._xml import parse_defused_xml
 from evidentia_collectors.greenbone.mapping import (
     VULNERABILITY_SCAN_MAPPINGS,
+    greenbone_severity_is_readable,
     greenbone_severity_to_severity,
 )
 
@@ -127,7 +130,8 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "results at 70% confidence or above) never includes results "
             "under that floor; this ingest sees only what the report "
             "already chose to include, not the full result set the scan "
-            "engine produced."
+            "engine produced. When the report counts what its filter left "
+            "out, the manifest carries that number, not the results."
         ),
     },
     {
@@ -187,6 +191,9 @@ class ParsedReport:
     Deliberately decoupled from ``SecurityFinding`` construction so the
     XML-parsing step is unit-testable on its own (shape, timestamps,
     entity refusal) without touching the finding-mapping rules.
+
+    The fields after ``results`` are what the report says about itself. They
+    are ``None`` when it does not say.
     """
 
     task_name: str
@@ -194,6 +201,16 @@ class ParsedReport:
     scan_start: datetime | None
     scan_end: datetime | None
     results: list[GreenboneResult]
+    scan_run_status: str | None = None
+    has_results_section: bool = True
+    page_start: int = 1
+    page_size: int | None = None
+    results_full: int | None = None
+    results_filtered: int | None = None
+    hosts_reported: int | None = None
+    scan_errors: int = 0
+    is_delta: bool = False
+    filter_term: str = ""
 
 
 def _parse_iso_timestamp(raw: str | None) -> datetime | None:
@@ -226,6 +243,23 @@ def _child_text(element: ET.Element | None, tag: str) -> str:
     if child is None or child.text is None:
         return ""
     return child.text.strip()
+
+
+def _whole_number(raw: str | None) -> int | None:
+    """Return ``raw`` as an ``int``, or ``None`` when it is absent or no number."""
+    try:
+        return int(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def _score(raw: str) -> float | None:
+    """Return a severity or base score, or ``None`` when it is absent or no number."""
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _parse_nvt_tags(raw: str) -> dict[str, str]:
@@ -278,13 +312,19 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
 
     task_el = inner.find("task")
     task_name = _child_text(task_el, "name")
+    # An audit counts its results by compliance status instead of severity.
+    count_el = inner.find("result_count")
+    if count_el is None:
+        count_el = inner.find("compliance_count")
 
     scan_start = _parse_iso_timestamp(_child_text(inner, "scan_start") or None)
     scan_end = _parse_iso_timestamp(_child_text(inner, "scan_end") or None)
 
     results: list[GreenboneResult] = []
+    page_start = page_size = None
     results_el = inner.find("results")
     if results_el is not None:
+        page_start, page_size = _whole_number(results_el.get("start")), _whole_number(results_el.get("max"))
         for result_el in results_el.findall("result"):
             host_el = result_el.find("host")
             host_ip = (host_el.text or "").strip() if host_el is not None and host_el.text else ""
@@ -298,11 +338,6 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
             nvt_oid = (nvt_el.get("oid") or "") if nvt_el is not None else ""
             nvt_name = _child_text(nvt_el, "name")
             nvt_family = _child_text(nvt_el, "family")
-            cvss_base_raw = _child_text(nvt_el, "cvss_base")
-            try:
-                cvss_base = float(cvss_base_raw) if cvss_base_raw else None
-            except ValueError:
-                cvss_base = None
             tags = _parse_nvt_tags(_child_text(nvt_el, "tags"))
 
             cve_list: list[str] = []
@@ -315,19 +350,6 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
                         if (ref_el.get("type") or "").lower() == "cve" and ref_el.get("id")
                     ]
 
-            severity_raw = _child_text(result_el, "severity")
-            try:
-                severity_value = float(severity_raw) if severity_raw else None
-            except ValueError:
-                severity_value = None
-
-            qod_el = result_el.find("qod")
-            qod_raw = _child_text(qod_el, "value")
-            try:
-                qod_value = int(qod_raw) if qod_raw else None
-            except ValueError:
-                qod_value = None
-
             results.append(
                 GreenboneResult(
                     result_id=result_el.get("id") or "",
@@ -337,15 +359,15 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
                     nvt_oid=nvt_oid,
                     nvt_name=nvt_name,
                     nvt_family=nvt_family,
-                    cvss_base=cvss_base,
+                    cvss_base=_score(_child_text(nvt_el, "cvss_base")),
                     cvss_base_vector=tags.get("cvss_base_vector", ""),
                     summary=tags.get("summary", ""),
                     solution=tags.get("solution", ""),
                     solution_type=tags.get("solution_type", ""),
                     cve=cve_list,
                     threat=_child_text(result_el, "threat"),
-                    severity=severity_value,
-                    qod=qod_value,
+                    severity=_score(_child_text(result_el, "severity")),
+                    qod=_whole_number(_child_text(result_el.find("qod"), "value")),
                     description=_child_text(result_el, "description"),
                 )
             )
@@ -356,7 +378,79 @@ def parse_greenbone(xml_bytes: bytes) -> ParsedReport:
         scan_start=scan_start,
         scan_end=scan_end,
         results=results,
+        scan_run_status=_child_text(inner, "scan_run_status") or None,
+        has_results_section=results_el is not None,
+        page_start=page_start or 1,
+        # max="-1" means that no page limit was applied.
+        page_size=page_size if page_size is not None and page_size > 0 else None,
+        results_full=_whole_number(_child_text(count_el, "full")),
+        results_filtered=_whole_number(_child_text(count_el, "filtered")),
+        hosts_reported=_whole_number(_child_text(inner.find("hosts"), "count")),
+        scan_errors=_whole_number(_child_text(inner.find("errors"), "count")) or 0,
+        is_delta=inner.find("delta") is not None,
+        filter_term=_child_text(inner.find("filters"), "term"),
     )
+
+
+def _note_gaps(record: RunRecord, parsed: ParsedReport) -> None:
+    """Record what the report says is missing from it."""
+    if parsed.scan_end is None:
+        record.error("report has no <scan_end> timestamp")
+    if parsed.scan_run_status not in (None, "Done"):
+        # A stopped or interrupted scan gets an end time as well.
+        record.error(f"the scan did not finish: the report gives its status as {parsed.scan_run_status!r}")
+    if parsed.scan_errors > 0:
+        record.error(f"the scanner reported {parsed.scan_errors} error(s): some checks did not run")
+    if parsed.hosts_reported == 0 and not parsed.results:
+        record.error("the report names no scanned host")
+    if parsed.is_delta:
+        record.error("the report compares two scans (a delta report), so it does not list one scan in full")
+
+    if not parsed.has_results_section:
+        record.error("the report has no <results> section: export it with details")
+    else:
+        _note_missing_results(record, parsed)
+
+    if parsed.results_full is not None and parsed.results_filtered is not None:
+        left_out = parsed.results_full - parsed.results_filtered
+        if left_out > 0:
+            record.warn(f"the report's own filter left out {left_out} of {parsed.results_full} results")
+
+    unreadable = sum(not greenbone_severity_is_readable(r.severity, r.threat) for r in parsed.results)
+    if unreadable:
+        record.error(f"results: {unreadable} without a readable severity, recorded as informational")
+
+
+def _note_missing_results(record: RunRecord, parsed: ParsedReport) -> None:
+    """Compare the listed results with the page and the total the report states."""
+    read, total, rows = len(parsed.results), parsed.results_filtered, parsed.page_size
+    missing = parsed.page_start - 1 if total is None else total - read
+    if missing > 0 and rows is not None:
+        of_total = "" if total is None else f" of {total}"
+        record.truncated("rows", f"results: read {read}{of_total}, stopped at rows={rows}, the source has more")
+    elif missing > 0 and parsed.page_start > 1:
+        record.truncated("first", f"results: started at first={parsed.page_start}, the source has more")
+    elif total is None and rows is not None and read >= rows:
+        record.error(f"results: read {read} at the page limit rows={rows}, and the report does not say how many exist")
+    else:
+        record.expect(total, read, "results")
+
+
+def _ran_to_its_end(parsed: ParsedReport) -> bool:
+    """Whether the report shows a finished scan, however little of it is listed.
+
+    gvmd stores a scan that could not start as done, with an end time and one
+    error, so an end time alone is not enough.
+    """
+    if parsed.scan_end is None or parsed.scan_run_status not in (None, "Done"):
+        return False
+    if parsed.results or parsed.hosts_reported:
+        return True
+    return parsed.hosts_reported is None and parsed.scan_errors <= 0
+
+
+def _description_text(result: GreenboneResult) -> str:
+    return result.summary or result.description or "(no description provided by the scan)"
 
 
 def _build_finding(
@@ -374,7 +468,7 @@ def _build_finding(
     report reproduces the same finding identities.
     """
     host_label = result.hostname or result.host_ip
-    description_source = result.summary or result.description or "(no description provided by the scan)"
+    description_source = _description_text(result)
     raw_data: dict[str, Any] = {
         "family": result.nvt_family,
         "cvss_base": result.cvss_base,
@@ -383,6 +477,8 @@ def _build_finding(
         "cve": result.cve,
         "solution_type": result.solution_type,
     }
+    if len(description_source) > description_max_chars:
+        raw_data["description_full_length"] = len(description_source)
     return SecurityFinding(
         title=f"{result.nvt_name} on {host_label}:{result.port}",
         description=description_source[:description_max_chars],
@@ -446,17 +542,17 @@ def _collect_from_bytes(
     # host): scan_end when present, else scan_start, else now. The last
     # tier gets a manifest warning since the report carries no reliable
     # completion timestamp at all.
-    warnings: list[str] = []
+    record = RunRecord()
     timestamp_source = TIMESTAMP_SOURCE_RECORD
     if parsed.scan_end is not None:
         collected_at = parsed.scan_end
     elif parsed.scan_start is not None:
         collected_at = parsed.scan_start
-        warnings.append("report missing <scan_end>; used <scan_start> as a fallback timestamp")
+        record.warn("report missing <scan_end>; used <scan_start> as a fallback timestamp")
     else:
         collected_at = now
         timestamp_source = TIMESTAMP_SOURCE_COLLECTION_TIME
-        warnings.append("report missing both <scan_end> and <scan_start>; used the collection time as a fallback")
+        record.warn("report missing both <scan_end> and <scan_start>; used the collection time as a fallback")
 
     findings = [
         _build_finding(
@@ -468,10 +564,33 @@ def _collect_from_bytes(
         for result in parsed.results
     ]
 
-    distinct_hosts = sorted({result.host_ip for result in parsed.results if result.host_ip})
-    is_complete = parsed.scan_end is not None
-    incomplete_reason = None if is_complete else "report has no <scan_end> timestamp"
-    empty_categories = ["results"] if not parsed.results else []
+    _note_gaps(record, parsed)
+    shortened = sum(len(_description_text(result)) > description_max_chars for result in parsed.results)
+    if shortened:
+        record.warn(f"results: {shortened} description(s) shortened to description_max_chars={description_max_chars}")
+
+    hosts_with_results = len({result.host_ip for result in parsed.results if result.host_ip})
+    hosts_scanned = max(parsed.hosts_reported or 0, hosts_with_results)
+    coverage = [
+        CoverageCount(
+            resource_type="host",
+            scanned=hosts_scanned,
+            matched_filter=hosts_with_results,
+            collected=hosts_with_results,
+        )
+    ]
+    results_read = len(parsed.results)
+    results_filtered = max(parsed.results_filtered or 0, results_read)
+    results_full = max(parsed.results_full or 0, results_filtered)
+    if parsed.has_results_section or results_full:
+        coverage.append(
+            CoverageCount(
+                resource_type="result",
+                scanned=results_full,
+                matched_filter=results_filtered,
+                collected=results_read,
+            )
+        )
 
     manifest = CollectionManifest(
         run_id=run_id,
@@ -480,26 +599,11 @@ def _collect_from_bytes(
         collection_started_at=now,
         collection_finished_at=now,
         source_system_ids=[parsed.report_id],
-        filters_applied={},
-        coverage_counts=[
-            CoverageCount(
-                resource_type="host",
-                scanned=len(distinct_hosts),
-                matched_filter=len(distinct_hosts),
-                collected=len(distinct_hosts),
-            ),
-            CoverageCount(
-                resource_type="result",
-                scanned=len(parsed.results),
-                matched_filter=len(parsed.results),
-                collected=len(parsed.results),
-            ),
-        ],
+        filters_applied={"report_filter": parsed.filter_term} if parsed.filter_term else {},
+        coverage_counts=coverage,
         total_findings=len(findings),
-        is_complete=is_complete,
-        incomplete_reason=incomplete_reason,
-        empty_categories=empty_categories,
-        warnings=warnings,
+        empty_categories=["results"] if parsed.has_results_section and not results_full else [],
+        **record.manifest_fields(COLLECTOR_ID),
     )
 
     results_by_severity: dict[str, int] = {}
@@ -509,9 +613,7 @@ def _collect_from_bytes(
 
     artifact = EvidenceArtifact(
         title=f"Greenbone scan report: {parsed.task_name or parsed.report_id}",
-        description=(
-            f"Greenbone vulnerability scan of {len(distinct_hosts)} host(s), {len(parsed.results)} finding(s)."
-        ),
+        description=(f"Greenbone vulnerability scan of {hosts_scanned} host(s), {results_read} finding(s)."),
         evidence_type=EvidenceType.TEST_RESULT,
         source_system="greenbone",
         collected_by=COLLECTOR_ID,
@@ -519,19 +621,23 @@ def _collect_from_bytes(
         content={
             "task_name": parsed.task_name,
             "report_id": parsed.report_id,
-            "hosts_scanned": len(distinct_hosts),
+            "hosts_scanned": hosts_scanned,
             "results_by_severity": results_by_severity,
             "scan_start": (parsed.scan_start.isoformat() if parsed.scan_start else None),
             "scan_end": (parsed.scan_end.isoformat() if parsed.scan_end else None),
             "run_id": run_id,
+            "is_complete": manifest.is_complete,
+            "incomplete_reason": manifest.incomplete_reason,
         },
         content_format="json",
         metadata={
             CADENCE_SLUG_METADATA_KEY: resolved_cadence_slug,
             # Cadence provenance (v0.13.0 review H5): the series layer only
-            # counts a complete run whose timestamp came from the report.
+            # counts a finished scan whose timestamp came from the report. A
+            # page limit or a check that timed out does not undo the scan;
+            # the manifest reports those.
             TIMESTAMP_SOURCE_METADATA_KEY: timestamp_source,
-            COLLECTION_COMPLETE_METADATA_KEY: is_complete,
+            COLLECTION_COMPLETE_METADATA_KEY: _ran_to_its_end(parsed),
             "scanner": "greenbone",
             "report_id": parsed.report_id,
             "task_name": parsed.task_name,

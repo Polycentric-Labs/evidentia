@@ -276,6 +276,22 @@ def test_include_auto_dismissed_false_skips_auto_dismissed() -> None:
     assert findings[0].source_finding_id == "1"
 
 
+def test_alerts_that_the_filter_left_out_do_not_count_as_matched() -> None:
+    alerts = [
+        _make_alert(number=1),
+        _make_alert(number=2, state="dismissed", dismissed_reason="not_used"),
+        _make_alert(number=3, state="auto_dismissed"),
+    ]
+
+    _, manifest = _make_collector(alerts=alerts).collect_v2(include_dismissed=False, include_auto_dismissed=False)
+
+    assert {c.resource_type: (c.scanned, c.matched_filter, c.collected) for c in manifest.coverage_counts} == {
+        "github-dependabot-alert-open": (1, 1, 1),
+        "github-dependabot-alert-dismissed": (1, 0, 0),
+        "github-dependabot-alert-auto_dismissed": (1, 0, 0),
+    }
+
+
 # ── manifest + provenance ────────────────────────────────────────────────
 
 

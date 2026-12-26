@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import urllib.parse
+from collections.abc import Iterable
 from typing import Any
 
 from evidentia_core.audit import (
@@ -558,7 +559,7 @@ class MySQLCollector:
             cur.close()
 
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, unread = self._read_variables(
+        settings, _unread, absent = self._read_variables(
             conn,
             [
                 "general_log",
@@ -570,7 +571,7 @@ class MySQLCollector:
         )
 
         gaps: list[str] = []
-        if settings.get("general_log", "").lower() == "off":
+        if "general_log" in settings and settings["general_log"].lower() not in {"on", "1"}:
             gaps.append("general_log=off")
         # Audit-plugin presence is best-effort; plugin variables only
         # exist if the plugin is loaded
@@ -579,7 +580,9 @@ class MySQLCollector:
             "on",
             "1",
         }
-        verdict = judge_settings(gaps, [name for name in unread if name == "general_log"], severity=Severity.MEDIUM)
+        self._note_absent(name for name in absent if name == "general_log")
+        undecided = [] if "general_log" in settings else ["general_log"]
+        verdict = judge_settings(gaps, undecided, severity=Severity.MEDIUM)
 
         return [
             SecurityFinding(
@@ -614,7 +617,7 @@ class MySQLCollector:
         ]
 
     def _crypto_config_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, unread = self._read_variables(
+        settings, unread, absent = self._read_variables(
             conn,
             [
                 "have_ssl",
@@ -622,39 +625,66 @@ class MySQLCollector:
                 "ssl_cipher",
                 "tls_version",
                 "default_authentication_plugin",
+                "authentication_policy",
             ],
         )
 
-        have_ssl = settings.get("have_ssl", "").lower() in {"yes", "on"}
         require_tls = settings.get("require_secure_transport", "").lower() in {
             "on",
             "1",
         }
-        auth_plugin = settings.get("default_authentication_plugin", "").lower()
 
         gaps: list[str] = []
-        if not have_ssl and "have_ssl" not in unread:
+        undecided: list[str] = []
+        if "have_ssl" in absent:
+            # Release 8.4 removed it. There an empty tls_version turns TLS
+            # off, and a server that requires TLS has it.
+            if settings.get("tls_version") == "":
+                gaps.append("tls_version='' (TLS is off)")
+            elif "tls_version" not in settings and not require_tls:
+                undecided += ["have_ssl", "tls_version"]
+        elif "have_ssl" in unread:
+            undecided.append("have_ssl")
+        elif settings["have_ssl"].lower() not in {"yes", "on"}:
             gaps.append("have_ssl=disabled")
-        if not require_tls and "require_secure_transport" not in unread:
+        if "require_secure_transport" not in settings:
+            undecided.append("require_secure_transport")
+        elif not require_tls:
             gaps.append("require_secure_transport=off")
         # mysql_native_password is the legacy weak hash; caching_sha2_password
-        # is the modern default in MySQL 8.0+
-        if auth_plugin and "native_password" in auth_plugin:
-            gaps.append(f"default_authentication_plugin={auth_plugin!r} (legacy)")
-        deciding = ("have_ssl", "require_secure_transport", "default_authentication_plugin")
-        verdict = judge_settings(gaps, [name for name in deciding if name in unread], severity=Severity.HIGH)
+        # is the modern default in MySQL 8.0+. Release 8.4 removed
+        # default_authentication_plugin: the first factor of
+        # authentication_policy names the plugin there.
+        for name in ("default_authentication_plugin", "authentication_policy"):
+            if "native_password" in settings.get(name, "").lower().split(",")[0]:
+                gaps.append(f"{name}={settings[name].lower()!r} (legacy)")
+        if "default_authentication_plugin" in unread:
+            undecided.append("default_authentication_plugin")
+        elif "default_authentication_plugin" in absent and "authentication_policy" not in settings:
+            undecided += ["default_authentication_plugin", "authentication_policy"]
+        self._note_absent(
+            name
+            for name in absent
+            if name in undecided or name in {"have_ssl", "require_secure_transport", "default_authentication_plugin"}
+        )
+        verdict = judge_settings(gaps, undecided, severity=Severity.HIGH)
+        shown = {**settings, **dict.fromkeys(absent, "absent")}
 
         return [
             SecurityFinding(
                 title=f"MySQL crypto configuration: {verdict.state}",
                 description=(
                     f"MySQL SC-12 evidence: have_ssl="
-                    f"{settings.get('have_ssl', '?')!r}, "
+                    f"{shown.get('have_ssl', '?')!r}, "
                     "require_secure_transport="
-                    f"{settings.get('require_secure_transport', '?')!r}, "
-                    f"tls_version={settings.get('tls_version', '?')!r}, "
+                    f"{shown.get('require_secure_transport', '?')!r}, "
+                    f"tls_version={shown.get('tls_version', '?')!r}, "
                     "default_authentication_plugin="
-                    f"{auth_plugin or '?'!r}. " + verdict.details + "caching_sha2_password (MySQL 8.0+ default) is the "
+                    f"{shown.get('default_authentication_plugin', '?')!r}, "
+                    "authentication_policy="
+                    f"{shown.get('authentication_policy', '?')!r}. "
+                    + verdict.details
+                    + "caching_sha2_password (MySQL 8.0+ default) is the "
                     "modern minimum; mysql_native_password is the legacy "
                     "weak hash. require_secure_transport=on enforces "
                     "TLS at server level."
@@ -673,7 +703,7 @@ class MySQLCollector:
         ]
 
     def _encryption_at_rest_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, unread = self._read_variables(
+        settings, unread, absent = self._read_variables(
             conn,
             [
                 "innodb_encrypt_tables",
@@ -685,20 +715,27 @@ class MySQLCollector:
 
         encrypt_tables = settings.get("innodb_encrypt_tables", "").lower() in {"on", "1", "force"}
         default_encrypt = settings.get("default_table_encryption", "").lower() in {"on", "1"}
-        has_keyring = bool(settings.get("keyring_file_data"))
+        # keyring_file_data belongs to one of several keyring plugins, and
+        # release 8.4 has only keyring components. Without the variable
+        # another keyring may be in use.
+        has_keyring = bool(settings["keyring_file_data"]) if "keyring_file_data" in settings else None
 
         # Either setting turns encryption on, so one that is on decides it
-        # even when the other could not be read.
+        # even when the other could not be read. MariaDB has the first one,
+        # MySQL the second.
+        gaps: list[str] = []
         undecided: list[str] = []
         if not (encrypt_tables or default_encrypt):
-            undecided += [name for name in ("innodb_encrypt_tables", "default_table_encryption") if name in unread]
-        gaps: list[str] = []
-        if not (encrypt_tables or default_encrypt or undecided):
-            gaps.append("innodb_encrypt_tables=off and default_table_encryption=off")
-        if "keyring_file_data" in unread:
+            switches = ("innodb_encrypt_tables", "default_table_encryption")
+            off = [f"{name}=off" for name in switches if name in settings]
+            undecided += [name for name in switches if name in unread or not off]
+            if not undecided:
+                gaps.append(" and ".join(off))
+        if has_keyring is None:
             undecided.append("keyring_file_data")
         elif not has_keyring:
             gaps.append("no keyring plugin loaded (keyring_file_data empty)")
+        self._note_absent(name for name in absent if name in undecided)
         verdict = judge_settings(gaps, undecided, severity=Severity.HIGH)
 
         return [
@@ -710,7 +747,7 @@ class MySQLCollector:
                     f"{settings.get('innodb_encrypt_tables', '?')!r}, "
                     f"default_table_encryption="
                     f"{settings.get('default_table_encryption', '?')!r}, "
-                    f"keyring loaded: {has_keyring}. "
+                    f"keyring loaded: {'unknown' if has_keyring is None else has_keyring}. "
                     + verdict.details
                     + "InnoDB tablespace encryption requires both an "
                     "encryption setting AND a loaded keyring plugin to "
@@ -734,7 +771,7 @@ class MySQLCollector:
         ]
 
     def _connection_limit_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
-        settings, _unread = self._read_variables(conn, ["max_connections", "max_user_connections"])
+        settings, _unread, _absent = self._read_variables(conn, ["max_connections", "max_user_connections"])
         limit = settings.get("max_connections", "")
         max_conn = int(limit) if limit.isdecimal() else None
         shown = "unknown" if max_conn is None else max_conn
@@ -764,13 +801,18 @@ class MySQLCollector:
 
     # ── Helpers ─────────────────────────────────────────────────────
 
-    def _read_variables(self, conn: Any, names: list[str]) -> tuple[dict[str, str], list[str]]:
-        """Read SHOW VARIABLES values, and name the ones that could not be read.
+    def _note_absent(self, names: Iterable[str]) -> None:
+        """Name variables in the run record that a check needs and the server does not have."""
+        if listed := ", ".join(names):
+            self._record.warn(f"server variables: this server has no variable {listed}")
 
-        A variable the server does not have is left out. One that could not
-        be read is left out too, but recorded as an error and returned. SHOW
-        VARIABLES filters client-side rather than via WHERE because not
-        every variable is universally queryable.
+    def _read_variables(self, conn: Any, names: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
+        """Read SHOW VARIABLES values, and name the variables without one.
+
+        Returns the values, the variables that could not be read, which are
+        an error in the run record, and the variables that the server does
+        not have. SHOW VARIABLES filters client-side rather than via WHERE
+        because not every variable is universally queryable.
         """
         cur = conn.cursor()
         result: dict[str, str] = {}
@@ -789,8 +831,8 @@ class MySQLCollector:
                     try:
                         cur.execute(f"SELECT @@global.{name}")
                         row = cur.fetchone()
-                        if row and row[0] is not None:
-                            result[name] = str(row[0])
+                        if row:
+                            result[name] = "" if row[0] is None else str(row[0])
                     except Exception as e:
                         if e.args[:1] == (_UNKNOWN_SYSTEM_VARIABLE,):
                             continue
@@ -798,6 +840,6 @@ class MySQLCollector:
                         refusal = e
                 if unread:
                     self._record.error(f"server variables: could not read {', '.join(unread)}: {refusal}")
-            return result, unread
+            return result, unread, [name for name in names if name not in result and name not in unread]
         finally:
             cur.close()

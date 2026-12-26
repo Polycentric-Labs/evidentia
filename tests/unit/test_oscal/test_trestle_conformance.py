@@ -33,12 +33,18 @@ trestle.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
+
 import pytest
 
 # Dev-only dep. Skip the whole module on minimal installs so the rest
 # of the 846+ test suite still runs.
 trestle_ar = pytest.importorskip("trestle.oscal.assessment_results")
 
+from evidentia_core.audit.provenance import CollectionContext, CollectionManifest  # noqa: E402
+from evidentia_core.models.common import Severity  # noqa: E402
+from evidentia_core.models.finding import SecurityFinding  # noqa: E402
 from evidentia_core.models.gap import (  # noqa: E402
     ControlGap,
     GapAnalysisReport,
@@ -153,6 +159,26 @@ def test_blind_spots_in_back_matter_accepted() -> None:
                 assert "evidentia.dev/oscal" in str(p.ns)
                 blind_spot_ids.add(p.value)
     assert blind_spot_ids == {"kms-grants", "service-linked-roles"}
+
+
+@pytest.mark.parametrize("first_digit", ["0", "9", "a", "f"])
+def test_an_embedded_finding_passes_whatever_its_id_starts_with(first_digit: str) -> None:
+    """OSCAL types ``base64.filename`` as a token, and a token cannot start with a digit."""
+    finding = SecurityFinding(
+        id=f"{first_digit}0000000-0000-4000-8000-000000000042",
+        title="MFA not enforced on root",
+        description="Root account missing MFA.",
+        severity=Severity.HIGH,
+        source_system="aws-config",
+        control_ids=["CC6.1"],
+    )
+    ar_dict = gap_report_to_oscal_ar(_make_minimal_report(), findings=[finding])
+
+    parsed = trestle_ar.Model.parse_obj(ar_dict)
+
+    resource = parsed.assessment_results.back_matter.resources[0]
+    assert resource.uuid == finding.id
+    assert finding.id in resource.base64.filename
 
 
 def test_vendor_uuid_identity_across_party_and_back_matter() -> None:
@@ -290,3 +316,74 @@ def test_multiple_vendors_keep_uuid_identity_pairwise() -> None:
     assert party_ids == expected_ids, f"Party UUIDs {party_ids} != expected {expected_ids}"
     assert resource_ids == expected_ids, f"Resource UUIDs {resource_ids} != expected {expected_ids}"
     assert party_ids == resource_ids
+
+
+@pytest.mark.parametrize(
+    ("fields", "findings", "state"),
+    [
+        pytest.param({}, 1, "complete", id="complete"),
+        pytest.param({"total_findings": 0}, 0, "complete", id="found-nothing"),
+        pytest.param(
+            {"total_findings": 0, "is_complete": False, "incomplete_reason": "users: 403 Forbidden"},
+            0,
+            "incomplete",
+            id="refused-everything",
+        ),
+        pytest.param(
+            {
+                "is_complete": False,
+                "incomplete_reason": "users: 403 Forbidden\n\n\trepos: stopped at max_repos=10, the source has more ",
+                "truncated": True,
+                "truncated_by": ["max_repos"],
+            },
+            1,
+            "incomplete",
+            id="incomplete-with-a-reason-over-several-lines",
+        ),
+        pytest.param({"collector_id": " 3rd-party\nscanner "}, 1, "complete", id="collector-id-with-a-line-break"),
+        pytest.param(None, 1, "not-recorded", id="no-record"),
+    ],
+)
+def test_run_records_and_completeness_props_pass(fields: dict[str, Any] | None, findings: int, state: str) -> None:
+    # The resource id of this run starts with a digit, which OSCAL refuses in a file name.
+    run_id = "01KCW2J0000000000000000BBB"
+    context = CollectionContext(
+        collector_id="okta",
+        collector_version="0.14.0",
+        run_id=run_id,
+        credential_identity="okta:reader",
+        source_system_id="okta:acme",
+    )
+    evidence = [
+        SecurityFinding(
+            title="User has no MFA",
+            description="No factor is active.",
+            severity=Severity.HIGH,
+            source_system="okta",
+            source_finding_id=f"user-{number}",
+            control_ids=["CC6.1"],
+            collection_context=context,
+        )
+        for number in range(findings)
+    ]
+    manifests = []
+    if fields is not None:
+        values: dict[str, Any] = {
+            "run_id": run_id,
+            "collector_id": "okta",
+            "collector_version": "0.14.0",
+            "collection_started_at": datetime(2026, 12, 25, 10, 0, tzinfo=UTC),
+            "collection_finished_at": datetime(2026, 12, 25, 10, 5, tzinfo=UTC),
+            "total_findings": 1,
+            "is_complete": True,
+            "truncated": False,
+            **fields,
+        }
+        manifests.append(CollectionManifest(**values))
+
+    ar_dict = gap_report_to_oscal_ar(_make_minimal_report(), findings=evidence, collection_manifests=manifests)
+    ar = trestle_ar.Model.parse_obj(ar_dict).assessment_results
+
+    [statement] = ar.results[0].props
+    assert (statement.name, statement.value) == ("collection-completeness", state)
+    assert len(ar.back_matter.resources) == findings + len(manifests)

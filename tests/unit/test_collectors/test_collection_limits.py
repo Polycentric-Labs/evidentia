@@ -24,6 +24,7 @@ from evidentia_collectors.google_workspace import GoogleWorkspaceCollector
 from evidentia_collectors.securityscorecard import SecurityScorecardCollector
 from evidentia_collectors.vanta import VantaCollector
 from evidentia_core.audit import CollectionManifest
+from evidentia_core.models.common import utc_now
 from evidentia_core.models.finding import ComplianceStatus, SecurityFinding
 
 Collected = tuple[list[SecurityFinding], CollectionManifest]
@@ -92,12 +93,16 @@ class PagedSource:
 
 def _item(number: int) -> dict[str, Any]:
     name = f"vendor-{number}"
-    return {"id": name, "guid": name, "domain": f"{name}.example", "name": name}
+    return {"id": name, "guid": name, "domain": f"{name}.example", "name": name, "inherentRiskLevel": "LOW"}
+
+
+def _vanta_page(items: list[dict[str, Any]], page_info: Any) -> dict[str, Any]:
+    return {"results": {"data": items, "pageInfo": page_info}}
 
 
 def _vanta_body(items: list[dict[str, Any]], page: int, pages: int) -> dict[str, Any]:
     more = page < pages
-    return {"results": items, "pageInfo": {"hasNextPage": more, "endCursor": f"cursor-{page}" if more else None}}
+    return _vanta_page(items, {"hasNextPage": more, "endCursor": f"cursor-{page}" if more else None})
 
 
 def _drata_body(items: list[dict[str, Any]], page: int, pages: int) -> dict[str, Any]:
@@ -184,6 +189,34 @@ def test_a_truncated_run_records_the_validation_status_too(source: PagedSource) 
     assert manifest.validation.basis == "fixture"
 
 
+@paged
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({}, id="empty-object"),
+        pytest.param({"message": "Your trial has ended"}, id="message"),
+        pytest.param({"items": [_item(1)]}, id="another-key"),
+        pytest.param({"results": None}, id="null"),
+        pytest.param({"results": {"items": [_item(1)]}}, id="another-key-inside"),
+    ],
+)
+def test_an_answer_without_the_list_is_not_an_empty_list(source: PagedSource, body: dict[str, Any]) -> None:
+    findings, manifest, _ = source.collect([body], limit=50)
+
+    assert findings == []
+    assert_lost_the_thread(manifest, "list")
+
+
+@paged
+def test_entries_that_are_no_objects_are_counted(source: PagedSource) -> None:
+    entries: list[Any] = [_item(1), "vendor-2", _item(3), None]
+    findings, manifest, _ = source.collect([source.body(entries[:2], 1, 2), source.body(entries[2:], 2, 2)], limit=50)
+
+    assert _collected(findings, source) == 2
+    assert_lost_the_thread(manifest, "2 of 4 entries were not JSON objects")
+    assert [(count.scanned, count.collected) for count in manifest.coverage_counts] == [(2, 2)]
+
+
 @pytest.mark.parametrize(
     ("source", "unread"),
     [
@@ -209,21 +242,21 @@ def test_a_category_nobody_read_is_not_reported_as_read_and_empty(source: PagedS
     ],
 )
 def test_vanta_says_when_it_cannot_ask_for_the_next_page(page_info: Any) -> None:
-    findings, manifest, _ = VANTA.collect([{"results": [_item(1)], "pageInfo": page_info}], limit=50)
+    findings, manifest, _ = VANTA.collect([_vanta_page([_item(1)], page_info)], limit=50)
 
     assert _collected(findings, VANTA) == 1
     assert_lost_the_thread(manifest, "next page")
 
 
 def test_vanta_names_the_limit_even_when_the_paging_details_are_unknown() -> None:
-    findings, manifest, _ = VANTA.collect([{"results": [_item(1), _item(2)], "pageInfo": ["?"]}], limit=1)
+    findings, manifest, _ = VANTA.collect([_vanta_page([_item(1), _item(2)], ["?"])], limit=1)
 
     assert _collected(findings, VANTA) == 1
     assert_truncated(manifest, "max_vendors", 1)
 
 
 def test_vanta_says_when_the_cursor_repeats() -> None:
-    page = {"results": [_item(1)], "pageInfo": {"hasNextPage": True, "endCursor": "same"}}
+    page = _vanta_page([_item(1)], {"hasNextPage": True, "endCursor": "same"})
     _, manifest, requests = VANTA.collect([page, page], limit=50)
 
     assert requests == 2
@@ -236,13 +269,6 @@ def test_drata_says_when_the_cursor_repeats() -> None:
 
     assert requests == 2
     assert_lost_the_thread(manifest, "next page")
-
-
-def test_drata_does_not_read_an_unknown_answer_as_an_empty_register() -> None:
-    findings, manifest, _ = DRATA.collect([{"items": [_item(1)]}], limit=50)
-
-    assert findings == []
-    assert_lost_the_thread(manifest, "vendor list")
 
 
 @pytest.mark.parametrize(
@@ -397,7 +423,9 @@ def _google(users: list[dict[str, Any]], events: list[dict[str, Any]], **options
 
 
 def _google_page(key: str, count: int, token: str | None = None) -> dict[str, Any]:
-    items = [{"id": f"{key}-{n}"} for n in range(count)]
+    seen = utc_now().isoformat()
+    admin = {"isAdmin": True, "isEnrolledIn2Sv": True, "lastLoginTime": seen, "creationTime": seen}
+    items = [{"id": f"{key}-{n}", **(admin if key == "users" else {})} for n in range(count)]
     return {key: items, **({"nextPageToken": token} if token else {})}
 
 
@@ -459,8 +487,19 @@ def test_google_does_not_report_login_events_nobody_read_as_empty() -> None:
 
 _REPO = "/repos/acme/platform"
 _PROTECTION = f"{_REPO}/branches/main/protection"
+_RULES = f"{_REPO}/rules/branches/main"
 _PROTECTED = httpx.Response(200, json={"enforce_admins": {"enabled": True}})
+_UNPROTECTED = httpx.Response(404, json={"message": "Branch not protected"})
+_NOT_FOUND = httpx.Response(404, json={"message": "Not Found"})
 _OWNED = httpx.Response(200, json={"path": "CODEOWNERS"})
+
+# Answers that GitHub did not write. They say nothing about the repository.
+_FOREIGN_ANSWERS = [
+    pytest.param(httpx.Response(200, html="<html>Please sign in</html>"), id="sign-in-page"),
+    pytest.param(httpx.Response(200, text='{"required_pull_request_reviews": {"requ'), id="cut-off"),
+    pytest.param(httpx.Response(200, text="null"), id="null"),
+    pytest.param(httpx.Response(404, text="404 page not found"), id="gateway"),
+]
 
 
 def _github_client(answer: Callable[[httpx.Request], httpx.Response]) -> GitHubClient:
@@ -469,17 +508,28 @@ def _github_client(answer: Callable[[httpx.Request], httpx.Response]) -> GitHubC
 
 
 def _github(answers: dict[str, httpx.Response]) -> tuple[dict[str, SecurityFinding], CollectionManifest]:
-    """Scan one repository. A path without an answer does not exist."""
-    known = {_REPO: httpx.Response(200, json={"private": True, "default_branch": "main"}), **answers}
-    client = _github_client(lambda request: known.get(request.url.path, httpx.Response(404)))
+    """Scan one repository. A path without an answer does not exist, and no ruleset applies."""
+    known = {
+        _REPO: httpx.Response(200, json={"private": True, "default_branch": "main"}),
+        _RULES: httpx.Response(200, json=[]),
+        **answers,
+    }
+    client = _github_client(lambda request: known.get(request.url.path, _NOT_FOUND))
     findings, manifest = GitHubCollector(owner="acme", repo="platform", client=client).collect_v2()
     return {str(finding.source_finding_id): finding for finding in findings}, manifest
+
+
+def _branch_count(manifest: CollectionManifest) -> tuple[int, int, int]:
+    (count,) = [c for c in manifest.coverage_counts if c.resource_type == "github-branch-protection"]
+    return count.scanned, count.matched_filter, count.collected
 
 
 def test_github_with_every_read_answered_is_complete() -> None:
     findings, manifest = _github({_PROTECTION: _PROTECTED, f"{_REPO}/contents/CODEOWNERS": _OWNED})
 
     assert_complete(manifest)
+    assert manifest.warnings == []
+    assert _branch_count(manifest) == (1, 1, 3)
     assert manifest.validation is not None
     assert manifest.validation.basis == "fixture"
     assert findings["acme/platform:codeowners"].compliance_status == ComplianceStatus.PASS
@@ -492,7 +542,16 @@ def test_github_with_every_read_answered_is_complete() -> None:
         pytest.param(httpx.Response(403, json={"message": "Must have admin rights to Repository."}), id="forbidden"),
         # GitHub's answer when the token may not see the rules. For an
         # unprotected branch it says "Branch not protected" instead.
-        pytest.param(httpx.Response(404, json={"message": "Not Found"}), id="hidden"),
+        pytest.param(_NOT_FOUND, id="hidden"),
+        pytest.param(
+            httpx.Response(
+                404, json={"documentation_url": "https://docs.github.com/" + "x" * 200, "message": "Not Found"}
+            ),
+            id="hidden-behind-a-long-link",
+        ),
+        pytest.param(httpx.Response(404, json={"message": "Branch not found"}), id="no-such-branch"),
+        pytest.param(httpx.Response(200, json=[{"enforce_admins": {"enabled": True}}]), id="list"),
+        *_FOREIGN_ANSWERS,
     ],
 )
 def test_github_says_when_branch_protection_could_not_be_read(answer: httpx.Response) -> None:
@@ -500,19 +559,60 @@ def test_github_says_when_branch_protection_could_not_be_read(answer: httpx.Resp
 
     assert_lost_the_thread(manifest, "branch protection")
     assert findings["acme/platform:main:protection-error"].compliance_status == ComplianceStatus.UNKNOWN
-    assert "acme/platform:main:unprotected" not in findings
+    assert [key for key in findings if ":main:" in key] == ["acme/platform:main:protection-error"]
+    assert _branch_count(manifest) == (0, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(httpx.Response(500), id="server-error"),
+        pytest.param(_NOT_FOUND, id="not-found"),
+        pytest.param(httpx.Response(200, json={"message": "Not a list"}), id="object"),
+        pytest.param(httpx.Response(200, json=["deletion"]), id="names"),
+        *_FOREIGN_ANSWERS,
+    ],
+)
+def test_github_does_not_call_a_branch_unprotected_without_the_rulesets(answer: httpx.Response) -> None:
+    findings, manifest = _github({_PROTECTION: _UNPROTECTED, _RULES: answer, f"{_REPO}/contents/CODEOWNERS": _OWNED})
+
+    assert_lost_the_thread(manifest, f"branch protection: [HTTP {answer.status_code}] GET {_RULES}")
+    assert [key for key in findings if ":main:" in key] == ["acme/platform:main:protection-error"]
+    assert _branch_count(manifest) == (0, 0, 1)
 
 
 def test_github_reads_an_unprotected_branch_as_a_failed_control() -> None:
-    unprotected = httpx.Response(404, json={"message": "Branch not protected"})
-    findings, manifest = _github({_PROTECTION: unprotected, f"{_REPO}/contents/CODEOWNERS": _OWNED})
+    findings, manifest = _github({_PROTECTION: _UNPROTECTED, f"{_REPO}/contents/CODEOWNERS": _OWNED})
 
     assert_complete(manifest)
     assert findings["acme/platform:main:unprotected"].compliance_status == ComplianceStatus.FAIL
+    assert _branch_count(manifest) == (1, 1, 1)
 
 
-def test_github_does_not_call_codeowners_missing_after_a_failed_read() -> None:
-    findings, manifest = _github({_PROTECTION: _PROTECTED, f"{_REPO}/contents/docs/CODEOWNERS": httpx.Response(502)})
+def test_github_says_what_it_leaves_out_of_a_ruleset() -> None:
+    judged = ["pull_request", "required_status_checks", "workflows"]
+    rules = [{"type": name} for name in ["non_fast_forward", *judged, "code_scanning", "code_scanning"]]
+    answers = {_PROTECTION: _UNPROTECTED, _RULES: httpx.Response(200, json=rules)}
+    _, manifest = _github({**answers, f"{_REPO}/contents/CODEOWNERS": _OWNED})
+
+    assert_complete(manifest)
+    assert manifest.warnings == [
+        "rulesets: who may bypass them is not read",
+        "rulesets: this collector does not judge rules of the type code_scanning, non_fast_forward",
+    ]
+
+
+def test_github_with_only_rules_that_it_judges_names_no_other() -> None:
+    rules = httpx.Response(200, json=[{"type": "pull_request"}])
+    _, manifest = _github({_PROTECTION: _UNPROTECTED, _RULES: rules, f"{_REPO}/contents/CODEOWNERS": _OWNED})
+
+    assert_complete(manifest)
+    assert manifest.warnings == ["rulesets: who may bypass them is not read"]
+
+
+@pytest.mark.parametrize("answer", [pytest.param(httpx.Response(502), id="server-error"), *_FOREIGN_ANSWERS])
+def test_github_does_not_call_codeowners_missing_after_a_failed_read(answer: httpx.Response) -> None:
+    findings, manifest = _github({_PROTECTION: _PROTECTED, f"{_REPO}/contents/docs/CODEOWNERS": answer})
 
     assert_lost_the_thread(manifest, "docs/CODEOWNERS")
     assert findings["acme/platform:codeowners-error"].compliance_status == ComplianceStatus.UNKNOWN
