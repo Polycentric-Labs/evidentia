@@ -17,9 +17,12 @@ from typing import Any
 import httpx
 import pytest
 from evidentia_collectors.github import (
+    DependabotCollector,
+    DependabotCollectorError,
     GitHubApiError,
     GitHubClient,
     GitHubCollector,
+    GitHubCollectorError,
 )
 from evidentia_core.models.common import Severity
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding
@@ -382,6 +385,36 @@ class TestRepoReadErrors:
     def test_constructor_rejects_empty_slug(self) -> None:
         with pytest.raises(Exception, match="owner \\+ repo"):
             GitHubCollector(owner="", repo="", token="x")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "acme/platform/../other",
+            "acme/x/../../../user",
+            "../orgs/acme",
+            "acme/..",
+            "acme/.",
+            "acme/platform?page=2",
+            "acme/platform#x",
+            "acme/platform/pulls",
+            "acme/plat form",
+            "acme/platform\n",
+        ],
+    )
+    def test_constructor_rejects_a_name_that_leads_elsewhere(self, name: str) -> None:
+        owner, repo = name.split("/", 1)
+        with pytest.raises(GitHubCollectorError, match="is not a repository name that GitHub allows"):
+            GitHubCollector(owner=owner, repo=repo, token="x")
+        with pytest.raises(DependabotCollectorError, match="is not a repository name that GitHub allows"):
+            DependabotCollector(owner=owner, repo=repo, token="x")
+
+    @pytest.mark.parametrize("name", ["acme/.github", "acme-inc/platform.wiki", "octo_acme/a", "Acme/_x-1", "0/..."])
+    def test_constructor_accepts_the_names_that_github_allows(self, name: str) -> None:
+        owner, repo = name.split("/", 1)
+        with GitHubCollector(owner=owner, repo=repo, token="x") as collector:
+            assert collector.slug == name
+        with DependabotCollector(owner=owner, repo=repo, token="x") as collector:
+            assert collector.slug == name
 
     def test_api_error_does_not_leak_token(self) -> None:
         """The GitHubApiError must not carry the Authorization header value."""

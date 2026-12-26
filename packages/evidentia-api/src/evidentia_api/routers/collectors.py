@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import reprlib
 from datetime import datetime
 from typing import Any
@@ -285,6 +286,7 @@ def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             GitHubCollector,
             GitHubCollectorError,
         )
+        from evidentia_collectors.github.client import REPOSITORY_NAME
     except ImportError as e:
         raise api_error(
             503,
@@ -293,14 +295,14 @@ def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
         ) from e
 
     repo = str(payload.get("repo") or "").strip()
-    if "/" not in repo:
+    owner, _, repo_name = repo.partition("/")
+    if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo_name):
         raise api_error(
             400,
             "missing_field",
             "Request body must include 'repo' in 'owner/repo' format.",
             field="repo",
         )
-    owner, repo_name = repo.split("/", 1)
     token = os.environ.get("GITHUB_TOKEN")
     base_url = payload.get("base_url") if isinstance(payload.get("base_url"), str) else None
 

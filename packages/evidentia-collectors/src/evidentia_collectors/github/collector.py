@@ -19,6 +19,7 @@ v0.7.0 enterprise-grade refactor:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from evidentia_core.audit import (
@@ -48,6 +49,7 @@ from evidentia_core.models.finding import (
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.github._branch_rules import parameters, required_checks
 from evidentia_collectors.github.client import (
+    REPOSITORY_NAME,
     GitHubApiError,
     GitHubClient,
 )
@@ -206,6 +208,8 @@ class GitHubCollector:
     ) -> None:
         if not owner or not repo:
             raise GitHubCollectorError("GitHubCollector requires non-empty owner + repo.")
+        if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo):
+            raise GitHubCollectorError(f"{owner + '/' + repo!r} is not a repository name that GitHub allows.")
         self.owner = owner
         self.repo = repo
         # SECURE-BY-DEFAULT (threat-model T2): the default api.github.com

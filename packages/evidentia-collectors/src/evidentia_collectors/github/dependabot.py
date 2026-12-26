@@ -44,6 +44,7 @@ default for compliance posture.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from datetime import datetime
 from enum import Enum
@@ -76,6 +77,7 @@ from evidentia_core.models.finding import (
 
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.github.client import (
+    REPOSITORY_NAME,
     GitHubApiError,
     GitHubClient,
 )
@@ -243,6 +245,8 @@ class DependabotCollector:
     ) -> None:
         if not owner or not repo:
             raise DependabotCollectorError("DependabotCollector requires non-empty owner + repo.")
+        if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo):
+            raise DependabotCollectorError(f"{owner + '/' + repo!r} is not a repository name that GitHub allows.")
         if max_pages < 1:
             raise DependabotCollectorError("max_pages must be at least 1.")
         self.owner = owner

@@ -61,8 +61,9 @@ class TestCollectorsStatus:
 
 
 class TestGithubCollectEndpoint:
-    def test_rejects_malformed_repo(self, api_client: TestClient) -> None:
-        r = api_client.post("/api/collectors/github/collect", json={"repo": "notaformat"})
+    @pytest.mark.parametrize("repo", ["notaformat", "acme/x/../../../user", "acme/platform/../other", "acme/..", "/a"])
+    def test_rejects_malformed_repo(self, api_client: TestClient, repo: str) -> None:
+        r = api_client.post("/api/collectors/github/collect", json={"repo": repo})
         # 400 (not 422) — runtime body-content validation; structured
         # detail shape (F-V08-DAST-3 status normalization; 2026-07-06
         # error-shape convergence).

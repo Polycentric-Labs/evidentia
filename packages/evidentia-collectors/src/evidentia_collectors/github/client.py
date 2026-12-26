@@ -30,6 +30,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+# What GitHub allows as the name of an owner or a repository. Any other text could take a
+# request somewhere else in the API: "x/../../../user" as the repository asks for /user.
+REPOSITORY_NAME = r"(?!\.{1,2}\Z)[A-Za-z0-9._-]+"
+
 # What GitHub says when a feature is off. The status does not settle it, because a
 # token that may not look gets the same one, with "Not Found", "Resource not
 # accessible by integration" or "You are not authorized to read code scanning alerts."
