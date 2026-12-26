@@ -229,6 +229,12 @@ botocore==1.43.117 \
     #   -c constraints.txt
     #   boto3
     #   s3transfer
+cachetools==7.3.6 \
+    --hash=sha256:19ffdb620f3bca019c2d504537644053200307889a2da225ce7bc1ab769ab309 \
+    --hash=sha256:93d62f8014df81de88139ebf3dff42534e0d448f69369d1817d9f4eca11f0162
+    # via
+    #   -c constraints.txt
+    #   litellm
 certifi==2026.10.19 \
     --hash=sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae \
     --hash=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b
@@ -1213,15 +1219,15 @@ jsonschema-specifications==2025.9.1 \
     # via
     #   -c constraints.txt
     #   jsonschema
-litellm==1.113.4 \
-    --hash=sha256:2c4c76e95eeb7b5be0db450623b2a62c1ae2a2d6fc6ee3b6f30f2d2d4a27fea3 \
-    --hash=sha256:4f125cd05c1afa7b564dc1a5a79dcc8167b88a3fdb94220410949cf86baf598e \
-    --hash=sha256:63c7e66df18f1d75683d644d0845dd747608a464cdf11f994c4a90b69cdcff40 \
-    --hash=sha256:7f4d0044cbf6ac65332d3dc6f68a6dfc9d04b3c7b03903b9e825e75be77ffe59 \
-    --hash=sha256:8689c9fa61b2e3f741be63a8418c4c497a04f9ddea5ef37d7ef182012ab4f180 \
-    --hash=sha256:891b558299c006a0883d43222eff014f45b7336cfcbe514c1b4a18b46cc43def \
-    --hash=sha256:b42a36b29200038b14c187f56e82dbeb0e1af6ea7a2b6affcf37d0aee7467ec8 \
-    --hash=sha256:d72db7bec0f4592645d6a0963b31ba94e2ada88a8b8071abea4a7610de6ac0eb
+litellm==1.114.2 \
+    --hash=sha256:0b500f31a8427e2581d95be5d0ca5b0a824ae14f349877dc9b26fb75984bd36e \
+    --hash=sha256:34623f507aeaf47d1f4ed33fd879a3c0eb16e5027da0f3869d9a8dba1116045b \
+    --hash=sha256:636c1c1acb925d34bd43c4ff1f4b08256dadab717c707d2e80269e1e4d35d6a7 \
+    --hash=sha256:7114569c31a9f2095d5b6be8c6dfa7548bc71be58a08b5d743fc3bbaae2bcb78 \
+    --hash=sha256:7404d1d12086024416c90458cfda910bbc4822f6d35de9cf4fd2667cd6ff2d0c \
+    --hash=sha256:764a5fede67e2a75407ca56e3fb4a53d632a60d43724c927274421c59f885a1c \
+    --hash=sha256:b661435b35d4a7709af6f7dc35f3a369f7077058b49f1a8b11e876fb788c1232 \
+    --hash=sha256:f40d04b26ce2258bfd44b9cfe68dba25814b93360c15d549179e3ebd19891daa
     # via
     #   -c constraints.txt
     #   evidentia-ai
@@ -1589,9 +1595,9 @@ packaging==26.0 \
     #   -c constraints.txt
     #   huggingface-hub
     #   litellm
-platformdirs==4.14.10 \
-    --hash=sha256:07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207 \
-    --hash=sha256:4c3da89ceb5c706064290a7c1e38bda618f8efeeecb10b738312a35ed6d9e2f0
+platformdirs==4.16.0 \
+    --hash=sha256:95b650a05a7ff99a7b1dc618e19ae3fd4711431d0bd42fef3ece7d4014b6a2ef \
+    --hash=sha256:b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18
     # via
     #   -c constraints.txt
     #   evidentia-core

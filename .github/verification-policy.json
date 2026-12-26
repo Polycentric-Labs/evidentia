@@ -1280,7 +1280,7 @@
     ".github/workflows/action-smoke-test.yml": "4d915c12d58f0a131a69dd95e2c5fe1c4be228f62bcbb8b9bddf84348553ba75",
     ".github/workflows/cflite-pr.yml": "2b1c4503bbfcc6b30bd261fb0a42652cd7a08dea87a35adf9bc12df123472486",
     ".github/workflows/codeql.yml": "7c0f9fd4f653f29efc0a720fb2bf28f460c9d6ee00ed15c40f7469dbed7aaa14",
-    ".github/workflows/codspeed.yml": "b05a8f9dbd8f5e513c0328710b0feb4ab6c39a1878fb6e25ba5cea6adb484c17",
+    ".github/workflows/codspeed.yml": "08120c6bebdd71ceadd45f2ba41ce17f3c342f998a21f3daf0401963a535bc56",
     ".github/workflows/consistency.yml": "9894e26741db677c69ca30973b4963131c904c6e3e55c27dd57ae3222c3aeb20",
     ".github/workflows/container-build.yml": "d062118716c22ee3b8ee36d5e4515136d6a6525362db8490aaab62877554f80e",
     ".github/workflows/dast.yml": "15d72aafe6dd2b02177967e1941a529c4b19d75c516703d33274c3c455eac9f1",
