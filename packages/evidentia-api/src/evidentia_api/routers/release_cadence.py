@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from evidentia_api._release_cadence_authority import capture_authority
+from evidentia_api.errors import AUTHENTICATION_REQUIRED_401
 
 router = APIRouter()
 
@@ -223,7 +224,7 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 _RESPONSES.update(
     {
-        401: {"description": "Existing authentication middleware response."},
+        401: AUTHENTICATION_REQUIRED_401,
         403: {"description": "Configured authentication and granted read/write permission are required."},
     }
 )

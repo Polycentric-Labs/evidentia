@@ -557,7 +557,8 @@
         "Smoke test — `evidentia version`",
         "Smoke test — `evidentia catalog list`",
         "Smoke test — image labels",
-        "Smoke test — non-root execution"
+        "Smoke test — non-root execution",
+        "Smoke test access from outside the container"
       ],
       "mandatory_steps": [
         "Checkout",
@@ -1148,7 +1149,7 @@
     ".github/workflows/codeql.yml": "7c0f9fd4f653f29efc0a720fb2bf28f460c9d6ee00ed15c40f7469dbed7aaa14",
     ".github/workflows/codspeed.yml": "b05a8f9dbd8f5e513c0328710b0feb4ab6c39a1878fb6e25ba5cea6adb484c17",
     ".github/workflows/consistency.yml": "9894e26741db677c69ca30973b4963131c904c6e3e55c27dd57ae3222c3aeb20",
-    ".github/workflows/container-build.yml": "d348ed1bd357d842c88b4760dc3da319ff4e6cc4577fa82838be1dab2b0f58e7",
+    ".github/workflows/container-build.yml": "76562482604fbb0235a6c2911440ead2bd6b6e995af08a2ba65acb0495bbf0c5",
     ".github/workflows/dast.yml": "15d72aafe6dd2b02177967e1941a529c4b19d75c516703d33274c3c455eac9f1",
     ".github/workflows/dependency-review.yml": "01e2051de73e7368ff6e3b26936af51c7734c6e0d93b303945571cecc6527f90",
     ".github/workflows/evidentia.yml": "be7f294c3e954aef243f888ef9ba64fd8d6f309e89ed760f5605ec26466b817a",

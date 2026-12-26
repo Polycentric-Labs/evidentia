@@ -229,7 +229,10 @@ server-side state machine, so it never offers a transition the API would reject.
    *Expired*; `expired` offers only *Purged*; a `purged` record offers nothing
    (it is terminal). Clicking issues `POST /api/retention/{id}/transition`.
 7. **Delete.** **Delete record** asks for an in-panel confirmation, then issues
-   `DELETE /api/retention/{id}` — metadata only, the same as the CLI verb.
+   `DELETE /api/retention/{id}`. Like the CLI verb, it removes metadata only. It
+   needs the `admin` role: on your own machine, start the server with
+   `evidentia serve --loopback-role admin`. If you use a policy file, change the
+   role there.
 
 ## What's next
 

@@ -434,10 +434,16 @@ protected, Sigstore-signable JSON document.
 
 ## REST reference
 
-All TPRM REST endpoints follow Evidentia's standard FastAPI
-conventions: open auth (token-auth-deferred-to-v0.8.0 plugin
-contract), 400 for body-content errors, 503 for upstream/auth
-failures, 500 for unexpected.
+All TPRM REST endpoints need the API token or, while no token is
+configured, a caller on the server's own machine.
+[Web console security](wiki/3-concepts/web-console-security.md#default-posture)
+says who counts as one. Deleting a vendor needs the `admin` role, which
+a caller without a token does not have by default.
+
+They follow Evidentia's standard error conventions: 401 for a caller
+the server does not let in, 403 for one whose role does not allow the
+action, 400 for body-content errors, 503 if a vendor platform fails or
+rejects the collector's credentials, 500 for unexpected.
 
 | Method | Path | Description |
 |---|---|---|

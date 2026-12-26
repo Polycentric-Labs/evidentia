@@ -22,9 +22,12 @@ Auth posture (v0.10.12 threat model)
 ------------------------------------
 Both CLI and HTTP surfaces apply the existing roles on mutating verbs:
 ``import`` is gated on ``require_role("write")`` and ``remove`` on
-``require_role("admin")``; the three read verbs are open. Under the
-default permissive policy (no ``EVIDENTIA_RBAC_POLICY_FILE``) every
-identity is admin, so behavior is unchanged for un-configured operators.
+``require_role("admin")``. The three read verbs have no gate: the CLI
+runs them for everybody, and over HTTP AuthProviderMiddleware asks for
+``read`` in front of them. Without a policy file
+(``EVIDENTIA_RBAC_POLICY_FILE``) the CLI user and an authenticated API
+caller are admins, while a local API caller, an editor by default, may
+import but not remove.
 
 Security
 --------

@@ -268,21 +268,24 @@ REST API at `/api/*` alongside the SPA at `/` — the same localhost-only /
 air-gap posture the CLI reports. Binding any routable interface is a deliberate
 opt-in (`--host`) that should be paired with a bearer-token file.
 
-**Auth posture (per the threat model §4(c)).** The API ships
-anonymous-by-default and RBAC-permissive: with no token configured, anything that
-can reach the local API can drive the console. The UI surfaces this honestly in
-two layers — (1) a soft, always-visible `SecurityPostureBanner` that warns
-*"Unsecured deployment"* whenever `auth_configured = false` and points at
-`EVIDENTIA_API_AUTH_TOKEN_FILE` as the fix; and (2) a UI guard that **disables
-the credentialed Run/Push buttons** on the two egress consoles — **Collect**
-and **Integrations** — until an auth token is set (a convenience guard, not a
-server-side control — the API endpoints stay open until an `AuthProvider` is
-configured). Read-only and local-store
+**Auth posture.** Without a token the API lets in its own machine and nobody
+else. The server decides this for every request, so a container that listens on
+every interface still refuses callers from outside it. A local caller is an
+`editor`: it reads and writes, while deletes and the project configuration need
+`admin` (`--loopback-role`). The console shows the state in two layers: (1) a
+soft, always-visible `SecurityPostureBanner` whenever `auth_configured = false`,
+which points at `EVIDENTIA_API_AUTH_TOKEN_FILE`; and (2) a UI guard that
+**disables the credentialed Run/Push buttons** on the two egress consoles,
+**Collect** and **Integrations**, until a token is set (a convenience guard, not
+a server-side control). Read-only and local-store
 consoles stay usable either way; the Settings console shows per-provider LLM
 presence as booleans only and never exposes a key value. Starting the server with
-`--auth-token-file` clears the banner, requires `Authorization: Bearer <token>`
-on every `/api/*` route (liveness probes excepted), and unlocks the credentialed
-buttons; `--security-headers` engages automatically for a non-loopback host.
+`--auth-token-file` clears the banner, enables the credentialed buttons and
+requires `Authorization: Bearer <token>` on every `/api/*` route (liveness probes
+excepted). The console sends no token itself, so a team works behind a proxy that
+signs people in and adds it
+([tested nginx configuration](air-gapped.md#several-people-behind-nginx)).
+`--security-headers` engages automatically for a non-loopback host.
 
 **Gap export (eight formats).** When a gap analysis finishes on Gap Analyze, an
 Export-format control in the results header offers the same eight formats the CLI
@@ -462,12 +465,14 @@ Beyond release attestation, the current security posture includes:
   `/api/collectors` router, and the Tableau integration publish
   endpoint — defense-in-depth that shrinks the SSRF blast radius rather
   than serving as the primary access control.
-- **Honest auth-default disclosure.** The CLI binds the web UI to
-  `127.0.0.1` by default. The threat model documents — plainly — that
-  with no auth token set, the `/api/*` surface is unauthenticated, so an
-  operator who deliberately binds a routable interface must set
-  `--auth-token-file` (or `EVIDENTIA_API_AUTH_TOKEN_FILE`) and can pass
-  `--offline` to enable checks at supported network call sites. Enforce
+- **Closed to the network by default.** The CLI binds the web UI to
+  `127.0.0.1`. With no auth token set, the API refuses every data request
+  that does not come from its own machine, in the container too. An
+  operator who wants to serve other machines sets `--auth-token-file` (or
+  `EVIDENTIA_API_AUTH_TOKEN_FILE`), and can pass
+  `--offline` to enable checks at supported network call sites. The server
+  cannot recognize every proxy or TCP forwarder on its own machine, and the
+  threat model says which ones it misses. Enforce
   network isolation separately and review the threat-model limits.
 - **Air-gap mode.** The `--offline` flag enforces supported call-site
   restrictions. Sigstore declines and directs operators to GPG.

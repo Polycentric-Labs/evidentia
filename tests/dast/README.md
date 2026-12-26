@@ -46,12 +46,26 @@ uv run pytest tests/dast/test_openapi_fuzz.py -v
 # Stateful lifecycle fuzz (ai-gov + catalog link-chains):
 uv run pytest tests/dast/test_openapi_stateful.py -v
 
-# Playwright UI probing only (requires `evidentia serve` running):
+# Playwright UI probing only (requires a running server, see "Access" below):
 uv run pytest tests/dast/test_playwright_e2e.py -v
 
 # Full DAST suite:
 uv run pytest tests/dast/ -v
 ```
+
+## Access
+
+The API answers only callers on the same machine unless a token is
+configured, and it gives such a caller the editor role. An editor can
+read and write, but cannot delete records or save the configuration.
+
+- `test_openapi_stateful.py` calls the app in-process as a local caller
+  with the admin role, because both lifecycles end in a DELETE. A 401 or
+  403 fails the run, so a change to the access rules cannot shrink what
+  the walk covers without anybody noticing.
+- Playwright drives a server that you start yourself. Run it on the same
+  machine as `evidentia serve --no-browser --loopback-role admin`, and
+  every console action is within reach.
 
 ## Integration with pre-release-review
 

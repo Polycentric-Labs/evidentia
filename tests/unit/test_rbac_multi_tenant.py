@@ -321,6 +321,19 @@ class TestLoadMultiTenantPolicy:
         assert "globex" in policy.tenants
         assert policy.tenants["acme-corp"].role_for("alice@acme.com") == Role.ADMIN
 
+    @pytest.mark.parametrize("identity", ["nobody@acme.com", "nobody@acme.com@@acme-corp", None])
+    def test_a_tenant_without_default_role_denies_whoever_it_does_not_list(
+        self, tmp_path: Path, identity: str | None
+    ) -> None:
+        path = tmp_path / "multi-tenant.yaml"
+        path.write_text(
+            "tenants:\n  acme-corp:\n    identities:\n      alice@acme.com: admin\ndefault_tenant: acme-corp\n",
+            encoding="utf-8",
+        )
+        policy = load_multi_tenant_policy_from_file(path)
+        assert check_permission_multi_tenant("alice@acme.com", "admin", policy=policy) is True
+        assert check_permission_multi_tenant(identity, "read", policy=policy) is False
+
     def test_missing_file_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             load_multi_tenant_policy_from_file(tmp_path / "does-not-exist.yaml")

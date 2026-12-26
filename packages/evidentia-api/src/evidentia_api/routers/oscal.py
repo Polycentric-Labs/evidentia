@@ -32,9 +32,9 @@ Design choices that close obvious abuse surfaces:
     whose ``message`` never echoes the temp path or any secret. The
     temp file is always cleaned up.
 
-Auth posture: open (no RBAC). Verification is a read — anyone who can
-reach the API can check an AR they already hold. Matches the open
-read-side posture of the poam / governance read endpoints.
+Auth posture: ``require_role("read")``. Verification is a read: whoever
+may read here can check an AR they already hold. Matches the read-side
+posture of the poam / governance read endpoints.
 """
 
 from __future__ import annotations

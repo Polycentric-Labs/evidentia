@@ -557,6 +557,38 @@ class TestDecoratorAllowPath:
 
 
 class TestDecoratorDenyPath:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "identities:\n  alice@example.com: reader\n",
+            "tenants:\n  acme:\n    identities:\n      alice@example.com: reader\ndefault_tenant: acme\n",
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("identity", "exit_code"), [("alice@example.com", None), ("bob@example.com", 77), (None, 77)]
+    )
+    def test_a_file_without_default_role_denies_whoever_it_does_not_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, identity: str | None, exit_code: int | None
+    ) -> None:
+        policy_file = tmp_path / "policy.yaml"
+        policy_file.write_text(text, encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", str(policy_file))
+        if identity is not None:
+            monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", identity)
+
+        from evidentia.cli._rbac import require_role_cli
+
+        @require_role_cli("read")
+        def cmd() -> str:
+            return "ok"
+
+        if exit_code is None:
+            assert cmd() == "ok"
+        else:
+            with pytest.raises(typer.Exit) as refused:
+                cmd()
+            assert refused.value.exit_code == exit_code
+
     def test_reader_denied_write(
         self,
         tmp_path: Path,

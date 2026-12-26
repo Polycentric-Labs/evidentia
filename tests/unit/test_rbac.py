@@ -12,6 +12,7 @@ from evidentia_core.rbac import (
     Role,
     check_permission,
     load_policy_from_file,
+    load_rbac_policy_auto,
 )
 
 
@@ -50,8 +51,14 @@ class TestRBACPolicyResolution:
         policy = RBACPolicy(default_role=Role.EDITOR)
         assert policy.role_for(None) == Role.EDITOR
 
+    @pytest.mark.parametrize("identity", ["nobody@example.com", None])
+    def test_an_omitted_default_role_is_deny(self, identity: str | None) -> None:
+        policy = RBACPolicy(identities={"alice@example.com": Role.ADMIN})
+        assert policy.role_for("alice@example.com") == Role.ADMIN
+        assert policy.role_for(identity) == Role.DENY
+
     def test_default_policy_is_permissive(self) -> None:
-        """Default policy: everyone is admin (preserves v0.9.4 behavior)."""
+        """Without a policy file the CLI user is an admin: that user already owns the files."""
         assert DEFAULT_POLICY.role_for("anyone") == Role.ADMIN
         assert DEFAULT_POLICY.role_for(None) == Role.ADMIN
 
@@ -113,6 +120,21 @@ class TestPolicyFileLoad:
         assert policy.identities["charlie@example.com"] == Role.READER
         assert policy.default_role == Role.READER
 
+    @pytest.mark.parametrize("text", ["{}\n", "identities:\n  alice@example.com: admin\n"])
+    @pytest.mark.parametrize("identity", ["nobody@example.com", None])
+    def test_a_file_without_default_role_denies_whoever_it_does_not_list(
+        self, tmp_path: Path, text: str, identity: str | None
+    ) -> None:
+        policy_file = tmp_path / "rbac.yaml"
+        policy_file.write_text(text, encoding="utf-8")
+        for policy in (load_policy_from_file(policy_file), load_rbac_policy_auto(policy_file)):
+            assert isinstance(policy, RBACPolicy)
+            assert [check_permission(identity, action, policy=policy) for action in ("read", "write", "admin")] == [
+                False,
+                False,
+                False,
+            ]
+
     def test_missing_file_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             load_policy_from_file(tmp_path / "nonexistent.yaml")
@@ -137,17 +159,34 @@ class TestPolicyFileLoad:
 class TestRBACDependency:
     """The require_role() FastAPI dependency factory."""
 
-    def test_default_policy_allows_all(self) -> None:
-        """No policy file + no env var → permissive default → all
-        actions allowed for any identity."""
-        from evidentia_api.app import create_app
-        from fastapi.testclient import TestClient
+    @pytest.mark.parametrize(
+        ("principal", "statuses"),
+        [
+            pytest.param("alice", (200, 200, 200), id="a named caller is an admin"),
+            pytest.param(None, (200, 200, 403), id="a local caller is an editor"),
+        ],
+    )
+    def test_without_a_policy_the_kind_of_caller_decides(
+        self, principal: str | None, statuses: tuple[int, int, int]
+    ) -> None:
+        """The permissive default policy belongs to the CLI. Here it would make every caller an admin."""
+        from evidentia_api.rbac_dependency import require_role
+        from fastapi import Request
+        from loopback import loopback_client, router_app
 
-        app = create_app()
-        client = TestClient(app)
-        # Hit a known-existing endpoint to confirm no 403 from RBAC.
-        resp = client.get("/api/health")
-        assert resp.status_code == 200
+        app = router_app()
+
+        @app.middleware("http")
+        async def _inject_principal(request: Request, call_next: Any) -> Any:
+            if principal is not None:
+                request.state.auth_principal = principal
+            return await call_next(request)
+
+        for action in ("read", "write", "admin"):
+            app.add_api_route(f"/{action}", lambda: {"ok": "yes"}, dependencies=[require_role(action)])
+
+        client = loopback_client(app)
+        assert tuple(client.get(f"/{action}").status_code for action in ("read", "write", "admin")) == statuses
 
     def test_deny_policy_returns_403_via_dependency(self, tmp_path: Path) -> None:
         """End-to-end: standalone FastAPI app w/ deny-by-default
@@ -159,8 +198,7 @@ class TestRBACDependency:
         tail of create_app().
         """
         from evidentia_api.rbac_dependency import require_role
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
+        from loopback import loopback_client, router_app
 
         policy_file = tmp_path / "rbac.yaml"
         policy_file.write_text(
@@ -169,14 +207,13 @@ class TestRBACDependency:
         )
         policy = load_policy_from_file(policy_file)
 
-        app = FastAPI()
-        app.state.rbac_policy = policy
+        app = router_app(policy=policy, loopback_role="admin")
 
         @app.get("/gated-test", dependencies=[require_role("write")])
         def gated_endpoint() -> dict[str, str]:
             return {"ok": "yes"}
 
-        client = TestClient(app)
+        client = loopback_client(app)
         # No identity → anonymous → default role is deny → 403.
         resp = client.get("/gated-test")
         assert resp.status_code == 403
@@ -280,12 +317,15 @@ class TestRBACDependencyMultiTenant:
 
     def test_anonymous_denied_against_multi_tenant_policy(self, tmp_path: Path) -> None:
         """No auth principal → anonymous → default-tenant default_role=deny → 403."""
-        from fastapi.testclient import TestClient
+        from evidentia_api.auth_middleware import AuthProviderMiddleware
+        from loopback import loopback_client
 
         policy = self._build_multi_tenant_policy(tmp_path)
         app = self._build_gated_app(policy, principal=None)
-        resp = TestClient(app).get("/gated")
+        app.add_middleware(AuthProviderMiddleware)
+        resp = loopback_client(app).get("/gated")
         assert resp.status_code == 403
+        assert "EVIDENTIA_RBAC_POLICY_FILE" in resp.json()["detail"]["message"]
 
     def test_tenant_claim_spoofing_via_header_ignored(self, tmp_path: Path) -> None:
         """Closes F-V97-multi-tenant-claim-spoofing.

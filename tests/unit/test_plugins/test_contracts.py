@@ -105,6 +105,17 @@ class TestLocalTokenAuthProvider:
         assert result.authenticated is False
         assert result.reason is not None and "invalid" in result.reason.lower()
 
+    @pytest.mark.parametrize("credential", ["expected-tok\u00e9n", "\u00ff", "\u4ee4\u724c"])
+    def test_rejects_a_credential_outside_ascii(self, tmp_path: Path, credential: str) -> None:
+        """``hmac.compare_digest`` raises TypeError for such a string, and the caller picks the string."""
+        token_file = tmp_path / "token.txt"
+        token_file.write_text("expected-token")
+        provider = LocalTokenAuthProvider(token_file=token_file)
+
+        result = provider.authenticate(authorization_header=f"Bearer {credential}")
+        assert result.authenticated is False
+        assert result.reason == "invalid bearer token"
+
     def test_missing_token_file_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             LocalTokenAuthProvider(token_file=tmp_path / "nope.txt")

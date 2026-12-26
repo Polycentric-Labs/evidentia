@@ -513,6 +513,9 @@ jobs:
           print("API smoke passed: offline loopback health and exact release version")
           PY
 
+      - name: Smoke test access from outside the container
+        run: python scripts/check_container_access.py evidentia:rc
+
       # Save the EXACT validated image for publish-container to load + push.
       # No post-publish rebuild -> what was smoke-tested is what ships.
       - name: Save validated image as an artifact

@@ -236,7 +236,9 @@ resolution shows up immediately.
 
 > **RBAC note.** CLI and HTTP imports require `write`; removal requires `admin`.
 > CLI authorization precedes source and catalog path access. With no configured
-> RBAC policy, the existing permissive local behavior remains.
+> RBAC policy, the CLI allows both, and so does the API for whoever sends its token.
+> A browser on the server's machine without a token is an `editor`: it can import,
+> and it can remove once the server runs with `--loopback-role admin`.
 
 ## Native source catalogs
 

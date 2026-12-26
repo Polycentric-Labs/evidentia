@@ -17,8 +17,8 @@ from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.plugins.auth.local_token import LocalTokenAuthProvider
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.testclient import TestClient
 from httpx import Response
+from loopback import loopback_client
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -124,8 +124,8 @@ def test_explicit_router_reads_only_its_bound_root(
     assert ambient_path.stem == bound_path.stem == changed_path.stem
 
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(ambient_root))
-    legacy_client = TestClient(create_app())
-    explicit_client = TestClient(_explicit_app(GapReportRepository(bound_root)))
+    legacy_client = loopback_client(create_app())
+    explicit_client = loopback_client(_explicit_app(GapReportRepository(bound_root)))
 
     assert legacy_client.get(f"/api/gap/reports/{ambient_path.stem}").json()["organization"] == "Ambient Sentinel"
     assert explicit_client.get(f"/api/gap/reports/{bound_path.stem}").json()["organization"] == "Bound Sentinel"
@@ -159,8 +159,8 @@ def test_explicit_router_success_wire_contract_matches_legacy(
     assert legacy_path.stem == explicit_path.stem
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(legacy_root))
 
-    baseline = TestClient(create_app()).get(f"/api/gap/reports/{legacy_path.stem}")
-    candidate = TestClient(_explicit_app(GapReportRepository(explicit_root))).get(
+    baseline = loopback_client(create_app()).get(f"/api/gap/reports/{legacy_path.stem}")
+    candidate = loopback_client(_explicit_app(GapReportRepository(explicit_root))).get(
         f"/api/gap/reports/{explicit_path.stem}"
     )
 
@@ -181,8 +181,8 @@ def test_explicit_router_error_wire_contract_matches_legacy(
     explicit_root = tmp_path / "explicit"
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(legacy_root))
 
-    baseline = TestClient(create_app()).get(f"/api/gap/reports/{key}")
-    candidate = TestClient(_explicit_app(GapReportRepository(explicit_root))).get(f"/api/gap/reports/{key}")
+    baseline = loopback_client(create_app()).get(f"/api/gap/reports/{key}")
+    candidate = loopback_client(_explicit_app(GapReportRepository(explicit_root))).get(f"/api/gap/reports/{key}")
 
     _assert_wire_equivalent(baseline, candidate)
 
@@ -207,8 +207,8 @@ def test_explicit_router_auth_contract_matches_legacy(
     token_file = tmp_path / "synthetic-token.txt"
     token_file.write_text("synthetic-report-token", encoding="utf-8")
     provider = LocalTokenAuthProvider(token_file=token_file)
-    baseline_client = TestClient(create_app(auth_provider=provider))
-    candidate_client = TestClient(
+    baseline_client = loopback_client(create_app(auth_provider=provider))
+    candidate_client = loopback_client(
         _explicit_app(
             GapReportRepository(explicit_root),
             auth_provider=provider,
@@ -251,7 +251,7 @@ def test_explicit_router_exposes_only_exact_report_read(
         _report("Bound Sentinel"),
         gap_store_dir=tmp_path / "explicit",
     )
-    client = TestClient(_explicit_app(GapReportRepository(tmp_path / "explicit")))
+    client = loopback_client(_explicit_app(GapReportRepository(tmp_path / "explicit")))
 
     assert client.get(f"/api/gap/reports/{saved.stem}").status_code == 200
     assert client.get("/api/gap/reports").status_code == 404

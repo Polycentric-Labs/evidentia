@@ -14,8 +14,8 @@ API keys); keys are handled by ``/api/llm-status``, which returns booleans
 and source identifiers only.
 
 RBAC: ``GET`` requires ``read``; ``PUT`` requires ``admin`` because it
-rewrites the operator's project configuration. Under the default
-permissive policy both gates are inert.
+rewrites the operator's project configuration. A local caller is an editor
+by default, so it can read the configuration but not save it.
 """
 
 from __future__ import annotations

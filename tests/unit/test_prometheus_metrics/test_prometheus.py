@@ -22,7 +22,7 @@ from evidentia_core.audit.metrics import (
     render_metrics,
     reset_for_tests,
 )
-from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +95,7 @@ class TestEndpoint:
         self,
     ) -> None:
         app = create_app(dev_mode=False)
-        client = TestClient(app)
+        client = loopback_client(app)
         response = client.get("/api/metrics")
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/plain")
@@ -104,7 +104,7 @@ class TestEndpoint:
 
     def test_endpoint_carries_app_info(self) -> None:
         app = create_app(dev_mode=False)
-        client = TestClient(app)
+        client = loopback_client(app)
         response = client.get("/api/metrics")
         assert "evidentia_app_info" in response.text
 
@@ -112,7 +112,7 @@ class TestEndpoint:
         import logging
 
         app = create_app(dev_mode=False)
-        client = TestClient(app)
+        client = loopback_client(app)
         # Fire a real audit event (using the EventAction enum so the
         # logger -> record_event tap fires too). v0.8.1 F-V08-CR-1
         # gates record_event on the stdlib logger's level filter, so
@@ -138,7 +138,7 @@ class TestEndpoint:
         import logging
 
         app = create_app(dev_mode=False)
-        client = TestClient(app)
+        client = loopback_client(app)
         # Set logger to WARNING — INFO events should be filtered.
         log = get_logger("evidentia.test.filtered")
         logging.getLogger("evidentia.test.filtered").setLevel(logging.WARNING)

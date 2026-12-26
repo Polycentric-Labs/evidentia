@@ -25,6 +25,7 @@ to the repo root.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,6 +38,9 @@ def dump(output_path: Path) -> None:
     # Imported lazily so the script's --help works without the API installed.
     from evidentia_api.app import create_app
 
+    # The schema says whether its server asks for a token. The committed file describes the default, whatever this
+    # shell has set.
+    os.environ.pop("EVIDENTIA_API_AUTH_TOKEN_FILE", None)
     schema = create_app().openapi()
     text = json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False)
     output_path.parent.mkdir(parents=True, exist_ok=True)

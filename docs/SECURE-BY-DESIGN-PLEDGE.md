@@ -77,9 +77,9 @@ progress toward reducing default passwords across the manufacturer's products.
 **How Evidentia aligns.** **Not applicable in the strong sense: Evidentia ships
 no default credentials.** There is no bundled admin account, no seeded
 password, and no "first-run" credential anywhere in the installable packages.
-The local REST API / web console is unauthenticated-by-design for
-single-operator localhost use and is documented as such — it does not create a
-default login that an operator must remember to change.
+Without a token, the REST API / web console lets in programs on its own machine,
+for single-operator use, and refuses everybody else. It does not create a default
+login that an operator must remember to change.
 
 Where the codebase *mentions* credentials, it is consuming the operator's own:
 

@@ -22,6 +22,7 @@ from evidentia_api.security_headers import (
     should_enable_for_host,
 )
 from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 
 def _make_client(
@@ -53,7 +54,7 @@ def _make_client(
     else:
         monkeypatch.setenv("EVIDENTIA_API_SECURITY_HEADERS", env_var)
 
-    return TestClient(create_app(security_headers=security_headers))
+    return loopback_client(create_app(security_headers=security_headers))
 
 
 # ── activation policy ──────────────────────────────────────────────
@@ -204,7 +205,7 @@ class TestAlwaysSetSemantic:
             return {"ok": True}
 
         app.include_router(custom_router)
-        client = TestClient(app)
+        client = loopback_client(app)
         r = client.get("/api/test/custom-header")
         # Middleware DENY wins — security headers always set.
         assert r.headers["X-Frame-Options"] == "DENY"

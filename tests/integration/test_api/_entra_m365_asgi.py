@@ -85,7 +85,7 @@ async def deliver(
         "raw_path": ROUTE.encode(),
         "root_path": "",
         "query_string": b"",
-        "headers": actual_headers,
+        "headers": [(b"host", b"127.0.0.1:8000"), *actual_headers],
         "client": ("127.0.0.1", 42311),
         "server": ("review.invalid", 80),
         "state": {},

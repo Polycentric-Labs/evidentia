@@ -264,14 +264,18 @@ forms carry only a saved-report key plus non-secret options.
    **Confirm** click fires the request. This interstitial exists because the
    write is irreversible. Errors (a `503` not-configured, a `404` unknown report
    key) surface in a red alert with the server's payload.
-4. **Auth-gating of the write buttons.** On an **anonymous deployment** — one
-   with no API authentication configured — every *write* verb is **disabled**
-   with the note *"External writes are disabled."* Because these verbs perform
-   credentialed external writes with server-side secrets, the console requires
-   the server to have API auth configured (set `EVIDENTIA_API_AUTH_TOKEN_FILE`
-   and restart `evidentia serve`) before it will enable them. The read-only
-   test / status-map probes stay enabled either way. This is the
-   browser-equivalent of the CLI relying on a credentialed operator shell.
+4. **Auth-gating of the write buttons.** On a server without a token, every
+   *write* verb is **disabled** with the note *"External writes are disabled."*
+   Because these verbs perform credentialed external writes with server-side
+   secrets, the console requires the server to have API auth configured (set
+   `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart `evidentia serve`) before it will
+   enable them. The console sends no token itself, so open it through a
+   [proxy that adds the token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx).
+   The read-only test / status-map probes stay enabled either way. This is the
+   browser-equivalent of the CLI relying on a credentialed operator shell. It does
+   not bind other programs on the server's machine: without a token they may call
+   the write routes, unless the server runs with `--loopback-role reader` or
+   `deny`. With a policy file, its `default_role` decides instead.
 
 > The console reads `GET /api/health` once on load to learn whether auth is
 > configured (`auth_configured`), then calls
@@ -301,7 +305,7 @@ forms carry only a saved-report key plus non-secret options.
   `EVIDENTIA_SERVICENOW_*` set) in the *server's* environment. `test` never
   prints the token, so a clean re-export is safe.
 - **Console write buttons are greyed out with "External writes are disabled"**:
-  the deployment is anonymous. Configure API authentication
+  the server has no token. Configure API authentication
   (`EVIDENTIA_API_AUTH_TOKEN_FILE`), restart `evidentia serve`, and front the console
   with a reverse proxy that injects the bearer header (the console sends none itself;
   see the serve guide). The read-only probes work without it.

@@ -35,14 +35,10 @@ when an :class:`AuthProvider` is configured, ``/api/metrics`` is
 auth-gated like every other ``/api/*`` route — :class:`~evidentia_api.
 auth_middleware.AuthProviderMiddleware` gates it and it is NOT in
 the ``UNAUTHENTICATED_PATHS`` allowlist. When no AuthProvider is
-configured (the v0.8.0 backward-compat default for localhost-bound
-deployments), the endpoint is reachable without a token — the same
-trust boundary that applies to ``/api/docs`` + ``/api/health``.
-For non-loopback bind (`--host 0.0.0.0`) operators MUST configure
-an AuthProvider AND/OR front the endpoint with reverse-proxy auth:
-Prometheus exposition output reveals server fingerprint +
-operational telemetry an attacker can use to time auth-spray
-attacks.
+configured, only a scraper on the same machine gets an answer; one on
+another machine needs the token. Prometheus exposition output reveals
+server fingerprint + operational telemetry an attacker can use to time
+auth-spray attacks, so do not open this path in a proxy.
 """
 
 from __future__ import annotations

@@ -35,9 +35,10 @@ Auth posture: transport auth is applied at the app layer via
 AuthProviderMiddleware. Since v0.13.0 (review decision D8) every
 mutating verb carries an RBAC gate: ``write`` for register and the
 v0.10.12 mutation verbs, ``admin`` for the hard delete, ``read`` for
-classify. The gates are inert under the default permissive policy and
-deny under an operator-configured deny-by-default policy (matches the
-governance router). GET reads stay open behind transport auth.
+classify. Without a policy file an authenticated caller passes all of
+them, and a local caller, an editor by default, passes ``write`` but not
+``admin`` (matches the governance router). The GET routes have no gate
+of their own; the middleware asks for ``read`` in front of them.
 """
 
 from __future__ import annotations

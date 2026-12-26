@@ -1,86 +1,59 @@
-"""FastAPI AuthProvider middleware integration (v0.8.1 P3.3 + v0.8.2 F-V81-S2).
+"""The check in front of every data route: who is calling, and may they come in.
 
-Wires the v0.8.0 P0.4 :class:`AuthProvider` plugin contract
-into FastAPI's dependency-injection stack. Operators construct
-an ``AuthProvider`` (e.g.,
-:class:`evidentia_core.plugins.auth.local_token.LocalTokenAuthProvider`)
-and pass it via :func:`create_app(auth_provider=...)`. When
-present on ``app.state.auth_provider``, every request is gated
-through the provider's :meth:`authenticate` method before any
-router handler runs.
+The middleware asks :mod:`evidentia_api.caller` who sent each request, stores the answer on
+``request.state.caller`` and refuses an unauthenticated caller with a 401. A caller whose role is ``deny``,
+by the policy file or by the loopback role, gets a 403. It runs for every HTTP request, routes and static
+files alike, and it alone decides which paths are open:
 
-Closes the v0.8.0 review F-V08-S3 MEDIUM finding (``/api/metrics``
-not auth-gated). Once wired, ``/api/metrics`` + ``/api/risks``
-+ all other ``/api/*`` routes inherit the same auth requirement.
+- :data:`UNAUTHENTICATED_PATHS`: the liveness probes and the schema, which orchestrators, load balancers
+  and API tooling read without a credential;
+- everything outside ``/api/``: the console's static files, which hold no data.
 
-The middleware honors a small ``UNAUTHENTICATED_PATHS``
-allowlist for liveness probes (``/api/health``,
-``/api/version``) - these surfaces are public-by-design + must
-remain reachable without a token for Kubernetes / load-balancer
-readiness checks.
-
-v0.8.2 F-V81-S2: the middleware reads its provider from
-``request.app.state.auth_provider`` at dispatch time rather
-than capturing it at construction. This decouples the middleware
-attachment (which must happen at app build time per Starlette
-constraints) from provider construction (which can defer to
-the FastAPI ``lifespan`` event when sourced from env vars).
-When ``app.state.auth_provider`` is None at dispatch (the
-v0.8.0 backward-compat default), the middleware is a no-op
-that calls through to the next handler unchanged.
-
-Design note: this is FastAPI middleware (``BaseHTTPMiddleware``
-subclass), not a per-route dependency. Middleware runs for
-EVERY request including non-router paths (``/api/openapi.json``,
-``/api/docs``, the SPA static mount). The allowlist gates
-which surfaces are public.
-
-Operator wiring (explicit-injection path - v0.8.1):
+An operator configures a credential in code::
 
     from evidentia_api.app import create_app
-    from evidentia_core.plugins.auth.local_token import (
-        LocalTokenAuthProvider,
-    )
+    from evidentia_core.plugins.auth.local_token import LocalTokenAuthProvider
 
-    app = create_app(
-        auth_provider=LocalTokenAuthProvider(
-            token_file="/etc/evidentia/api-token",
-        ),
-    )
+    app = create_app(auth_provider=LocalTokenAuthProvider(token_file="/etc/evidentia/api-token"))
 
-Operator wiring (env-driven path - v0.8.1 + v0.8.2 F-V81-S2):
+or names the token file with ``evidentia serve --auth-token-file``. That flag sets
+``EVIDENTIA_API_AUTH_TOKEN_FILE``, which works the same way under any other ASGI server, and for an application
+that is mounted in another one.
 
-    EVIDENTIA_API_AUTH_TOKEN_FILE=/etc/evidentia/api-token \\
-        uvicorn evidentia_api.app:app
-
-The env-driven path now constructs the provider in the FastAPI
-lifespan at startup (not at module import time). Operators get
-the same end-state - ``app.state.auth_provider`` populated +
-``/api/metrics`` gated - but module imports remain side-effect-
-free, which is critical for tooling that imports the module
-without intending to start the server (e.g., OpenAPI schema
-generation, mypy plugin discovery).
+An operator whose own login does not use the ``Authorization`` header configures neither. Middleware added to
+the application after ``create_app()`` runs before this one, and whoever it names in
+``request.state.identity`` counts as authenticated.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+
+# The router's own function. A copy could drift from it, and any difference is a way around this check.
+from starlette._utils import get_route_path
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from evidentia_api.caller import CallerKind, classify, why_not_local
+from evidentia_api.errors import authentication_required
+from evidentia_api.rbac_dependency import is_allowed
+from evidentia_api.roles import rbac_denied
 
 if TYPE_CHECKING:
     from evidentia_core.plugins.auth import AuthProvider
+    from starlette.applications import Starlette
     from starlette.responses import Response
+    from starlette.types import Scope
 
-# v0.8.1 P3.3: paths that MUST remain reachable without auth.
-# Liveness/readiness probes + the OpenAPI spec (which advertises
-# the auth scheme) are public-by-convention. Static SPA assets
-# fall through to the FastAPI static mount which is also public
-# (the SPA itself enforces auth in the browser via Clerk or
-# equivalent - the API gates the data-bearing routes).
+logger = logging.getLogger(__name__)
+
+TOKEN_FILE_ENV = "EVIDENTIA_API_AUTH_TOKEN_FILE"
+
 UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
     {
         "/api/health",
@@ -91,41 +64,60 @@ UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
     }
 )
 
+# These routes ask the policy themselves, before they read the body. They tell a caller it denies (403) from a
+# policy they cannot rely on (503), such as one that names no tenant for the caller. A check in front of them
+# would turn the second answer into the first.
+SELF_AUTHORIZING_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/collect/release-cadence",
+        "/api/conmon/release-series",
+    }
+)
+
+
+def is_open_path(scope: Scope) -> bool:
+    """Return whether anybody may request this path."""
+    path = get_route_path(scope)
+    return path in UNAUTHENTICATED_PATHS or not path.startswith("/api/")
+
+
+def configured_token_file() -> str:
+    """Return the token file that the environment names, or an empty string."""
+    return os.environ.get(TOKEN_FILE_ENV, "").strip()
+
+
+def is_auth_configured(app: Starlette) -> bool:
+    """Return whether callers need a credential.
+
+    A token file counts as soon as the variable names it, read or not. While it cannot be read, nobody can
+    prove who they are, so nobody gets in.
+    """
+    return getattr(app.state, "auth_provider", None) is not None or bool(configured_token_file())
+
+
+def load_auth_provider(app: Starlette) -> AuthProvider | None:
+    """Return the application's AuthProvider, and build it from the token file if there is none yet.
+
+    Startup calls this, so that a server with an unusable file does not start. Not every server runs the startup
+    code, though: ``uvicorn --lifespan off`` does not, and neither does an application that mounts this one. The
+    middleware therefore calls it as well.
+    """
+    provider: AuthProvider | None = getattr(app.state, "auth_provider", None)
+    token_file = configured_token_file()
+    if provider is None and token_file:
+        from evidentia_core.plugins.auth.local_token import LocalTokenAuthProvider
+
+        provider = app.state.auth_provider = LocalTokenAuthProvider(token_file=token_file)
+    return provider
+
 
 class AuthProviderMiddleware(BaseHTTPMiddleware):
-    """FastAPI middleware that gates requests on an AuthProvider.
+    """Classify every caller, and refuse the unauthenticated ones and those who may not read.
 
-    Per-request flow:
-
-    1. Request arrives.
-    2. If the request path is in :data:`UNAUTHENTICATED_PATHS`,
-       skip auth + dispatch the request directly.
-    3. Read ``request.app.state.auth_provider`` (v0.8.2 F-V81-S2).
-       If None, the middleware is a no-op (matches v0.8.0
-       backward-compat for localhost-only deployments).
-    4. Otherwise, extract the ``Authorization`` header and pass
-       it to ``provider.authenticate(...)``.
-    5. On ``AuthResult(authenticated=True)``: attach the
-       principal to ``request.state.auth_principal`` and
-       dispatch the request.
-    6. On ``AuthResult(authenticated=False)``: return 401 with
-       a JSON body carrying the provider's ``reason``.
-
-    The middleware never blocks on the AuthProvider's I/O -
-    LocalTokenAuthProvider reads its token at construction
-    time, so the per-request cost is a constant-time hmac
-    comparison. Custom AuthProviders that hit a remote service
-    on every request inherit that latency on every API call;
-    operators should cache verifiable tokens at the AuthProvider
-    layer.
-
-    v0.8.2 F-V81-S2: the provider is read from
-    ``request.app.state.auth_provider`` at dispatch time. This
-    lets the lifespan event (in :mod:`evidentia_api.app`)
-    populate the provider at startup from
-    ``EVIDENTIA_API_AUTH_TOKEN_FILE`` without requiring
-    middleware re-attachment (which Starlette doesn't permit
-    after app creation).
+    The provider is looked up on every guarded request, because Starlette wants the middleware attached when the
+    app is built, while the token file is read later. It is asked once per guarded request and never on an open
+    path. Nothing here caches its answer: a custom provider that calls a remote service adds that latency to
+    every request and should cache verifiable tokens itself.
     """
 
     def __init__(self, app: object) -> None:
@@ -140,40 +132,53 @@ class AuthProviderMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        # Public paths bypass auth entirely (probes + spec).
-        if request.scope["path"] in UNAUTHENTICATED_PATHS:
-            return await call_next(request)
-        # Static SPA mount: any path that doesn't start with /api/
-        # falls through to the static assets. These are public-by-
-        # design - the SPA itself enforces auth in the browser.
-        if not request.scope["path"].startswith("/api/"):
-            return await call_next(request)
+        guarded = not is_open_path(request.scope)
+        auth_configured = is_auth_configured(request.app)
+        provider: AuthProvider | None = None
+        result = None
+        if guarded and auth_configured:
+            try:
+                # Read once: authenticate() may replace the provider on app.state, and everything below has to
+                # use the one that gave the answer.
+                provider = load_auth_provider(request.app)
+            except (OSError, RuntimeError, ValueError) as error:
+                # The class and not the text of the error, which can quote a byte of the file.
+                logger.error(
+                    "Refused an unauthenticated request: %s names %s, which cannot be used (%s). It has to be a "
+                    "readable UTF-8 file that holds the token, and not a symbolic link.",
+                    TOKEN_FILE_ENV,
+                    configured_token_file(),
+                    type(error).__name__,
+                )
+        if provider is not None:
+            result = provider.authenticate(authorization_header=request.headers.get("Authorization"))
 
-        # v0.8.2 F-V81-S2: read provider from app state at
-        # dispatch time. None = no auth gating (v0.8.0 default).
-        provider: AuthProvider | None = getattr(request.app.state, "auth_provider", None)
-        if provider is None:
+        caller = classify(request, result, auth_configured=auth_configured)
+        request.state.caller = caller
+        accepted_by_provider = result is not None and result.authenticated
+        if accepted_by_provider:
+            request.state.auth_principal = caller.principal
+            request.state.auth_provider = provider
+        if not guarded:
             return await call_next(request)
-
-        auth_header = request.headers.get("Authorization")
-        result = provider.authenticate(authorization_header=auth_header)
-        if not result.authenticated:
+        if caller.kind is CallerKind.UNAUTHENTICATED:
+            if provider is not None and result is not None:
+                name = provider.name()
+                # Escaped and cut: a reason can quote what the caller sent, such as the name of the scheme.
+                logger.warning("Refused an unauthenticated request: %s answered %.200s.", name, ascii(result.reason))
+                body = authentication_required(reason=result.reason, provider=name)
+            else:
+                if not auth_configured:
+                    logger.warning("Refused an unauthenticated request: %s.", why_not_local(request.scope))
+                body = authentication_required()
             return JSONResponse(
                 status_code=401,
-                content={
-                    "detail": "Authentication required",
-                    "reason": result.reason,
-                    "provider": provider.name(),
-                },
-                headers={
-                    # Hint the client which scheme to use. RFC 7235
-                    # §4.1 - WWW-Authenticate on 401 responses.
-                    "WWW-Authenticate": 'Bearer realm="evidentia"',
-                },
+                content=body,
+                # RFC 9110 section 11.6.1: a 401 names the scheme to use.
+                headers={"WWW-Authenticate": 'Bearer realm="evidentia"'},
             )
-        # Attach the successful provider and principal to request state so
-        # downstream handlers can introspect it (e.g., for per-
-        # principal audit events). Standard FastAPI pattern.
-        request.state.auth_principal = result.principal
-        request.state.auth_provider = provider
+        # Most reads have no role gate of their own, so "deny" has to be enforced here to mean it.
+        route_decides = accepted_by_provider and get_route_path(request.scope) in SELF_AUTHORIZING_PATHS
+        if not route_decides and not is_allowed(request, "read"):
+            return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
         return await call_next(request)

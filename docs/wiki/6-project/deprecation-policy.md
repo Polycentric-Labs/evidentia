@@ -60,6 +60,10 @@ The minimum window between announce and remove is **1 full minor
 release cycle** (release N → N+1 → N+2). Practical removal
 windows are typically longer to give operators time to migrate.
 
+One case has no window: a default that exposes data or control to an
+unauthenticated caller is fixed in the release that announces it. See
+the security exception in the [policy](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md#deprecation-policy).
+
 ---
 
 ## Process for proposing a new deprecation

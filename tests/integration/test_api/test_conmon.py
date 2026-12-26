@@ -11,8 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 class TestListCadences:
@@ -961,7 +961,7 @@ class TestMarkCompleted:
 class TestDedupList:
     """GET /api/conmon/dedup-list reads the alert-dedup JSON file the
     daemon writes (exposed via EVIDENTIA_CONMON_ALERT_DEDUP_FILE).
-    Mirrors the ``evidentia conmon dedup-list`` CLI verb (open read)."""
+    Mirrors the ``evidentia conmon dedup-list`` CLI verb."""
 
     def _write_dedup(self, path: Path) -> None:
         import json as _json
@@ -1053,22 +1053,19 @@ class TestDedupList:
 def conmon_readonly_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
-    """A conmon TestClient under a restrictive read-only RBAC policy.
+    """A conmon client under a restrictive read-only RBAC policy.
 
     Installs a deny-by-default policy whose ``default_role`` is
-    ``reader``. An anonymous request (identity None) resolves to that
-    role, so reads pass while ``require_role("write")`` gates deny —
-    proving the mark-completed gate actually bites (it is inert under
-    the permissive DEFAULT_POLICY the other tests run with).
-    Mirrors test_governance_router.gov_readonly_client.
+    ``reader``. A local request (identity None) resolves to that
+    role, so reads pass while ``require_role("write")`` gates deny,
+    proving the mark-completed gate actually bites (the other tests run
+    as an editor). Mirrors test_governance_router.gov_readonly_client.
     """
     from evidentia_api.routers import conmon as conmon_router
     from evidentia_core.rbac import RBACPolicy, Role
 
-    app = FastAPI()
-    app.include_router(conmon_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(conmon_router.router, policy=policy)) as client:
         yield client
 
 
@@ -1095,8 +1092,8 @@ class TestConmonRBAC:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # dedup-list carries no require_role gate (reads are open), so
-        # it returns 200 even under the read-only policy.
+        # dedup-list carries no require_role gate. The middleware asks for
+        # "read", which the read-only policy allows.
         dedup_file = tmp_path / "dedup.json"
         monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
         resp = conmon_readonly_client.get("/api/conmon/dedup-list")

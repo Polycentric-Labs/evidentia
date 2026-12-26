@@ -1,0 +1,228 @@
+"""``evidentia serve``: what it hands to the server process and what it tells the operator."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+import pytest
+from evidentia.cli.main import app as cli
+from evidentia_api.cli import serve
+from typer.testing import CliRunner
+
+ROLE_VARIABLE = "EVIDENTIA_API_LOOPBACK_ROLE"
+LOOPBACK_BINDS = ["127.0.0.1", "127.0.0.2", "localhost", "::1"]
+NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
+
+
+@pytest.fixture(autouse=True)
+def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    """Record the environment of every server process instead of starting one."""
+    environments: list[dict[str, str]] = []
+
+    class Process:
+        def __init__(self, command: list[str], *, env: dict[str, str], **_: Any) -> None:
+            environments.append(env)
+
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", Process)
+    return environments
+
+
+# -- the loopback role --
+
+
+@pytest.mark.parametrize("role", ["deny", "reader", "editor", "admin"])
+def test_the_flag_reaches_the_server(spawned: list[dict[str, str]], role: str) -> None:
+    result = CliRunner().invoke(cli, ["serve", "--no-browser", "--loopback-role", role])
+    assert result.exit_code == 0, result.output
+    assert [env[ROLE_VARIABLE] for env in spawned] == [role]
+
+
+def test_the_flag_wins_over_the_variable(spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ROLE_VARIABLE, "admin")
+    assert serve(open_browser=False, loopback_role="reader") == 0
+    assert [env[ROLE_VARIABLE] for env in spawned] == ["reader"]
+
+
+def test_the_variable_alone_is_passed_on(spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ROLE_VARIABLE, "deny")
+    assert serve(open_browser=False) == 0
+    assert [env[ROLE_VARIABLE] for env in spawned] == ["deny"]
+
+
+def test_an_unknown_role_on_the_command_line_starts_nothing(spawned: list[dict[str, str]]) -> None:
+    result = CliRunner().invoke(cli, ["serve", "--no-browser", "--loopback-role", "owner"])
+    assert result.exit_code == 2
+    assert "owner" in result.output
+    assert spawned == []
+
+
+def test_an_unknown_role_in_the_variable_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ROLE_VARIABLE, "owner")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert f"{ROLE_VARIABLE} is 'owner', which is not one of: deny, reader, editor, admin." in output
+    assert spawned == []
+
+
+# -- the token file --
+
+
+def test_the_token_file_reaches_the_server(spawned: list[dict[str, str]], tmp_path: Path) -> None:
+    token_file = tmp_path / "token"
+    token_file.touch()
+    result = CliRunner().invoke(cli, ["serve", "--no-browser", "--auth-token-file", str(token_file)])
+    assert result.exit_code == 0, result.output
+    assert [env["EVIDENTIA_API_AUTH_TOKEN_FILE"] for env in spawned] == [str(token_file)]
+
+
+# -- what the operator reads at startup --
+
+
+def _access_lines(caplog: pytest.LogCaptureFixture, **arguments: Any) -> list[tuple[str, str]]:
+    """Start the server and return the lines that say who gets in."""
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="evidentia_api.cli"):
+        assert serve(open_browser=False, security_headers=False, **arguments) == 0
+    lines = [(record.levelname, record.getMessage()) for record in caplog.records]
+    return [(level, message) for level, message in lines if not message.startswith("Spawning:")]
+
+
+@pytest.mark.usefixtures("spawned")
+@pytest.mark.parametrize("host", NETWORK_BINDS)
+@pytest.mark.parametrize("inherited", [None, "", "  "])
+def test_a_network_bind_without_a_token_warns_that_requests_will_be_refused(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, host: str, inherited: str | None
+) -> None:
+    if inherited is not None:
+        monkeypatch.setenv("EVIDENTIA_API_AUTH_TOKEN_FILE", inherited)
+    [(level, message)] = _access_lines(caplog, host=host)
+    assert level == "WARNING"
+    assert host in message
+    assert "Unauthenticated requests" in message
+    assert "will be refused" in message
+    assert "--auth-token-file" in message
+    assert "EVIDENTIA_API_AUTH_TOKEN_FILE" in message
+
+
+@pytest.mark.usefixtures("spawned")
+@pytest.mark.parametrize("source", ["argument", "variable"])
+def test_a_network_bind_with_a_token_warns_about_plain_http(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, source: str
+) -> None:
+    if source == "variable":
+        monkeypatch.setenv("EVIDENTIA_API_AUTH_TOKEN_FILE", "token.txt")
+        lines = _access_lines(caplog, host="0.0.0.0")
+    else:
+        lines = _access_lines(caplog, host="0.0.0.0", auth_token_file="token.txt")
+    [(level, message)] = lines
+    assert level == "WARNING"
+    assert "0.0.0.0" in message
+    assert "TLS" in message
+    assert "will be refused" not in message
+
+
+@pytest.mark.usefixtures("spawned")
+@pytest.mark.parametrize("host", LOOPBACK_BINDS)
+@pytest.mark.parametrize("role", ["deny", "reader", "editor", "admin"])
+def test_a_loopback_bind_says_which_role_a_local_caller_has(
+    caplog: pytest.LogCaptureFixture, host: str, role: str
+) -> None:
+    [(level, message)] = _access_lines(caplog, host=host, loopback_role=role)
+    assert level == "INFO"
+    assert f"'{role}'" in message
+    assert "--loopback-role" in message
+
+
+@pytest.mark.usefixtures("spawned")
+def test_a_loopback_bind_with_a_policy_file_says_that_the_policy_decides(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", "policy.yaml")
+    [(level, message)] = _access_lines(caplog, loopback_role="admin")
+    assert level == "INFO"
+    assert "default_role" in message
+    assert "admin" not in message
+    assert "--loopback-role has no effect" in message
+
+
+@pytest.mark.usefixtures("spawned")
+@pytest.mark.parametrize(
+    ("policy", "role", "setting"),
+    [
+        ("{default_role: reader}", "reader", "default_role"),
+        ("{identities: {alice: editor}}", "deny", "default_role"),
+        ("{tenants: {acme: {default_role: editor}}, default_tenant: acme}", "editor", "default_role"),
+        # A caller without a name belongs to no tenant here, so it gets nothing from acme's default_role.
+        ("{tenants: {acme: {default_role: editor}}}", "deny", "default_tenant"),
+        ("{tenants: {acme: {default_role: editor}}, default_tenant: globex}", "deny", "default_tenant"),
+    ],
+)
+def test_a_loopback_bind_with_a_policy_file_names_the_role_that_counts_and_the_setting_behind_it(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    policy: str,
+    role: str,
+    setting: str,
+) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_text(policy, encoding="utf-8")
+    monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", str(path))
+    [(level, message)] = _access_lines(caplog, loopback_role="admin")
+    assert level == "INFO"
+    assert f"the role '{role}'" in message
+    assert [name for name in ("default_role", "default_tenant") if name in message] == [setting]
+    assert "admin" not in message
+    assert "--loopback-role has no effect" in message
+
+
+@pytest.mark.usefixtures("spawned")
+def test_a_loopback_bind_with_a_token_names_no_role(caplog: pytest.LogCaptureFixture) -> None:
+    # Every caller needs the token then, so there is no local caller to talk about.
+    assert _access_lines(caplog, auth_token_file="token.txt") == []
+
+
+# -- the address that the browser opens --
+
+
+@pytest.mark.usefixtures("spawned")
+@pytest.mark.parametrize(
+    ("host", "address"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:8123"),
+        ("localhost", "http://localhost:8123"),
+        ("::1", "http://[::1]:8123"),
+        ("192.0.2.10", "http://192.0.2.10:8123"),
+        # The server does not take a wildcard in the Host header for a loopback name, so it would refuse
+        # what the console asks for.
+        ("0.0.0.0", "http://127.0.0.1:8123"),
+        ("::", "http://[::1]:8123"),
+    ],
+)
+def test_the_browser_opens_an_address_that_works(monkeypatch: pytest.MonkeyPatch, host: str, address: str) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    before = set(threading.enumerate())
+    assert serve(host=host, port=8123) == 0
+    for thread in set(threading.enumerate()) - before:
+        thread.join(timeout=10)
+    assert opened == [address]

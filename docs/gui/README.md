@@ -66,10 +66,11 @@ Run `evidentia serve --help` for the authoritative set.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. Binding `0.0.0.0` exposes the console on your network — pair it with `--auth-token-file` (see [Auth posture](#auth-posture)). |
+| `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. With `0.0.0.0` other machines can reach the server, and their API requests need the token (see [Auth posture](#auth-posture)). |
 | `--port`, `-p` | `8000` | TCP port to serve on. |
 | `--no-browser` | off | Don't auto-open a browser (use for headless / remote / scripted starts). |
-| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`; the liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) bypass it. |
+| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine. The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open. |
+| `--loopback-role` | `editor` | Role of a browser or program on this machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` or `admin`. |
 | `--security-headers` / `--no-security-headers` | auto | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, HSTS, Permissions-Policy). **Auto** = on for a non-loopback host, off for localhost. |
 | `--dev` | off | Permissive CORS for the Vite dev server (pairs with `npm run dev` in `packages/evidentia-ui/`). Frontend development only. |
 | `--reload` | off | uvicorn auto-reload for backend development. |
@@ -154,45 +155,48 @@ bundled sample) so the Analyze consoles have something to work against.
 
 | Console | Route | Purpose |
 | --- | --- | --- |
-| **Settings** | `/settings` | Read-only configuration view — project config, per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
+| **Settings** | `/settings` | The project configuration, which you can edit here (saving needs the `admin` role, see [Auth posture](#auth-posture)), per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
 
 ## Auth posture
 
-Evidentia's API ships **anonymous-by-default and RBAC-permissive**: when no
-auth token is configured, anything that can reach the local API can drive the
-console — including its mutating and credentialed actions. The console surfaces
-this honestly, in two layers, per the v0.10.12 threat model §4(c):
+The server looks at every API request and decides who is calling:
 
-1. **The `SecurityPostureBanner` (soft, always-visible).** When the server
-   reports `auth_configured = false`, a persistent strip across the top of the
-   workspace reads *"Unsecured deployment"* and explains that the API has no
-   authentication, that anyone who can reach it can read and modify local
-   compliance data, and that credentialed actions are disabled. It points at
-   `EVIDENTIA_API_AUTH_TOKEN_FILE` as the fix. Once an auth token **is**
-   configured the banner renders nothing — a secured deployment (and the static
-   demo bundle) shows no strip.
+| Caller | What it may do |
+| --- | --- |
+| A browser or program on this machine, while no token is configured | Read and write as `editor`. Deleting a record and saving the project configuration need `admin`: start the server with `--loopback-role admin` for that. With a [policy file](../wiki/3-concepts/rbac-and-multi-tenancy.md), its `default_role` applies instead. |
+| Whoever sends the configured token | Everything, as `admin`. A policy file can give the token's principal, `local-operator`, a smaller role. |
+| Everybody else, for example another machine or the host of a container | Nothing. The API answers 401. |
 
-2. **Auth-gated credentialed buttons (hard).** The two consoles that make
-   **outbound, authenticated** calls — **Collect** and **Integrations** — gate
-   their "Run" / "Push" buttons on `auth_configured`. On an unsecured
-   (anonymous) deployment those buttons are **disabled**, with an inline
-   explanation, until you set `EVIDENTIA_API_AUTH_TOKEN_FILE`. The read-only and
-   local-store consoles stay usable either way; only the network-egress,
-   credential-bearing actions are held back.
+Two parts of the console depend on this:
 
-To secure a deployment — required before binding anything beyond `127.0.0.1` —
-start the server with a bearer token file:
+1. **The `SecurityPostureBanner`.** While no token is configured, a strip across
+   the top of the workspace says so and names `EVIDENTIA_API_AUTH_TOKEN_FILE`.
+   With a token, and in the static demo bundle, there is no strip.
+
+2. **The "Run" and "Push" buttons of Collect and Integrations.** These two
+   consoles make outbound calls with the server's credentials, so their buttons
+   stay **disabled**, with an inline explanation, until a token is configured.
+   The guard sits in the browser. It does not stop a program on this machine from
+   calling the same routes with the role above.
+
+To let other machines in, configure a token:
 
 ```bash
 evidentia serve --auth-token-file /path/to/token --host 0.0.0.0
 ```
 
-Every `/api/*` route then requires `Authorization: Bearer <token>` (the liveness
-probes stay open), the §4(c) banner clears, and the credentialed Run buttons
-unlock. For a non-loopback host, `--security-headers` engages automatically.
+Every `/api/*` route then requires `Authorization: Bearer <token>`, on this
+machine too. For a non-loopback host, `--security-headers` engages automatically.
 
-> Keep the default `127.0.0.1` bind for single-operator local use. Air-gapped
-> operators can keep everything local — see
+That is enough for scripts. The console sends no token itself, so for browsers
+put a proxy in front that signs people in and adds the token.
+[Air-gapped deployments](../air-gapped.md#several-people-behind-nginx) has a
+tested nginx configuration that keeps Evidentia on `127.0.0.1`. Do not put a
+proxy in front of a server without a token, because
+[some proxies look like a local program](../air-gapped.md#a-proxy-that-adds-no-token).
+
+> Keep the default `127.0.0.1` bind if you work alone on one machine. Air-gapped
+> operators can keep everything local: see
 > [Air-gapped install](../wiki/2-guides/air-gapped-install.md).
 
 ## Gap-export control
@@ -288,21 +292,35 @@ Those two formats need the server's `[ocsf]` extra
 
 ### `/api/*` returns 401
 
-You started the server with `--auth-token-file`; every `/api/*` route then needs
-`Authorization: Bearer <token>` matching the file's contents (the liveness probes
-`/api/health` and `/api/version` are the exceptions and stay open).
+- **With `--auth-token-file`**: every `/api/*` route needs
+  `Authorization: Bearer <token>` with the contents of the file, also from this
+  machine. The console sends no token, so a browser needs a
+  [proxy that adds it](../air-gapped.md#several-people-behind-nginx).
+- **Without a token**: only this machine gets in. A request from another machine,
+  from the host of a container or through a proxy needs one. The server log says
+  what gave the request away, for example `the peer is not a loopback address`.
+
+The liveness probes `/api/health` and `/api/version` answer either way.
+
+### Deleting a record or saving the configuration returns 403
+
+Both need the `admin` role, and a caller on this machine is an `editor` unless
+you say otherwise. Restart with `evidentia serve --loopback-role admin`. If you
+use a policy file, change the role there.
 
 ### Collect / Integrations "Run" buttons are disabled
 
-The deployment is unsecured (anonymous), so the §4(c) auth gate holds the
-credentialed buttons back. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` (or start with
-`--auth-token-file`) to unlock them — see [Auth posture](#auth-posture).
+No token is configured, and the console holds these buttons back until there is
+one. In a browser you then also need the proxy that adds the token (see
+[Auth posture](#auth-posture)). `evidentia collect` and `evidentia integrations`
+do the same work from the command line without either.
 
 ### "SECURITY: binding to ..." warning
 
-You passed `--host 0.0.0.0` (or another non-loopback address). Bind to
-`127.0.0.1` unless you've set `--auth-token-file` and placed the service behind
-an authenticated reverse proxy.
+You passed `--host 0.0.0.0` (or another non-loopback address). Without a token,
+the warning says that the API refuses everybody outside this machine: configure
+one with `--auth-token-file`, or bind to `127.0.0.1`. With a token, it reminds you
+that plain HTTP sends the token in clear text: put a proxy with TLS in front.
 
 ## Developer notes
 

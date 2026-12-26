@@ -365,12 +365,11 @@ async def tableau_publish(
     # SSRF + offline guard on the body-controlled Tableau host. Tableau is
     # the one integration whose outbound host comes from the request body
     # (Jira / ServiceNow base URLs are env-sourced; Power BI is the fixed
-    # api.powerbi.com), so without this a caller — any anonymous caller on
-    # an unsecured deployment, or an authenticated low-privilege user —
-    # could point server_url at a private / loopback / cloud-metadata
-    # (169.254.169.254) address and exfiltrate the Tableau PAT. Same
-    # chokepoint every collector uses; block_private_ips defaults True (an
-    # explicit `false` opts out for a trusted internal Tableau Server).
+    # api.powerbi.com), so without this any caller that may write could point
+    # server_url at a private / loopback / cloud-metadata (169.254.169.254)
+    # address and exfiltrate the Tableau PAT. Same chokepoint every collector
+    # uses; block_private_ips defaults True (an explicit `false` opts out for
+    # a trusted internal Tableau Server).
     block_private = _body_flag(payload, "block_private_ips", True)
     try:
         network_guard.check_url(

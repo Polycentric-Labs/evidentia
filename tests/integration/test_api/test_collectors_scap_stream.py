@@ -86,7 +86,7 @@ async def _deliver(app, chunks, *, query=_QUERY, headers=None, tail=None, route=
         "raw_path": route.encode(),
         "root_path": "",
         "query_string": query,
-        "headers": actual_headers,
+        "headers": [(b"host", b"127.0.0.1:8000"), *actual_headers],
         "client": ("127.0.0.1", 42311),
         "server": ("scap.test", 80),
         "state": {},

@@ -202,6 +202,31 @@ docker run -p 8080:8000 evidentia:v0.7.5    # host 8080 -> container 8000
 # then open http://127.0.0.1:8080
 ```
 
+### A container answers `401`, or its console shows no data
+
+**Symptom**: the page opens, but every console reports an error, and API
+requests from your own computer get a `401`.
+
+**Why**: since v0.14.0 the API lets in only its own machine unless a token
+is configured. For a container, that is the container itself. A request
+through a published port comes from outside, even from the same computer.
+
+**Fix**: it depends on who needs to get in.
+
+- **Scripts**: configure a token file and send
+  `Authorization: Bearer <token>`. The threat model has a complete
+  [`docker run` command](threat-model.md#the-container).
+- **Browsers**: put a proxy in front that signs people in and adds the
+  token, because the console sends none itself. See
+  [Several people behind nginx](air-gapped.md#several-people-behind-nginx).
+- **Only you, on Linux**: let the container use the loopback address of
+  the computer. A browser there needs no token.
+
+  ```bash
+  docker run --rm --network host ghcr.io/polycentric-labs/evidentia:latest \
+      serve --host 127.0.0.1
+  ```
+
 ### Healthcheck reports `unhealthy` even though the API responds
 
 **Symptom**: `docker ps` shows the container as `(unhealthy)`, but

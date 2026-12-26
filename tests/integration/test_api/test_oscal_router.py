@@ -36,13 +36,13 @@ from evidentia_core.models.gap import (
 )
 from evidentia_core.network_guard import offline_mode, set_offline
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture
 def oscal_client() -> Iterator[TestClient]:
-    """A TestClient over a local app holding ONLY the oscal router.
+    """A local client over an app holding ONLY the oscal router.
 
     The endpoint is read-only + stateless (it verifies posted content),
     so no store isolation is needed. We still reset offline-mode around
@@ -51,10 +51,8 @@ def oscal_client() -> Iterator[TestClient]:
     set_offline(False)
     from evidentia_api.routers import oscal as oscal_router
 
-    app = FastAPI()
-    app.include_router(oscal_router.router, prefix="/api")
     try:
-        with TestClient(app) as client:
+        with loopback_client(router_app(oscal_router.router)) as client:
             yield client
     finally:
         set_offline(False)

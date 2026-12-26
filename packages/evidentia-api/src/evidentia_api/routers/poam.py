@@ -26,9 +26,10 @@ Endpoints:
   - ``GET    /api/poam/calendar`` — read-only attention-state surface
     (overdue + due-soon milestones across all POA&Ms)
 
-Auth posture: open like existing endpoints (matches v0.7.9 P0.1.4
-B1 + v0.8.0 P0.5 FastAPI AuthProvider middleware applies the
-optional token-file auth at the app layer, not per-router).
+Auth posture: AuthProviderMiddleware lets in whoever sends the API
+token or, while none is configured, a caller on the server's own
+machine, and asks for ``read`` in front of every route. The changes are
+gated on ``write`` and the delete on ``admin``.
 """
 
 from __future__ import annotations

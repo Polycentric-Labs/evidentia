@@ -19,6 +19,7 @@ from evidentia_collectors.incident_clock.collector import IncidentClockCollector
 from evidentia_core.plugins.auth import AuthProvider, AuthResult
 from evidentia_core.rbac import RBACPolicy, Role
 from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 ROUTE = "/api/collectors/incident-clock"
 AUTH = {"Authorization": "Bearer synthetic-incident-actor"}
@@ -154,7 +155,7 @@ def clients(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callabl
             app = create_app(auth_provider=provider, incident_clock_profiles=store, trust_proxy_headers=False)
             if policy is not None:
                 app.state.rbac_policy = policy
-            return stack.enter_context(TestClient(app))
+            return stack.enter_context(loopback_client(app))
 
         yield create
 

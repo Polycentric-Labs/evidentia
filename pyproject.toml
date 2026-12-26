@@ -290,6 +290,9 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets every suite import the shared helpers in tests/ (tests/loopback.py),
+# whichever way pytest is started and whichever files it collects first.
+pythonpath = ["tests"]
 asyncio_mode = "auto"
 # v0.9.5 P1.2: tests/dast/ is opt-in. Default pytest runs skip
 # the DAST suite (Schemathesis + Playwright); operators invoke
@@ -351,8 +354,6 @@ tests_dir = "tests/"
 #   - `evidentia/cli/{gap,risk,oscal,explain,integrations,init,collect}.py`
 #
 #  Environmental dependencies that pytest cannot reliably exercise:
-#   - `evidentia_api/cli.py`: launcher entry point; exercised only
-#     via `evidentia serve` E2E (not in pytest scope)
 #   - `evidentia_core/oscal/{signing,sigstore}.py`: require Sigstore
 #     keyless OIDC env (not available in pytest CI by design;
 #     exercised only via release.yml + pre-tag manual signing)
@@ -403,7 +404,6 @@ source_pkgs = [
 ]
 omit = [
     # Environmental dependencies
-    "*/evidentia_api/cli.py",
     "*/evidentia_core/oscal/signing.py",
     "*/evidentia_core/oscal/sigstore.py",
     # Display-layer CLI wrappers (library tested elsewhere)

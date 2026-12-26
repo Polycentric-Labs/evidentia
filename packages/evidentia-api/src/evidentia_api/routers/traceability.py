@@ -10,8 +10,8 @@ Surfaces the ``evidentia traceability emit`` verb over HTTP under the
     ``mapping`` model). Returns the **UNSIGNED** profile JSON.
 
 Read-mostly: the endpoint computes/emits purely from the request body —
-it reads no server-side path and persists nothing. It is open (no RBAC),
-matching the other browse/compute endpoints.
+it reads no server-side path and persists nothing. It is gated on
+``read``, like the other compute endpoints.
 
 Signing posture (v0.10.12 threat model)
 ---------------------------------------

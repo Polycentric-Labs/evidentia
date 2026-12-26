@@ -800,11 +800,15 @@ The Entra/M365 and Storage retention tabs retain the full result alongside the f
 Collectors make credentialed, network-egressing calls, so the console refuses to
 run them on an **unauthenticated** deployment. The page reads the backend's
 `auth_configured` flag and, when it is false, shows a red **"Collectors disabled"**
-banner and disables every credentialed **Run** button. To enable them, configure
-API authentication by pointing `EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file and
-restarting `evidentia serve`. This mirrors the always-visible security-posture
-banner — it is a §4(c) safeguard so that *anyone* who can reach the local API
-cannot silently drive credentialed external calls.
+banner and disables every credentialed **Run** button. To enable them, point
+`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and open
+the console through a proxy that adds the token, because the console sends none
+itself ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
+
+The guard sits in the browser. On the server, a program on the same machine can
+start most collectors without a token; `evidentia serve --loopback-role deny`
+stops that. With a policy file, its `default_role` decides instead. Requests from
+anywhere else are refused.
 
 Local parsing stays available without a configured AuthProvider: **Convert**,
 **OCSF ingest** with inline content, the Nessus and Greenbone export tabs, and
@@ -870,7 +874,7 @@ produce identical findings.
 ## Got stuck?
 
 - **Console Run buttons are greyed out / "Collectors disabled" banner**: the
-  deployment is unauthenticated. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
+  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
   `evidentia serve`, and front the console with a reverse proxy that injects the
   bearer header (the console sends none itself; see the serve guide). Local-only Convert and OCSF *inline* ingest stay enabled
   regardless.

@@ -80,8 +80,9 @@ jobs:
 
       # v0.10.14: relevance gate. Diffs the event-appropriate base..head
       # range and sets `relevant=true` iff a container-build input changed
-      # (the repo-root Dockerfile, anything under docker/, or this workflow
-      # file). Every build/smoke step below is gated on this output, so a
+      # (the repo-root Dockerfile, anything under docker/, the access check
+      # script, or this workflow file).
+      # Every build/smoke step below is gated on this output, so a
       # non-relevant PR skips the heavy work yet the job still reports
       # SUCCESS — the property that lets this check be `required` without
       # blocking unrelated PRs.
@@ -120,7 +121,7 @@ jobs:
           echo "Changed files in range ${base}..${head}:"
           printf '%s\n' "$changed"
           echo "---"
-          if printf '%s\n' "$changed" | grep -qE '^(Dockerfile|docker/|\.github/workflows/container-build\.yml)'; then
+          if printf '%s\n' "$changed" | grep -qE '^(Dockerfile|docker/|scripts/check_container_access\.py|\.github/workflows/container-build\.yml)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "Container-relevant path changed — running the full build + smoke test."
           else
@@ -357,3 +358,9 @@ jobs:
             exit 1
           fi
           echo "OK: image runs as uid $user (nonroot)"
+
+      # This image holds the last published release. Releases before 0.14.0 answer
+      # everybody, so such an image runs with the packages of this checkout.
+      - name: Smoke test access from outside the container
+        if: steps.relevant.outputs.relevant == 'true'
+        run: python scripts/check_container_access.py evidentia:smoke --mount-sources-before 0.14.0

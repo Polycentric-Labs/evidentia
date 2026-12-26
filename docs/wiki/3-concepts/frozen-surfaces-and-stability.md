@@ -68,6 +68,8 @@ When a frozen surface genuinely must change, the change moves through three step
 2. **Maintain** (through release N+1) — the deprecated surface keeps working unchanged for at least one full minor cycle.
 3. **Remove** (earliest release N+2) — document under "Removed"; this is the major bump.
 
+A default that exposes data or control to an unauthenticated caller does not wait for these steps. Its fix takes effect in the release that announces it, and the changelog entry says how to migrate. The access rules of v0.14.0 are the first case.
+
 A concrete in-flight example: the `evidentia_ai.eval.*` import path was moved to a dedicated `evidentia_eval` package in v0.10.5, and the old path is preserved as a deprecation shim through v0.11.x (emitting a `DeprecationWarning` at import) with removal scheduled for v0.12.0. The `SecurityFinding` alias follows the same pattern, with `Finding` as the canonical name and the alias retained for at least one minor cycle.
 
 ## Why this matters
@@ -79,5 +81,5 @@ Compliance tooling is consumed by people whose job is to trust artifacts: FedRAM
 - [`6-project/api-stability.md`](../6-project/api-stability.md) — the NORMATIVE contract (full frozen-surface tables + revision history). This page is a summary; that one is authoritative.
 - [Data model](data-model.md) — the frozen Pydantic models in depth.
 - [Evidence integrity](evidence-integrity.md) — `SignedToolOutput` (a frozen envelope) and the env-var contract.
-- [RBAC and multi-tenancy](rbac-and-multi-tenancy.md) — frozen RBAC primitives versus the v0.11+ CLI/REST wiring roadmap.
+- [RBAC and multi-tenancy](rbac-and-multi-tenancy.md): the frozen RBAC primitives, and where the CLI and the API enforce them.
 - [`6-project/deprecation-policy.md`](../6-project/deprecation-policy.md) — the deprecation cadence in project terms.

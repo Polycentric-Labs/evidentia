@@ -6,11 +6,10 @@ HTTP. Each test scopes the retention store to ``tmp_path`` via
 into the real user profile.
 
 Mirrors tests/integration/test_api/test_poam.py in style. The
-``api_client`` fixture is overridden locally here: the retention
-router is wired onto a fresh FastAPI app under the ``/api`` prefix
-(the same mount the app-layer controller will use). This keeps the
-test hermetic + the router fully exercised WITHOUT editing app.py
-(the router-mount integration is a separate, out-of-scope change).
+``api_client`` and ``admin_client`` fixtures are overridden locally
+here: the retention router is wired onto a fresh FastAPI app under the
+``/api`` prefix, the same mount ``create_app`` uses. This keeps the
+test hermetic + the router fully exercised.
 """
 
 from __future__ import annotations
@@ -25,8 +24,8 @@ from evidentia_core.retention.metadata import (
     default_retention_days,
 )
 from evidentia_core.retention_metadata_store import save_retention
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture(autouse=True)
@@ -39,37 +38,36 @@ def _isolated_retention_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 @pytest.fixture
 def api_client() -> TestClient:
-    """Fresh TestClient with the retention router mounted under /api.
-
-    Overrides the conftest ``api_client`` so this suite exercises the
-    new router even before app.py wires it (strict file scope: this
-    test + the router are the only new files; app.py is untouched).
-    """
+    """Fresh local client, an editor, with the retention router mounted under /api."""
     from evidentia_api.routers import retention as retention_router
 
-    app = FastAPI()
-    app.include_router(retention_router.router, prefix="/api", tags=["retention"])
-    return TestClient(app)
+    return loopback_client(router_app(retention_router.router))
+
+
+@pytest.fixture
+def admin_client() -> TestClient:
+    """``api_client`` with the admin role, which deleting a record needs."""
+    from evidentia_api.routers import retention as retention_router
+
+    return loopback_client(router_app(retention_router.router, loopback_role="admin"))
 
 
 @pytest.fixture
 def readonly_api_client() -> TestClient:
-    """Retention TestClient under a restrictive read-only RBAC policy.
+    """Retention client under a restrictive read-only RBAC policy.
 
     The store dir is isolated by the autouse ``_isolated_retention_store``
     fixture. This app sets ``app.state.rbac_policy`` to a deny-by-default
-    policy whose ``default_role`` is ``reader`` — an anonymous request
+    policy whose ``default_role`` is ``reader``. A local request
     (identity None) resolves to that role, so reads pass while the
     ``require_role("write")`` / ``require_role("admin")`` gates deny.
-    Proves those gates actually bite (they are inert under the permissive
-    DEFAULT_POLICY the other tests run with).
+    Proves those gates actually bite (the other tests run as an editor
+    or an admin).
     """
     from evidentia_api.routers import retention as retention_router
 
-    app = FastAPI()
-    app.include_router(retention_router.router, prefix="/api", tags=["retention"])
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    return TestClient(app)
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    return loopback_client(router_app(retention_router.router, policy=policy))
 
 
 def _set_payload(
@@ -288,21 +286,21 @@ class TestTransitionRetention:
 
 
 class TestDeleteRetention:
-    def test_delete_returns_204(self, api_client: TestClient) -> None:
+    def test_delete_returns_204(self, admin_client: TestClient) -> None:
         md = _seed("glba")
-        r = api_client.delete(f"/api/retention/{md.id}")
+        r = admin_client.delete(f"/api/retention/{md.id}")
         assert r.status_code == 204, r.text
         # gone
-        assert api_client.get(f"/api/retention/{md.id}").status_code == 404
+        assert admin_client.get(f"/api/retention/{md.id}").status_code == 404
 
-    def test_delete_missing_returns_404(self, api_client: TestClient) -> None:
+    def test_delete_missing_returns_404(self, admin_client: TestClient) -> None:
         import uuid
 
-        r = api_client.delete(f"/api/retention/{uuid.uuid4()}")
+        r = admin_client.delete(f"/api/retention/{uuid.uuid4()}")
         assert r.status_code == 404, r.text
 
-    def test_delete_invalid_id_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/retention/not-a-uuid")
+    def test_delete_invalid_id_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/retention/not-a-uuid")
         assert r.status_code == 404, r.text
 
 
@@ -337,8 +335,8 @@ class TestRetentionReport:
 class TestRetentionRBAC:
     """Under a read-only policy the write + admin gates must deny.
 
-    The other tests run under the permissive DEFAULT_POLICY, where the
-    ``require_role`` gates are inert. These install a deny-by-default
+    The other tests run as an editor or an admin, whom the
+    ``require_role`` gates let through. These install a deny-by-default
     (read-only) policy and prove a write (set) → 403, an admin DELETE →
     403, while a read (list) still returns 200.
     """
@@ -358,9 +356,9 @@ class TestRetentionRBAC:
         assert r.json()["detail"]["error"] == "rbac_denied"
 
     def test_anonymous_list_allowed_200(self, readonly_api_client: TestClient) -> None:
-        # The list endpoint carries no require_role gate (reads are open),
-        # so it returns 200 even under the read-only policy — proving the
-        # policy is read-allowed, not blanket-deny.
+        # The list endpoint carries no require_role gate. The middleware asks
+        # for "read", so a 200 proves that the policy is read-allowed, not
+        # blanket-deny.
         _seed("sox-404")
         r = readonly_api_client.get("/api/retention")
         assert r.status_code == 200, r.text

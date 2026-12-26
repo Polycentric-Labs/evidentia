@@ -580,8 +580,9 @@ The medical-device-security direction the v0.10.10 FDA Section 524B catalogs ope
 
 Items deferred from Phase B audit v3 + integration plan §"v1.1+":
 
-- Multi-tenant RBAC full CLI/REST wire (v0.11+ scope; primitives
-  shipped v0.9.7).
+- Multi-tenant RBAC: a tenant claim for the API token, the full
+  cross-tenant semantic and separate stores per tenant (the CLI and
+  the API decide by tenant since v0.9.8).
 - PR-time auto-blocking workflow (closes OSPS-VM-05 + VM-06
   maturity-3 controls; 100-LOC workflow YAML).
 - AIReg-Bench adapter (`evidentia_eval/aireg_bench.py`), scores

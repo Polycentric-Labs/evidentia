@@ -14,6 +14,7 @@ from typing import Literal
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.rbac import Role
 from pydantic import BaseModel, ConfigDict, Field
 
 # Engine-supported export formats, mirrored from
@@ -44,10 +45,18 @@ class HealthResponse(BaseModel):
     auth_configured: bool = Field(
         default=False,
         description=(
-            "True when an API AuthProvider is configured. False = an anonymous "
-            "deployment; the web console reads this to gate credentialed / "
-            "network-egress actions (collect, integrations) per the v0.10.12 "
-            "threat model and to show an unsecured-deployment notice."
+            "True when an AuthProvider is configured, so that every data route "
+            "needs a credential. False: only callers on the server's own machine "
+            "get in. The web console offers credentialed and network-egress "
+            "actions (collect, integrations) only when this is true."
+        ),
+    )
+    loopback_role: Role | None = Field(
+        default=None,
+        description=(
+            "What the caller may do without a credential. Set only in the answer "
+            "to a caller on the server's own machine, and null once an "
+            "AuthProvider is configured."
         ),
     )
 

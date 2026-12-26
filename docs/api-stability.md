@@ -575,7 +575,10 @@ stable, additions-only vocabulary (registry:
 texts and site-specific context fields are informative — not frozen.
 FastAPI/Pydantic request-validation 422s keep their array-shape
 ``detail`` (unchanged). Each operation's deliberately-raised 4xx/5xx
-statuses are documented in its OpenAPI ``responses``.
+statuses are documented in its OpenAPI ``responses``. The 401 that the
+server sends before a handler runs has the same payload, with
+``error: authentication_required``. If a token is configured,
+``reason`` and ``provider`` stand beside ``detail``.
 
 ---
 
@@ -675,6 +678,11 @@ v2.0.0 — --old-flag removed; major bump
 For REST endpoints, deprecation is signaled via:
 - `Deprecation: true` response header (RFC 8594)
 - `Sunset: <date>` header when removal date is known
+
+**Security exception**: when a default exposes data or control to an
+unauthenticated caller, the fix takes effect in the release that
+announces it, without the deprecation window. The changelog entry
+carries the migration recipe.
 
 ---
 
@@ -788,6 +796,7 @@ cycle.
 | `EVIDENTIA_EVIDENCE_STORE_DIR` | v0.9.6 | Evidence store root directory |
 | `EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM` | v0.9.7 | Gate auto-mirror to cloud WORM |
 | `EVIDENTIA_EVIDENCE_WORM_BACKEND_FACTORY` | v0.9.7 | Dotted-path factory for auto-mirror backend |
+| `EVIDENTIA_API_LOOPBACK_ROLE` | v0.14.0 | Role of a caller on the server's own machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` (the default) or `admin` |
 
 ---
 
@@ -832,6 +841,7 @@ cycle.
 | **NORMATIVE** | **2026-12-25** | **Collection run record (v0.14, PROVISIONAL).** `CollectionManifest` gains the optional fields `truncated`, `truncated_by` and `validation`, and `CollectorValidation` joins `evidentia_core.audit`. Stored manifests still load; a run that did not record truncation says so instead of claiming there was none. The storage retention, incident clock and public registry results keep their published manifest keys. The run record is public and documented, but outside the freeze, so a minor release can change it. The register of public surfaces planned for v0.15 decides whether v1.0 freezes it. The contract now defines PROVISIONAL once, and the definition covers the gap store handle of v0.12.0 (section 5) too. |
 | **NORMATIVE** | **2026-12-25** | **Exit code 4 for missing evidence (v0.14).** A `collect` command that wrote its result but missed some of the requested evidence exits 4. The new flag `--allow-incomplete` turns that into 0. Six commands from v0.13 (`entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry`, `release-cadence`) exited 1 in that case, and the others exited 0. Exit 1 now means that the command itself failed. `collect scap` exits 4 when the selected assessment holds no evaluated outcome. With `--output PATH`, every command that writes a findings list, except `collect ocsf`, also writes the run record to `PATH.manifest.json`. New options raise the limits of three collectors: `collect aws --max-findings`, `collect okta --max-mfa-users` and `collect snowflake --login-history-max-rows`. No flag was removed or renamed. |
 | **NORMATIVE** | **2026-12-25** | **Completeness of a collection over REST (v0.14).** The 15 routes that read a source system and return a findings list take the optional query parameter `include_manifest`; with `true` they answer `{"findings": [...], "manifest": {...}}`. The default list is unchanged. Their answers carry the header `X-Evidentia-Collection-Complete` and, for an incomplete run, `X-Evidentia-Collection-Reason`. Three request bodies take a new optional limit from 1 to 100000: `max_findings` (`aws`), `max_mfa_users` (`okta`) and `login_history_max_rows` (`snowflake`). A value outside that range gives 400 `invalid_field`. No route, field or status code was removed. |
+| **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for the commands that check a role. `GET /api/health` gains the nullable `loopback_role`. |
 
 
 ### Public registry collection contract (v0.13)
@@ -1026,10 +1036,11 @@ surface downloads source files or accepts their license terms.
 Both ordinary and native CLI/API writers use the same local manifest transaction.
 Imports publish immutable payload generations. Removal updates registration and
 retains prior files. CLI imports require `write` and removals require `admin`
-before source-path access, matching the HTTP roles. The permissive default
-policy is unchanged. Unsupported storage fails closed; the supported local
-filesystem boundaries and older-writer limits are documented in the
-[catalog guide](wiki/2-guides/manage-catalogs.md#publication-and-storage-limits).
+before source-path access, matching the HTTP roles. Without a policy file
+the CLI lets its user do both, while over HTTP a caller on the server's own
+machine has the loopback role. Unsupported storage fails closed; the
+supported local filesystem boundaries and older-writer limits are documented
+in the [catalog guide](wiki/2-guides/manage-catalogs.md#publication-and-storage-limits).
 
 Write errors carry a bounded publication observation with an error code that
 matches the envelope. The observation distinguishes unchanged, committed and

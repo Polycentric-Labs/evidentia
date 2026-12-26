@@ -95,6 +95,7 @@ CONTAINER_STEPS = {
     "Smoke test \u2014 `evidentia catalog list`",
     "Smoke test \u2014 image labels",
     "Smoke test \u2014 non-root execution",
+    "Smoke test access from outside the container",
 }
 LINUX = "Run tests (with coverage on Linux)"
 NONLINUX = "Run tests (no coverage on non-Linux)"
@@ -471,7 +472,8 @@ def check_codspeed_linkage(
 
 
 def container_relevant(paths: set[str]) -> bool:
-    return any(path == "Dockerfile" or path.startswith("docker/") or path == CONTAINER for path in paths)
+    files = {"Dockerfile", "scripts/check_container_access.py", CONTAINER}
+    return any(path in files or path.startswith("docker/") for path in paths)
 
 
 def success(row: Mapping[str, object]) -> bool:

@@ -79,45 +79,26 @@ def _initialize_enterprise_retention_profiles(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def _auth_lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """v0.8.2 F-V81-S2: defer env-driven AuthProvider construction.
+    """Read the token file at startup, so that a server with an unusable one does not start.
 
-    Replaces the v0.8.1 module-level construction (which read
-    ``EVIDENTIA_API_AUTH_TOKEN_FILE`` at import time) with a
-    startup-time read. Explicit injection via
-    :func:`create_app(auth_provider=...)` continues to take
-    precedence - this lifespan only constructs a provider when
-    ``app.state.auth_provider`` is ``None`` at startup.
+    Importing this module and calling :func:`create_app` read no token file,
+    which keeps both safe for tooling that serves no request (OpenAPI
+    generation, mypy plugin scans, doc builds). A provider passed as
+    ``create_app(auth_provider=...)`` takes precedence over the file.
 
-    Importing this module no longer has filesystem side effects;
-    the env var is read only when the FastAPI app is actually
-    started (uvicorn / TestClient context-manager / etc.). This
-    makes the module safer for tooling that imports without
-    running (OpenAPI generation, mypy plugin scans, doc builds).
-
-    Failure mode is preserved: if the env var is set but the
-    token file is missing/empty/symlinked, the lifespan raises
-    so app startup fails loudly. The operator sees a clear
-    error rather than a silent fall-through to no-auth.
+    A server that never runs this code asks for the token all the same: see
+    :func:`evidentia_api.auth_middleware.load_auth_provider`.
     """
-    if app.state.auth_provider is None:
-        env_token_file = os.environ.get("EVIDENTIA_API_AUTH_TOKEN_FILE", "").strip()
-        if env_token_file:
-            from evidentia_core.plugins.auth.local_token import (
-                LocalTokenAuthProvider,
-            )
+    from evidentia_api.auth_middleware import configured_token_file, load_auth_provider
 
-            try:
-                app.state.auth_provider = LocalTokenAuthProvider(token_file=env_token_file)
-            except (FileNotFoundError, ValueError):
-                # Fail loud at startup - operator passed
-                # --auth-token-file but the file is missing /
-                # empty / symlinked. Don't silently fall back to
-                # no-auth.
-                logger.error(
-                    "AuthProvider construction failed at startup (token file %s)",
-                    env_token_file,
-                )
-                raise
+    try:
+        load_auth_provider(app)
+    except (OSError, RuntimeError, ValueError):
+        logger.error(
+            "AuthProvider construction failed at startup (token file %s)",
+            configured_token_file(),
+        )
+        raise
     _initialize_enterprise_retention_profiles(app)
     yield
 
@@ -133,13 +114,13 @@ def _declare_bearer_security(app: FastAPI) -> None:
     route when a token file is configured, but the generated schema declared
     no security scheme, so generated clients and the interactive docs could
     not discover it. The scheme is always declared; the global requirement is
-    added only when an AuthProvider is configured, because the default
-    deployment is anonymous and a schema that claimed otherwise would be
-    wrong (and the DAST ``ignored_auth`` check would rightly object). The
-    unauthenticated probe paths are opted out. Nothing here changes runtime
-    behaviour.
+    added only when an AuthProvider is configured, because without one a local
+    caller gets in with no credential and a schema that claimed otherwise
+    would be wrong (and the DAST ``ignored_auth`` check would rightly object).
+    The unauthenticated probe paths are opted out. Nothing here changes
+    runtime behaviour.
     """
-    from evidentia_api.auth_middleware import UNAUTHENTICATED_PATHS
+    from evidentia_api.auth_middleware import UNAUTHENTICATED_PATHS, is_auth_configured
 
     original_openapi = app.openapi
 
@@ -147,7 +128,7 @@ def _declare_bearer_security(app: FastAPI) -> None:
         if app.openapi_schema:
             return app.openapi_schema
         schema = original_openapi()
-        configured = getattr(app.state, "auth_provider", None) is not None
+        configured = is_auth_configured(app)
         components = schema.setdefault("components", {})
         components.setdefault("securitySchemes", {})["bearerAuth"] = {
             "type": "http",
@@ -159,7 +140,8 @@ def _declare_bearer_security(app: FastAPI) -> None:
                 + (
                     "Enforced on this server."
                     if configured
-                    else "Not enforced on this server (no token file configured)."
+                    else "Not enforced on this server: without a token file it answers "
+                    "only callers on the same machine."
                 )
             ),
         }
@@ -185,6 +167,7 @@ def create_app(
     enterprise_retention_profiles: ProfileRegistry | None = None,
     incident_clock_profiles: ProfileStore | None = None,
     trust_proxy_headers: bool | None = None,
+    loopback_role: str | None = None,
 ) -> FastAPI:
     """Build and return a FastAPI application.
 
@@ -208,15 +191,15 @@ def create_app(
         env var on the operator's behalf with auto-detection per
         bind-host. Closes v0.7.8 F-V08-DAST-2 LOW finding (CWE-693).
     auth_provider
-        v0.8.1 P3.3: optional :class:`AuthProvider` instance from
-        ``evidentia_core.plugins.auth``. When non-None, attaches
-        :class:`AuthProviderMiddleware` so every ``/api/*`` route
-        requires a valid bearer token (gating
-        :class:`AuthResult.authenticated`). Liveness probes
-        (``/api/health``, ``/api/version``) bypass auth per the
-        UNAUTHENTICATED_PATHS allowlist. Default ``None`` matches
-        v0.8.0 behavior (no auth gating). Closes v0.8.0 review
-        F-V08-S3 ``/api/metrics`` MEDIUM finding when populated.
+        Optional :class:`AuthProvider` from ``evidentia_core.plugins.auth``.
+        With one, every ``/api/*`` route needs a credential it accepts.
+        Without one, only a caller on the same machine gets in; see
+        :mod:`evidentia_api.caller` for what counts as one. The liveness and
+        schema paths in ``UNAUTHENTICATED_PATHS`` stay open either way. When
+        None, the server uses the token file that
+        ``EVIDENTIA_API_AUTH_TOKEN_FILE`` names, if the variable is set. It
+        reads the file at startup or, where no startup code runs, at the
+        first request for data.
     enterprise_retention_profiles
         Optional trusted registry injection, validated and detached at startup.
         When omitted, startup loads EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE
@@ -244,6 +227,12 @@ def create_app(
         operators wanting tighter control should configure their
         proxy to strip + re-add ``X-Forwarded-For`` so the Evidentia
         process only sees trusted values.
+    loopback_role
+        What a caller on the same machine may do while there is neither an
+        AuthProvider nor a policy file: ``"deny"``, ``"reader"``,
+        ``"editor"`` or ``"admin"``. When None (default), reads the
+        ``EVIDENTIA_API_LOOPBACK_ROLE`` env var, and without one uses
+        ``"editor"``. Any other value raises ValueError.
     """
     if offline:
         from evidentia_core.network_guard import set_offline
@@ -256,12 +245,12 @@ def create_app(
     if trust_proxy_headers is None:
         trust_proxy_headers = os.environ.get("EVIDENTIA_TRUST_PROXY_HEADERS") == "1"
 
-    # v0.9.5 P3.3: optional RBAC policy. When
-    # EVIDENTIA_RBAC_POLICY_FILE is set, load the policy at app-
-    # construction time and stash on app.state.rbac_policy so the
-    # require_role() dependency can resolve it. When unset, the
-    # default permissive policy (everyone=admin) preserves v0.9.4
-    # backward-compat.
+    from evidentia_api.roles import resolve_loopback_role
+
+    resolved_loopback_role = resolve_loopback_role(loopback_role)
+
+    # The policy is read once, here. Without one the caller's kind decides what it may do (see
+    # evidentia_api.rbac_dependency); the permissive DEFAULT_POLICY of the CLI is never used.
     #
     # v0.9.8 P1.4 (finding F-V98-02): use the shared
     # load_rbac_policy_auto so the API auto-detects a multi-tenant
@@ -269,9 +258,9 @@ def create_app(
     # Without this the API always loaded a single-tenant RBACPolicy and
     # the multi-tenant dispatch in rbac_dependency.require_role was
     # unreachable on the REST surface.
-    from evidentia_core.rbac import DEFAULT_POLICY, load_rbac_policy_auto
+    from evidentia_core.rbac import load_rbac_policy_auto
 
-    rbac_policy: object = DEFAULT_POLICY
+    rbac_policy: object = None
     release_policy_provenance = "default"
     rbac_policy_file_env = os.environ.get("EVIDENTIA_RBAC_POLICY_FILE", "").strip()
     if rbac_policy_file_env:
@@ -280,16 +269,15 @@ def create_app(
             release_policy_provenance = "loaded"
         except (FileNotFoundError, ValueError) as exc:
             # v0.13.0 review H1 (CWE-636): an operator who set the variable
-            # expects it honoured. Falling back to the permissive default
-            # silently made every identity admin on every gated route; the
-            # CLI already fails closed in the same situation
-            # (evidentia.cli._rbac_lifecycle.load_rbac_policy), so the API
-            # now refuses to start instead.
-            logger.error("RBAC policy load failed (%s); refusing to start with the permissive default", exc)
+            # expects it honoured. Starting without the policy would give
+            # callers a role that the operator did not choose; the CLI
+            # already fails closed in the same situation
+            # (evidentia.cli._rbac_lifecycle.load_rbac_policy).
+            logger.error("RBAC policy load failed (%s); refusing to start without it", exc)
             raise RuntimeError(
                 "EVIDENTIA_RBAC_POLICY_FILE is set but the policy could not be "
                 f"loaded ({exc.__class__.__name__}: {exc}). Fix the path or the "
-                "file, or unset the variable to run with the default policy."
+                "file, or unset the variable to run without a policy."
             ) from exc
 
     app = FastAPI(
@@ -303,11 +291,7 @@ def create_app(
         docs_url="/api/docs",
         redoc_url="/api/redoc",
         openapi_url="/api/openapi.json",
-        # v0.8.2 F-V81-S2: env-driven AuthProvider construction
-        # happens at startup, not import time. The lifespan
-        # reads EVIDENTIA_API_AUTH_TOKEN_FILE iff
-        # app.state.auth_provider is None at startup (i.e.,
-        # the explicit-injection path didn't pre-populate it).
+        # Reads the token file unless auth_provider was passed.
         lifespan=_auth_lifespan,
     )
 
@@ -329,11 +313,10 @@ def create_app(
     # surrogate in it could not be encoded and the route answered 500.
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
 
-    # v0.8.2 F-V81-S2: pre-populate app.state.auth_provider with
-    # the explicit-injection value (if any). The lifespan only
-    # falls back to env-var construction when this is None at
-    # startup. Set BEFORE middleware add so the dispatch path
-    # reads a consistent state during cold-start.
+    # Pre-populate app.state.auth_provider with the explicit-injection
+    # value (if any). The token file is only used while this is None.
+    # Set BEFORE middleware add so the dispatch path reads a
+    # consistent state during cold-start.
     app.state.auth_provider = auth_provider
     app.state._enterprise_retention_profiles_input = enterprise_retention_profiles
     app.state.enterprise_retention_profiles = None
@@ -368,13 +351,11 @@ def create_app(
 
         app.add_middleware(SecurityHeadersMiddleware)
 
-    # v0.8.1 P3.3 + v0.8.2 F-V81-S2: AuthProvider middleware.
-    # Always attaches now - the middleware reads
-    # ``request.app.state.auth_provider`` at dispatch and is a
-    # no-op when None. This decouples middleware attachment
-    # (must happen at app build time per Starlette) from
-    # provider construction (which can defer to the lifespan
-    # event for the env-var-driven path). Attaches BEFORE the
+    # Always attached: it also decides who may come in while no
+    # AuthProvider is configured. It looks the provider up on every
+    # guarded request, which decouples attachment (must happen at app
+    # build time per Starlette) from reading the token file (which
+    # waits for startup or for the first such request). Attaches BEFORE the
     # security-headers middleware in the FastAPI middleware
     # stack (Starlette runs middleware in reverse-add order, so
     # this becomes the OUTER ring - auth check fires before
@@ -433,6 +414,7 @@ def create_app(
     app.state.security_headers = security_headers
     app.state.trust_proxy_headers = trust_proxy_headers
     app.state.rbac_policy = rbac_policy
+    app.state.loopback_role = resolved_loopback_role
     from evidentia_api._release_cadence_authority import _record_policy
 
     _record_policy(app, rbac_policy, release_policy_provenance)
@@ -629,9 +611,10 @@ def _mount_spa(app: FastAPI) -> None:
 # EVIDENTIA_API_OFFLINE=1     -> offline mode
 # EVIDENTIA_API_DEV=1         -> permissive CORS for Vite dev server
 # EVIDENTIA_API_AUTH_TOKEN_FILE -> path to token file for the
-#     LocalTokenAuthProvider. v0.8.2 F-V81-S2: read at app
-#     STARTUP (FastAPI lifespan), not at module import. See
-#     ``_auth_lifespan`` above.
+#     LocalTokenAuthProvider. Read at startup, not at module
+#     import. See ``_auth_lifespan`` above.
+# EVIDENTIA_API_LOOPBACK_ROLE -> role of a local caller. create_app
+#     reads it (see evidentia_api.roles).
 _env_offline = os.environ.get("EVIDENTIA_API_OFFLINE", "").strip().lower() in {
     "1",
     "true",
@@ -644,11 +627,9 @@ _env_dev = os.environ.get("EVIDENTIA_API_DEV", "").strip().lower() in {
 }
 
 # Default instance for `uvicorn evidentia_api.app:app` usage.
-# v0.8.2 F-V81-S2: auth_provider is left None here; the
-# lifespan reads EVIDENTIA_API_AUTH_TOKEN_FILE at startup if
-# present. Module import is now side-effect-free (no filesystem
-# I/O) - safe for tooling that imports for OpenAPI generation,
-# mypy plugin scans, or doc builds.
+# auth_provider is left None here, so the token file is not read
+# before the server starts, and tooling can import this module
+# (OpenAPI generation, mypy plugin scans, doc builds).
 app = create_app(
     offline=_env_offline,
     dev_mode=_env_dev,

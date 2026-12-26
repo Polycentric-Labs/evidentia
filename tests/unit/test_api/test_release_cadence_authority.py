@@ -8,7 +8,7 @@ import pytest
 from evidentia_api.app import create_app
 from evidentia_core.plugins.auth import AuthProvider, AuthResult
 from evidentia_core.rbac import RBACPolicy, TenantRBACPolicy
-from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 POLL = "/api/collect/release-cadence"
 SERIES = "/api/conmon/release-series"
@@ -91,12 +91,12 @@ def test_authentication_required_before_body(monkeypatch, endpoint, provider):
         read.append("body")
         yield b"not-json"
 
-    result = TestClient(app).post(endpoint, content=body(), headers={"content-type": "application/json"})
+    result = loopback_client(app).post(endpoint, content=body(), headers={"content-type": "application/json"})
     assert result.status_code == 403 and read == [] and calls == []
 
 
 def test_existing_middleware_401_is_unchanged(monkeypatch):
-    result = TestClient(make_app(monkeypatch, provider=Provider(authenticated=False))).post(POLL, content=b"bad")
+    result = loopback_client(make_app(monkeypatch, provider=Provider(authenticated=False))).post(POLL, content=b"bad")
     assert result.status_code == 401
     assert set(result.json()) == {"detail", "reason", "provider"}
 
@@ -128,16 +128,45 @@ def test_policy_provenance_refuses_before_body(monkeypatch, endpoint, mode):
         read.append("body")
         yield b"{}"
 
-    result = TestClient(app).post(endpoint, content=body(), headers={"content-type": "application/json"})
+    result = loopback_client(app).post(endpoint, content=body(), headers={"content-type": "application/json"})
     assert result.status_code == 503 and result.json()["code"] == "authority_unavailable"
     assert read == [] and calls == []
+
+
+def test_without_a_policy_the_holder_of_the_credential_may_read_and_write(monkeypatch, tmp_path):
+    from evidentia_collectors.release_cadence import _traversal
+
+    from tests.unit.test_collectors.release_cadence._helpers import encoded, pages, row
+
+    monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(tmp_path))
+    app = make_app(monkeypatch)
+    assert app.state.rbac_policy is None
+    pages(monkeypatch, _traversal, [(encoded([row()]), ())])
+    result = loopback_client(app).post(POLL, json=request_value(persist=True))
+    assert result.status_code == 200 and result.json()["persistence"]["state"] == "complete"
+
+
+@pytest.mark.parametrize("endpoint", [POLL, SERIES])
+@pytest.mark.parametrize("mode", ["appeared", "deleted", "claimed"])
+def test_a_server_that_started_without_a_policy_keeps_to_that(monkeypatch, endpoint, mode):
+    app = make_app(monkeypatch)
+    if mode == "appeared":
+        app.state.rbac_policy = RBACPolicy(default_role="admin")
+    elif mode == "deleted":
+        del app.state.rbac_policy
+    else:
+        app.state.release_cadence_policy_provenance = "loaded"
+    calls = forbid_io(monkeypatch)
+    result = loopback_client(app).post(endpoint, json=request_value(series=endpoint == SERIES))
+    assert result.status_code == 503 and result.json()["code"] == "authority_unavailable"
+    assert calls == []
 
 
 @pytest.mark.parametrize("endpoint", [POLL, SERIES])
 def test_valid_read_deny_preserves_existing_shape(monkeypatch, endpoint):
     app = make_app(monkeypatch, policy=RBACPolicy(default_role="deny"))
     calls = forbid_io(monkeypatch)
-    result = TestClient(app).post(endpoint, content=b"malformed")
+    result = loopback_client(app).post(endpoint, content=b"malformed")
     assert result.status_code == 403
     assert result.json()["detail"] == {
         "error": "rbac_denied",
@@ -151,7 +180,7 @@ def test_valid_read_deny_preserves_existing_shape(monkeypatch, endpoint):
 def test_write_denial_occurs_after_validation_before_provider_or_store(monkeypatch):
     app = make_app(monkeypatch, policy=RBACPolicy(default_role="reader"))
     calls = forbid_io(monkeypatch)
-    client = TestClient(app)
+    client = loopback_client(app)
     invalid = client.post(POLL, json={**request_value(persist=True), "unknown": 1})
     assert invalid.status_code == 422
     denied = client.post(POLL, json=request_value(persist=True))
@@ -177,7 +206,7 @@ def test_tenant_names_and_claims_are_exact(monkeypatch, keys, default, principal
     object.__setattr__(policy, "default_tenant", default)
     app = make_app(monkeypatch, policy=policy, provider=Provider(principal))
     calls = forbid_io(monkeypatch)
-    result = TestClient(app).post(POLL, json=request_value(persist=True))
+    result = loopback_client(app).post(POLL, json=request_value(persist=True))
     assert result.status_code == 503 and result.json()["code"] == "authority_unavailable"
     assert calls == []
 
@@ -197,7 +226,7 @@ def test_tenant_store_selection_uses_exact_authenticated_binding(monkeypatch, tm
     )
     app = make_app(monkeypatch, policy=policy, provider=Provider(principal))
     pages(monkeypatch, _traversal, [(encoded([row()]), ())])
-    result = TestClient(app).post(POLL, json=request_value(persist=True))
+    result = loopback_client(app).post(POLL, json=request_value(persist=True))
     assert result.status_code == 200 and result.json()["persistence"]["state"] == "complete"
     event = result.json()["events"][0]["event_id"]
     assert (tmp_path / "tenants" / "Acme" / event / "v1.json").is_file()
@@ -215,7 +244,7 @@ def test_differently_cased_existing_tenant_is_not_adopted(monkeypatch, tmp_path)
     policy = TenantRBACPolicy(tenants={"Acme": RBACPolicy(default_role="admin")}, default_tenant="Acme")
     app = make_app(monkeypatch, policy=policy)
     pages(monkeypatch, _traversal, [(encoded([row()]), ())])
-    result = TestClient(app).post(POLL, json=request_value(persist=True))
+    result = loopback_client(app).post(POLL, json=request_value(persist=True))
     assert result.status_code == 200
     assert result.json()["persistence"]["state"] == "not_started"
     assert result.json()["persistence"]["attempted_calls"] == 0
@@ -238,7 +267,7 @@ def test_tenant_observation_still_performs_no_store_operation(monkeypatch):
 
     monkeypatch.setattr(_store, "lexical_store_root", forbidden)
     monkeypatch.setattr(_store, "discover", forbidden)
-    result = TestClient(app).post(POLL, json=request_value())
+    result = loopback_client(app).post(POLL, json=request_value())
     assert result.status_code == 200 and result.json()["discovery"]["status"] == "not_requested"
 
 
@@ -251,5 +280,5 @@ def test_policy_drift_while_body_is_read_refuses_before_provider(monkeypatch):
         app.state.rbac_policy.default_role = "reader"
         yield json.dumps(request_value(persist=True)).encode()
 
-    result = TestClient(app).post(POLL, content=body(), headers={"content-type": "application/json"})
+    result = loopback_client(app).post(POLL, content=body(), headers={"content-type": "application/json"})
     assert result.status_code == 503 and result.json()["code"] == "authority_unavailable" and calls == []

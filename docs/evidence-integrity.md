@@ -208,6 +208,11 @@ compromised registry mirror) fails verification.
 - Run `evidentia serve` behind a reverse proxy with TLS
   termination + WAF. Bind to localhost; do NOT expose port
   8000 directly.
+- Set `--auth-token-file`, and let the proxy sign people in
+  and add the token. Without a token the server can take a
+  proxy on the same machine for a local program and let
+  everybody in. See the
+  [tested nginx configuration](air-gapped.md#several-people-behind-nginx).
 - Set `EVIDENTIA_API_SECURITY_HEADERS=1` (or pass
   `--security-headers` to `evidentia serve`).
 - Configure the LLM provider env var for whichever
@@ -298,6 +303,7 @@ evidentia doctor --json-logs
 evidentia eval stub-smoke --samples-per-prompt 5
 
 # Confirm the metrics endpoint is scraping (v0.8.0 P1 G3)
+# If a token is configured, add: -H "Authorization: Bearer $(cat /path/to/token)"
 curl -fs http://127.0.0.1:8000/api/metrics | grep evidentia_app_info
 
 # Confirm the MCP server is reachable (v0.8.0 P0.3)

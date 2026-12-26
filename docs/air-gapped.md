@@ -27,7 +27,7 @@ Enable the process-wide offline setting with the CLI root flag, for example `evi
 | Catalog loader | `check_url(url)` on any URL-based fetch | Loopback / RFC-1918 only (v0.4.0 loads only from bundled + user-dir catalogs; URL-based `catalog import` is a future feature that will already be guarded) |
 | LLM extensions | Offline request validation | Per-call routing and callback extensions are refused; LiteLLM provider dispatch, model discovery and shared client caches are bypassed |
 | Gap store | n/a | On-disk under `platformdirs.user_data_dir` — local filesystem only |
-| Web UI bind | CLI warning | `evidentia serve` binds to `127.0.0.1` by default; `--host 0.0.0.0` emits a security warning but is permitted |
+| Web UI bind | CLI warning, then a 401 per request | `evidentia serve` binds to `127.0.0.1` by default. `--host 0.0.0.0` is permitted with a warning, and an API request from another machine needs the token |
 
 Allowed hosts in offline mode:
 
@@ -105,24 +105,65 @@ evidentia --offline serve
 # Configure a supported local server before using LLM-backed features.
 ```
 
-For multi-user network deployments (a shared CMMC assessor's browser station, for example), bind to `0.0.0.0` and front with an authenticated reverse proxy:
+Started like this, the server answers programs on its own machine and nobody else.
+
+### Several people behind nginx
+
+For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token.
+
+```bash
+# As the account that runs Evidentia
+(umask 077 && openssl rand -base64 32 > ~/evidentia-token)
+evidentia --offline serve --no-browser --security-headers --auth-token-file ~/evidentia-token
+```
 
 ```nginx
 server {
   listen 443 ssl;
   server_name evidentia.internal;
+  ssl_certificate     /etc/nginx/tls/evidentia.crt;
+  ssl_certificate_key /etc/nginx/tls/evidentia.key;
 
-  # SSO / LDAP / whatever
-  auth_request /auth;
+  # Who may come in
+  auth_basic           "Evidentia";
+  auth_basic_user_file /etc/nginx/evidentia.htpasswd;
+
+  proxy_set_header Host            $host;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  # This file holds one line: proxy_set_header Authorization "Bearer <token>";
+  include /etc/nginx/evidentia-token.conf;
+
+  # A gap report can be larger than the 1 MB that nginx accepts by default.
+  client_max_body_size 16m;
 
   location / {
     proxy_pass http://127.0.0.1:8000;
-    proxy_set_header Host $host;
+  }
+
+  location /api/ {
+    # Another site must not use the API through a signed-in browser.
+    if ($http_sec_fetch_site = "cross-site") { return 403; }
+    proxy_pass http://127.0.0.1:8000;
   }
 }
 ```
 
-**Network deployment:** API authentication is optional and the default API is anonymous. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` or `--auth-token-file` before exposing it, configure a deny-by-default RBAC policy for multiple users, and use an authenticated TLS reverse proxy where appropriate. See [Web console security](wiki/3-concepts/web-console-security.md) for the current defaults and controls.
+Let only root read `evidentia-token.conf`. nginx reads it when it starts or reloads. The configuration was tested with nginx 1.28.3 and 1.31.11.
+
+To Evidentia, everybody who comes through the proxy is one caller, `local-operator`, and that caller is an admin until you write a [policy file](wiki/3-concepts/rbac-and-multi-tenancy.md). A policy can give it a smaller role, but it cannot tell the people apart. With the login above, the access log of nginx names the user of each request.
+
+With an SSO, put its `auth_request` configuration where the two `auth_basic` lines are, and watch two things:
+
+- Define the location that `auth_request` names. Without it nginx asks Evidentia instead. The console answers any path with a page, nginx takes the 200 for a yes, and everybody is in.
+- Give that location at least one `proxy_set_header` line of its own. A location without any inherits the ones above and passes the token on to the SSO.
+
+### A proxy that adds no token
+
+Without a token, Evidentia refuses a request that it can recognize as proxied: one with a forwarding header, with a `Host` that is not a loopback name, or in HTTP/1.0. Do not rely on that. A bare `proxy_pass http://127.0.0.1:8000;` sends `Host: 127.0.0.1:8000` and no forwarding header, and since version 1.29.7 nginx speaks HTTP/1.1 to the server behind it. Its requests then look like those of a local program, so everybody who can reach the proxy has the loopback role, `editor` by default. A proxy that passes on the client's `Host` and a plain TCP forwarder have the same gap, because the client can write `localhost` there.
+
+Configure the token on such a server, or start it with `--loopback-role deny`, which closes the API to local programs as well. If you use a policy file, its `default_role` takes the place of the loopback role, so leave it at `deny`.
+
+[Web console security](wiki/3-concepts/web-console-security.md) lists the defaults and controls of the server.
 
 ## Verification checklist for auditors
 

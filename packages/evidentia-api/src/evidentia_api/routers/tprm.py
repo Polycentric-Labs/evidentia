@@ -621,9 +621,8 @@ async def ingest_dd_questionnaire(
         Pydantic auto-validation 422s (wrong-typed body) keep their
         array-shape detail.
 
-    No ``require_role("write")`` gate: a parse is a read-style operation
-    (no vendor mutation), so it is open like the other read endpoints on
-    this router.
+    Gated on ``read`` and not on ``write``: a parse is a read-style
+    operation (no vendor mutation).
     """
     try:
         vendor = load_vendor_by_id(vendor_id)

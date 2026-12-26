@@ -12,6 +12,7 @@ import pytest
 from evidentia_core.plugins.auth import AuthProvider, AuthResult
 from evidentia_core.rbac import RBACPolicy, Role, TenantRBACPolicy
 from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 _ROUTE = "/api/collectors/entra-m365/collect"
 _BODY_LIMIT = 8_388_608
@@ -58,7 +59,7 @@ def client_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[
             app = create_app(auth_provider=provider, trust_proxy_headers=False)
             if policy is not None:
                 app.state.rbac_policy = policy
-            return stack.enter_context(TestClient(app))
+            return stack.enter_context(loopback_client(app))
 
         yield create
 
@@ -177,12 +178,15 @@ class TestRequestBoundary:
         assert response.json()["detail"]["error"] == "auth_not_configured"
 
     @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer synthetic-invalid"}])
-    def test_missing_or_invalid_auth_keeps_existing_401(
+    def test_missing_or_invalid_auth_is_the_shared_401(
         self, client_factory: Callable[..., TestClient], headers: dict[str, str]
     ) -> None:
         response = client_factory(provider=SyntheticAuthProvider()).post(_ROUTE, content=b"{", headers=headers)
         assert response.status_code == 401
-        assert response.json()["detail"] == "Authentication required"
+        assert response.headers["WWW-Authenticate"] == 'Bearer realm="evidentia"'
+        detail = response.json()["detail"]
+        assert set(detail) == {"error", "message"}
+        assert detail["error"] == "authentication_required"
 
     @pytest.mark.parametrize("capabilities", [["directory-roles"], ["dlp-export"]])
     def test_denied_actor_is_not_authorized_by_tenant_label(

@@ -19,7 +19,7 @@ An optional project config file discovered by walking the current directory up t
 
 ## Environment variables
 
-Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
+Evidentia reads the following **55** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
 
 | Environment variable |
 | --- |
@@ -28,6 +28,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_AI_REGISTRY_DIR` |
 | `EVIDENTIA_API_AUTH_TOKEN_FILE` |
 | `EVIDENTIA_API_DEV` |
+| `EVIDENTIA_API_LOOPBACK_ROLE` |
 | `EVIDENTIA_API_OFFLINE` |
 | `EVIDENTIA_API_SECURITY_HEADERS` |
 | `EVIDENTIA_AUDIT_RO` |

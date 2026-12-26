@@ -12,28 +12,28 @@ model-risk router's ``/documentation`` + ``/validation-report``).
 Endpoints (16 CLI verbs → REST):
 
   Effective Challenge log (``governance challenge {add,list,show}``)
-    - ``POST /governance/challenges``                — create  (write)
-    - ``GET  /governance/challenges``                — list+filter (open)
-    - ``GET  /governance/challenges/{challenge_id}`` — show    (open)
+    - ``POST /governance/challenges``                - create  (write)
+    - ``GET  /governance/challenges``                - list+filter (read)
+    - ``GET  /governance/challenges/{challenge_id}`` - show    (read)
 
   KRI/KPI/KGI metrics (``governance metrics {add,observe,list,show,delete,report}``)
-    - ``POST   /governance/metrics``                          — create  (write)
-    - ``POST   /governance/metrics/{metric_id}/observations`` — observe (write)
-    - ``GET    /governance/metrics``                          — list+filter (open)
-    - ``GET    /governance/metrics/report``                   — report  (open)
-    - ``GET    /governance/metrics/{metric_id}``              — show    (open)
-    - ``DELETE /governance/metrics/{metric_id}``              — delete  (admin)
+    - ``POST   /governance/metrics``                          - create  (write)
+    - ``POST   /governance/metrics/{metric_id}/observations`` - observe (write)
+    - ``GET    /governance/metrics``                          - list+filter (read)
+    - ``GET    /governance/metrics/report``                   - report  (read)
+    - ``GET    /governance/metrics/{metric_id}``              - show    (read)
+    - ``DELETE /governance/metrics/{metric_id}``              - delete  (admin)
 
   Process-as-code workflows (``governance workflow {run,advance,status,list,log,delete}``)
-    - ``POST   /governance/workflows``                    — run     (write)
-    - ``POST   /governance/workflows/{workflow_id}/advance`` — advance (write)
-    - ``GET    /governance/workflows/{workflow_id}``      — status  (open)
-    - ``GET    /governance/workflows``                    — list    (open)
-    - ``GET    /governance/workflows/{workflow_id}/log``  — log     (open)
-    - ``DELETE /governance/workflows/{workflow_id}``      — delete  (admin)
+    - ``POST   /governance/workflows``                    - run     (write)
+    - ``POST   /governance/workflows/{workflow_id}/advance`` - advance (write)
+    - ``GET    /governance/workflows/{workflow_id}``      - status  (read)
+    - ``GET    /governance/workflows``                    - list    (read)
+    - ``GET    /governance/workflows/{workflow_id}/log``  - log     (read)
+    - ``DELETE /governance/workflows/{workflow_id}``      - delete  (admin)
 
   Three Lines of Defense (``governance lines-report``)
-    - ``POST /governance/lines-report``  — render from posted owners (open)
+    - ``POST /governance/lines-report``  - render from posted owners (read)
 
 Naming guard: this router deliberately mounts metrics under
 ``/governance/metrics`` — the existing ``routers/metrics.py`` already
@@ -44,9 +44,10 @@ RBAC posture (v0.10.12 threat-model): the governance CLI has no RBAC
 today, but the REST mutations gate on ``write`` (create / observe /
 run / advance) and ``admin`` (delete) via
 :func:`evidentia_api.rbac_dependency.require_role`. Reads + report
-renders are open. Under the default permissive policy (no
-``EVIDENTIA_RBAC_POLICY_FILE``) every request passes — the gates only
-bite when an operator opts into RBAC.
+renders need ``read``, which AuthProviderMiddleware asks for in front of
+every route. Without a policy file (``EVIDENTIA_RBAC_POLICY_FILE``)
+an authenticated caller passes both gates, and a local caller, an editor
+by default, passes ``write`` but not ``admin``.
 
 Computed status: metric ``status`` (:func:`evaluate_metric`) and the
 workflow ``status`` field (:func:`evaluate_workflow`, persisted on the

@@ -17,7 +17,7 @@ class TestConfig:
         assert payload["organization"] is None
         assert payload["frameworks"] == []
 
-    def test_put_then_get_roundtrip(self, api_client: TestClient, tmp_path: Path) -> None:
+    def test_put_then_get_roundtrip(self, admin_client: TestClient, tmp_path: Path) -> None:
         """PUT /api/config writes YAML; subsequent GET reflects it."""
         new_config = {
             "organization": "API Test Org",
@@ -25,7 +25,7 @@ class TestConfig:
             "frameworks": ["soc2-tsc", "nist-800-53-rev5-moderate"],
             "llm": {"model": "claude-sonnet-4-6", "temperature": 0.2},
         }
-        r = api_client.put("/api/config", json=new_config)
+        r = admin_client.put("/api/config", json=new_config)
         assert r.status_code == 200, r.text
         persisted = r.json()
         assert persisted["organization"] == "API Test Org"
@@ -42,17 +42,17 @@ class TestConfig:
         assert "API Test Org" in text
         assert "claude-sonnet-4-6" in text
 
-        r2 = api_client.get("/api/config")
+        r2 = admin_client.get("/api/config")
         assert r2.status_code == 200
         assert r2.json()["organization"] == "API Test Org"
 
-    def test_put_rejects_invalid_temperature(self, api_client: TestClient) -> None:
+    def test_put_rejects_invalid_temperature(self, admin_client: TestClient) -> None:
         bad = {
             "organization": "X",
             "frameworks": ["soc2-tsc"],
             "llm": {"model": "gpt-4o", "temperature": 99.0},
         }
-        r = api_client.put("/api/config", json=bad)
+        r = admin_client.put("/api/config", json=bad)
         assert r.status_code == 422
 
     def test_get_returns_placeholders_not_env_values(
@@ -70,11 +70,11 @@ class TestConfig:
         assert "live-value-must-not-leak" not in r.text
 
     def test_put_returns_placeholders_not_env_values(
-        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, admin_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """PUT echoes the file as written; the library still expands on load."""
         monkeypatch.setenv("EVIDENTIA_TEST_CONFIG_SENTINEL", "live-value-must-not-leak")
-        r = api_client.put(
+        r = admin_client.put(
             "/api/config",
             json={"organization": "${EVIDENTIA_TEST_CONFIG_SENTINEL}", "frameworks": []},
         )
@@ -89,22 +89,22 @@ class TestConfig:
 
         assert load_config(tmp_path / "evidentia.yaml").organization == "live-value-must-not-leak"
 
-    def test_put_rejects_unknown_top_level_keys(self, api_client: TestClient, tmp_path: Path) -> None:
-        r = api_client.put("/api/config", json={"organisation": "Acme", "frameworks": []})
+    def test_put_rejects_unknown_top_level_keys(self, admin_client: TestClient, tmp_path: Path) -> None:
+        r = admin_client.put("/api/config", json={"organisation": "Acme", "frameworks": []})
         assert r.status_code == 400, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "invalid_body"
         assert detail["unknown_keys"] == ["organisation"]
         assert not (tmp_path / "evidentia.yaml").exists()
 
-    def test_put_rejects_oversized_document(self, api_client: TestClient, tmp_path: Path) -> None:
-        r = api_client.put("/api/config", json={"system_name": "A" * 1_100_000, "frameworks": []})
+    def test_put_rejects_oversized_document(self, admin_client: TestClient, tmp_path: Path) -> None:
+        r = admin_client.put("/api/config", json={"system_name": "A" * 1_100_000, "frameworks": []})
         assert r.status_code == 413, r.text
         assert r.json()["detail"]["error"] == "payload_too_large"
         assert not (tmp_path / "evidentia.yaml").exists()
 
-    def test_put_write_is_atomic_leaves_no_temp_file(self, api_client: TestClient, tmp_path: Path) -> None:
-        r = api_client.put("/api/config", json={"organization": "Acme", "frameworks": ["soc2-tsc"]})
+    def test_put_write_is_atomic_leaves_no_temp_file(self, admin_client: TestClient, tmp_path: Path) -> None:
+        r = admin_client.put("/api/config", json={"organization": "Acme", "frameworks": ["soc2-tsc"]})
         assert r.status_code == 200, r.text
         leftovers = [p.name for p in tmp_path.iterdir() if p.name.startswith("evidentia.yaml.")]
         assert leftovers == []

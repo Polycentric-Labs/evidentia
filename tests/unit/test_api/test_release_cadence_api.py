@@ -6,7 +6,7 @@ import json
 
 import pytest
 from evidentia_collectors.release_cadence import _traversal
-from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 from tests.unit.test_api.test_release_cadence_authority import POLL, SERIES, make_app, request_value
 from tests.unit.test_collectors.release_cadence._helpers import pages
@@ -26,7 +26,7 @@ from tests.unit.test_collectors.release_cadence._helpers import pages
 def test_media_refusal(monkeypatch, endpoint, media):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
     headers = {} if media is None else {"content-type": media}
-    result = TestClient(make_app(monkeypatch)).post(endpoint, content=b"{}", headers=headers)
+    result = loopback_client(make_app(monkeypatch)).post(endpoint, content=b"{}", headers=headers)
     assert result.status_code == 415 and result.json()["code"] == "unsupported_media"
     assert calls == []
 
@@ -45,7 +45,9 @@ def test_media_refusal(monkeypatch, endpoint, media):
 )
 def test_bounded_json_refusal(monkeypatch, raw, code, status):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
-    result = TestClient(make_app(monkeypatch)).post(POLL, content=raw, headers={"content-type": "application/json"})
+    result = loopback_client(make_app(monkeypatch)).post(
+        POLL, content=raw, headers={"content-type": "application/json"}
+    )
     assert result.status_code == status and result.json()["code"] == code
     assert calls == []
 
@@ -53,7 +55,7 @@ def test_bounded_json_refusal(monkeypatch, raw, code, status):
 @pytest.mark.parametrize("endpoint", [POLL, SERIES])
 def test_request_body_is_closed_and_query_is_refused(monkeypatch, endpoint):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
-    client = TestClient(make_app(monkeypatch))
+    client = loopback_client(make_app(monkeypatch))
     value = request_value(series=endpoint == SERIES)
     for invalid in [{**value, "evidence_store": "ignored"}, {**value, "tenant": "other"}, {**value, "clock": 0}]:
         result = client.post(endpoint, json=invalid)
@@ -65,7 +67,7 @@ def test_request_body_is_closed_and_query_is_refused(monkeypatch, endpoint):
 def test_observation_and_offline_series_publish_exact_compact_bytes(monkeypatch, tmp_path):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
     monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(tmp_path))
-    client = TestClient(make_app(monkeypatch))
+    client = loopback_client(make_app(monkeypatch))
     poll = client.post(POLL, json=request_value())
     assert poll.status_code == 200 and len(calls) == 1
     assert poll.json()["persistence"]["state"] == "not_requested"
@@ -105,7 +107,7 @@ def test_one_endpoint_clock_includes_body_and_final_result(monkeypatch, tmp_path
     monkeypatch.setattr(_limits, "start_budget", start)
     monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(tmp_path))
     pages(monkeypatch, _traversal, [(b"[]", ())])
-    result = TestClient(make_app(monkeypatch)).post(endpoint, json=request_value(series=endpoint == SERIES))
+    result = loopback_client(make_app(monkeypatch)).post(endpoint, json=request_value(series=endpoint == SERIES))
     assert result.status_code == 200 and len(captured) == 1
 
 
@@ -122,7 +124,7 @@ def test_body_work_cannot_restart_expired_budget(monkeypatch, endpoint):
         offset[0] = 61.0
         yield json.dumps(request_value(series=endpoint == SERIES)).encode()
 
-    result = TestClient(make_app(monkeypatch)).post(
+    result = loopback_client(make_app(monkeypatch)).post(
         endpoint, content=body(), headers={"content-type": "application/json"}
     )
     assert result.status_code == 500 and result.json()["code"] == "operation_failed" and calls == []
@@ -138,7 +140,7 @@ def test_body_work_cannot_restart_expired_budget(monkeypatch, endpoint):
 )
 def test_duplicate_media_and_encoded_body_refuse(monkeypatch, headers):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
-    result = TestClient(make_app(monkeypatch)).post(POLL, content=b"{}", headers=headers)
+    result = loopback_client(make_app(monkeypatch)).post(POLL, content=b"{}", headers=headers)
     assert result.status_code == 415 and calls == []
 
 
@@ -147,7 +149,9 @@ def test_exact_request_byte_boundary(monkeypatch, size):
     calls = pages(monkeypatch, _traversal, [(b"[]", ())])
     body = json.dumps(request_value(), separators=(",", ":")).encode()
     body += b" " * (size - len(body))
-    result = TestClient(make_app(monkeypatch)).post(POLL, content=body, headers={"content-type": "application/json"})
+    result = loopback_client(make_app(monkeypatch)).post(
+        POLL, content=body, headers={"content-type": "application/json"}
+    )
     assert result.status_code == (200 if size == 4096 else 413)
     assert len(calls) == (1 if size == 4096 else 0)
 
@@ -211,7 +215,7 @@ def test_admitted_save_expiry_uses_preencoded_uncertainty(monkeypatch, tmp_path,
             return _original(*args, **kwargs)
 
         monkeypatch.setattr(module, "canonical_bytes", guarded)
-    response = TestClient(make_app(monkeypatch)).post(POLL, json=request_value(persist=True))
+    response = loopback_client(make_app(monkeypatch)).post(POLL, json=request_value(persist=True))
     expected = (
         b'{"code":"persistence_outcome_unavailable","message":"The release deadline expired '
         b"after a save was attempted. Persistence may have occurred. Inspect local records "
@@ -231,7 +235,7 @@ def test_foreign_failure_cannot_claim_persistence(monkeypatch):
         raise _limits.ReleaseFailure("persistence_outcome_unavailable")
 
     monkeypatch.setattr(route, "_load_poll", lambda: forged)
-    client = TestClient(make_app(monkeypatch))
+    client = loopback_client(make_app(monkeypatch))
     response = client.post(POLL, json=request_value())
     assert response.status_code == 500 and response.json()["code"] == "operation_failed"
     response = client.post(POLL, json={**request_value(), "code": "persistence_outcome_unavailable"})
@@ -258,7 +262,7 @@ def test_expiry_at_actual_api_final_validation_retains_owned_authority(monkeypat
         return original(*args, **kwargs)
 
     monkeypatch.setattr(route, "_accepted", late)
-    result = TestClient(make_app(monkeypatch)).post(POLL, json=request_value(persist=True))
+    result = loopback_client(make_app(monkeypatch)).post(POLL, json=request_value(persist=True))
     assert result.status_code == 500 and result.json()["code"] == "persistence_outcome_unavailable"
     assert len(list((tmp_path / "store").glob("*/v1.json"))) == 1
 

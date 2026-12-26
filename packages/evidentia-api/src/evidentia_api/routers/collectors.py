@@ -32,7 +32,7 @@ from starlette.requests import ClientDisconnect
 
 from evidentia_api._collect_response import CollectAnswer, CollectBody, collect_responses
 from evidentia_api._credential_env import prefix_of, resolve_credential_env_name
-from evidentia_api.errors import ErrorEnvelope, api_error, error_responses
+from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, ErrorEnvelope, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.routers import enterprise_retention, incident_clock, registry, storage_retention
 
@@ -83,22 +83,7 @@ if _ENTRA_M365_AVAILABLE:
                     500: "Collection could not produce a valid result.",
                 }
             ),
-            401: {
-                "description": "API authentication required.",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["detail", "reason", "provider"],
-                            "properties": {
-                                "detail": {"type": "string"},
-                                "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                                "provider": {"type": "string"},
-                            },
-                        }
-                    }
-                },
-            },
+            401: AUTHENTICATION_REQUIRED_401,
         },
         openapi_extra={
             "requestBody": {

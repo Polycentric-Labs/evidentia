@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from evidentia_api.errors import ErrorEnvelope, api_error, error_responses
+from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, ErrorEnvelope, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -106,22 +106,7 @@ _ERRORS = {
             503: "The optional registry collector is not installed.",
         }
     ),
-    401: {
-        "description": "API authentication required.",
-        "content": {
-            "application/json": {
-                "schema": {
-                    "type": "object",
-                    "required": ["detail", "reason", "provider"],
-                    "properties": {
-                        "detail": {"type": "string"},
-                        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                        "provider": {"type": "string"},
-                    },
-                }
-            }
-        },
-    },
+    401: AUTHENTICATION_REQUIRED_401,
 }
 
 

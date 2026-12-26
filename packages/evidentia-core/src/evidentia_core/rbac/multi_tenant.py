@@ -1,4 +1,4 @@
-"""Multi-tenant RBAC primitives (v0.9.7 P2.3 — v1.0 prep).
+"""Multi-tenant RBAC primitives.
 
 Adds a per-tenant layer above the v0.9.5 single-tenant
 :class:`evidentia_core.rbac.policy.RBACPolicy`. The single-tenant
@@ -20,9 +20,8 @@ distinct authorization domains in one Evidentia instance.
         default_role: deny
     default_tenant: acme-corp  # tenant assigned to identities
                                # without an explicit tenant claim
-    cross_tenant_admin_role: admin  # optional: identities holding
-                                    # this role IN their tenant ALSO
-                                    # have admin in all other tenants
+    cross_tenant_admin_role: deny  # default; "admin" grants
+                                   # nothing more yet, see below
 
 **Identity claim format**:
 - single-tenant identity (no claim): ``alice@example.com``
@@ -33,7 +32,7 @@ The double-``@`` separator is chosen to (a) be lexically distinct
 from any RFC 5322 valid email + (b) avoid collision with the
 domain part of normal email addresses.
 
-**v0.9.7 partial scope** (what ships now):
+**What it covers**:
 
 - :class:`TenantRBACPolicy` Pydantic model (root multi-tenant policy)
 - :func:`check_permission_multi_tenant(identity, action, policy)`
@@ -41,25 +40,28 @@ domain part of normal email addresses.
 - :func:`load_multi_tenant_policy_from_file(path)` YAML loader
 - :func:`resolve_tenant_from_identity(identity)` parse helper
 
-**v1.0 follow-up scope** (deferred):
+The CLI and the API load a file with a ``tenants:`` key through
+:func:`load_rbac_policy_auto` and decide with
+:func:`check_permission_multi_tenant`, in the same places as with a
+single-tenant policy. The CLI also takes the tenant from
+``--rbac-tenant`` or ``EVIDENTIA_RBAC_TENANT``.
 
-- CLI integration: `--rbac-tenant` global flag + tenant-aware
-  policy loader auto-detection in :mod:`evidentia.cli._rbac_lifecycle`
-- FastAPI integration: tenant claim extraction from the v0.8.1
-  AuthProvider result + per-request tenant-policy resolution
-- Cross-tenant impersonation audit trail (RBAC_TENANT_BOUNDARY_CROSSED)
-- Tenant-scoped storage paths (one POA&M / evidence store per tenant)
+**What it does not cover**:
 
-The v0.9.7 surface is enough for operators to model multi-tenant
-authorization in their YAML + call ``check_permission_multi_tenant``
-from custom code; the CLI + REST integration ships in v1.0 after
-walk-through-driven validation.
+- Separate data. A tenant decides the role, not which records it
+  applies to. All tenants share the same stores; only release
+  cadence keeps its evidence under ``tenants/<tenant>/``.
+- A tenant claim for the API token. Its principal is always
+  ``local-operator``.
+- The intended semantic of ``cross_tenant_admin_role``: admin in all
+  other tenants for whoever holds the role in a home tenant. That
+  needs a claim for the home tenant, which nothing passes on.
 
 Threat-model boundary: multi-tenant RBAC does NOT replace
 authentication. Identity (with or without a tenant claim) arrives
-from the v0.8.1 AuthProvider; multi-tenant RBAC consumes it. If
-the AuthProvider does not propagate tenant claims, every identity
-defaults to ``default_tenant``.
+from the AuthProvider or from a login in front of the API;
+multi-tenant RBAC consumes it. An identity without a claim belongs
+to ``default_tenant``, and is denied if there is none.
 """
 
 from __future__ import annotations
@@ -181,10 +183,9 @@ class TenantRBACPolicy(EvidentiaModel):
         default=None,
         description=(
             "Tenant assigned to identities arriving WITHOUT an "
-            "explicit ``@@tenant`` claim. When ``None``, no-claim "
-            "identities are treated as anonymous + resolve to the "
-            "tenant's ``default_role``. Operators wanting strict "
-            "tenant-claim enforcement leave this ``None``; operators "
+            "explicit ``@@tenant`` claim, and to a caller without an "
+            "identity. When ``None``, both are denied. Operators wanting "
+            "strict tenant-claim enforcement leave this ``None``; operators "
             "wanting backward-compat with v0.9.5 single-tenant "
             "behavior set it to their primary tenant_id."
         ),

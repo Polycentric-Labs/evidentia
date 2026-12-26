@@ -1510,13 +1510,14 @@ Start the Evidentia web UI (REST API + React SPA).
 
 | Flag / argument | Description |
 | --- | --- |
-| `--host` | Host to bind the web UI to. Default 127.0.0.1 (localhost-only). Binding to 0.0.0.0 exposes the UI on your network; the API has no auth gating unless you set --auth-token-file, so only do this if you know what you're doing. |
+| `--host` | Host to bind the web UI to. Default 127.0.0.1 (localhost-only). Binding to 0.0.0.0 makes the server reachable from your network. Without --auth-token-file it refuses every API request that comes from another machine. |
 | `--port, -p` | Port to serve on (default: 8000). |
 | `--dev` | Dev mode: permissive CORS for the Vite dev server at :5173. Use with `npm run dev` in packages/evidentia-ui/. |
 | `--no-browser` | Don't auto-open a browser on startup. |
 | `--reload` | Enable uvicorn --reload for backend development. |
 | `--security-headers, --no-security-headers` | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, Permissions-Policy) on every response. Default: auto — enabled when --host is non-loopback (operator opted into network exposure); disabled for localhost-bound dev binds. Pass --security-headers to force ON; --no-security-headers to force OFF (e.g., when a TLS-terminating reverse proxy already injects these headers and you don't want duplicates). |
-| `--auth-token-file` | v0.8.1 P3.3: path to a file containing the bearer token for the LocalTokenAuthProvider. When set, every /api/* route requires `Authorization: Bearer <token>` from the file. Liveness probes (/api/health, /api/version, /api/openapi.json, /api/docs, /api/redoc) bypass auth for Kubernetes / load-balancer readiness checks. When omitted (default), no auth gating fires — preserves v0.8.0 backward compat for localhost-only deployments. |
+| `--auth-token-file` | Path to a file containing the bearer token. When set, every /api/* route requires `Authorization: Bearer <token>` from the file. Liveness probes (/api/health, /api/version, /api/openapi.json, /api/docs, /api/redoc) bypass auth for Kubernetes / load-balancer readiness checks. When omitted (default), only callers on the same machine get in, with the role that --loopback-role sets. |
+| `--loopback-role` | Role of a caller on the same machine while there is no --auth-token-file and no RBAC policy file. Default: EVIDENTIA_API_LOOPBACK_ROLE, else editor, which reads and writes but cannot delete records or change the server configuration. |
 
 ## `evidentia tprm`
 

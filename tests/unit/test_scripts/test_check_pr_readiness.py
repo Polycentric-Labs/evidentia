@@ -516,8 +516,9 @@ def test_container_skip_requires_irrelevant_files_and_successful_classifier(
         if row["name"] in checker.CONTAINER_STEPS:
             row["conclusion"] = "skipped"
     assert checker.assess_pair(snapshot, copy.deepcopy(snapshot), policy, PR, HEAD)["ready"]
-    change_files(snapshot, [{"filename": "Dockerfile", "status": "removed"}])
-    reject(checker, policy, snapshot, "Mandatory step")
+    for filename in ("Dockerfile", "docker/requirements.in", "scripts/check_container_access.py", checker.CONTAINER):
+        change_files(snapshot, [{"filename": filename, "status": "removed"}])
+        reject(checker, policy, snapshot, "Mandatory step")
 
 
 class FakeTransport:
@@ -1133,6 +1134,12 @@ def test_container_login_must_pass_for_relevant_changes(
 ) -> None:
     step(snapshot, "Build + smoke test", "Log in to Docker Hardened Images")["conclusion"] = outcome
     reject(checker, policy, snapshot, "Mandatory step not successful")
+
+
+def test_the_image_must_refuse_strangers_for_relevant_changes(checker: Any, policy: Any, snapshot: ROW) -> None:
+    access = "Smoke test access from outside the container"
+    step(snapshot, "Build + smoke test", access)["conclusion"] = "failure"
+    reject(checker, policy, snapshot, "Mandatory step not successful: Build + smoke test / " + access)
 
 
 def test_container_login_evidence_cannot_be_missing(checker: Any, policy: Any, snapshot: ROW) -> None:

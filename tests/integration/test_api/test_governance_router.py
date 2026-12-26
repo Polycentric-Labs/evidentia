@@ -36,49 +36,54 @@ from evidentia_core.governance import (
 from evidentia_core.metric_store import save_metric
 from evidentia_core.rbac import RBACPolicy, Role
 from evidentia_core.workflow_store import save_workflow
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture
-def gov_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A TestClient over a local app holding ONLY the governance router.
+def _governance_stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redirect the three governance stores to isolated tmp subdirectories.
 
-    Each of the three governance stores is redirected to an isolated
-    tmp subdirectory so saved records never touch the developer's real
-    user-data dir or leak across tests.
+    Saved records never touch the developer's real user-data dir or leak
+    across tests.
     """
     monkeypatch.setenv("EVIDENTIA_CHALLENGE_STORE_DIR", str(tmp_path / "challenge-store"))
     monkeypatch.setenv("EVIDENTIA_METRIC_STORE_DIR", str(tmp_path / "metric-store"))
     monkeypatch.setenv("EVIDENTIA_WORKFLOW_STORE_DIR", str(tmp_path / "workflow-store"))
+
+
+@pytest.fixture
+def gov_client(_governance_stores: None) -> Iterator[TestClient]:
+    """A local client, an editor, over an app holding ONLY the governance router."""
     from evidentia_api.routers import governance as governance_router
 
-    app = FastAPI()
-    app.include_router(governance_router.router, prefix="/api")
-    with TestClient(app) as client:
+    with loopback_client(router_app(governance_router.router)) as client:
         yield client
 
 
 @pytest.fixture
-def gov_readonly_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A governance TestClient under a restrictive read-only RBAC policy.
-
-    Identical store isolation to ``gov_client``, but installs a
-    deny-by-default policy whose ``default_role`` is ``reader``. An
-    anonymous request (identity None) resolves to that role, so reads
-    pass while ``require_role("write")`` / ``require_role("admin")``
-    gates deny — proving those gates actually bite (they are inert under
-    the permissive DEFAULT_POLICY the other tests run with).
-    """
-    monkeypatch.setenv("EVIDENTIA_CHALLENGE_STORE_DIR", str(tmp_path / "challenge-store"))
-    monkeypatch.setenv("EVIDENTIA_METRIC_STORE_DIR", str(tmp_path / "metric-store"))
-    monkeypatch.setenv("EVIDENTIA_WORKFLOW_STORE_DIR", str(tmp_path / "workflow-store"))
+def gov_admin_client(_governance_stores: None) -> Iterator[TestClient]:
+    """``gov_client`` with the admin role, which the deletes need."""
     from evidentia_api.routers import governance as governance_router
 
-    app = FastAPI()
-    app.include_router(governance_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    with loopback_client(router_app(governance_router.router, loopback_role="admin")) as client:
+        yield client
+
+
+@pytest.fixture
+def gov_readonly_client(_governance_stores: None) -> Iterator[TestClient]:
+    """A governance client under a restrictive read-only RBAC policy.
+
+    Installs a deny-by-default policy whose ``default_role`` is
+    ``reader``. A local request (identity None) resolves to that role,
+    so reads pass while ``require_role("write")`` / ``require_role("admin")``
+    gates deny, proving those gates actually bite (the other tests run
+    as an editor or an admin).
+    """
+    from evidentia_api.routers import governance as governance_router
+
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(governance_router.router, policy=policy)) as client:
         yield client
 
 
@@ -402,16 +407,16 @@ class TestGetMetric:
 
 
 class TestDeleteMetric:
-    def test_delete_returns_204(self, gov_client: TestClient) -> None:
+    def test_delete_returns_204(self, gov_admin_client: TestClient) -> None:
         m = _make_metric()
         save_metric(m)
-        r = gov_client.delete(f"/api/governance/metrics/{m.id}")
+        r = gov_admin_client.delete(f"/api/governance/metrics/{m.id}")
         assert r.status_code == 204
-        r2 = gov_client.get(f"/api/governance/metrics/{m.id}")
+        r2 = gov_admin_client.get(f"/api/governance/metrics/{m.id}")
         assert r2.status_code == 404
 
-    def test_delete_unknown_returns_404(self, gov_client: TestClient) -> None:
-        r = gov_client.delete("/api/governance/metrics/00000000-0000-0000-0000-000000000000")
+    def test_delete_unknown_returns_404(self, gov_admin_client: TestClient) -> None:
+        r = gov_admin_client.delete("/api/governance/metrics/00000000-0000-0000-0000-000000000000")
         assert r.status_code == 404
 
 
@@ -533,16 +538,16 @@ class TestWorkflowLog:
 
 
 class TestDeleteWorkflow:
-    def test_delete_returns_204(self, gov_client: TestClient) -> None:
+    def test_delete_returns_204(self, gov_admin_client: TestClient) -> None:
         wf = _make_workflow()
         save_workflow(wf)
-        r = gov_client.delete(f"/api/governance/workflows/{wf.id}")
+        r = gov_admin_client.delete(f"/api/governance/workflows/{wf.id}")
         assert r.status_code == 204
-        r2 = gov_client.get(f"/api/governance/workflows/{wf.id}")
+        r2 = gov_admin_client.get(f"/api/governance/workflows/{wf.id}")
         assert r2.status_code == 404
 
-    def test_delete_unknown_returns_404(self, gov_client: TestClient) -> None:
-        r = gov_client.delete("/api/governance/workflows/00000000-0000-0000-0000-000000000000")
+    def test_delete_unknown_returns_404(self, gov_admin_client: TestClient) -> None:
+        r = gov_admin_client.delete("/api/governance/workflows/00000000-0000-0000-0000-000000000000")
         assert r.status_code == 404
 
 
@@ -592,8 +597,8 @@ class TestLinesReport:
 class TestGovernanceRBAC:
     """Under a read-only policy the write + admin gates must deny.
 
-    The other tests run under the permissive DEFAULT_POLICY, where the
-    ``require_role`` gates are inert. These install a deny-by-default
+    The other tests run as an editor or an admin, whom the
+    ``require_role`` gates let through. These install a deny-by-default
     (read-only) policy and prove a write (create) → 403, an admin
     DELETE → 403, while a read (list) still returns 200.
     """
@@ -614,9 +619,9 @@ class TestGovernanceRBAC:
         assert r.json()["detail"]["error"] == "rbac_denied"
 
     def test_anonymous_list_metrics_allowed_200(self, gov_readonly_client: TestClient) -> None:
-        # The read endpoint carries no require_role gate (reads are open),
-        # so it returns 200 even under the read-only policy — proving the
-        # policy is read-allowed, not blanket-deny.
+        # The read endpoint carries no require_role gate. The middleware asks
+        # for "read", so a 200 proves that the policy is read-allowed, not
+        # blanket-deny.
         save_metric(_make_metric())
         r = gov_readonly_client.get("/api/governance/metrics")
         assert r.status_code == 200, r.text

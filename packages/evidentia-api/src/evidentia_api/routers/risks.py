@@ -57,11 +57,11 @@ router = APIRouter()
 # mirrors the CLI ``risk quantify --method`` allow-list.
 _QUANTIFY_METHODS: tuple[str, ...] = ("open-fair", "fair-mc")
 
-# Upper bound on Monte Carlo iterations for the OPEN endpoint. The CLI
-# defaults to 10,000 (FAIR-U recommended convergence point) with no
-# hard cap, but the API surface is unauthenticated local-compute — a
-# bound keeps a single request from monopolizing CPU. 1,000,000 is well
-# above any sane convergence need while staying sub-second per scenario.
+# Upper bound on Monte Carlo iterations. The CLI defaults to 10,000
+# (FAIR-U recommended convergence point) with no hard cap, because it uses
+# its own user's CPU. Here a bound keeps a single request from monopolizing
+# the server. 1,000,000 is well above any sane convergence need while
+# staying sub-second per scenario.
 _MAX_ITERATIONS = 1_000_000
 
 
@@ -302,10 +302,8 @@ async def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
 # ── Open FAIR risk quantification (v0.10.12) ───────────────────────
 #
 # HTTP mirror of the ``evidentia risk quantify`` CLI verb. Pure local
-# math (Open FAIR / Monte Carlo) — no credentials, no network, no
-# state mutation. Left OPEN (no require_role) like the other read-style
-# computational endpoints; the app-layer AuthProvider middleware still
-# applies when a token file is configured.
+# math (Open FAIR / Monte Carlo): no credentials, no network, no state
+# mutation, so ``read`` is enough.
 
 
 class RiskQuantifyRequest(BaseModel):

@@ -28,6 +28,7 @@ import yaml
 from evidentia_core.rbac import RBACPolicy, Role
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from loopback import LOOPBACK_PEER, loopback_client, router_app
 
 # A small, valid Evidentia-format control catalog used for import tests.
 _SAMPLE_CATALOG: dict[str, object] = {
@@ -48,7 +49,7 @@ _SAMPLE_CATALOG: dict[str, object] = {
 
 @pytest.fixture
 def cat_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A TestClient over a local app holding ONLY the catalog router.
+    """A local client over an app holding ONLY the catalog router.
 
     The user catalog dir is redirected to an isolated tmp subdirectory so
     imported catalogs never touch the developer's real user-data dir or
@@ -57,30 +58,36 @@ def cat_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Test
     monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path / "user-catalogs"))
     from evidentia_api.routers import catalog as catalog_router
 
-    app = FastAPI()
-    app.include_router(catalog_router.router, prefix="/api")
-    with TestClient(app) as client:
+    with loopback_client(router_app(catalog_router.router)) as client:
+        yield client
+
+
+@pytest.fixture
+def cat_admin_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """``cat_client`` with the admin role, which removing a catalog needs."""
+    monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path / "user-catalogs"))
+    from evidentia_api.routers import catalog as catalog_router
+
+    with loopback_client(router_app(catalog_router.router, loopback_role="admin")) as client:
         yield client
 
 
 @pytest.fixture
 def cat_readonly_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A catalog TestClient under a restrictive read-only RBAC policy.
+    """A catalog client under a restrictive read-only RBAC policy.
 
     Identical user-dir isolation to ``cat_client``, but installs a
-    deny-by-default policy whose ``default_role`` is ``reader``. An
-    anonymous request (identity None) resolves to that role, so reads
+    deny-by-default policy whose ``default_role`` is ``reader``. A
+    local request (identity None) resolves to that role, so reads
     pass while ``require_role("write")`` / ``require_role("admin")`` gates
-    deny - proving those gates actually bite (they are inert under the
-    permissive DEFAULT_POLICY the other tests run with).
+    deny - proving those gates actually bite (the other tests run as an
+    editor or an admin).
     """
     monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path / "user-catalogs"))
     from evidentia_api.routers import catalog as catalog_router
 
-    app = FastAPI()
-    app.include_router(catalog_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(catalog_router.router, policy=policy)) as client:
         yield client
 
 
@@ -491,28 +498,28 @@ class TestImport:
 
 
 class TestRemove:
-    def test_remove_imported_returns_204(self, cat_client: TestClient) -> None:
-        cat_client.post("/api/catalog/import", json=_import_payload())
-        r = cat_client.delete("/api/catalog/acme-internal")
+    def test_remove_imported_returns_204(self, cat_admin_client: TestClient) -> None:
+        cat_admin_client.post("/api/catalog/import", json=_import_payload())
+        r = cat_admin_client.delete("/api/catalog/acme-internal")
         assert r.status_code == 204, r.text
         # gone from the user dir
-        w = cat_client.get("/api/catalog/where?framework_id=acme-internal")
+        w = cat_admin_client.get("/api/catalog/where?framework_id=acme-internal")
         assert w.status_code == 404
 
-    def test_remove_unknown_returns_404(self, cat_client: TestClient) -> None:
-        r = cat_client.delete("/api/catalog/never-imported")
+    def test_remove_unknown_returns_404(self, cat_admin_client: TestClient) -> None:
+        r = cat_admin_client.delete("/api/catalog/never-imported")
         assert r.status_code == 404, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "not_found"
         assert detail["resource"] == "user_catalog"
 
-    def test_remove_bundled_returns_404(self, cat_client: TestClient) -> None:
+    def test_remove_bundled_returns_404(self, cat_admin_client: TestClient) -> None:
         # A bundled catalog is not user-imported, so it cannot be removed.
-        r = cat_client.delete("/api/catalog/nist-csf-2.0")
+        r = cat_admin_client.delete("/api/catalog/nist-csf-2.0")
         assert r.status_code == 404, r.text
 
-    def test_remove_path_traversal_rejected(self, cat_client: TestClient) -> None:
-        r = cat_client.delete("/api/catalog/..%2Fescape")
+    def test_remove_path_traversal_rejected(self, cat_admin_client: TestClient) -> None:
+        r = cat_admin_client.delete("/api/catalog/..%2Fescape")
         assert r.status_code in (400, 404), r.text
 
 
@@ -524,8 +531,8 @@ class TestRemove:
 class TestCatalogRBAC:
     """Under a read-only policy the write + admin gates must deny.
 
-    The other tests run under the permissive DEFAULT_POLICY, where the
-    ``require_role`` gates are inert. These install a deny-by-default
+    The other tests run as an editor or an admin, whom the
+    ``require_role`` gates let through. These install a deny-by-default
     (read-only) policy and prove a write (import) → 403, an admin DELETE
     (remove) → 403, while a read (where) still returns 200.
     """
@@ -541,8 +548,8 @@ class TestCatalogRBAC:
         assert r.json()["detail"]["error"] == "rbac_denied"
 
     def test_anonymous_where_allowed_200(self, cat_readonly_client: TestClient) -> None:
-        # The read endpoint carries no require_role gate (reads are open),
-        # so it returns 200 even under the read-only policy.
+        # The read endpoint carries no require_role gate. The middleware asks
+        # for "read", which the read-only policy allows.
         r = cat_readonly_client.get("/api/catalog/where?framework_id=nist-csf-2.0")
         assert r.status_code == 200, r.text
 
@@ -833,9 +840,7 @@ async def test_native_import_role_refusal_precedes_body(role, monkeypatch, tmp_p
         Path(catalog_router.__file__).resolve()
         == Path(__file__).resolve().parents[3] / "packages/evidentia-api/src/evidentia_api/routers/catalog.py"
     )
-    app = FastAPI()
-    app.state.rbac_policy = RBACPolicy(default_role=role)
-    app.include_router(catalog_router.router, prefix="/api")
+    app = router_app(catalog_router.router, policy=RBACPolicy(default_role=role))
     counts = {"receive": 0, "source": 0}
 
     def source(*args, **kwargs):
@@ -864,14 +869,20 @@ async def test_native_import_role_refusal_precedes_body(role, monkeypatch, tmp_p
             "raw_path": b"/api/catalog/import-native",
             "query_string": b"",
             "root_path": "",
-            "headers": [(b"content-type", b"application/json"), (b"content-length", b"not-a-number")],
-            "server": ("testserver", 80),
-            "client": ("testclient", 1),
+            "headers": [
+                (b"host", b"127.0.0.1:8000"),
+                (b"content-type", b"application/json"),
+                (b"content-length", b"not-a-number"),
+            ],
+            "server": ("127.0.0.1", 8000),
+            "client": LOOPBACK_PEER,
         },
         receive,
         send,
     )
     assert next(message["status"] for message in messages if message["type"] == "http.response.start") == 403
+    denied = json.loads(b"".join(message.get("body", b"") for message in messages))
+    assert "EVIDENTIA_RBAC_POLICY_FILE" in denied["detail"]["message"], "the policy decided, not the caller check"
     assert counts == {"receive": 0, "source": 0}
     assert not (tmp_path / "catalog-denied-probe").exists()
 
@@ -918,8 +929,7 @@ async def test_native_import_counts_actual_stream_bytes(extra, monkeypatch, tmp_
     from evidentia_core.catalogs import loader
 
     monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path / "user-catalogs"))
-    app = FastAPI()
-    app.include_router(catalog_router.router, prefix="/api")
+    app = router_app(catalog_router.router)
     parse_sizes = []
 
     def parser(_path, *, raw_bytes, mode):
@@ -954,9 +964,9 @@ async def test_native_import_counts_actual_stream_bytes(extra, monkeypatch, tmp_
             "raw_path": b"/api/catalog/import-native",
             "query_string": b"",
             "root_path": "",
-            "headers": [(b"content-type", b"application/json")],
-            "server": ("testserver", 80),
-            "client": ("testclient", 1),
+            "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json")],
+            "server": ("127.0.0.1", 8000),
+            "client": LOOPBACK_PEER,
         },
         receive,
         send,
@@ -969,11 +979,11 @@ async def test_native_import_counts_actual_stream_bytes(extra, monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("after_replace", [False, True])
-def test_api_publication_failure_reports_observed_state(after_replace, cat_client, tmp_path, monkeypatch):
+def test_api_publication_failure_reports_observed_state(after_replace, cat_admin_client, tmp_path, monkeypatch):
     from evidentia_core.catalogs import user_dir
     from evidentia_core.models.open_corpora import CatalogStorageErrorEnvelope
 
-    assert cat_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
+    assert cat_admin_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
     retained = _stored_catalog_path(tmp_path)
     original = user_dir.os.replace
 
@@ -985,7 +995,7 @@ def test_api_publication_failure_reports_observed_state(after_replace, cat_clien
         return original(src, dst)
 
     monkeypatch.setattr(user_dir.os, "replace", fail)
-    result = cat_client.delete("/api/catalog/acme-internal")
+    result = cat_admin_client.delete("/api/catalog/acme-internal")
     assert result.status_code == 503
     parsed = CatalogStorageErrorEnvelope.model_validate(result.json())
     assert parsed.code == parsed.publication.error_code == "catalog_publication_failed"

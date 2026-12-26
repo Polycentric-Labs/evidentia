@@ -30,14 +30,14 @@ Endpoints:
     server-side from the ``EVIDENTIA_CONMON_STATE_FILE`` env var
     (clients never pass a filesystem path). (v0.10.12)
   - ``GET    /api/conmon/dedup-list`` — list the daemon's
-    alert-dedup entries (open read). Mirrors the ``evidentia
+    alert-dedup entries (``read``). Mirrors the ``evidentia
     conmon dedup-list`` CLI verb. The dedup-file path is resolved
     server-side from the ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE``
     env var. (v0.10.12)
 
-Auth posture: open for reads (matches v0.9.0 POA&M router;
-transport auth applied at the app layer via
-AuthProviderMiddleware). The v0.10.12 mark-completed write is
+Auth posture: AuthProviderMiddleware applies authentication at the
+app layer and asks for ``read`` in front of every route (matches the
+v0.9.0 POA&M router). The v0.10.12 mark-completed write is
 gated on ``require_role("write")``; the long-running ``conmon
 watch`` daemon stays CLI-only (the API exposes read-only
 daemon-status / daemon-history instead).
@@ -731,8 +731,7 @@ async def mark_conmon_completed(
         registered cadence.
         422 (FastAPI body validation) on a missing/malformed ``when``.
 
-    RBAC: ``require_role("write")`` — denies under a deny-by-default
-    policy; inert under the permissive DEFAULT_POLICY.
+    RBAC: ``require_role("write")``.
     """
     state_file_env = os.environ.get("EVIDENTIA_CONMON_STATE_FILE", "").strip()
     if not state_file_env:
@@ -807,7 +806,7 @@ async def list_conmon_dedup(
         suppression_remaining_minutes}``, newest-dispatched first.
         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
 
-    Auth posture: open (read). No RBAC gate.
+    Auth posture: needs the ``read`` action.
     """
     from datetime import UTC, datetime, timedelta
 
