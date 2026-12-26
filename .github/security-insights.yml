@@ -77,9 +77,7 @@ repository:
           self-assessment: docs/OSPS-CONFORMANCE.md. It claims no maturity
           level; a CI gate checks that its evidence links resolve.
           OpenSSF Best Practices: Silver (project 12724). Additional CI security
-          tooling beyond the SCA entries below: CodeQL (security-extended;
-          a forward-looking Models-as-Data path-injection barrier model is
-          committed, though py/path-injection does not yet consume it),
+          tooling beyond the SCA entries below: CodeQL (security-extended),
           OpenSSF Scorecard, and gitleaks secret scanning.
     tools:
       - name: osv-scanner

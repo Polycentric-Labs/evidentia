@@ -1,12 +1,8 @@
 # Advanced CodeQL setup for Evidentia.
 #
-# Replaces GitHub's default CodeQL setup with an advanced workflow so a
-# config-file can load a local Models-as-Data data extension
-# (.github/codeql/path-injection-barriers.model.yml) plus own the
-# paths-ignore filter. NOTE: py/path-injection does NOT yet consume MaD
-# barrierModel (verified 2026-07-08), so that FP class is dismissal-managed
-# today and the model is a forward-looking hook — see codeql-config.yml for
-# the full history (and why the earlier `.qll` sanitizer pack never loaded).
+# Replaces GitHub's default CodeQL setup with an advanced workflow so that
+# a config file can own the paths-ignore filter. See codeql-config.yml,
+# which also says why there is no custom model.
 #
 # Default setup must be disabled in repo Settings -> Code security
 # and analysis BEFORE this workflow takes over. While both are
@@ -15,7 +11,6 @@
 #
 # References:
 # - https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning
-# - https://codeql.github.com/docs/codeql-language-guides/customizing-library-models-for-python/
 # - https://github.com/github/codeql-action
 
 name: CodeQL

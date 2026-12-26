@@ -246,10 +246,9 @@ Each is documented for transparency:
 
 See [`docs/enterprise-grade-accepted-findings.md`](enterprise-grade-accepted-findings.md)
 for the per-alert rationale on:
-- 3 CodeQL `py/path-injection` false positives on the
-  `validate_within` sanitizer (#71/#72/#73). Long-term fix
-  in v0.7.7 CF3: contribute a custom CodeQL pack declaring
-  `validate_within` as a `BarrierGuard`.
+- The CodeQL `py/path-injection` false positives behind the
+  `validate_within` sanitizer. v0.14.0 closed them by giving the
+  function a form that the query knows.
 - 2 OpenSSF Scorecard accepts: `contents: write` for release-
   notes append (#75 + pre-existing #29/#30) +
   `Pinned-Dependencies` `==X.Y.Z` PyPI pin (#74).
@@ -453,10 +452,11 @@ suppress duplicates via `--no-security-headers`.
   registry specs, and an external library pack cannot inject a
   barrier into a stock query); it was removed in v0.10.17 and
   replaced with a Models-as-Data `barrierModel` extension
-  (`.github/codeql/path-injection-barriers.model.yml`). NOTE: the
-  stock `py/path-injection` query does not yet consume MaD
-  `barrierModel`, so this FP class remains **dismissal-managed**
-  for now; the model is a forward-looking hook.
+  (`.github/codeql/path-injection-barriers.model.yml`). The stock
+  `py/path-injection` query does not consume MaD `barrierModel`,
+  so the alerts were dismissed one by one until v0.14.0. There,
+  `validate_within` itself got the form that the query knows, and
+  the model was removed.
 - **CF4** (this doc) — public threat model elevation. ✅
 - **C1 partial** — character-set regex allowlist for `COLLECTOR_*`
   env vars (optional; depends on cycle headroom alongside the

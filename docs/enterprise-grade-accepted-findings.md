@@ -19,21 +19,23 @@ release.
 
 ## CodeQL `py/path-injection` false positives
 
-CodeQL's Python path-injection query flags any code path where an
-externally-influenced string flows into a `Path()` constructor or
-`open()`/`read_text()`/etc. without recognizing custom validators.
-Evidentia's [`evidentia_core.security.paths.validate_within`](../packages/evidentia-core/src/evidentia_core/security/paths.py)
-helper IS such a sanitizer — landed in v0.7.5 as the S1 path-
-injection containment work. CodeQL's default-setup query suite
-doesn't carry a model for it, so flow analysis treats it as a
-no-op, and any code path that includes a `Path()` operation
-downstream of `validate_within` re-flags.
+CodeQL's Python path-injection query reports a file access whose path
+somebody outside can influence. It knows a check only by its form:
+`os.path.realpath`, `abspath` or `normpath`, then `str.startswith` on
+the result.
 
-Long-term fix (deferred to v0.7.7 unless reprioritized): migrate
-from GitHub's default CodeQL setup to an advanced workflow with a
-custom QL pack declaring `validate_within` as a `BarrierGuard` /
-`Sanitizer` for the `py/path-injection` configuration. See [GitHub
-docs on extending CodeQL data flow](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning).
+Through v0.13.3, [`validate_within`](../packages/evidentia-core/src/evidentia_core/security/paths.py)
+used `Path.resolve` and `Path.is_relative_to` instead. The query does
+not know that form. It reported every file access behind the check, and
+reported it again whenever the code around it changed. The table lists
+alerts that were dismissed for that reason.
+
+**Closed at the source in v0.14.0.** `validate_within` now has the form
+that the query knows, which took the `py/path-injection` results from
+33 to 0. A custom QL pack (v0.7.7) and a Models-as-Data row (v0.10.17)
+had not helped, because the stock query loads neither. An alert behind
+`validate_within` is therefore no longer a known false positive. Treat a
+new one as a finding.
 
 | Alert | Path | Why CodeQL flags it | Why it's actually safe |
 |---|---|---|---|
@@ -44,9 +46,10 @@ docs on extending CodeQL data flow](https://docs.github.com/en/code-security/cod
 | **#182-#192** (v0.13, PR #289) | `packages/evidentia-api/src/evidentia_api/routers/catalog.py:389,401`; `packages/evidentia-collectors/src/evidentia_collectors/sql/sqlite/collector.py:259`; `packages/evidentia-core/src/evidentia_core/evidence_store.py:457,459`; `gap_store.py:235,237`; `metric_store.py:103`; `retention_metadata_store.py:93,95`; `workflow_store.py:92` | The same `exists()`, `is_file()`, `read_text()` and `write_text()` sinks as #132/#133/#170, #174, #137/#138, #71/#72/#181, #141, #144/#145 and #149. | **Re-surfaced, not new findings.** PR #289 ran `ruff format` over the whole repository. The formatter rejoined multi-line calls such as `out_path.write_text(` and `path.read_text(encoding="utf-8")` onto single lines and shifted every line number, so CodeQL's fingerprints for the dismissed alerts no longer matched and the identical sinks reopened under new numbers; the PR check itself noted that the diff was too large to attribute alerts. The code is AST-identical to `main`: the id-shape validation and `validate_within(candidate, base)` guards upstream of every sink are unchanged. |
 | **#201, #202** (post-v0.13.0, opened 2026-10-19) | `packages/evidentia-api/src/evidentia_api/routers/risks.py:132` (`context_path.is_file()`); `packages/evidentia-ai/src/evidentia_ai/risk_statements/templates.py:99` (`Path(path).read_text()` inside `SystemContext.from_yaml`) | The v0.13.0 review fix H2 (CWE-22) made `POST /api/risk/generate` accept `context_path` from the request body, so CodeQL traces the body value to the `is_file()` check in the router and to the `read_text` sink inside the library loader. | **Same `validate_within` class as #71/#72.** The router binds `context_path = validate_within(Path(payload.context_path), Path.cwd())` before the stream starts (`risks.py:264`) and answers 400 `invalid_body` on `PathTraversalError`; the stream and the loader only ever see the containment-checked path, and `SystemContext.from_yaml` is reached from the API solely through that binding. Covered by `tests/integration/test_api/test_sse_endpoints.py` (a path outside the working directory is refused before any file access). |
 
-**Action**: dismiss as `false_positive` with the above rationale via
-`gh api repos/polycentric-labs/evidentia/code-scanning/alerts/<n> -X PATCH`.
-Each dismissal is publish-authority gated.
+One dismissal of another kind was wrong. Alert #176 (`py/partial-ssrf` on
+the GitHub client) was closed as a false positive because a repository
+name cannot change the host of the request. It could change the path.
+Since v0.14.0 the collectors accept only names that GitHub allows.
 
 ---
 
