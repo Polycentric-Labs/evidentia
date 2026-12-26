@@ -1,0 +1,25 @@
+{
+  "framework_id": "example-baseline",
+  "control_id": "EX-1",
+  "control_title": "Example control",
+  "plain_english": "Someone has to check every quarter who may open the system.",
+  "why_it_matters": "People change jobs. Without a check they keep the access they had before, and nobody notices.",
+  "what_to_do": [
+    "List the accounts.",
+    "Ask the owner.",
+    "Remove what is not needed."
+  ],
+  "effort_estimate": "About one day per quarter.",
+  "common_misconceptions": "Prüfung abgeschlossen, 確認済み.",
+  "generation_context": {
+    "model": "example-model",
+    "temperature": 0.25,
+    "prompt_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "01J00000000000000000000000",
+    "generated_at": "2026-08-17T12:00:01.123456Z",
+    "attempts": 2,
+    "instructor_max_retries": 4,
+    "credential_identity": "example-identity",
+    "evidentia_version": "0.12.1"
+  }
+}

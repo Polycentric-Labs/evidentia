@@ -341,8 +341,26 @@ DEPRECATED_SLUG_ALIASES: dict[str, str] = {
     "occ-2026-13a-model-risk": "occ-2026-13-model-risk",
 }
 """Deprecated cadence slugs, old form -> canonical. Consulted by every
-state-file reader so a state file written before a rename keeps satisfying
-the renamed cadence."""
+reader of a file that names a cadence, so a file written before a rename
+keeps satisfying the renamed cadence."""
+
+
+def resolve_slug_alias(slug: str) -> str:
+    """Translate a deprecated cadence slug to its canonical form.
+
+    Emits a :class:`DeprecationWarning` when a deprecated slug is used;
+    slugs with no alias entry pass through untouched.
+    """
+    canonical = DEPRECATED_SLUG_ALIASES.get(slug)
+    if canonical is None:
+        return slug
+    warnings.warn(
+        f"CONMON cadence slug {slug!r} is deprecated; use {canonical!r} "
+        "(docs/deprecation-calendar.md gives the release that removes it)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return canonical
 
 
 def migrate_deprecated_slugs[V](state: dict[str, V]) -> dict[str, V]:

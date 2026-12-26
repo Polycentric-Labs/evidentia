@@ -1,0 +1,313 @@
+{
+ "ciso-assistant-other.json": {
+  "controls": [
+   {
+    "description": null,
+    "id": "urn:example:ex-1",
+    "implementation_notes": null,
+    "status": "not_implemented",
+    "title": null
+   }
+  ],
+  "organization": "Unknown Organization",
+  "source_format": "ciso-assistant"
+ },
+ "ciso-assistant.json": {
+  "controls": [
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-1",
+    "implementation_notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "implemented",
+    "title": "Example control"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-2",
+    "implementation_notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "partially_implemented",
+    "title": "Example control"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-3",
+    "implementation_notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "not_implemented",
+    "title": "Example control"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-4",
+    "implementation_notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "not_applicable",
+    "title": "Example control"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-5",
+    "implementation_notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "not_implemented",
+    "title": "Example control"
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "ciso-assistant"
+ },
+ "inventory.csv": {
+  "controls": [
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-0",
+    "owner": "owner@example.com",
+    "status": "implemented",
+    "title": "Example control"
+   },
+   {
+    "description": null,
+    "id": "EX-1",
+    "owner": null,
+    "status": "implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-2",
+    "owner": null,
+    "status": "implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-3",
+    "owner": null,
+    "status": "implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-4",
+    "owner": null,
+    "status": "implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-5",
+    "owner": null,
+    "status": "partially_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-6",
+    "owner": null,
+    "status": "partially_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-7",
+    "owner": null,
+    "status": "partially_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-8",
+    "owner": null,
+    "status": "partially_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-9",
+    "owner": null,
+    "status": "planned",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-10",
+    "owner": null,
+    "status": "planned",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-11",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-12",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-13",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-14",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-15",
+    "owner": null,
+    "status": "not_applicable",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-16",
+    "owner": null,
+    "status": "not_applicable",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-17",
+    "owner": null,
+    "status": "not_applicable",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-18",
+    "owner": null,
+    "status": "not_applicable",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-19",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": null,
+    "id": "EX-20",
+    "owner": null,
+    "status": "not_implemented",
+    "title": null
+   }
+  ],
+  "organization": "Unknown Organization",
+  "source_format": "csv"
+ },
+ "inventory.json": {
+  "controls": [
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "EX-1",
+    "implementation_notes": null,
+    "owner": null,
+    "responsible_roles": [],
+    "status": "planned",
+    "tags": [],
+    "title": null
+   }
+  ],
+  "organization": "Unknown Organization",
+  "source_format": "evidentia-json"
+ },
+ "inventory.yaml": {
+  "controls": [
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "evidence_references": [
+     "reports/example.pdf"
+    ],
+    "frameworks": [
+     "example-baseline"
+    ],
+    "id": "EX-1",
+    "implementation_notes": "Example note",
+    "owner": "owner@example.com",
+    "responsible_roles": [
+     "Example analyst"
+    ],
+    "status": "implemented",
+    "tags": [
+     "example"
+    ],
+    "title": "Example control 1"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "EX-2",
+    "implementation_notes": "Example note",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": null
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "EX-3",
+    "implementation_notes": null,
+    "owner": null,
+    "responsible_roles": [],
+    "status": "not_implemented",
+    "tags": [],
+    "title": null
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "evidentia"
+ },
+ "oscal-component.json": {
+  "controls": [
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-1",
+    "status": "implemented",
+    "title": null
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-2",
+    "status": "partially_implemented",
+    "title": null
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-3",
+    "status": "planned",
+    "title": null
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-4",
+    "status": "not_implemented",
+    "title": null
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "id": "EX-5",
+    "status": "implemented",
+    "title": null
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "oscal"
+ }
+}

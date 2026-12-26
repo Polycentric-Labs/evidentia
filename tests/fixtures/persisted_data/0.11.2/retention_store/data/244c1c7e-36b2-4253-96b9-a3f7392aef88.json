@@ -1,0 +1,14 @@
+{
+  "id": "244c1c7e-36b2-4253-96b9-a3f7392aef88",
+  "classification": "pci-dss",
+  "retention_period_days": 2555,
+  "lifecycle_stage": "expired",
+  "legal_hold": false,
+  "lock_until": "2033-08-15",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:22.123456Z",
+  "updated_at": "2026-08-17T12:00:24.123456Z",
+  "evidentia_version": "0.11.2"
+}

@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Protocol
 
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.conmon.calendar import DEPRECATED_SLUG_ALIASES
 from evidentia_core.conmon.daemon import CycleHandler, CycleObservation
+from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
 from evidentia_core.security.atomic_write import atomic_write_text
 
 _log = get_logger("evidentia_core.conmon.alerting")
@@ -164,6 +166,9 @@ class AlertDeduper:
     # advances mtime + we re-read.
     _cache_mtime_ns: int | None = field(default=None, init=False, repr=False)
     _cache_state: dict[str, datetime] | None = field(default=None, init=False, repr=False)
+    # Set while a later version of Evidentia wrote the state file. The file
+    # is left alone then, and the cache holds the alerts of this process.
+    _newer_file: NewerFormatError | None = field(default=None, init=False, repr=False)
 
     @classmethod
     def from_hours(
@@ -188,6 +193,7 @@ class AlertDeduper:
             # File missing: invalidate any cached state + return empty.
             self._cache_mtime_ns = None
             self._cache_state = None
+            self._newer_file = None
             return {}
         # v0.9.5 F-V93-Q4: cache hit when mtime unchanged.
         try:
@@ -200,6 +206,23 @@ class AlertDeduper:
             return dict(self._cache_state)
         try:
             raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                refuse_newer_format(raw, str(self.state_file))
+            self._newer_file = None
+        except NewerFormatError as refusal:
+            if self._newer_file is None:
+                _log.warning(
+                    action=EventAction.CONMON_ALERT_SUPPRESSED,
+                    outcome=EventOutcome.FAILURE,
+                    message=(
+                        f"{refusal} The file was left as it is. Until then alerts "
+                        f"are sent without it, and only this process remembers them."
+                    ),
+                )
+            self._newer_file = refusal
+            self._cache_mtime_ns = mtime_ns
+            self._cache_state = self._cache_state or {}
+            return dict(self._cache_state)
         except (OSError, json.JSONDecodeError) as exc:
             # v0.9.3 F-V93-Q10 closure: corrupted dedup state
             # shouldn't block alerting (fail-open). v0.9.4 Step 5.A
@@ -236,13 +259,21 @@ class AlertDeduper:
                 )
             return {}
         out: dict[str, datetime] = {}
+        former: dict[str, datetime] = {}
         for key, ts_str in raw.items():
             if not isinstance(key, str) or not isinstance(ts_str, str):
                 continue
             try:
-                out[key] = datetime.fromisoformat(ts_str)
+                sent = datetime.fromisoformat(ts_str)
             except ValueError:
                 continue
+            slug, _, state_name = key.partition("|")
+            if slug in DEPRECATED_SLUG_ALIASES:
+                former[f"{DEPRECATED_SLUG_ALIASES[slug]}|{state_name}"] = sent
+            else:
+                out[key] = sent
+        # An entry under the current slug wins over one from before the rename.
+        out = former | out
         # v0.9.5 F-V93-Q4: prime the cache. Subsequent calls return
         # this dict as long as the mtime is unchanged.
         if mtime_ns is not None:
@@ -251,6 +282,9 @@ class AlertDeduper:
         return out
 
     def _save_state(self, state: dict[str, datetime]) -> None:
+        if self._newer_file is not None:
+            self._cache_state = dict(state)
+            return
         # v0.9.5 P1.5: delegates atomic-write + .tmp cleanup to the
         # shared helper (see daemon.write_daemon_status for the same
         # migration). Functionally identical to the v0.9.4 inline
@@ -291,8 +325,13 @@ class AlertDeduper:
         Returns:
             List of (slug, state, last_dispatched_utc) tuples. Empty
             list if the dedup file doesn't exist or has no entries.
+
+        Raises:
+            NewerFormatError: If a later version of Evidentia wrote the file.
         """
         state = self._load_state()
+        if self._newer_file is not None:
+            raise self._newer_file
         entries: list[tuple[str, str, datetime]] = []
         for key, ts in state.items():
             # Keys are "<slug>|<state>" per ``_key()``. Handle malformed

@@ -17,12 +17,13 @@ from evidentia_core.models.open_corpora import (
     NativeSourceError,
     native_operation,
 )
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from evidentia_api.deps import get_registry
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import api_error, error_responses, log_newer_format
 
 router = APIRouter()
 
@@ -65,6 +66,8 @@ async def get_framework(
     """
     try:
         return registry.get_catalog(framework_id)
+    except NewerFormatError:
+        raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(
             404,
@@ -96,6 +99,8 @@ async def get_control(
     """
     try:
         catalog = registry.get_catalog(framework_id)
+    except NewerFormatError:
+        raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         # ValueError fires when ``resolve_catalog_path`` cannot find the
         # framework_id in either the user-imported or bundled manifest;
@@ -182,7 +187,8 @@ async def get_native_source(
         )
     except (FileNotFoundError, KeyError):
         return JSONResponse(status_code=404, content={"code": "native_source_unavailable"})
-    except ValueError:
+    except ValueError as exc:
+        log_newer_format(exc)
         return JSONResponse(status_code=422, content={"code": "native_source_invalid"})
     except OSError:
         return JSONResponse(status_code=503, content={"code": "native_source_unavailable"})

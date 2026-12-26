@@ -1,0 +1,68 @@
+title: Example evidence 2
+description: Prüfung abgeschlossen, 確認済み.
+evidence_type: log
+source_system: example-system
+collected_at: 2026-08-17 12:00:01.123456+00:00
+collected_by: collector@example.com
+content:
+  text: Prüfung abgeschlossen, 確認済み.
+  number: 1.5
+  count: 3
+  flag: true
+  nothing: null
+  list:
+  - 1
+  - two
+content_hash: e51170107212502340a72c5ed018d4440e022f95cc4afee06c514769f94ba2db
+content_format: example-json
+file_path: null
+file_size_bytes: 120
+control_mappings:
+- framework: example-baseline
+  control_id: EX-1
+  control_title: Example control 1
+  relationship: equivalent-to
+  justification: Prüfung abgeschlossen, 確認済み.
+- framework: example-baseline
+  control_id: EX-2
+  control_title: Example control 2
+  relationship: equal-to
+  justification: Prüfung abgeschlossen, 確認済み.
+- framework: example-baseline
+  control_id: EX-3
+  control_title: Example control 3
+  relationship: subset-of
+  justification: Prüfung abgeschlossen, 確認済み.
+- framework: example-baseline
+  control_id: EX-4
+  control_title: Example control 4
+  relationship: superset-of
+  justification: Prüfung abgeschlossen, 確認済み.
+- framework: example-baseline
+  control_id: EX-5
+  control_title: Example control 5
+  relationship: intersects-with
+  justification: Prüfung abgeschlossen, 確認済み.
+- framework: example-baseline
+  control_id: EX-6
+  control_title: Example control 6
+  relationship: related-to
+  justification: Prüfung abgeschlossen, 確認済み.
+sufficiency: partial
+sufficiency_rationale: Covers the whole quarter.
+missing_elements:
+- Signature
+validator_confidence: 0.875
+validated_at: 2026-07-01 08:00:00+00:00
+validated_by: validator@example.com
+expires_at: 2027-07-01 08:00:00+00:00
+tags:
+- example
+- second
+metadata:
+  ticket: EXAMPLE-1
+  nested:
+    depth: 2
+version: 2
+lineage_id: 60ef78b5-250d-48f2-b44a-6e94da9a0144
+predecessor_id: 60ef78b5-250d-48f2-b44a-6e94da9a0144

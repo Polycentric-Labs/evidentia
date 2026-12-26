@@ -1,0 +1,233 @@
+{
+ "profiles": [
+  {
+   "alias": "example-servicenow",
+   "allow_local_cli": true,
+   "api_principals": [
+    "reader@example.com"
+   ],
+   "clocks": [
+    {
+     "clock_alias": "workflow",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "field": "u_end",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "field": "u_start",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    }
+   ],
+   "credential_ref": "INCIDENT_CLOCK_SERVICENOW_TOKEN",
+   "origin": "https://instance.example.com",
+   "provider": "servicenow",
+   "record_ids": [
+    "11111111111111111111111111111111"
+   ]
+  },
+  {
+   "alias": "example-jira",
+   "clocks": [
+    {
+     "clock_alias": "workflow",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "field_id": "status",
+      "from": {
+       "state": "value",
+       "value": "100"
+      },
+      "label": "End",
+      "meaning": "Work ends",
+      "to": {
+       "state": "value",
+       "value": "200"
+      }
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "field_id": "status",
+      "from": {
+       "state": "null",
+       "value": null
+      },
+      "label": "Start",
+      "meaning": "Work begins",
+      "to": {
+       "state": "value",
+       "value": "100"
+      }
+     }
+    }
+   ],
+   "cloud_id": "11111111-1111-1111-1111-111111111111",
+   "credential_ref": "INCIDENT_CLOCK_JIRA_TOKEN",
+   "provider": "jira",
+   "record_ids": [
+    "10001"
+   ]
+  },
+  {
+   "alias": "example-pagerduty",
+   "clocks": [
+    {
+     "clock_alias": "workflow-0",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "annotate_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "acknowledge_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-1",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "delegate_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "assign_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-2",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "exhaust_escalation_path_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "escalate_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-3",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "reach_ack_limit_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "notify_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-4",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "repeat_escalation_path_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "reach_trigger_limit_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-5",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "snooze_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "resolve_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-6",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "unacknowledge_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "trigger_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-7",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "field_value_change_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "urgency_change_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    },
+    {
+     "clock_alias": "workflow-8",
+     "declared_workflow_meaning": "Two operational events",
+     "end": {
+      "event_type": "acknowledge_log_entry",
+      "label": "End",
+      "meaning": "Work ends"
+     },
+     "label": "Example workflow",
+     "mapping_reference": "Example runbook",
+     "start": {
+      "event_type": "custom_field_value_change_log_entry",
+      "label": "Start",
+      "meaning": "Work begins"
+     }
+    }
+   ],
+   "credential_ref": "INCIDENT_CLOCK_PAGERDUTY_TOKEN",
+   "provider": "pagerduty",
+   "record_ids": [
+    "P-123"
+   ]
+  }
+ ],
+ "schema_version": "1"
+}

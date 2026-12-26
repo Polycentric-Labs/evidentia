@@ -1,0 +1,47 @@
+{
+  "framework_name": "Example catalog",
+  "version": "1.0",
+  "source": "https://example.com/example-techniques",
+  "category": "technique",
+  "tactics": [
+    "Initial Access"
+  ],
+  "techniques": [
+    {
+      "id": "T0001.001",
+      "name": "Example technique",
+      "description": "An invented technique. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+      "tactic_ids": [
+        "TA0001"
+      ],
+      "tactic_names": [
+        "Initial Access"
+      ],
+      "platforms": [
+        "Example platform"
+      ],
+      "data_sources": [
+        "Example log"
+      ],
+      "detection": "Read the example log.",
+      "kill_chain_phases": [
+        "Initial Access"
+      ],
+      "mitigations": [
+        "M0001"
+      ],
+      "references": [
+        "https://example.com/technique"
+      ],
+      "is_subtechnique": true,
+      "parent_technique_id": "T0001",
+      "deprecated": true
+    }
+  ],
+  "tier": "A",
+  "license_required": true,
+  "license_terms": "Example terms",
+  "license_url": "https://example.com/license",
+  "placeholder": true,
+  "framework_id": "example-techniques"
+}

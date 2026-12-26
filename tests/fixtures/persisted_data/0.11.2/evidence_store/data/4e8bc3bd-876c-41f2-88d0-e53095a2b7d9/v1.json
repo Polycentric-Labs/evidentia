@@ -1,0 +1,29 @@
+{
+  "id": "4e8bc3bd-876c-41f2-88d0-e53095a2b7d9",
+  "title": "Example evidence 8",
+  "description": null,
+  "evidence_type": "attestation",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:10.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 7
+  },
+  "content_hash": null,
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "insufficient",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {},
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

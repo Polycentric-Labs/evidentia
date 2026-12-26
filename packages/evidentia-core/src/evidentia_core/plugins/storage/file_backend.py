@@ -21,6 +21,7 @@ from typing import ClassVar
 from pydantic import BaseModel
 
 from evidentia_core.plugins.storage._base import StorageBackend
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import validate_within
 
 
@@ -76,6 +77,7 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
 
     def save(self, *, record_id: str, record: T) -> None:
         path = self._path_for(record_id)
+        refuse_to_replace_newer(path)
         path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
 
     def load(self, record_id: str) -> T:

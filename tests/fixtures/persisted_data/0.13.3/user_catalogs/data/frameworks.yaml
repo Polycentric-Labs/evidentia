@@ -1,0 +1,120 @@
+version: 1
+frameworks:
+- id: example-baseline
+  name: Example Baseline
+  version: '1.0'
+  tier: B
+  category: control
+  path: legacy/c73005a42320ff1d8d4ff5ed24d40038e26463eab2965e67e7e61229ccb24d2f/catalog.json
+  source_url: https://example.com/baseline
+  license: Example terms
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: full
+- id: occ-sr-26-2
+  name: Example copy of a bundled framework
+  version: '2.0'
+  tier: C
+  category: control
+  path: legacy/9f900374167481c76f159e480561b60dd6ea210cdebc99fd6b47f97beb333b42/catalog.json
+  source_url: https://example.com/copy
+  license: Example terms of the publisher
+  license_required: true
+  license_url: https://example.com/license
+  placeholder: true
+  refresh: manual
+  text_depth: partial
+  status: superseded
+  notes: "Pr\xFCfung abgeschlossen, \u78BA\u8A8D\u6E08\u307F."
+  verified_on: '2026-08-01'
+  superseded_by: example-baseline
+- id: example-techniques
+  name: Example catalog
+  version: '1.0'
+  tier: A
+  category: control
+  path: legacy/e11e6d7c3cc3ba38ac74d78707c3422b7673f93824137d7cff4617d4da1c0e1d/catalog.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+  text_depth: headings
+- id: example-vulnerabilities
+  name: Example catalog
+  version: '1.0'
+  tier: B
+  category: control
+  path: legacy/d6a8d7ee093647b3dae5767423aa675fc9519ebfcb71c92ac66025f5f212e348/catalog.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+  text_depth: full
+- id: example-obligations
+  name: Example catalog
+  version: '1.0'
+  tier: C
+  category: control
+  path: legacy/afef6be79f6de815357fda60ce56e1b22e17fc75b468d60c58a865e7bf378fda/catalog.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+  text_depth: headings
+- id: example-oscal
+  name: example-oscal
+  version: unknown
+  tier: D
+  category: control
+  path: legacy/f0d5635336ac37223e15147012c3a534c1df5b5023e380e2c62e7ff01210ba7c/catalog.json
+  source_url: 'OSCAL: catalog.json'
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: full
+- id: example-current
+  name: Example headings
+  version: '1.0'
+  tier: C
+  category: control
+  path: legacy/e9d11d59b71735b60cffc0efee5ee69bf4a44c46097f611a6e591293d6b4bee9/catalog.json
+  source_url: https://example.com
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: headings
+  status: current
+- id: example-superseded
+  name: Example headings
+  version: '1.0'
+  tier: C
+  category: control
+  path: legacy/c1615b321b232bc3e7e3121be6b4080e8fddb8376e862e11553fb184f8c00f83/catalog.json
+  source_url: https://example.com
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: headings
+  status: superseded
+- id: example-retired
+  name: Example headings
+  version: '1.0'
+  tier: C
+  category: control
+  path: legacy/389e5f3ef275b36198b38814a6757144b0e8934976e0f28b0baccf72abaa4db1/catalog.json
+  source_url: https://example.com
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: headings
+  status: retired
+- id: example-historical
+  name: Example headings
+  version: '1.0'
+  tier: C
+  category: control
+  path: legacy/cae3bd65738af8a469afb0ceb332558e3c60b5b919e9581d5722aa64e0d8a38a/catalog.json
+  source_url: https://example.com
+  license_required: false
+  placeholder: false
+  refresh: manual
+  text_depth: headings
+  status: historical

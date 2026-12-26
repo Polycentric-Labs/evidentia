@@ -94,6 +94,27 @@ def test_closed_gap_detected() -> None:
     assert diff.summary.is_regression is False
 
 
+@pytest.mark.parametrize(
+    ("base_id", "head_id"),
+    [("occ-sr-26-02", "occ-sr-26-2"), ("occ-sr-26-2", "occ-sr-26-02"), ("occ-sr-26-02", "occ-sr-26-02")],
+)
+def test_a_renamed_framework_is_still_the_same_framework(base_id: str, head_id: str) -> None:
+    """A report from before v0.12.1 has the former id of the model-risk framework."""
+    base = _report("Org", [_gap(base_id, "I.1"), _gap(base_id, "I.2")])
+    head = _report("Org", [_gap(head_id, "I.1"), _gap(head_id, "I.3")])
+
+    with pytest.warns(DeprecationWarning, match="occ-sr-26-02"):
+        diff = compute_gap_diff(base, head)
+
+    assert diff.frameworks_analyzed == ["occ-sr-26-2"]
+    assert diff.frameworks_missing_from_head == []
+    assert {(entry.status, entry.framework, entry.control_id) for entry in diff.entries} == {
+        ("unchanged", "occ-sr-26-2", "I.1"),
+        ("closed", "occ-sr-26-2", "I.2"),
+        ("opened", "occ-sr-26-2", "I.3"),
+    }
+
+
 def test_severity_increased() -> None:
     base = _report("Org", [_gap("nist", "AC-2", GapSeverity.LOW)])
     head = _report("Org", [_gap("nist", "AC-2", GapSeverity.CRITICAL)])
@@ -216,6 +237,14 @@ def test_gaps_of_a_framework_that_head_leaves_out_are_not_closed() -> None:
 def test_a_framework_without_gaps_can_be_missing_too() -> None:
     diff = compute_gap_diff(_report("Org", [], ["clean", "kept"]), _report("Org", [], ["kept"]))
     assert diff.frameworks_missing_from_head == ["clean"]
+
+
+def test_a_missing_framework_has_its_present_id() -> None:
+    base = _report("Org", [_gap("occ-sr-26-02", "I.1"), _gap("kept", "AC-2")])
+    with pytest.warns(DeprecationWarning, match="occ-sr-26-02"):
+        diff = compute_gap_diff(base, _report("Org", [], ["kept"]))
+    assert diff.frameworks_missing_from_head == ["occ-sr-26-2"]
+    assert [(e.framework, e.control_id, e.status) for e in diff.entries] == [("kept", "AC-2", "closed")]
 
 
 def test_a_framework_that_only_head_covers_is_not_missing() -> None:

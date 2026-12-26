@@ -54,6 +54,7 @@ from evidentia_core.models.model_risk import (
     Provenance,
     Tier,
 )
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from fastapi.responses import PlainTextResponse
 
@@ -212,6 +213,8 @@ async def create_model(payload: ModelInventory) -> ModelInventory:
         model = payload.model_copy()
     try:
         save_model(model)
+    except NewerFormatError:
+        raise
     except (InvalidModelIdError, ValueError) as exc:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).

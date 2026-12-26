@@ -31,6 +31,7 @@ from evidentia_core.config import (
     find_config_file,
     load_config_raw,
 )
+from evidentia_core.schema_version import NewerFormatError, refuse_to_replace_newer
 from evidentia_core.security.atomic_write import atomic_write_text
 from fastapi import APIRouter
 
@@ -49,6 +50,8 @@ _MAX_CONFIG_BYTES = 1_048_576
 def _read_raw(path: Path) -> EvidentiaConfig:
     try:
         return load_config_raw(path)
+    except NewerFormatError:
+        raise
     except ValueError as exc:
         logger.error("Config file %s is not a YAML mapping: %s", path, exc)
         raise api_error(
@@ -124,6 +127,7 @@ async def put_config(payload: EvidentiaConfig) -> EvidentiaConfig:
             f"Serialised configuration is {size} bytes; the limit is {_MAX_CONFIG_BYTES}.",
             limit_bytes=_MAX_CONFIG_BYTES,
         )
+    refuse_to_replace_newer(target, yaml.safe_load)
     try:
         atomic_write_text(target, yaml_text)
     except OSError as e:

@@ -1,0 +1,14 @@
+{
+  "id": "b439dc86-6c01-40da-8bb6-68b5b3bb87df",
+  "classification": "sox-404",
+  "retention_period_days": 1460,
+  "lifecycle_stage": "purged",
+  "legal_hold": false,
+  "lock_until": "2030-08-16",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:13.123456Z",
+  "updated_at": "2026-08-17T12:00:15.123456Z",
+  "evidentia_version": "0.12.1"
+}

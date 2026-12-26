@@ -1,0 +1,14 @@
+{
+  "id": "429dddb1-51e3-4ae1-a795-a16d16e1b18b",
+  "classification": "irs-tax",
+  "retention_period_days": 1095,
+  "lifecycle_stage": "expired",
+  "legal_hold": false,
+  "lock_until": "2029-08-16",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:10.123456Z",
+  "updated_at": "2026-08-17T12:00:12.123456Z",
+  "evidentia_version": "0.13.3"
+}

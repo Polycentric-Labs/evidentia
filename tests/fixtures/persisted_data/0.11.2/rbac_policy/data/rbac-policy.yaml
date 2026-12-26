@@ -1,0 +1,6 @@
+identities:
+  admin@example.com: admin
+  editor@example.com: editor
+  reader@example.com: reader
+  former@example.com: deny
+default_role: deny

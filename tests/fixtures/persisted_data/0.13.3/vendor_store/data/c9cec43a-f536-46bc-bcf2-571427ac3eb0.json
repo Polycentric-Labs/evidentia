@@ -1,0 +1,20 @@
+{
+  "id": "c9cec43a-f536-46bc-bcf2-571427ac3eb0",
+  "name": "Example Vendor 1",
+  "type": "saas",
+  "criticality_tier": "critical",
+  "relationship_owner": "owner@example.com",
+  "region": null,
+  "contract_start_date": "2026-01-01",
+  "contract_end_date": null,
+  "last_due_diligence_review": null,
+  "next_review_due": null,
+  "regulatory_classification": [],
+  "fourth_parties": [],
+  "residual_risk_score": 0,
+  "notes": null,
+  "evidence_refs": [],
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "updated_at": "2026-08-17T12:00:17.123456Z",
+  "evidentia_version": "0.13.3"
+}

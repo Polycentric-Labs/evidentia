@@ -89,6 +89,10 @@ policy (their README) is that a future ruleset (CR27) cuts NEW dated files and
 leaves these frozen, so a new dated set appearing upstream is a MAJOR drift
 signal, not an in-place edit.
 
+When upstream removes a rule that a released `fedramp-frr-2026` had, add its
+id to `REMOVED_FRR_IDS` in `evidentia_core/fedramp/ksi.py`. A status file that
+still uses the id then loads with a warning instead of failing.
+
 ## History: the 2026-09-18 rules refresh
 
 The rule dataset is pinned to `2026.09.13.02` at commit
@@ -208,8 +212,8 @@ pin was re-verified against live upstream on 2026-12-25:
   longer report a denied agency access request, and four Class A rules: the
   mandatory, recommended and optional lists (`FRC-CLA-MFR`, `FRC-CLA-RFR`,
   `FRC-CLA-OFR`) and the rule on optional independent verification
-  (`FRC-CLA-IVV`). A status file that still uses a removed id is rejected as
-  an unknown requirement.
+  (`FRC-CLA-IVV`). A status file that still uses a removed id loads with a
+  warning.
 - Those lists used to say which rules apply to Class A. Each rule's own
   applicability says it now. Class A is declared on 71 provider rules; before,
   20 declared it and the three lists named 31 more. Of the 174 provider rules

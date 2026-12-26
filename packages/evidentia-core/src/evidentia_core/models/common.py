@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 from uuid import UUID, uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic_core import InitErrorDetails, PydanticCustomError
+
+from evidentia_core.schema_version import is_first_format, is_later_format, without_format_number
 
 
 def utc_now() -> datetime:
@@ -151,6 +155,62 @@ class EvidentiaModel(BaseModel):
         str_strip_whitespace=True,
         populate_by_name=True,
     )
+
+    # Only the error path changes. A validator would cost JSON-mode validation
+    # its own rules, and a field on this class would change every JSON schema.
+    # Type checkers keep the signatures of BaseModel, which subclasses such as
+    # the registry results declare in full.
+    if not TYPE_CHECKING:
+
+        @classmethod
+        def model_validate(cls, obj, **kwargs):
+            try:
+                return super().model_validate(obj, **kwargs)
+            except ValidationError as error:
+                refusal = cls._after_looking_at_the_format(error)
+            if refusal is not None:
+                raise refusal
+            return super().model_validate(without_format_number(obj, cls.__name__), **kwargs)
+
+        @classmethod
+        def model_validate_json(cls, json_data, **kwargs):
+            try:
+                return super().model_validate_json(json_data, **kwargs)
+            except ValidationError as error:
+                refusal = cls._after_looking_at_the_format(error)
+            if refusal is not None:
+                raise refusal
+            document = without_format_number(json.loads(json_data), cls.__name__)
+            return super().model_validate_json(json.dumps(document), **kwargs)
+
+    @classmethod
+    def _after_looking_at_the_format(cls, error: ValidationError) -> ValidationError | None:
+        """Return the error to raise, or ``None`` for a record to read again without its format number.
+
+        "Extra inputs are not permitted" would not say that a later version wrote the record.
+        """
+        for detail in error.errors():
+            if detail["type"] == "extra_forbidden" and detail["loc"] == ("schema_version",):
+                if is_first_format(detail["input"]):
+                    return None
+                if not is_later_format(detail["input"]):
+                    break
+                message = (
+                    "This record has a schema_version that this version of Evidentia does not know. "
+                    "Upgrade Evidentia to read it."
+                )
+                return ValidationError.from_exception_data(
+                    error.title,
+                    [
+                        InitErrorDetails(
+                            type=PydanticCustomError("newer_schema_version", message),
+                            loc=("schema_version",),
+                            input=detail["input"],
+                        )
+                    ],
+                    hide_input=cls.model_config.get("hide_input_in_errors", False),
+                )
+        return error
 
 
 class Severity(str, Enum):

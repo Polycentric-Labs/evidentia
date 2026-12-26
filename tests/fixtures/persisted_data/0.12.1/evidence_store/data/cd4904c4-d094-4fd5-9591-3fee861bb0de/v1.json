@@ -1,0 +1,89 @@
+{
+  "id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+  "title": "Example evidence 2",
+  "description": "Prüfung abgeschlossen, 確認済み.",
+  "evidence_type": "log",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:01.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "text": "Prüfung abgeschlossen, 確認済み.",
+    "number": 1.5,
+    "count": 3,
+    "flag": true,
+    "nothing": null,
+    "list": [
+      1,
+      "two"
+    ]
+  },
+  "content_hash": "e51170107212502340a72c5ed018d4440e022f95cc4afee06c514769f94ba2db",
+  "content_format": "example-json",
+  "file_path": null,
+  "file_size_bytes": 120,
+  "control_mappings": [
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-1",
+      "control_title": "Example control 1",
+      "relationship": "equivalent-to",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "relationship": "equal-to",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-3",
+      "control_title": "Example control 3",
+      "relationship": "subset-of",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-4",
+      "control_title": "Example control 4",
+      "relationship": "superset-of",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-5",
+      "control_title": "Example control 5",
+      "relationship": "intersects-with",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "framework": "example-baseline",
+      "control_id": "EX-6",
+      "control_title": "Example control 6",
+      "relationship": "related-to",
+      "justification": "Prüfung abgeschlossen, 確認済み."
+    }
+  ],
+  "sufficiency": "partial",
+  "sufficiency_rationale": "Covers the whole quarter.",
+  "missing_elements": [
+    "Signature"
+  ],
+  "validator_confidence": 0.875,
+  "validated_at": "2026-07-01T08:00:00Z",
+  "validated_by": "validator@example.com",
+  "expires_at": "2027-07-01T08:00:00Z",
+  "tags": [
+    "example"
+  ],
+  "metadata": {
+    "ticket": "EXAMPLE-1",
+    "nested": {
+      "depth": 2
+    }
+  },
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

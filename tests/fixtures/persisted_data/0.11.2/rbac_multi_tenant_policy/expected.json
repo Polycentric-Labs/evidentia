@@ -1,0 +1,18 @@
+{
+ "cross_tenant_admin_role": "admin",
+ "default_tenant": "example-tenant",
+ "tenants": {
+  "example-tenant": {
+   "default_role": "reader",
+   "identities": {
+    "editor@example.com": "editor"
+   }
+  },
+  "other-tenant": {
+   "default_role": "deny",
+   "identities": {
+    "admin@example.com": "admin"
+   }
+  }
+ }
+}

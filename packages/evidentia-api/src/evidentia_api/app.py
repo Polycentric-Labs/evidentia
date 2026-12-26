@@ -29,6 +29,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -38,11 +39,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evidentia_api import __version__
 from evidentia_api._collect_response import COMPLETE_HEADER, REASON_HEADER
-from evidentia_api.errors import body_parse_error_handler, request_validation_error_handler
+from evidentia_api.errors import body_parse_error_handler, newer_format_handler, request_validation_error_handler
 
 if TYPE_CHECKING:
     from evidentia_collectors.enterprise_retention._profiles import ProfileRegistry
@@ -73,6 +75,8 @@ def _initialize_enterprise_retention_profiles(app: FastAPI) -> None:
             configured = os.environ.get("EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE")
             registry = load_profile_registry(Path(configured)) if configured else ProfileRegistry()
         app.state.enterprise_retention_profiles = registry
+    except NewerFormatError as refusal:
+        raise RuntimeError(f"Enterprise retention profile configuration could not be loaded. {refusal}") from None
     except Exception:
         raise RuntimeError("Enterprise retention profile configuration could not be loaded.") from None
 
@@ -312,6 +316,8 @@ def create_app(
     # v0.13.0 review: FastAPI's default 422 echoes the rejected input; a lone
     # surrogate in it could not be encoded and the route answered 500.
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
+    app.add_exception_handler(NewerFormatError, newer_format_handler)
+    app.add_exception_handler(ValidationError, newer_format_handler)
 
     # Pre-populate app.state.auth_provider with the explicit-injection
     # value (if any). The token file is only used while this is None.

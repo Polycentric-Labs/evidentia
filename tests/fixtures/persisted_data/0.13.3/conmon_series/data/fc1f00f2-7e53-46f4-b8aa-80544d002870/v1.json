@@ -1,0 +1,32 @@
+{
+  "id": "fc1f00f2-7e53-46f4-b8aa-80544d002870",
+  "title": "Example scan 12",
+  "description": null,
+  "evidence_type": "log",
+  "source_system": "example-system",
+  "collected_at": "2026-05-01T00:00:00Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 11
+  },
+  "content_hash": "93ce495ce79bfa647a0e3bf16d6b7cc143c983cac6dde342010fe9247523b432",
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "partial",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {
+    "cadence_slug": "nist-800-53-rev5-ca7",
+    "timestamp_source": "record"
+  },
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

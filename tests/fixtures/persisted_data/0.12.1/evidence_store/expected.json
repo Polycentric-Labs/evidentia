@@ -1,0 +1,629 @@
+{
+ "single_tenant": {
+  "0f21817d-e41c-4145-84a5-674b5b87203c": [
+   {
+    "collected_at": "2026-08-17T12:00:05.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 2
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "screenshot",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "0f21817d-e41c-4145-84a5-674b5b87203c",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "insufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 3",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "1ff3b992-9b75-4c2f-8fdc-fe5b2f4ef7e5": [
+   {
+    "collected_at": "2026-08-17T12:00:04.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 1
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "log",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "1ff3b992-9b75-4c2f-8fdc-fe5b2f4ef7e5",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "partial",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 2",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "2575d70b-ff41-4697-bd66-2de5d55e95e1": [
+   {
+    "collected_at": "2026-08-17T12:00:06.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 3
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "policy_document",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "2575d70b-ff41-4697-bd66-2de5d55e95e1",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "stale",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 4",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "36d69fa7-f533-41a5-aa7d-26358f4126a5": [
+   {
+    "collected_at": "2026-08-17T12:00:03.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 0
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "configuration",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "36d69fa7-f533-41a5-aa7d-26358f4126a5",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "sufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 1",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "4e8bc3bd-876c-41f2-88d0-e53095a2b7d9": [
+   {
+    "collected_at": "2026-08-17T12:00:10.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 7
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "attestation",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "4e8bc3bd-876c-41f2-88d0-e53095a2b7d9",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "insufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 8",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "64de967e-9bcb-4d66-bcd6-bd7b22249532": [
+   {
+    "collected_at": "2026-08-17T12:00:02.123456Z",
+    "collected_by": "collector@example.com",
+    "content": null,
+    "content_format": "text",
+    "content_hash": "c28bedb9259ea1283171e8ff1ad7ecc6261bf9c2d4c5e6a122912fda084c5f78",
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "screenshot",
+    "expires_at": null,
+    "file_path": "example-report.txt",
+    "file_size_bytes": null,
+    "id": "64de967e-9bcb-4d66-bcd6-bd7b22249532",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "insufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 3",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "73cdd705-5e2d-4304-bbd6-6e7c2cdd0840": [
+   {
+    "collected_at": "2026-08-17T12:00:12.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 9
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "identity_data",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "73cdd705-5e2d-4304-bbd6-6e7c2cdd0840",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "unknown",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 10",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "7debbc6d-ed09-40f7-930a-1224a4341943": [
+   {
+    "collected_at": "2026-08-17T12:00:09.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 6
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "test_result",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "7debbc6d-ed09-40f7-930a-1224a4341943",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "partial",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 7",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "9c72e49a-a58e-4d84-90a1-935aad600844": [
+   {
+    "collected_at": "2026-08-17T12:00:11.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 8
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "repository_metadata",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "9c72e49a-a58e-4d84-90a1-935aad600844",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "stale",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 9",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "cd4904c4-d094-4fd5-9591-3fee861bb0de": [
+   {
+    "collected_at": "2026-08-17T12:00:01.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "count": 3,
+     "flag": true,
+     "list": [
+      1,
+      "two"
+     ],
+     "nothing": null,
+     "number": 1.5,
+     "text": "Prüfung abgeschlossen, 確認済み."
+    },
+    "content_format": "example-json",
+    "content_hash": "e51170107212502340a72c5ed018d4440e022f95cc4afee06c514769f94ba2db",
+    "control_mappings": [
+     {
+      "control_id": "EX-1",
+      "control_title": "Example control 1",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equivalent-to"
+     },
+     {
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equal-to"
+     },
+     {
+      "control_id": "EX-3",
+      "control_title": "Example control 3",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "subset-of"
+     },
+     {
+      "control_id": "EX-4",
+      "control_title": "Example control 4",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "superset-of"
+     },
+     {
+      "control_id": "EX-5",
+      "control_title": "Example control 5",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "intersects-with"
+     },
+     {
+      "control_id": "EX-6",
+      "control_title": "Example control 6",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "related-to"
+     }
+    ],
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "evidence_type": "log",
+    "expires_at": "2027-07-01T08:00:00Z",
+    "file_path": null,
+    "file_size_bytes": 120,
+    "id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+    "lineage_id": null,
+    "metadata": {
+     "nested": {
+      "depth": 2
+     },
+     "ticket": "EXAMPLE-1"
+    },
+    "missing_elements": [
+     "Signature"
+    ],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "partial",
+    "sufficiency_rationale": "Covers the whole quarter.",
+    "tags": [
+     "example"
+    ],
+    "title": "Example evidence 2",
+    "validated_at": "2026-07-01T08:00:00Z",
+    "validated_by": "validator@example.com",
+    "validator_confidence": 0.875,
+    "version": 1
+   },
+   {
+    "collected_at": "2026-08-17T12:00:01.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "text": "Second collection"
+    },
+    "content_format": "example-json",
+    "content_hash": "4bf2f300004791f1b678c29ed49fd8473e1ca7cbc6ad0e14fc7fb41c9fe78afe",
+    "control_mappings": [
+     {
+      "control_id": "EX-1",
+      "control_title": "Example control 1",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equivalent-to"
+     },
+     {
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equal-to"
+     },
+     {
+      "control_id": "EX-3",
+      "control_title": "Example control 3",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "subset-of"
+     },
+     {
+      "control_id": "EX-4",
+      "control_title": "Example control 4",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "superset-of"
+     },
+     {
+      "control_id": "EX-5",
+      "control_title": "Example control 5",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "intersects-with"
+     },
+     {
+      "control_id": "EX-6",
+      "control_title": "Example control 6",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "related-to"
+     }
+    ],
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "evidence_type": "log",
+    "expires_at": "2027-07-01T08:00:00Z",
+    "file_path": null,
+    "file_size_bytes": 120,
+    "id": "f80235e4-20c2-4140-8529-806ec6e452e5",
+    "lineage_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+    "metadata": {
+     "nested": {
+      "depth": 2
+     },
+     "ticket": "EXAMPLE-1"
+    },
+    "missing_elements": [
+     "Signature"
+    ],
+    "predecessor_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+    "source_system": "example-system",
+    "sufficiency": "partial",
+    "sufficiency_rationale": "Covers the whole quarter.",
+    "tags": [
+     "example",
+     "second"
+    ],
+    "title": "Example evidence 2",
+    "validated_at": "2026-07-01T08:00:00Z",
+    "validated_by": "validator@example.com",
+    "validator_confidence": 0.875,
+    "version": 2
+   },
+   {
+    "collected_at": "2026-08-17T12:00:01.123456Z",
+    "collected_by": "collector@example.com",
+    "content": "Dritte Fassung.\nZweite Zeile.\n",
+    "content_format": "text",
+    "content_hash": "90a23d2c0081c6715660d06967a7691b7fcbf8867ecc8e8f45d2deae30badd89",
+    "control_mappings": [
+     {
+      "control_id": "EX-1",
+      "control_title": "Example control 1",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equivalent-to"
+     },
+     {
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "equal-to"
+     },
+     {
+      "control_id": "EX-3",
+      "control_title": "Example control 3",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "subset-of"
+     },
+     {
+      "control_id": "EX-4",
+      "control_title": "Example control 4",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "superset-of"
+     },
+     {
+      "control_id": "EX-5",
+      "control_title": "Example control 5",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "intersects-with"
+     },
+     {
+      "control_id": "EX-6",
+      "control_title": "Example control 6",
+      "framework": "example-baseline",
+      "justification": "Prüfung abgeschlossen, 確認済み.",
+      "relationship": "related-to"
+     }
+    ],
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "evidence_type": "log",
+    "expires_at": "2027-07-01T08:00:00Z",
+    "file_path": null,
+    "file_size_bytes": 120,
+    "id": "99b2ef6e-fbef-4d0f-9ea0-acf63bee0c16",
+    "lineage_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+    "metadata": {
+     "nested": {
+      "depth": 2
+     },
+     "ticket": "EXAMPLE-1"
+    },
+    "missing_elements": [
+     "Signature"
+    ],
+    "predecessor_id": "f80235e4-20c2-4140-8529-806ec6e452e5",
+    "source_system": "example-system",
+    "sufficiency": "partial",
+    "sufficiency_rationale": "Covers the whole quarter.",
+    "tags": [
+     "example",
+     "second"
+    ],
+    "title": "Example evidence 2",
+    "validated_at": "2026-07-01T08:00:00Z",
+    "validated_by": "validator@example.com",
+    "validator_confidence": 0.875,
+    "version": 3
+   }
+  ],
+  "d3c02e91-40f1-467f-aa92-efb85555f79e": [
+   {
+    "collected_at": "2026-08-17T12:00:07.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 4
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "audit_report",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "d3c02e91-40f1-467f-aa92-efb85555f79e",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "unknown",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 5",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ],
+  "d4cb4772-106e-404c-9e43-d007efbf82d9": [
+   {
+    "collected_at": "2026-08-17T12:00:08.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 5
+    },
+    "content_format": "json",
+    "content_hash": null,
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "api_response",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "d4cb4772-106e-404c-9e43-d007efbf82d9",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "sufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 6",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ]
+ },
+ "tenant": {
+  "452223e9-2395-4803-a347-69702ca785a0": [
+   {
+    "collected_at": "2026-08-17T12:00:13.123456Z",
+    "collected_by": "collector@example.com",
+    "content": {
+     "index": 0
+    },
+    "content_format": "json",
+    "content_hash": "57b8afefcc6d897295e74a425d2a15ec370b06ebfae50f66ef64d83b0e4f1b16",
+    "control_mappings": [],
+    "description": null,
+    "evidence_type": "configuration",
+    "expires_at": null,
+    "file_path": null,
+    "file_size_bytes": null,
+    "id": "452223e9-2395-4803-a347-69702ca785a0",
+    "lineage_id": null,
+    "metadata": {},
+    "missing_elements": [],
+    "predecessor_id": null,
+    "source_system": "example-system",
+    "sufficiency": "sufficient",
+    "sufficiency_rationale": null,
+    "tags": [],
+    "title": "Example evidence 1",
+    "validated_at": null,
+    "validated_by": null,
+    "validator_confidence": null,
+    "version": 1
+   }
+  ]
+ }
+}

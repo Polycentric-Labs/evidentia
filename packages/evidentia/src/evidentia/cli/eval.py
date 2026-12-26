@@ -45,6 +45,7 @@ from evidentia_core.audit.provenance import (
     compute_prompt_hash,
 )
 from evidentia_core.exit_codes import ExitCode
+from evidentia_core.schema_version import without_format_number
 from evidentia_eval import DFAHarness, EvalResult, EvalSample
 
 
@@ -538,7 +539,7 @@ def risk_determinism(
                 raise ValueError(
                     "--source-clauses-file YAML must be a mapping at the top level (prompt_id → list[str])."
                 )
-            for prompt_id_key, clauses in raw.items():
+            for prompt_id_key, clauses in without_format_number(raw, source_clauses_file.name).items():
                 if not isinstance(clauses, list) or not all(isinstance(c, str) for c in clauses):
                     raise ValueError(f"--source-clauses-file entry for {prompt_id_key!r} must be list[str].")
                 source_clauses_by_prompt[str(prompt_id_key)] = list(clauses)

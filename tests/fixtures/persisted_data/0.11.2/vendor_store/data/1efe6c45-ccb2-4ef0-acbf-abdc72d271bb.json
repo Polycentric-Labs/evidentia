@@ -1,0 +1,20 @@
+{
+  "id": "1efe6c45-ccb2-4ef0-acbf-abdc72d271bb",
+  "name": "Example Vendor 2",
+  "type": "subservice_org",
+  "criticality_tier": "high",
+  "relationship_owner": "owner@example.com",
+  "region": null,
+  "contract_start_date": "2026-01-01",
+  "contract_end_date": null,
+  "last_due_diligence_review": null,
+  "next_review_due": null,
+  "regulatory_classification": [],
+  "fourth_parties": [],
+  "residual_risk_score": 0,
+  "notes": null,
+  "evidence_refs": [],
+  "created_at": "2026-08-17T12:00:06.123456Z",
+  "updated_at": "2026-08-17T12:00:18.123456Z",
+  "evidentia_version": "0.11.2"
+}

@@ -96,6 +96,7 @@ from evidentia_core.metric_store import (
 )
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.models.common import enum_value as _enum_value
+from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
     delete_workflow,
@@ -158,6 +159,8 @@ async def create_challenge(payload: EffectiveChallenge) -> EffectiveChallenge:
     challenge = payload.model_copy()
     try:
         save_challenge(challenge)
+    except NewerFormatError:
+        raise
     except (InvalidChallengeIdError, ValueError) as exc:
         # A client-supplied empty/malformed ``id`` (Pydantic accepts ``""`` as a
         # valid str, so the UUID default_factory only fires on an OMITTED id)
@@ -304,6 +307,8 @@ async def create_metric(payload: Metric) -> dict[str, Any]:
     metric = payload.model_copy()
     try:
         save_metric(metric)
+    except NewerFormatError:
+        raise
     except (InvalidMetricIdError, ValueError) as exc:
         # See create_challenge — a client-supplied empty/malformed id must be a
         # 422, not an unhandled 500 (F-V1012-S4-1).
@@ -552,6 +557,8 @@ async def run_workflow(payload: Workflow) -> Workflow:
     wf = wf.model_copy(update={"status": evaluate_workflow(wf)})
     try:
         save_workflow(wf)
+    except NewerFormatError:
+        raise
     except (InvalidWorkflowIdError, ValueError) as exc:
         # See create_challenge — a client-supplied empty/malformed id must be a
         # 422, not an unhandled 500 (F-V1012-S4-1).

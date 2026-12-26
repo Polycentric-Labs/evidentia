@@ -10,6 +10,8 @@ from typing import Any, Never, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from evidentia_core.schema_version import NewerFormatError, refuse_later_version
+
 from evidentia_collectors.enterprise_retention._profiles import _read_file
 
 from ._clock import Provider
@@ -119,7 +121,10 @@ def _profile(value: object) -> dict[str, Any]:
 def _store(value: object) -> dict[str, Any]:
     try:
         data = checked_json(value, max_bytes=PROFILE_BYTE_LIMIT)
-        if type(data) is not dict or set(data) != {"schema_version", "profiles"} or data["schema_version"] != "1":
+        if type(data) is not dict:
+            raise ProfileError()
+        refuse_later_version(data.get("schema_version"), "1", "The incident clock profile file")
+        if set(data) != {"schema_version", "profiles"} or data["schema_version"] != "1":
             raise ProfileError()
         profiles = data["profiles"]
         if type(profiles) is not list or len(profiles) > 32:
@@ -128,6 +133,8 @@ def _store(value: object) -> dict[str, Any]:
         if len(set(aliases)) != len(aliases):
             raise ProfileError()
         return data
+    except NewerFormatError:
+        raise
     except (AttributeError, TypeError, ValueError, RuntimeError, RecursionError):
         raise ProfileError() from None
 
@@ -154,6 +161,8 @@ def load_profile_store(path: Path) -> ProfileStore:
     """Read one bounded regular local file through stable identity checks."""
     try:
         return ProfileStore(parse_strict_json(_read_file(path, limit=PROFILE_BYTE_LIMIT), max_bytes=PROFILE_BYTE_LIMIT))
+    except NewerFormatError:
+        raise
     except (AttributeError, TypeError, ValueError, OSError):
         raise ProfileError() from None
 

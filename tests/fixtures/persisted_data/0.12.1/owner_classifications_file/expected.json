@@ -1,0 +1,16 @@
+[
+ {
+  "email": "first@example.com",
+  "line_of_defense": "first",
+  "team": "Example team",
+  "title": "Example analyst"
+ },
+ {
+  "email": "second@example.com",
+  "line_of_defense": "second"
+ },
+ {
+  "email": "third@example.com",
+  "line_of_defense": "third"
+ }
+]

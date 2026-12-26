@@ -25,6 +25,7 @@ from evidentia_core.audit import CollectionManifest
 from evidentia_core.conmon.calendar import get_cadence
 from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 from evidentia_core.models.finding import SecurityFinding
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -32,7 +33,13 @@ from starlette.requests import ClientDisconnect
 
 from evidentia_api._collect_response import CollectAnswer, CollectBody, collect_responses
 from evidentia_api._credential_env import prefix_of, resolve_credential_env_name
-from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, ErrorEnvelope, api_error, error_responses
+from evidentia_api.errors import (
+    AUTHENTICATION_REQUIRED_401,
+    ErrorEnvelope,
+    api_error,
+    error_responses,
+    newer_request_data,
+)
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.routers import enterprise_retention, incident_clock, registry, storage_retention
 
@@ -122,6 +129,8 @@ if _ENTRA_M365_AVAILABLE:
             raise api_error(403, "auth_not_configured", "Graph collection requires configured API authentication.")
         try:
             return await run_in_threadpool(_collect_entra_m365, validated)
+        except NewerFormatError:
+            raise newer_request_data("The DLP export", field="dlp_content") from None
         except EntraM365InputError as error:
             raise api_error(400, error.code, "The supplied collection input is invalid.") from None
         except Exception:

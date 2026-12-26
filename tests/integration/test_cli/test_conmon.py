@@ -1337,3 +1337,42 @@ requirements:
         code, output, _ = self._emit(runner, tmp_path, bad)
         assert code == 2
         assert "unknown FRR" in output
+
+    def test_a_rule_that_an_earlier_catalog_had_is_kept_with_a_warning(self, runner: CliRunner, tmp_path: Path) -> None:
+        """v0.12 accepted FRC-CSX-MOT, and FedRAMP removed the rule afterwards."""
+        status = (
+            VALID_KSI_STATUS
+            + """\
+requirements:
+  FRC-CSX-MOT:
+    implementation: ["Metrics are published every month."]
+"""
+        )
+        code, output, doc = self._emit(runner, tmp_path, status)
+        assert code == 0, output
+        [item] = doc["fedRampRequirements"]
+        assert item["frrID"] == "FRC-CSX-MOT"
+        assert item["frrImplementation"] == ["Metrics are published every month."]
+        text = _normalize(output)
+        warning = text[text.index("Warning:") : text.index("Wrote SDR")]
+        assert "FRC-CSX-MOT" in warning
+        assert "FRR coverage: 0/" in text
+
+    def test_the_warning_about_a_removed_rule_shows_the_whole_path(self, runner: CliRunner, tmp_path: Path) -> None:
+        """Rich would take a part of this folder name for markup and leave it out."""
+        folder = tmp_path / "ksi[draft]"
+        folder.mkdir()
+        status = VALID_KSI_STATUS + 'requirements:\n  FRC-CSX-MOT:\n    implementation: ["Published every month."]\n'
+        code, output, _ = self._emit(runner, folder, status)
+        assert code == 0, output
+        text = "".join(output.split())
+        assert "ksi[draft]" in text[text.index("Warning:") : text.index("WroteSDR")]
+
+    def test_a_former_cadence_slug_still_names_the_cycle(self, runner: CliRunner, tmp_path: Path) -> None:
+        """v0.11 knew the model-risk cadence as occ-2026-13a-model-risk."""
+        status = VALID_KSI_STATUS.replace("nist-800-53-rev5-ca7", "occ-2026-13a-model-risk")
+        with pytest.warns(DeprecationWarning, match="occ-2026-13a-model-risk"):
+            code, output, doc = self._emit(runner, tmp_path, status)
+        assert code == 0, output
+        [entry] = doc["keySecurityIndicators"]
+        assert "(CONMON cadence `occ-2026-13-model-risk`)" in entry["ksiImplementation"][1]

@@ -1,0 +1,45 @@
+{
+ "category": "control",
+ "controls": [
+  {
+   "assessment_objectives": [],
+   "baseline_impact": [],
+   "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+   "enhancements": [],
+   "examples": [],
+   "family": "Access control",
+   "id": "EX-1",
+   "license_required": false,
+   "parameters": {},
+   "placeholder": false,
+   "related_controls": [],
+   "title": "Example control 1"
+  },
+  {
+   "assessment_objectives": [],
+   "baseline_impact": [],
+   "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+   "enhancements": [],
+   "examples": [],
+   "family": "Access control",
+   "id": "EX-3",
+   "license_required": false,
+   "parameters": {},
+   "placeholder": false,
+   "related_controls": [],
+   "title": "Example control 3"
+  }
+ ],
+ "families": [
+  "Access control"
+ ],
+ "framework_id": "example-matrix",
+ "framework_name": "Example matrix",
+ "license_required": false,
+ "license_terms": null,
+ "license_url": null,
+ "placeholder": false,
+ "source": "OSCAL profile: profile.json",
+ "tier": null,
+ "version": "0.12.1"
+}

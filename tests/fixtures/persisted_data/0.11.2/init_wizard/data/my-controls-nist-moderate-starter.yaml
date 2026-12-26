@@ -1,0 +1,42 @@
+# Sample control inventory — replace with your organization's controls.
+# Each entry's `id` should match a control ID in one of the frameworks
+# you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
+#
+# Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
+organization: "Example Corp"
+controls:
+  - id: AC-2
+    title: "Account Management"
+    status: implemented
+    implementation_notes: "Managed via Okta with quarterly access reviews."
+    owner: "IAM Team"
+
+  - id: AC-3
+    title: "Access Enforcement"
+    status: partially_implemented
+    implementation_notes: "RBAC for production; permission model migration in progress."
+
+  - id: AU-2
+    title: "Audit Events"
+    status: planned
+    implementation_notes: "Centralized logging deployment scheduled for Q3."
+
+  - id: AU-6
+    title: "Audit Review, Analysis, and Reporting"
+    status: planned
+    implementation_notes: "Awaiting SIEM deployment."
+
+  - id: IA-2
+    title: "Identification and Authentication"
+    status: implemented
+    implementation_notes: "MFA enforced on all employee accounts via Okta."
+
+  - id: SC-8
+    title: "Transmission Confidentiality and Integrity"
+    status: implemented
+    implementation_notes: "TLS 1.2+ enforced across all data flows."
+
+  - id: SI-4
+    title: "System Monitoring"
+    status: partially_implemented
+    implementation_notes: "CloudWatch alarms deployed; anomaly detection pending."

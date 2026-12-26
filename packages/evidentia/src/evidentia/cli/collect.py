@@ -36,6 +36,7 @@ from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.release_cadence._limits import _start_invocation
+from evidentia_core.schema_version import NewerFormatError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -2049,6 +2050,8 @@ def entra_m365(
             )
             content = (result.model_dump_json(indent=2, warnings="error") + "\n").encode("utf-8")
             destination.publish(content)
+    except NewerFormatError:
+        raise
     except (_EntraInputFailure, EntraM365InputError):
         typer.echo("Invalid Entra/M365 collection input.", err=True)
         raise typer.Exit(2) from None
@@ -2217,6 +2220,8 @@ def collect_enterprise_retention(
         profile_file = os.environ.get("EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE")
         registry = load_profile_registry(Path(profile_file)) if profile_file else ProfileRegistry()
         profile = authorize_cli_profile(registry, provider=request.root.provider, alias=request.root.profile_alias)
+    except NewerFormatError:
+        raise
     except ProfileUnavailable:
         typer.echo("The selected collection profile is unavailable.", err=True)
         raise typer.Exit(77) from None
@@ -2435,6 +2440,8 @@ def collect_incident_clock(
         profile_source = read_profile_file(Path(location))
         store = ProfileStore(parse_strict_json(profile_source.content, max_bytes=PROFILE_BYTE_LIMIT))
         selection = authorize_cli_selection(store, selected)
+    except NewerFormatError:
+        raise
     except Exception:
         typer.echo("The selected collection profile is unavailable.", err=True)
         raise typer.Exit(77) from None

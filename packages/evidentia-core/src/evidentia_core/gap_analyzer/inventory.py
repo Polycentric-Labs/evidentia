@@ -24,6 +24,7 @@ from evidentia_core.models.control import (
     ControlInventory,
     ControlStatus,
 )
+from evidentia_core.schema_version import refuse_newer_format
 
 logger = logging.getLogger(__name__)
 
@@ -136,8 +137,9 @@ def _parse_evidentia_yaml(content: str, source_path: str) -> ControlInventory:
 
 def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: str) -> ControlInventory:
     """Parse a Evidentia-format dict (from YAML or JSON)."""
+    refuse_newer_format(data, source_path)
     controls: list[ControlImplementation] = []
-    for item in data.get("controls", []):
+    for item in data.get("controls") or []:
         status_str = str(item.get("status", "not_implemented")).lower().strip()
         status = STATUS_ALIASES.get(status_str, ControlStatus.NOT_IMPLEMENTED)
 

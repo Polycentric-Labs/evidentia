@@ -1,0 +1,77 @@
+{
+ "10c6f624-7e2d-4077-a6a8-d73429455ad3": {
+  "created_at": "2026-08-17T12:00:07.123456Z",
+  "critical_threshold": null,
+  "description": "An invented metric.",
+  "direction": "higher_is_better",
+  "evidentia_version": "0.11.2",
+  "id": "10c6f624-7e2d-4077-a6a8-d73429455ad3",
+  "kind": "kpi",
+  "name": "Example metric 2",
+  "notes": null,
+  "observations": [],
+  "owner_email": null,
+  "unit": "percent",
+  "updated_at": "2026-08-17T12:00:09.123456Z",
+  "warning_threshold": null
+ },
+ "9c63b884-9071-4310-8ef7-dc0bf429561e": {
+  "created_at": "2026-08-17T12:00:01.123456Z",
+  "critical_threshold": 10.0,
+  "description": "An invented metric.",
+  "direction": "higher_is_worse",
+  "evidentia_version": "0.11.2",
+  "id": "9c63b884-9071-4310-8ef7-dc0bf429561e",
+  "kind": "kri",
+  "name": "Example metric 1",
+  "notes": "Prüfung abgeschlossen, 確認済み.",
+  "observations": [
+   {
+    "note": "Prüfung abgeschlossen, 確認済み.",
+    "observed_at": "2026-05-01",
+    "value": 4.125
+   },
+   {
+    "note": "Small and negative",
+    "observed_at": "2026-06-01",
+    "value": -1e-07
+   }
+  ],
+  "owner_email": "owner@example.com",
+  "unit": "percent",
+  "updated_at": "2026-08-17T12:00:03.123456Z",
+  "warning_threshold": 5.5
+ },
+ "ad13a140-d722-455d-9e9a-17078128ddb8": {
+  "created_at": "2026-08-17T12:00:10.123456Z",
+  "critical_threshold": null,
+  "description": "An invented metric.",
+  "direction": "higher_is_worse",
+  "evidentia_version": "0.11.2",
+  "id": "ad13a140-d722-455d-9e9a-17078128ddb8",
+  "kind": "kgi",
+  "name": "Example metric 3",
+  "notes": null,
+  "observations": [],
+  "owner_email": null,
+  "unit": "percent",
+  "updated_at": "2026-08-17T12:00:12.123456Z",
+  "warning_threshold": null
+ },
+ "ae8ca818-fc88-41c2-86b8-d5e1913da3aa": {
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "critical_threshold": null,
+  "description": "An invented metric.",
+  "direction": "higher_is_worse",
+  "evidentia_version": "0.11.2",
+  "id": "ae8ca818-fc88-41c2-86b8-d5e1913da3aa",
+  "kind": "kri",
+  "name": "Example metric 1",
+  "notes": null,
+  "observations": [],
+  "owner_email": null,
+  "unit": "percent",
+  "updated_at": "2026-08-17T12:00:06.123456Z",
+  "warning_threshold": null
+ }
+}

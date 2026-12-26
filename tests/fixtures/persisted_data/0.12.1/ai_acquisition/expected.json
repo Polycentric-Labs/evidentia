@@ -1,0 +1,81 @@
+{
+ "06340f78-3d32-4950-8857-440e540e8401": {
+  "acquisition_id": "06340f78-3d32-4950-8857-440e540e8401",
+  "covered_note": "Covered as an example.",
+  "created_at": "2026-08-17T12:00:01.123456Z",
+  "description": "Prüfung abgeschlossen, 確認済み.",
+  "likely_high_impact": "high_impact",
+  "linked_system_id": "example-system",
+  "name": "Example acquisition",
+  "phases": {
+   "contract_administration": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "in_progress"
+   },
+   "contract_closeout": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "complete"
+   },
+   "identification_of_requirements": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "not_started"
+   },
+   "market_research_and_planning": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "in_progress"
+   },
+   "selection_and_award": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "not_started"
+   },
+   "solicitation_development": {
+    "last_reviewed": "2026-07-01",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "status": "complete"
+   }
+  },
+  "solicitation_reference": "EXAMPLE-RFQ-1",
+  "updated_at": "2026-08-17T12:00:03.123456Z"
+ },
+ "0a168a29-b5e8-4db1-bb9e-4c4001162155": {
+  "acquisition_id": "0a168a29-b5e8-4db1-bb9e-4c4001162155",
+  "covered_note": null,
+  "created_at": "2026-08-17T12:00:10.123456Z",
+  "description": null,
+  "likely_high_impact": "not_assessed",
+  "linked_system_id": null,
+  "name": "Example acquisition 4",
+  "phases": {},
+  "solicitation_reference": null,
+  "updated_at": "2026-08-17T12:00:12.123456Z"
+ },
+ "5ef642de-8a3c-4884-8906-fce37d77247d": {
+  "acquisition_id": "5ef642de-8a3c-4884-8906-fce37d77247d",
+  "covered_note": null,
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "description": null,
+  "likely_high_impact": "high_impact",
+  "linked_system_id": null,
+  "name": "Example acquisition 2",
+  "phases": {},
+  "solicitation_reference": null,
+  "updated_at": "2026-08-17T12:00:06.123456Z"
+ },
+ "c52abfee-2280-4fe0-9949-d89300080641": {
+  "acquisition_id": "c52abfee-2280-4fe0-9949-d89300080641",
+  "covered_note": null,
+  "created_at": "2026-08-17T12:00:07.123456Z",
+  "description": null,
+  "likely_high_impact": "not_high_impact",
+  "linked_system_id": null,
+  "name": "Example acquisition 3",
+  "phases": {},
+  "solicitation_reference": null,
+  "updated_at": "2026-08-17T12:00:09.123456Z"
+ }
+}

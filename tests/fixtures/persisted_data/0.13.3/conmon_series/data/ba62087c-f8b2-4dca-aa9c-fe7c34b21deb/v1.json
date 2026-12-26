@@ -1,0 +1,32 @@
+{
+  "id": "ba62087c-f8b2-4dca-aa9c-fe7c34b21deb",
+  "title": "Example scan 5",
+  "description": null,
+  "evidence_type": "audit_report",
+  "source_system": "example-system",
+  "collected_at": "2026-04-05T06:00:00Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 4
+  },
+  "content_hash": "1f881941e0f9eabe4f14456a76513829629c6c41a6747b5d29bb9b540dce3dd3",
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "unknown",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {
+    "cadence_slug": "fedramp-conmon-scans",
+    "timestamp_source": "record"
+  },
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

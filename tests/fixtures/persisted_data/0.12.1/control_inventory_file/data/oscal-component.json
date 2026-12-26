@@ -1,0 +1,113 @@
+{
+  "component-definition": {
+    "uuid": "00000000-0000-0000-0000-000000000016",
+    "metadata": {
+      "title": "Example Corp",
+      "last-modified": "2026-08-01T09:00:00Z",
+      "version": "1.0",
+      "oscal-version": "1.1.2"
+    },
+    "components": [
+      {
+        "uuid": "00000000-0000-0000-0000-000000000014",
+        "type": "software",
+        "title": "Example component",
+        "description": "An invented component.",
+        "control-implementations": [
+          {
+            "uuid": "00000000-0000-0000-0000-000000000015",
+            "source": "catalogs/example-baseline.json",
+            "description": "An invented implementation.",
+            "implemented-requirements": [
+              {
+                "uuid": "00000000-0000-0000-0000-000000000001",
+                "control-id": "ex-1",
+                "description": "An invented control.",
+                "props": [
+                  {
+                    "name": "implementation-status",
+                    "value": "implemented"
+                  }
+                ],
+                "statements": [
+                  {
+                    "statement-id": "ex-1_smt",
+                    "uuid": "00000000-0000-0000-0000-00000000000b",
+                    "description": "Prüfung abgeschlossen, 確認済み."
+                  }
+                ]
+              },
+              {
+                "uuid": "00000000-0000-0000-0000-000000000002",
+                "control-id": "ex-2",
+                "description": "An invented control.",
+                "props": [
+                  {
+                    "name": "implementation-status",
+                    "value": "partial"
+                  }
+                ],
+                "statements": [
+                  {
+                    "statement-id": "ex-2_smt",
+                    "uuid": "00000000-0000-0000-0000-00000000000c",
+                    "description": "Prüfung abgeschlossen, 確認済み."
+                  }
+                ]
+              },
+              {
+                "uuid": "00000000-0000-0000-0000-000000000003",
+                "control-id": "ex-3",
+                "description": "An invented control.",
+                "props": [
+                  {
+                    "name": "implementation-status",
+                    "value": "planned"
+                  }
+                ],
+                "statements": [
+                  {
+                    "statement-id": "ex-3_smt",
+                    "uuid": "00000000-0000-0000-0000-00000000000d",
+                    "description": "Prüfung abgeschlossen, 確認済み."
+                  }
+                ]
+              },
+              {
+                "uuid": "00000000-0000-0000-0000-000000000004",
+                "control-id": "ex-4",
+                "description": "An invented control.",
+                "props": [
+                  {
+                    "name": "implementation-status",
+                    "value": "not-applicable"
+                  }
+                ],
+                "statements": [
+                  {
+                    "statement-id": "ex-4_smt",
+                    "uuid": "00000000-0000-0000-0000-00000000000e",
+                    "description": "Prüfung abgeschlossen, 確認済み."
+                  }
+                ]
+              },
+              {
+                "uuid": "00000000-0000-0000-0000-000000000005",
+                "control-id": "ex-5",
+                "description": "An invented control.",
+                "props": [],
+                "statements": [
+                  {
+                    "statement-id": "ex-5_smt",
+                    "uuid": "00000000-0000-0000-0000-00000000000f",
+                    "description": "Prüfung abgeschlossen, 確認済み."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

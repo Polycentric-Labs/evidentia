@@ -1,0 +1,52 @@
+{
+  "catalog": {
+    "uuid": "00000000-0000-0000-0000-000000000001",
+    "metadata": {
+      "title": "Example Baseline",
+      "last-modified": "2026-08-01T00:00:00Z",
+      "version": "1.0",
+      "oscal-version": "1.1.2"
+    },
+    "groups": [
+      {
+        "id": "ac",
+        "title": "Access control",
+        "controls": [
+          {
+            "id": "ex-1",
+            "title": "Example control 1",
+            "parts": [
+              {
+                "id": "ex-1_smt",
+                "name": "statement",
+                "prose": "An invented control. Prüfung abgeschlossen, 確認済み."
+              }
+            ]
+          },
+          {
+            "id": "ex-2",
+            "title": "Example control 2",
+            "parts": [
+              {
+                "id": "ex-2_smt",
+                "name": "statement",
+                "prose": "An invented control. Prüfung abgeschlossen, 確認済み."
+              }
+            ]
+          },
+          {
+            "id": "ex-3",
+            "title": "Example control 3",
+            "parts": [
+              {
+                "id": "ex-3_smt",
+                "name": "statement",
+                "prose": "An invented control. Prüfung abgeschlossen, 確認済み."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

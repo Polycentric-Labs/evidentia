@@ -1,0 +1,35 @@
+[
+ {
+  "asset": "Example database",
+  "created_at": "2026-08-01T09:00:00Z",
+  "description": "Prüfung abgeschlossen, 確認済み.",
+  "id": "example-scenario",
+  "name": "Example scenario",
+  "notes": "Example note",
+  "primary_loss": {
+   "high": 25000.0,
+   "low": 1000.0,
+   "most_likely": 5000.0
+  },
+  "secondary_loss": 1500.5,
+  "tef": {
+   "high": 6.0,
+   "low": 0.5,
+   "most_likely": 2.0
+  },
+  "threat_actor": "Outsider",
+  "updated_at": "2026-08-02T09:00:00Z",
+  "vulnerability": {
+   "high": 0.5,
+   "low": 0.1,
+   "most_likely": 0.25
+  }
+ },
+ {
+  "description": "One number per factor.",
+  "name": "Example point estimate",
+  "primary_loss": 10000.0,
+  "tef": 1.5,
+  "vulnerability": 0.2
+ }
+]

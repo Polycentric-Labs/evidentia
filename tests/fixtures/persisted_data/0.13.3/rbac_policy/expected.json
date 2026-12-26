@@ -1,0 +1,16 @@
+{
+ "rbac-policy.json": {
+  "identities": {
+   "admin@example.com": "admin"
+  }
+ },
+ "rbac-policy.yaml": {
+  "default_role": "deny",
+  "identities": {
+   "admin@example.com": "admin",
+   "editor@example.com": "editor",
+   "former@example.com": "deny",
+   "reader@example.com": "reader"
+  }
+ }
+}

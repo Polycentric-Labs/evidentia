@@ -72,6 +72,7 @@ from evidentia_core.conmon.calendar import (
     migrate_deprecated_slugs,
     next_due,
     register_cadence,
+    resolve_slug_alias,
 )
 from evidentia_core.conmon.daemon import (
     DEFAULT_POLL_INTERVAL_SECONDS,
@@ -157,6 +158,7 @@ __all__ = [
     "read_cadence_evidence",
     "register_cadence",
     "resolve_secret",
+    "resolve_slug_alias",
     "run_daemon",
     "save_state_file",
     "series_to_finding",

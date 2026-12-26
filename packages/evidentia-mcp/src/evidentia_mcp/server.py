@@ -49,6 +49,7 @@ from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
+from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
 from evidentia_core.security.paths import validate_within
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -133,7 +134,16 @@ class EvidentiaMCPServer(MCPServer[Any]):
         context: Context[Any, Any] | None = None,
     ) -> CallToolResult | InputRequiredResult:
         """Forward the original context through every installed wrapper."""
-        return await self._evidentia_dispatch(name, arguments, context)
+        try:
+            return await self._evidentia_dispatch(name, arguments, context)
+        except ToolError as error:
+            cause: BaseException | None = error
+            while cause is not None:
+                if (refusal := newer_format_refusal(cause, public=True)) is not None:
+                    # Only a ToolError that a tool raises itself reaches the client with its text.
+                    raise ToolError(f"Error executing tool {name}: {refusal}") from cause
+                cause = cause.__cause__
+            raise
 
 
 def build_server(
@@ -621,6 +631,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         from evidentia_core.conmon import (
             derive_status,
             get_cadence,
+            migrate_deprecated_slugs,
             next_due,
         )
 
@@ -637,12 +648,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             raise ValueError(f"Could not parse state file {path}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ValueError(f"State file {path} must contain a mapping at top level")
+        refuse_newer_format(raw, str(path))
 
         today = _date.today()
         overdue: list[dict[str, str]] = []
         due_soon: list[dict[str, str]] = []
         current: list[dict[str, str]] = []
-        for slug, anchor_str in raw.items():
+        for slug, anchor_str in migrate_deprecated_slugs(raw).items():
             cadence = get_cadence(slug)
             if cadence is None:
                 continue  # unknown slugs surface in CLI, not here

@@ -38,6 +38,7 @@ from evidentia_core.models.tprm import (
     Vendor,
     VendorType,
 )
+from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.tprm.concentration import (
     SUPPORTED_DIMENSIONS,
     ConcentrationReport,
@@ -60,7 +61,7 @@ from evidentia_core.vendor_store import (
 from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -190,6 +191,8 @@ async def create_vendor(payload: Vendor) -> Vendor:
         vendor = payload.model_copy()
     try:
         save_vendor(vendor)
+    except NewerFormatError:
+        raise
     except (InvalidVendorIdError, ValueError) as exc:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
@@ -657,6 +660,8 @@ async def ingest_dd_questionnaire(
             json.dump(document, tmp)
             tmp_path = Path(tmp.name)
         completed: CompletedQuestionnaire = parse_completed_questionnaire(tmp_path)
+    except NewerFormatError as exc:
+        raise newer_request_data("The questionnaire") from exc
     except (ValueError, ImportError) as exc:
         # Unparseable / malformed questionnaire content. Use a generic
         # message (no path/internal leakage; F-V08-DAST-3 status

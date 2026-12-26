@@ -21,8 +21,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
+import typer
 from evidentia.cli.eval import app as eval_cli_app
 from evidentia_core.audit.provenance import (
     GenerationContext,
@@ -37,7 +39,7 @@ from evidentia_eval import (
     normalize_for_determinism,
     replay_equivalent,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 
 @pytest.fixture(autouse=True)
@@ -644,6 +646,29 @@ class TestRiskDeterminismFaithfulnessCLI:
             ],
         )
         assert result.exit_code == 1
+
+    def _run_with_clauses(self, tmp_path: Path, clauses: str) -> tuple[Result, MagicMock]:
+        """The result of the command, and the stand-in for the evaluation."""
+        gaps_file, ctx_file = self._make_minimal_fixture(tmp_path)
+        clauses_file = tmp_path / "clauses.yaml"
+        clauses_file.write_text(clauses, encoding="utf-8")
+        inputs = ["--context", str(ctx_file), "--gaps", str(gaps_file), "--source-clauses-file", str(clauses_file)]
+        with patch.object(DFAHarness, "run", side_effect=typer.Exit) as run:
+            result = CliRunner().invoke(eval_cli_app, ["risk-determinism", "--check-faithfulness", *inputs])
+        return result, run
+
+    def test_source_clauses_file_of_a_later_version_is_refused_by_name(self, tmp_path: Path) -> None:
+        unreadable, _ = self._run_with_clauses(tmp_path, "- not a mapping\n")
+        result, run = self._run_with_clauses(tmp_path, "schema_version: 2\nnist-800-53-rev5:AC-2: [Example]\n")
+        assert result.exit_code == unreadable.exit_code != 0
+        assert "clauses.yaml has schema_version 2" in result.stderr
+        assert "Upgrade Evidentia" in result.stderr
+        run.assert_not_called()
+
+    def test_source_clauses_file_may_name_the_first_format(self, tmp_path: Path) -> None:
+        result, run = self._run_with_clauses(tmp_path, "schema_version: 1\nnist-800-53-rev5:AC-2: [Example]\n")
+        assert result.exit_code == 0, result.stderr
+        assert [sample.source_clauses for sample in run.call_args.kwargs["samples"]] == [["Example"]]
 
     def test_check_faithfulness_passes_with_mocked_scoring(self, tmp_path: Path) -> None:
         """Happy path: --check-faithfulness + --source-clauses-file

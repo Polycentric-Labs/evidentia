@@ -1,0 +1,44 @@
+{
+ "annual_revenue": "10 to 50 million",
+ "components": [
+  {
+   "data_handled": [
+    "PII"
+   ],
+   "location": "Example region",
+   "name": "Example database",
+   "notes": "Example note",
+   "technology": "Example engine",
+   "type": "database"
+  },
+  {
+   "name": "Example website",
+   "technology": "Example framework",
+   "type": "web_app"
+  }
+ ],
+ "customer_count": 1000,
+ "data_classification": [
+  "PII",
+  "public"
+ ],
+ "employee_count": 50,
+ "existing_controls": [
+  "EX-1"
+ ],
+ "frameworks": [
+  "example-baseline"
+ ],
+ "hosting": "Example hosting",
+ "notes": "Prüfung abgeschlossen, 確認済み.",
+ "organization": "Example Corp",
+ "regulatory_requirements": [
+  "GDPR"
+ ],
+ "risk_tolerance": "low",
+ "system_description": "An invented system.",
+ "system_name": "Example System",
+ "threat_actors": [
+  "Outsider"
+ ]
+}

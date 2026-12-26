@@ -65,6 +65,19 @@ if TYPE_CHECKING:
 KSI_CATALOG_ID = "fedramp-ksi-2026"
 FRR_CATALOG_ID = "fedramp-frr-2026"
 
+#: Rule IDs that a released ``fedramp-frr-2026`` catalog had and that FedRAMP
+#: has removed since. A status file that still uses one keeps loading.
+REMOVED_FRR_IDS = frozenset(
+    {
+        "CDS-UTC-AAD",
+        "FRC-CLA-IVV",
+        "FRC-CLA-MFR",
+        "FRC-CLA-OFR",
+        "FRC-CLA-RFR",
+        "FRC-CSX-MOT",
+    }
+)
+
 _SCHEMA_DIR = Path(__file__).parent / "schemas"
 SDR_SCHEMA_PATH = _SCHEMA_DIR / "fedramp-security-decision-record-schema-2026-06-24.json"
 COMMON_SCHEMA_PATH = _SCHEMA_DIR / "fedramp-common-definitions-schema-2026-06-24.json"
@@ -158,13 +171,21 @@ def frr_coverage(status: KsiStatusDocument) -> KsiCoverage:
     )
 
 
+def removed_requirements(status: KsiStatusDocument) -> tuple[str, ...]:
+    """Return the file's rule IDs that only an earlier bundled catalog had."""
+    former = REMOVED_FRR_IDS.intersection(status.requirements)
+    if not former:
+        return ()
+    return tuple(sorted(former - {control.id for control in load_frr_catalog().controls}))
+
+
 def _validate_requirement_ids(status: KsiStatusDocument) -> None:
-    """Reject FRR IDs that are not in the bundled provider-facing catalog."""
+    """Reject FRR IDs that no released provider-facing catalog has had."""
     if not status.requirements:
         return
     catalog = load_frr_catalog()
     catalog_ids = {control.id for control in catalog.controls}
-    unknown = sorted(set(status.requirements) - catalog_ids)
+    unknown = sorted(set(status.requirements) - catalog_ids - REMOVED_FRR_IDS)
     if unknown:
         raise ValueError(
             f"unknown FRR requirement ID(s): {', '.join(unknown)}. "
@@ -196,11 +217,11 @@ def _render_cycle_statements(
     """Render SDR-CSX-KSI persistence-cycle statements from CONMON cadences."""
     if not entry.persistence_cycles:
         return []
-    from evidentia_core.conmon import get_cadence, next_due
+    from evidentia_core.conmon import get_cadence, next_due, resolve_slug_alias
 
     statements: list[str] = []
     for cycle in entry.persistence_cycles:
-        cadence = get_cadence(cycle.cadence_slug)
+        cadence = get_cadence(resolve_slug_alias(cycle.cadence_slug))
         if cadence is None:
             raise ValueError(
                 f"unknown CONMON cadence slug {cycle.cadence_slug!r} in "

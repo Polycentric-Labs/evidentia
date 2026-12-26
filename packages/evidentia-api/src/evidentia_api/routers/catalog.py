@@ -66,6 +66,7 @@ from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
     catalog_entry_sha256,
+    find_user_entry,
     load_user_manifest,
     resolve_catalog_path,
 )
@@ -89,6 +90,7 @@ from evidentia_api.errors import (
     RBAC_DENIED_403,
     api_error,
     error_responses,
+    log_newer_format,
 )
 from evidentia_api.rbac_dependency import require_role
 
@@ -241,7 +243,7 @@ async def license_info(framework_id: str) -> dict[str, object]:
     framework_id = _validate_framework_id(framework_id)
     bundled = load_manifest()
     user = load_user_manifest()
-    entry = user.get(framework_id) or bundled.get(framework_id)
+    entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         raise api_error(
             404,
@@ -599,6 +601,7 @@ def _catalog_failure(
     observation = transaction.observation
     if observation is None:
         raise exc
+    log_newer_format(exc)
     envelope = CatalogStorageErrorEnvelope.model_validate(
         {
             "code": observation.error_code,

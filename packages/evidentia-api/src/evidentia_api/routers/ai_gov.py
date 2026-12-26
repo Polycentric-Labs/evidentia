@@ -86,6 +86,7 @@ from evidentia_core.ai_governance.registry_store import (
 )
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.models.common import NON_BLANK_PATTERN
+from evidentia_core.schema_version import refuse_newer_format
 from evidentia_core.security import FileLock, atomic_write_text
 from fastapi import APIRouter, Header, Query
 from fastapi import Path as FastAPIPath
@@ -240,6 +241,8 @@ def _load_idempotency_store() -> dict[str, dict[str, str]]:
         return {}
     if not isinstance(raw, dict):
         return {}
+    # Without the keys a repeated request would register its system twice.
+    refuse_newer_format(raw, str(path))
     # Each entry: {key: {"body_hash": str, "system_id": str,
     # "recorded_at": isoformat-str}}. Legacy entries without
     # recorded_at are treated as epoch (will be pruned first by TTL).

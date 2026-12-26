@@ -1,0 +1,14 @@
+{
+ "cmmc-l2-triennial": "2026-01-01",
+ "dod-rmf-annual": "2026-01-02",
+ "fedramp-conmon-annual": "2026-01-03",
+ "fedramp-conmon-poam": "2026-01-04",
+ "fedramp-conmon-scans": "2026-08-03",
+ "glba-314-4-d-annual-penetration-test": "2026-01-06",
+ "glba-314-4-d-semiannual-vulnerability-assessment": "2026-01-07",
+ "irs-pub-1345-weekly-asv-scan": "2026-01-08",
+ "nerc-cip-007-r2-patch-evaluation": "2026-01-09",
+ "nist-800-53-rev5-ca7": "2026-01-10",
+ "occ-2026-13-model-risk": "2026-01-11",
+ "pci-dss-11-6-1-weekly": "2026-01-12"
+}

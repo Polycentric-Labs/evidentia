@@ -1,0 +1,117 @@
+{
+  "system_id": "018895a6-ff20-4b6b-be6e-f79ef6b576d2",
+  "descriptor": {
+    "name": "Example assistant",
+    "purpose": "An invented system. Prüfung abgeschlossen, 確認済み.",
+    "annex_iii_domain": "employment",
+    "decision_role": "automated",
+    "affects_natural_persons": true,
+    "interacts_with_natural_persons": true,
+    "generates_synthetic_content": true,
+    "is_prohibited_practice": true
+  },
+  "classification": {
+    "descriptor_name": "Example assistant",
+    "eu_ai_act_tier": "unacceptable",
+    "applicable_nist_ai_rmf_functions": [
+      "govern",
+      "map",
+      "measure",
+      "manage"
+    ],
+    "rationale": [
+      "Operator self-flagged is_prohibited_practice=True; Article 5 prohibitions apply (UNACCEPTABLE).",
+      "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+    ],
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests."
+  },
+  "provider": "Example Corp",
+  "owner": "owner@example.com",
+  "deployment_status": "in_development",
+  "linked_controls": [
+    "EX-1",
+    "EX-2"
+  ],
+  "last_assessed_at": "2026-07-01T08:00:00Z",
+  "created_at": "2026-08-17T12:00:01.123456Z",
+  "updated_at": "2026-08-17T12:00:03.123456Z",
+  "fips_199_categorization": {
+    "confidentiality_impact": "low",
+    "integrity_impact": "moderate",
+    "availability_impact": "high",
+    "overall": "high",
+    "rationale": "Prüfung abgeschlossen, 確認済み."
+  },
+  "ato_reference": {
+    "system_name": "Example System",
+    "authorizing_official": "Example Official",
+    "ato_date": "2026-01-15",
+    "expiry_date": "2029-01-15",
+    "ato_letter_uri": "https://example.com/ato",
+    "notes": "Prüfung abgeschlossen, 確認済み."
+  },
+  "ssp_reference": "https://example.com/ssp",
+  "omb_impact": "rights_impacting",
+  "omb_high_impact": {
+    "determination": "high_impact",
+    "bases": [
+      "civil_rights_liberties_privacy",
+      "essential_services_access",
+      "critical_government_resources",
+      "health_and_safety",
+      "critical_infrastructure",
+      "strategic_assets"
+    ],
+    "rationale": "Prüfung abgeschlossen, 確認済み.",
+    "practices": {
+      "pre_deployment_testing": {
+        "status": "implemented",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      },
+      "impact_assessment": {
+        "status": "in_progress",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      },
+      "ongoing_monitoring": {
+        "status": "not_started",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      },
+      "human_training": {
+        "status": "waived",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": {
+          "issued_on": "2026-06-01",
+          "issued_by": "official@example.com",
+          "justification": "Example justification.",
+          "last_certified_on": "2026-07-01",
+          "reported_to_omb_on": "2026-07-02"
+        }
+      },
+      "human_oversight": {
+        "status": "implemented",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      },
+      "remedies_and_appeals": {
+        "status": "in_progress",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      },
+      "public_feedback": {
+        "status": "not_started",
+        "notes": "Prüfung abgeschlossen, 確認済み.",
+        "last_reviewed": "2026-07-01",
+        "waiver": null
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+[
+ {
+  "description": "Prüfung abgeschlossen, 確認済み.",
+  "initiator": "initiator@example.com",
+  "name": "Example review",
+  "steps": [
+   {
+    "description": "Check the figures.",
+    "name": "Self-review",
+    "required_role": "Owner",
+    "sla_days": 7
+   },
+   {
+    "name": "Sign-off",
+    "required_role": "Director"
+   }
+  ],
+  "subject": "example-policy",
+  "template": "example-review-v1"
+ }
+]

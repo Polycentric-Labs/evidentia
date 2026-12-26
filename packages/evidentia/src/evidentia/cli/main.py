@@ -9,13 +9,16 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import Role
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from typer.core import TyperGroup
 
 from evidentia.cli import ai_gov as ai_gov_cmd
 from evidentia.cli import catalog as catalog_cmd
@@ -36,8 +39,24 @@ from evidentia.cli import risk as risk_cmd
 from evidentia.cli import tprm as tprm_cmd
 from evidentia.cli import traceability as traceability_cmd
 
+
+class _RootGroup(TyperGroup):
+    """The command tree, with a message in place of a traceback for data of a later version."""
+
+    def invoke(self, ctx: Any) -> Any:  # Typer does not export the class of this context.
+        try:
+            return super().invoke(ctx)
+        except Exception as error:
+            refusal = newer_format_refusal(error)
+            if refusal is None:
+                raise
+            typer.echo(f"Error: {refusal}", err=True)
+            raise typer.Exit(code=ExitCode.ERROR) from None
+
+
 app = typer.Typer(
     name="evidentia",
+    cls=_RootGroup,
     help=("Evidentia: open-source GRC tool for gap analysis, risk statements, and compliance automation."),
     no_args_is_help=True,
     rich_markup_mode="rich",
@@ -256,10 +275,17 @@ def _global_options(
     # CLI flag > env var > yaml > built-in default.
     from pathlib import Path
 
-    from evidentia_core.config import load_config
+    from evidentia_core.config import EvidentiaConfig, load_config
 
     explicit_path = Path(config.name) if config is not None else None
-    cfg = load_config(explicit_path)
+    try:
+        cfg = load_config(explicit_path)
+    except NewerFormatError as refusal:
+        # These commands do not use the file, and they help to sort out an old installation.
+        if ctx.invoked_subcommand not in ("version", "doctor", "init"):
+            raise
+        typer.echo(f"Warning: {refusal}", err=True)
+        cfg = EvidentiaConfig()
     ctx.obj = {"config": cfg, "offline": offline, "json_logs": json_logs}
     if cfg.source_path is not None:
         logging.getLogger("evidentia.config").debug("Loaded config from %s", cfg.source_path)

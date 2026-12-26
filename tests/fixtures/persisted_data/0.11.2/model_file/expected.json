@@ -1,0 +1,88 @@
+{
+ "evidence_refs": [
+  {
+   "artifact_id": "example-artifact",
+   "collected_at": "2026-08-17T12:00:01.123456Z",
+   "file_path": "reports/example.pdf",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "sigstore_bundle_path": "reports/example.pdf.sigstore.json",
+   "title": "Example report"
+  }
+ ],
+ "inputs": [
+  {
+   "data_classification": "internal",
+   "name": "Example input",
+   "refresh_cadence": "monthly",
+   "source_system": "example-system",
+   "transformation": "Average per month"
+  }
+ ],
+ "last_validation_date": "2026-03-01",
+ "methodology": "ml",
+ "name": "Example Model 2",
+ "next_validation_due": "2027-03-01",
+ "notes": "Prüfung abgeschlossen, 確認済み.",
+ "outputs": [
+  {
+   "decision_type": "advice",
+   "downstream_consumers": [
+    "example-report"
+   ],
+   "name": "Example score"
+  }
+ ],
+ "owner": "owner@example.com",
+ "purpose": "An invented model.",
+ "retirement_plan": "Replace in 2028.",
+ "tier": "tier_2",
+ "validation_findings": [
+  {
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "detected_at": "2026-03-01",
+   "id": "cf2b2c08-ba4c-4acf-83cd-009b069fb445",
+   "remediated_at": "2026-08-01",
+   "remediation_due_date": "2026-09-01",
+   "remediation_plan": "Retrain the model.",
+   "severity": "high",
+   "status": "remediated",
+   "title": "Finding 1"
+  },
+  {
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "detected_at": "2026-03-01",
+   "id": "42f2c4a2-0ee3-4aa6-bb10-064da8bf8531",
+   "remediated_at": "2026-08-01",
+   "remediation_due_date": "2026-09-01",
+   "remediation_plan": "Retrain the model.",
+   "severity": "medium",
+   "status": "accepted",
+   "title": "Finding 2"
+  },
+  {
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "detected_at": "2026-03-01",
+   "id": "926a01ba-1f34-4dec-8d24-c67c1029a2ca",
+   "remediated_at": "2026-08-01",
+   "remediation_due_date": "2026-09-01",
+   "remediation_plan": "Retrain the model.",
+   "severity": "low",
+   "status": "deferred",
+   "title": "Finding 3"
+  },
+  {
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "detected_at": "2026-03-01",
+   "id": "06dc1c67-69df-466a-a047-d7820529eaac",
+   "remediated_at": "2026-08-01",
+   "remediation_due_date": "2026-09-01",
+   "remediation_plan": "Retrain the model.",
+   "severity": "high",
+   "status": "open",
+   "title": "Finding 4"
+  }
+ ],
+ "vendor_id": "example-vendor",
+ "vendor_or_internal": "vendor"
+}

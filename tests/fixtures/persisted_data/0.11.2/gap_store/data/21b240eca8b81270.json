@@ -1,0 +1,83 @@
+{
+  "id": "f98b8636-7f60-43ae-aaa9-16eb25cc55fe",
+  "organization": "Example Corp",
+  "frameworks_analyzed": [
+    "example-baseline",
+    "soc2-tsc"
+  ],
+  "analyzed_at": "2026-08-17T12:00:11.123456Z",
+  "total_controls_required": 10,
+  "total_controls_in_inventory": 4,
+  "total_gaps": 1,
+  "critical_gaps": 5,
+  "high_gaps": 4,
+  "medium_gaps": 3,
+  "low_gaps": 2,
+  "informational_gaps": 1,
+  "coverage_percentage": 66.7,
+  "gaps": [
+    {
+      "id": "8a2ec949-c759-43ca-a5e4-9576cbb574d6",
+      "framework": "example-baseline",
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "control_description": "An invented control.",
+      "control_family": "Access control",
+      "gap_severity": "high",
+      "implementation_status": "missing",
+      "gap_description": "Reviews are late. Prüfung abgeschlossen, 確認済み.",
+      "status": "in_progress",
+      "equivalent_controls_in_inventory": [
+        "EX-7"
+      ],
+      "cross_framework_value": [
+        "example-baseline:EX-7"
+      ],
+      "remediation_guidance": "Keep the signed record.",
+      "implementation_effort": "medium",
+      "priority_score": 7.25,
+      "jira_issue_key": "EXAMPLE-1",
+      "servicenow_ticket_id": "INC0000001",
+      "poam_milestones": [
+        {
+          "id": "fdf67868-548c-4da5-9c13-5bb049e7e6f4",
+          "target_date": "2026-09-01",
+          "description": "Step 1. Prüfung abgeschlossen, 確認済み.",
+          "status": "completed",
+          "evidence_ref": "evidence-1",
+          "created_at": "2026-08-17T12:00:08.123456Z",
+          "updated_at": "2026-08-17T12:00:09.123456Z",
+          "owner": "owner@example.com",
+          "reviewer": "reviewer@example.com"
+        }
+      ],
+      "created_at": "2026-08-17T12:00:10.123456Z",
+      "remediated_at": "2026-08-01T09:30:00Z",
+      "assigned_to": "owner@example.com",
+      "tags": [
+        "example",
+        "quarterly"
+      ]
+    }
+  ],
+  "efficiency_opportunities": [
+    {
+      "control_id": "EX-2",
+      "control_title": "Example control 2",
+      "frameworks_satisfied": [
+        "example-baseline",
+        "soc2-tsc"
+      ],
+      "framework_count": 2,
+      "total_gaps_closed": 3,
+      "implementation_effort": "low",
+      "value_score": 1.5
+    }
+  ],
+  "prioritized_roadmap": [
+    "EX-2"
+  ],
+  "inventory_source": "example-inventory.yaml",
+  "evidentia_version": "0.11.2",
+  "notes": "Prüfung abgeschlossen, 確認済み."
+}

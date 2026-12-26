@@ -1,0 +1,20 @@
+{
+  "id": "ba5b3cb9-bb8b-4e1f-8a8f-24579e0d4d77",
+  "name": "Example Vendor 5",
+  "type": "cloud_provider",
+  "criticality_tier": "critical",
+  "relationship_owner": "owner@example.com",
+  "region": null,
+  "contract_start_date": "2026-01-01",
+  "contract_end_date": null,
+  "last_due_diligence_review": null,
+  "next_review_due": null,
+  "regulatory_classification": [],
+  "fourth_parties": [],
+  "residual_risk_score": 0,
+  "notes": null,
+  "evidence_refs": [],
+  "created_at": "2026-08-17T12:00:12.123456Z",
+  "updated_at": "2026-08-17T12:00:21.123456Z",
+  "evidentia_version": "0.13.3"
+}

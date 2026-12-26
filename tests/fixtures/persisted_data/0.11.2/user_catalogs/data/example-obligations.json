@@ -1,0 +1,60 @@
+{
+  "framework_name": "Example catalog",
+  "version": "1.0",
+  "source": "https://example.com/example-obligations",
+  "category": "obligation",
+  "regime": {
+    "jurisdiction": "Example state",
+    "effective_date": "2026-01-01",
+    "amendments": [
+      "Example amendment"
+    ],
+    "subject_rights": [
+      "access",
+      "delete",
+      "correct",
+      "portability",
+      "opt-out-sale",
+      "opt-out-sharing",
+      "opt-out-profiling",
+      "limit-sensitive",
+      "appeal",
+      "restrict-processing",
+      "object",
+      "non-discrimination"
+    ],
+    "data_minimization_required": true,
+    "dpia_required": true,
+    "breach_notification_threshold_days": 30,
+    "breach_notification_to_subjects": true,
+    "private_right_of_action": true,
+    "cure_period_days": 60,
+    "applicability_revenue_threshold_usd": 25000000,
+    "applicability_record_threshold": 100000,
+    "applicability_revenue_share_from_data": 0.5,
+    "regulator": "Example regulator",
+    "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+  },
+  "obligations": [
+    {
+      "id": "EXAMPLE-1",
+      "title": "Example obligation",
+      "description": "An invented obligation. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+      "citation": "Example Code 1",
+      "category": "notice",
+      "applies_to": [
+        "controller"
+      ],
+      "references": [
+        "https://example.com/obligation"
+      ],
+      "placeholder": true
+    }
+  ],
+  "tier": "C",
+  "license_required": true,
+  "license_terms": "Example terms",
+  "license_url": "https://example.com/license",
+  "placeholder": true,
+  "framework_id": "example-obligations"
+}

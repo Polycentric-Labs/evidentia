@@ -1,0 +1,27 @@
+{
+  "id": "9c63b884-9071-4310-8ef7-dc0bf429561e",
+  "name": "Example metric 1",
+  "description": "An invented metric.",
+  "kind": "kri",
+  "direction": "higher_is_worse",
+  "unit": "percent",
+  "owner_email": "owner@example.com",
+  "warning_threshold": 5.5,
+  "critical_threshold": 10.0,
+  "observations": [
+    {
+      "observed_at": "2026-05-01",
+      "value": 4.125,
+      "note": "Prüfung abgeschlossen, 確認済み."
+    },
+    {
+      "observed_at": "2026-06-01",
+      "value": -1e-7,
+      "note": "Small and negative"
+    }
+  ],
+  "notes": "Prüfung abgeschlossen, 確認済み.",
+  "created_at": "2026-08-17T12:00:01.123456Z",
+  "updated_at": "2026-08-17T12:00:03.123456Z",
+  "evidentia_version": "0.12.1"
+}

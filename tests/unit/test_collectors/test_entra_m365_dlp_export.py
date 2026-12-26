@@ -277,12 +277,24 @@ def test_missing_selected_fields_are_input_errors_even_on_final_rule(section: st
         parse_dlp_export(json.dumps(value), format="evidentia-dlp-v1")
 
 
-@pytest.mark.parametrize("value", [True, "1", 1.0, 0, 2, None])
+@pytest.mark.parametrize("value", [True, "1", 1.0, 0, None])
 def test_schema_version_is_strict(value: object) -> None:
     data = envelope()
     data["schema_version"] = value
     with pytest.raises(EntraM365InputError, match=r"^invalid_field$"):
         parse_dlp_export(json.dumps(data), format="evidentia-dlp-v1")
+
+
+def test_a_later_schema_version_keeps_the_code_and_names_the_version() -> None:
+    data = envelope()
+    data["schema_version"] = 2
+    with pytest.raises(EntraM365InputError) as refusal:
+        parse_dlp_export(json.dumps(data), format="evidentia-dlp-v1")
+    assert refusal.value.code == "invalid_field"
+    assert str(refusal.value) == (
+        "The DLP export has schema_version 2, which this version of Evidentia does not know. "
+        "Upgrade Evidentia to read it."
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,57 @@
+certification_package_overview_uri: https://example.com/fedramp/cpo.json
+document_version: 1.0.0
+source: Example team
+indicators:
+  KSI-CED-RAT:
+    status: Partially Implemented
+    implementation:
+      - Prüfung abgeschlossen, 確認済み.
+    validation:
+      - The dashboard is reviewed every month.
+    assessment:
+      - An assessor sampled the records.
+    tests:
+      - example-test
+    evidence:
+      - evidence_type: Log
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Report
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Screenshot
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Configuration
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Policy
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Procedure
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+      - evidence_type: Audit Record
+        description: Example evidence
+        location: https://example.com/evidence
+        text: Example text
+        last_updated: 2026-07-01
+    persistence_cycles:
+      - cadence_slug: fedramp-conmon-scans
+        note: Example note
+      - cadence_slug: occ-2026-13a-model-risk
+  KSI-CMT-LMC: {status: Implemented, implementation: [Done.]}
+  KSI-CMT-RMV: {status: Partially Implemented, implementation: [Done.]}
+  KSI-CMT-RVP: {status: Not Implemented, implementation: [Done.]}

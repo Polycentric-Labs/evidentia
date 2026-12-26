@@ -1,0 +1,29 @@
+{
+  "id": "d3c02e91-40f1-467f-aa92-efb85555f79e",
+  "title": "Example evidence 5",
+  "description": null,
+  "evidence_type": "audit_report",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:07.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 4
+  },
+  "content_hash": null,
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "unknown",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {},
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

@@ -35,13 +35,14 @@ from evidentia_core.gap_store import (
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.gap_diff import GapDiff
 from evidentia_core.ocsf.finding_mapping import OCSFMappingError
+from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
 )
 from fastapi import APIRouter, Response
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import (
     GAP_EXPORT_FORMATS,
@@ -209,6 +210,10 @@ async def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
 
         try:
             inventory = load_inventory(inventory_source)
+        except NewerFormatError as e:
+            raise newer_request_data(
+                "The inventory", field="inventory_content" if payload.inventory_content else "inventory_path"
+            ) from e
         except (FileNotFoundError, ValueError, yaml.YAMLError, csv.Error, KeyError, TypeError, AttributeError) as e:
             # Use 400 (not 422) for runtime body-content validation
             # errors — the F-V08-DAST-3 status normalization. 422 stays
@@ -234,6 +239,8 @@ async def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
 
         try:
             report = GapAnalyzer().analyze(inventory, payload.frameworks)
+        except NewerFormatError:
+            raise
         except ValueError as e:
             # An unknown framework id surfaced as a 500 (v0.13.0 review).
             raise api_error(400, "invalid_field", str(e), field="frameworks") from e
@@ -417,6 +424,7 @@ async def get_reports() -> dict[str, object]:
     for path in list_reports():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            refuse_newer_format(data, "The report")
             entries.append(
                 {
                     "key": path.stem,

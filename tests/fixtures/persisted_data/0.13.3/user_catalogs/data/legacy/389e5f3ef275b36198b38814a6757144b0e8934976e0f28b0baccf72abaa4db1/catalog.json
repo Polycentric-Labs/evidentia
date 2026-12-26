@@ -1,0 +1,14 @@
+{
+  "framework_id": "example-retired",
+  "framework_name": "Example headings",
+  "version": "1.0",
+  "source": "https://example.com",
+  "status": "retired",
+  "controls": [
+    {
+      "id": "EX-1",
+      "title": "Example heading",
+      "description": "Example heading"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from collections import Counter
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal, cast
 
+from evidentia_core.schema_version import NewerFormatError, refuse_later_version
 from pydantic import ValidationError
 
 from ._contracts import (
@@ -33,6 +34,15 @@ _POLICY_FIELDS = ("Guid", "Name", "Mode", "DistributionStatus", "Workload", "Ena
 _RULE_FIELDS = ("Guid", "Policy", "ParentPolicyName", "Mode", "Workload", "Disabled", "IsValid")
 _TEST_MODES = ("TestWithNotifications", "TestWithoutNotifications")
 type _ConfigurationState = Literal["disabled", "test", "configured_enforce", "unknown"]
+
+
+class NewerDlpExportError(EntraM365InputError, NewerFormatError):
+    """An export of a later version: the public code, and the reason as the text."""
+
+    def __init__(self, refusal: NewerFormatError) -> None:
+        super().__init__("invalid_field")
+        self.args = refusal.args
+        self.public = refusal.public
 
 
 def _provider_records(value: JsonValue, fields: tuple[str, ...]) -> list[JsonValue]:
@@ -79,6 +89,11 @@ def parse_dlp_export(content: str, *, format: DlpFormat) -> EntraM365DlpExport:
             "policies": _provider_records(value.get("dlp_compliance_policies"), _POLICY_FIELDS),
             "rules": _provider_records(value.get("dlp_compliance_rules"), _RULE_FIELDS),
         }
+    if isinstance(value, dict):
+        try:
+            refuse_later_version(value.get("schema_version"), 1, "The DLP export")
+        except NewerFormatError as refusal:
+            raise NewerDlpExportError(refusal) from None
     try:
         return EntraM365DlpExport.model_validate(value)
     except ValidationError:

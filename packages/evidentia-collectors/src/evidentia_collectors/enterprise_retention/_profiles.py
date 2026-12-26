@@ -12,6 +12,8 @@ from pathlib import Path, PureWindowsPath
 from typing import Literal, Never
 from urllib.parse import urlsplit
 
+from evidentia_core.schema_version import NewerFormatError, refuse_later_version
+
 from ._contracts import ProviderName
 from ._credentials import CredentialResolver, EnvironmentCredentialResolver, checked_provider, checked_reference
 from ._parsing import parse_strict_json
@@ -609,7 +611,10 @@ def load_profile_registry(path: Path) -> ProfileRegistry:
     try:
         source = _local_path(path)
         value = parse_strict_json(_read_file(source, limit=PROFILE_FILE_LIMIT), max_bytes=PROFILE_FILE_LIMIT)
-        if type(value) is not dict or set(value) != {"schema_version", "profiles"}:
+        if type(value) is not dict:
+            raise ProfileError()
+        refuse_later_version(value.get("schema_version"), PROFILE_SCHEMA, "The enterprise retention profile file")
+        if set(value) != {"schema_version", "profiles"}:
             raise ProfileError()
         if value["schema_version"] != PROFILE_SCHEMA:
             raise ProfileError()
@@ -617,5 +622,7 @@ def load_profile_registry(path: Path) -> ProfileRegistry:
         if type(profiles) is not list or len(profiles) > 32:
             raise ProfileError()
         return ProfileRegistry(tuple(_profile_from_json(item, base=source.parent) for item in profiles))
+    except NewerFormatError:
+        raise
     except (OSError, ValueError, TypeError):
         raise ProfileError() from None

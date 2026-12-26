@@ -1,0 +1,40 @@
+{
+  "system_id": "65c0be2d-c51f-48d7-9b13-5fd5251e7d4a",
+  "descriptor": {
+    "name": "Example chat",
+    "purpose": "An invented system.",
+    "annex_iii_domain": "none",
+    "decision_role": "advisory",
+    "affects_natural_persons": false,
+    "interacts_with_natural_persons": true,
+    "generates_synthetic_content": false,
+    "is_prohibited_practice": false
+  },
+  "classification": {
+    "descriptor_name": "Example chat",
+    "eu_ai_act_tier": "limited",
+    "applicable_nist_ai_rmf_functions": [
+      "map",
+      "govern",
+      "measure",
+      "manage"
+    ],
+    "rationale": [
+      "Transparency obligations apply: Article 50.1 (interacts with natural persons) (LIMITED).",
+      "Advisory/hybrid decision-role; MAP + GOVERN prioritized (human-in-the-loop reduces measurement urgency)."
+    ],
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests."
+  },
+  "provider": "Example Corp",
+  "owner": "owner@example.com",
+  "deployment_status": "proposed",
+  "linked_controls": [],
+  "last_assessed_at": null,
+  "created_at": "2026-08-17T12:00:31.123456Z",
+  "updated_at": "2026-08-17T12:00:33.123456Z",
+  "fips_199_categorization": null,
+  "ato_reference": null,
+  "ssp_reference": null,
+  "omb_impact": null,
+  "omb_high_impact": null
+}

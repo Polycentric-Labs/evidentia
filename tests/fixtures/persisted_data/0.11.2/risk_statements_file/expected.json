@@ -1,0 +1,202 @@
+[
+ {
+  "accepted": true,
+  "asset": "Example database",
+  "estimated_remediation_effort": "two weeks",
+  "framework_mappings": [
+   "example-baseline:EX-2"
+  ],
+  "generated_at": "2026-08-17T12:00:02.123456Z",
+  "generated_by": "example-generator",
+  "generation_context": {
+   "attempts": 2,
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "generated_at": "2026-08-17T12:00:01.123456Z",
+   "instructor_max_retries": 4,
+   "model": "example-model",
+   "prompt_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "run_id": "01J00000000000000000000000",
+   "temperature": 0.25
+  },
+  "id": "1e268cec-936c-4269-a25b-3fb2de1a4f93",
+  "impact": "very_high",
+  "impact_rationale": "Example rationale.",
+  "likelihood": "very_high",
+  "likelihood_rationale": "Example rationale.",
+  "model_inventory_ref": "example-model-record",
+  "model_used": "example-model",
+  "predisposing_conditions": [
+   "Shared accounts"
+  ],
+  "reasoning_trace": {
+   "claims": [
+    {
+     "claim": "Reviews are late.",
+     "clause_citations": [
+      "EX-2"
+     ],
+     "confidence": 0.75
+    }
+   ],
+   "methodology": "example",
+   "overall_confidence": 0.5
+  },
+  "recommended_controls": [
+   "EX-2"
+  ],
+  "remediation_priority": 2,
+  "remediation_steps": [
+   "Review access every quarter."
+  ],
+  "reviewed_at": "2026-08-02T00:00:00Z",
+  "reviewed_by": "reviewer@example.com",
+  "risk_description": "An invented risk. Prüfung abgeschlossen, 確認済み.",
+  "risk_level": "critical",
+  "source_gap_id": "fd9b47b7-936e-4a1d-ab61-6924e42b4865",
+  "tags": [
+   "example"
+  ],
+  "threat_event": "Unauthorized access",
+  "threat_source": "Outsider",
+  "treatment": "mitigate",
+  "treatment_rationale": "Agreed in the example review.",
+  "vulnerability": "Late access reviews"
+ },
+ {
+  "accepted": false,
+  "asset": "Example database",
+  "estimated_remediation_effort": null,
+  "framework_mappings": [],
+  "generated_at": "2026-08-17T12:00:03.123456Z",
+  "generated_by": "evidentia-ai",
+  "generation_context": null,
+  "id": "8993bc76-e31e-4aa5-8ef2-c53359861928",
+  "impact": "high",
+  "impact_rationale": "Example rationale.",
+  "likelihood": "high",
+  "likelihood_rationale": "Example rationale.",
+  "model_inventory_ref": null,
+  "model_used": null,
+  "predisposing_conditions": [],
+  "reasoning_trace": null,
+  "recommended_controls": [
+   "EX-2"
+  ],
+  "remediation_priority": 2,
+  "remediation_steps": [],
+  "reviewed_at": null,
+  "reviewed_by": null,
+  "risk_description": "An invented risk. Prüfung abgeschlossen, 確認済み.",
+  "risk_level": "high",
+  "source_gap_id": null,
+  "tags": [],
+  "threat_event": "Unauthorized access",
+  "threat_source": "Outsider",
+  "treatment": "accept",
+  "treatment_rationale": null,
+  "vulnerability": "Late access reviews"
+ },
+ {
+  "accepted": false,
+  "asset": "Example database",
+  "estimated_remediation_effort": null,
+  "framework_mappings": [],
+  "generated_at": "2026-08-17T12:00:04.123456Z",
+  "generated_by": "evidentia-ai",
+  "generation_context": null,
+  "id": "3f450b0c-62f0-4a26-9a62-918cccc2fed2",
+  "impact": "moderate",
+  "impact_rationale": "Example rationale.",
+  "likelihood": "moderate",
+  "likelihood_rationale": "Example rationale.",
+  "model_inventory_ref": null,
+  "model_used": null,
+  "predisposing_conditions": [],
+  "reasoning_trace": null,
+  "recommended_controls": [
+   "EX-2"
+  ],
+  "remediation_priority": 2,
+  "remediation_steps": [],
+  "reviewed_at": null,
+  "reviewed_by": null,
+  "risk_description": "An invented risk. Prüfung abgeschlossen, 確認済み.",
+  "risk_level": "medium",
+  "source_gap_id": null,
+  "tags": [],
+  "threat_event": "Unauthorized access",
+  "threat_source": "Outsider",
+  "treatment": "transfer",
+  "treatment_rationale": null,
+  "vulnerability": "Late access reviews"
+ },
+ {
+  "accepted": false,
+  "asset": "Example database",
+  "estimated_remediation_effort": null,
+  "framework_mappings": [],
+  "generated_at": "2026-08-17T12:00:05.123456Z",
+  "generated_by": "evidentia-ai",
+  "generation_context": null,
+  "id": "3d9d661e-5307-4e48-b75a-1c0ec8c124b6",
+  "impact": "low",
+  "impact_rationale": "Example rationale.",
+  "likelihood": "low",
+  "likelihood_rationale": "Example rationale.",
+  "model_inventory_ref": null,
+  "model_used": null,
+  "predisposing_conditions": [],
+  "reasoning_trace": null,
+  "recommended_controls": [
+   "EX-2"
+  ],
+  "remediation_priority": 2,
+  "remediation_steps": [],
+  "reviewed_at": null,
+  "reviewed_by": null,
+  "risk_description": "An invented risk. Prüfung abgeschlossen, 確認済み.",
+  "risk_level": "low",
+  "source_gap_id": null,
+  "tags": [],
+  "threat_event": "Unauthorized access",
+  "threat_source": "Outsider",
+  "treatment": "avoid",
+  "treatment_rationale": null,
+  "vulnerability": "Late access reviews"
+ },
+ {
+  "accepted": false,
+  "asset": "Example database",
+  "estimated_remediation_effort": null,
+  "framework_mappings": [],
+  "generated_at": "2026-08-17T12:00:06.123456Z",
+  "generated_by": "evidentia-ai",
+  "generation_context": null,
+  "id": "9026cd38-b333-4b60-9958-eb733692f054",
+  "impact": "very_low",
+  "impact_rationale": "Example rationale.",
+  "likelihood": "very_low",
+  "likelihood_rationale": "Example rationale.",
+  "model_inventory_ref": null,
+  "model_used": null,
+  "predisposing_conditions": [],
+  "reasoning_trace": null,
+  "recommended_controls": [
+   "EX-2"
+  ],
+  "remediation_priority": 2,
+  "remediation_steps": [],
+  "reviewed_at": null,
+  "reviewed_by": null,
+  "risk_description": "An invented risk. Prüfung abgeschlossen, 確認済み.",
+  "risk_level": "informational",
+  "source_gap_id": null,
+  "tags": [],
+  "threat_event": "Unauthorized access",
+  "threat_source": "Outsider",
+  "treatment": "pending",
+  "treatment_rationale": null,
+  "vulnerability": "Late access reviews"
+ }
+]

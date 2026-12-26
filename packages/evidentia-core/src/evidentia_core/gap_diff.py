@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 
+from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.models.gap import (
     ControlGap,
     GapAnalysisReport,
@@ -45,17 +46,28 @@ from evidentia_core.models.gap_diff import (
 logger = logging.getLogger(__name__)
 
 
-def _gap_key(gap: ControlGap) -> tuple[str, str]:
+def _current_framework_ids(*reports: GapAnalysisReport) -> dict[str, str]:
+    """Map each framework id in the reports to the id it has today.
+
+    A stored report keeps the id a framework had at the time of the
+    analysis, and a renamed framework is still the same framework.
+    """
+    ids = {framework for report in reports for framework in report.frameworks_analyzed}
+    ids.update(gap.framework for report in reports for gap in report.gaps)
+    return {framework: resolve_framework_id_alias(framework) for framework in ids}
+
+
+def _gap_key(gap: ControlGap, framework_ids: dict[str, str]) -> tuple[str, str]:
     """Canonical identity key for a gap across reports.
 
-    Framework + control_id is the right level — ``gap.id`` is a UUID
+    Framework + control_id is the right level: ``gap.id`` is a UUID
     that changes between reports even when they describe the same gap.
     Using normalized form so ``AC-2(1)`` in base and ``ac-2.1`` in head
     match correctly.
     """
     from evidentia_core.models.catalog import _normalize_control_id
 
-    return (gap.framework, _normalize_control_id(gap.control_id))
+    return (framework_ids[gap.framework], _normalize_control_id(gap.control_id))
 
 
 def _is_open(gap: ControlGap) -> bool:
@@ -99,26 +111,29 @@ def compute_gap_diff(
         third, closed fourth, unchanged last.
     """
     # Index both sides by (framework, control_id) normalized key
-    base_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in base.gaps if _is_open(g)}
-    head_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in head.gaps if _is_open(g)}
+    framework_ids = _current_framework_ids(base, head)
+    base_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g, framework_ids): g for g in base.gaps if _is_open(g)}
+    head_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g, framework_ids): g for g in head.gaps if _is_open(g)}
 
-    missing_from_head = sorted(set(base.frameworks_analyzed) - set(head.frameworks_analyzed))
+    analyzed_by_head = {framework_ids[framework] for framework in head.frameworks_analyzed}
+    missing_from_head = sorted({framework_ids[framework] for framework in base.frameworks_analyzed} - analyzed_by_head)
 
     all_keys = set(base_by_key) | set(head_by_key)
     entries: list[GapDiffEntry] = []
 
     for key in all_keys:
+        framework, _ = key
         base_gap = base_by_key.get(key)
         head_gap = head_by_key.get(key)
 
         if base_gap is not None and head_gap is None:
-            if base_gap.framework in missing_from_head:
+            if framework in missing_from_head:
                 # Nobody looked, which is not the same as fixed.
                 continue
             # Gap fixed.
             entries.append(
                 GapDiffEntry(
-                    framework=base_gap.framework,
+                    framework=framework,
                     control_id=base_gap.control_id,
                     control_title=base_gap.control_title,
                     status="closed",
@@ -134,7 +149,7 @@ def compute_gap_diff(
             # Regression — new gap.
             entries.append(
                 GapDiffEntry(
-                    framework=head_gap.framework,
+                    framework=framework,
                     control_id=head_gap.control_id,
                     control_title=head_gap.control_title,
                     status="opened",
@@ -158,7 +173,7 @@ def compute_gap_diff(
                 status = "unchanged"
             entries.append(
                 GapDiffEntry(
-                    framework=head_gap.framework,
+                    framework=framework,
                     control_id=head_gap.control_id,
                     control_title=head_gap.control_title,
                     status=status,
@@ -196,7 +211,7 @@ def compute_gap_diff(
         unchanged=sum(1 for e in entries if e.status == "unchanged"),
     )
 
-    frameworks = sorted(set(base.frameworks_analyzed) | set(head.frameworks_analyzed))
+    frameworks = sorted({framework_ids[fw] for fw in (*base.frameworks_analyzed, *head.frameworks_analyzed)})
 
     logger.info(
         "Gap diff: +%d opened, -%d closed, ▲%d sev-up, ▼%d sev-down, %d unchanged",

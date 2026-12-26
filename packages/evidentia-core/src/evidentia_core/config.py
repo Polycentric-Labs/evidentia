@@ -37,6 +37,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from evidentia_core.schema_version import without_format_number
+
 logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "evidentia.yaml"
@@ -181,6 +183,7 @@ def _parse_config_file(path: Path, *, expand_env: bool) -> EvidentiaConfig:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must contain a YAML mapping at the top level")
+    raw = without_format_number(raw, str(path))
     if expand_env:
         raw = _expand_env_vars(raw)
     cfg = EvidentiaConfig.model_validate(raw)

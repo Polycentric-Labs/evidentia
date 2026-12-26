@@ -35,6 +35,7 @@ from pathlib import Path
 from platformdirs import user_data_dir
 
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -175,6 +176,7 @@ def save_report(
         report.frameworks_analyzed,
     )
     out_path = store / f"{key}.json"
+    refuse_to_replace_newer(out_path)
     out_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     logger.debug("Saved gap report: %s", out_path)
     return out_path

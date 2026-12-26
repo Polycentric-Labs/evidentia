@@ -172,7 +172,8 @@ ladder" the `security-review-*.md` docs reference — is:
 
 1. **Tell users to pin to the last good version:**
    `pip install evidentia==X.Y.Z-1` (the prior patch). This is the
-   immediate user-facing mitigation and needs no maintainer action.
+   immediate user-facing mitigation and needs no maintainer action. Say
+   in the same message what to do with stored data (see below).
 2. **Yank the bad version's artifacts on PyPI** (§4). Yank ≠ delete;
    cosign + Rekor signatures stay valid; pinned installs of the bad
    version still resolve (§2).
@@ -184,6 +185,25 @@ ladder" the `security-review-*.md` docs reference — is:
 This is forward-only by construction: every step either changes
 availability metadata (yank, GHCR tag) or adds a new release. Nothing is
 rewritten.
+
+### Stored data when a user goes back
+
+A pin changes the code, not the files that the bad version has already
+written. [Going back is not supported for stored data](../api-stability.md#persisted-data):
+the earlier version may refuse those records or leave them out of a list.
+Users therefore need this advice together with the pin:
+
+- **Before an upgrade**, copy the stores. The linked section names their
+  folders.
+- **When going back**, stop Evidentia, move the present stores to another
+  place, and restore the copy from before the upgrade. Records made since
+  then are only in the stores that were moved.
+- **Without such a copy**, leave the stores as they are and wait for the
+  new patch.
+
+The new patch must read what the bad version wrote. If it takes back a
+field that the bad version added, it still has to accept that field in
+stored records.
 
 ### Why there is no auto-yank-on-smoke
 
@@ -439,7 +459,8 @@ Match the channel to the severity:
 - **Pin-to-last-good guidance.** For an actively-harmful release, the
   immediate user message is `pip install evidentia==X.Y.Z-1` (or
   `docker pull …:vX.Y.Z-1`) while the patch is prepared — this needs no
-  maintainer action and is the fastest mitigation.
+  maintainer action and is the fastest mitigation. Add the advice on
+  stored data (§3).
 
 ---
 
@@ -453,6 +474,7 @@ Match the channel to the severity:
 | Cosmetic Release-notes error | Correct in next release's notes + CHANGELOG | Try to edit the published Release (barred, §1) |
 | Smoke test fails at release | Nothing to roll back — `build` failed pre-publish | Add auto-yank on smoke (§3) |
 | Pinned consumer of bad version | They keep working by design (PEP 592, §2) | Expect yank to break their pin |
+| User goes back to the last good version | Restore the stores from before the upgrade (§3) | Expect the earlier version to read newer records |
 
 **Invariants:** tags are immutable and signature-required (§1) ·
 Immutable Releases is on (§1) · yank ≠ delete and preserves provenance

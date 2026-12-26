@@ -131,6 +131,11 @@ requirements:                      # v0.12 — SDR-CSO-FRR (MUST); optional key,
   last-completed and next-due dates.
 - **`--last-updated`** pins the SDR metadata timestamp for
   deterministic snapshots; it defaults to now (UTC).
+- **Status files from an earlier release** keep loading. If FedRAMP has
+  removed a rule that your file addresses, the command names it in a
+  warning. Your statements still go into the SDR, and the coverage count
+  ignores them. A renamed `cadence_slug` works until the release that the
+  [deprecation calendar](deprecation-calendar.md) gives for its removal.
 
 ## Where the schemas and catalog come from (provenance)
 

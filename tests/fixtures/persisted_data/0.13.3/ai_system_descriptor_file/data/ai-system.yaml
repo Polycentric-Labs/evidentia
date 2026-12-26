@@ -1,0 +1,8 @@
+name: Example assistant
+purpose: An invented system. Prüfung abgeschlossen, 確認済み.
+annex_iii_domain: employment
+decision_role: automated
+affects_natural_persons: true
+interacts_with_natural_persons: true
+generates_synthetic_content: true
+is_prohibited_practice: true

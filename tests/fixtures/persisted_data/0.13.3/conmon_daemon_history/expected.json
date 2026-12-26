@@ -1,0 +1,38 @@
+[
+ {
+  "daemon_uptime_seconds": 0,
+  "last_poll_at": "2026-08-17T12:00:00+00:00",
+  "last_poll_error": null,
+  "last_poll_outcome": "success",
+  "poll_interval_seconds": 3600,
+  "recognized_cadence_count": 7,
+  "started_at": "2026-08-17T12:00:00+00:00",
+  "state_file": "conmon-state.yaml",
+  "unknown_cadence_count": 1,
+  "window_days": 30
+ },
+ {
+  "daemon_uptime_seconds": 3600,
+  "last_poll_at": "2026-08-17T13:00:00+00:00",
+  "last_poll_error": "Prüfung abgeschlossen, 確認済み.",
+  "last_poll_outcome": "failed",
+  "poll_interval_seconds": 3600,
+  "recognized_cadence_count": 7,
+  "started_at": "2026-08-17T12:00:00+00:00",
+  "state_file": "conmon-state.yaml",
+  "unknown_cadence_count": 1,
+  "window_days": 30
+ },
+ {
+  "daemon_uptime_seconds": 7200,
+  "last_poll_at": "2026-08-17T14:00:00+00:00",
+  "last_poll_error": null,
+  "last_poll_outcome": "success",
+  "poll_interval_seconds": 3600,
+  "recognized_cadence_count": 7,
+  "started_at": "2026-08-17T12:00:00+00:00",
+  "state_file": "conmon-state.yaml",
+  "unknown_cadence_count": 1,
+  "window_days": 30
+ }
+]

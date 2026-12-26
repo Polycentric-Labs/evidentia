@@ -25,6 +25,7 @@ from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
     catalog_entry_sha256,
+    find_user_entry,
     load_user_manifest,
     resolve_catalog_path,
 )
@@ -32,6 +33,7 @@ from evidentia_core.models.catalog import ControlCatalog, TextDepth
 from evidentia_core.models.obligation import ObligationCatalog
 from evidentia_core.models.open_corpora import ImportResult, NativeSourceError, native_operation
 from evidentia_core.models.threat import TechniqueCatalog, VulnerabilityCatalog
+from evidentia_core.schema_version import newer_format_refusal
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
@@ -107,12 +109,11 @@ def list_frameworks(
     user = load_user_manifest()
 
     # Build unified row set: user entries shadow bundled entries
-    user_ids = {fw.id for fw in user.frameworks}
     rows: list[tuple[FrameworkManifestEntry, str]] = []
 
     if not user_only:
         for fw in bundled.frameworks:
-            if fw.id in user_ids:
+            if find_user_entry(user, fw.id) is not None:
                 continue  # shadowed - shown under user
             rows.append((fw, "bundled"))
 
@@ -535,7 +536,7 @@ def license_info(
     """Show licensing information for a framework (tier, terms, source URL)."""
     bundled = load_manifest()
     user = load_user_manifest()
-    entry = user.get(framework_id) or bundled.get(framework_id)
+    entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         console.print(f"[red]Unknown framework '{escape(framework_id)}'.[/red]")
         raise typer.Exit(code=1)
@@ -642,6 +643,8 @@ def _catalog_failure(transaction: CatalogManifestTransaction, exc: BaseException
             console.print_json(json=observation.model_dump_json(), highlight=False)
         if type(exc) is ValueError and exc.args == ("Framework is already registered; use force to replace it",):
             console.print("Use --force to replace an existing user catalog.", markup=False)
+        if (refusal := newer_format_refusal(exc)) is not None:
+            console.print(refusal, markup=False)
     except BaseException:
         # Reporting must not replace the primary exception, including interruption.
         pass

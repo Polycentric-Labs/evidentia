@@ -74,6 +74,7 @@ from evidentia_core.conmon.daemon import (
 from evidentia_core.conmon.series import CADENCE_SLUG_METADATA_KEY
 from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
 from evidentia_core.models.common import NonBlankStr
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -772,6 +773,8 @@ async def mark_conmon_completed(
     state_file = Path(state_file_env)
     try:
         previous = mark_completed(state_file, body.slug, body.when, use_lock=True)
+    except NewerFormatError:
+        raise
     except ValueError as exc:
         # Unknown cadence slug — mirrors the CLI's exit-1 user error.
         raise api_error(400, "invalid_field", str(exc), field="slug") from exc

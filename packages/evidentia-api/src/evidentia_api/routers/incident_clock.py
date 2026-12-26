@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from evidentia_core.plugins.auth import AuthProvider
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
@@ -178,6 +179,8 @@ if INCIDENT_CLOCK_AVAILABLE:
         expected = request_identity(selected)
         try:
             profile = await run_in_threadpool(_authorize, request, selected, principal)
+        except NewerFormatError:
+            raise
         except (ValueError, TypeError, OSError):
             raise api_error(403, "profile_unavailable", "The selected collection profile is unavailable.") from None
         except Exception:

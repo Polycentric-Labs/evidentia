@@ -1,0 +1,62 @@
+{
+  "catalog": {
+    "uuid": "00000000-0000-4000-8000-000000000001",
+    "metadata": {
+      "title": "Example OSCAL catalog",
+      "last-modified": "2026-08-01T00:00:00Z",
+      "version": "1.0",
+      "oscal-version": "1.1.2"
+    },
+    "groups": [
+      {
+        "id": "ex",
+        "class": "family",
+        "title": "Access control",
+        "controls": [
+          {
+            "id": "ex-1",
+            "class": "SP800-53",
+            "title": "Example control 1",
+            "params": [
+              {
+                "id": "ex-1_prm_1",
+                "label": "every quarter"
+              }
+            ],
+            "parts": [
+              {
+                "id": "ex-1_smt",
+                "name": "statement",
+                "prose": "An invented control. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+              },
+              {
+                "id": "ex-1_obj",
+                "name": "assessment-objective",
+                "prose": "The list is complete."
+              },
+              {
+                "id": "ex-1_gdn",
+                "name": "guidance",
+                "prose": "Ask the owner."
+              }
+            ],
+            "controls": [
+              {
+                "id": "ex-1.1",
+                "title": "Example enhancement",
+                "parts": [
+                  {
+                    "id": "ex-1.1_smt",
+                    "name": "statement",
+                    "prose": "A detail."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "framework_id": "example-oscal"
+}

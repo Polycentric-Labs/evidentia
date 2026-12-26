@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "source": {
+    "kind": "authored-synthetic",
+    "producer": "Example",
+    "producer_version": null,
+    "captured_at": null,
+    "parent_sha256": null,
+    "source_uri": null,
+    "sanitization": "synthetic"
+  },
+  "policies": [],
+  "rules": []
+}

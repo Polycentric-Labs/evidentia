@@ -1,0 +1,30 @@
+title: Example matrix
+catalog_href: catalogs/example-baseline.json
+framework_id: example-baseline
+crosswalk_source: Example crosswalk
+mappings:
+  - control_id: EX-1
+    threat_id: T1078
+    threat_framework: mitre-attack
+    relationship: partially-mitigates
+    coverage: partial
+    threat_name: Valid Accounts
+    mapping_id: example-1
+    notes: Prüfung abgeschlossen, 確認済み.
+  - control_id: EX-2
+    threat_id: CWE-287
+    threat_framework: cwe
+    relationship: detects
+    coverage: compensating
+  - control_id: EX-3
+    threat_id: CAPEC-600
+    threat_framework: capec
+  - control_id: EX-4
+    threat_id: CAPEC-600
+    threat_framework: capec
+    relationship: mitigates
+    coverage: full
+  - control_id: EX-5
+    threat_id: CAPEC-600
+    threat_framework: capec
+    relationship: compensating

@@ -27,6 +27,28 @@
 
 No other surfaces are currently deprecated as of the v0.13 cycle (current release v0.13.3).
 
+### Former names in stored files
+
+Files from before v0.12.1 can still hold two of the names above. Evidentia
+reads both until the release that removes them. Replace them before you upgrade
+to that release:
+
+- **Framework id `occ-sr-26-02`.** Write `occ-sr-26-2` in `evidentia.yaml`, in
+  scripts and on the command line. A catalog that you imported under the old id
+  stays in use for both ids. Import it again with `--framework-id occ-sr-26-2`.
+  `gap diff` treats reports with either id as reports on one framework. If the
+  base report of your comparison has the old id, make a new one with
+  `gap analyze` and the new id.
+- **Cadence slug `occ-2026-13a-model-risk`.** Write `occ-2026-13-model-risk` in
+  the ConMon state file and in the status files for `conmon ksi`. All commands
+  and the MCP tool `conmon_check_state` still accept the old slug in them. The
+  next `conmon mark-completed` also changes the state file, and the alert dedup
+  file changes with the next alert.
+
+To find them, search your files for both names. Python hides a
+`DeprecationWarning` by default, so a command shows it only if you set
+`PYTHONWARNINGS=default`.
+
 ---
 
 ## Recently removed (history)

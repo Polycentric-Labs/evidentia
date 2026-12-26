@@ -1,0 +1,239 @@
+{
+ "21b240eca8b81270": {
+  "analyzed_at": "2026-08-17T12:00:11.123456Z",
+  "coverage_percentage": 66.7,
+  "critical_gaps": 5,
+  "efficiency_opportunities": [
+   {
+    "control_id": "EX-2",
+    "control_title": "Example control 2",
+    "framework_count": 2,
+    "frameworks_satisfied": [
+     "example-baseline",
+     "soc2-tsc"
+    ],
+    "implementation_effort": "low",
+    "total_gaps_closed": 3,
+    "value_score": 1.5
+   }
+  ],
+  "evidentia_version": "0.11.2",
+  "frameworks_analyzed": [
+   "example-baseline",
+   "soc2-tsc"
+  ],
+  "gaps": [
+   {
+    "assigned_to": "owner@example.com",
+    "control_description": "An invented control.",
+    "control_family": "Access control",
+    "control_id": "EX-2",
+    "control_title": "Example control 2",
+    "created_at": "2026-08-17T12:00:10.123456Z",
+    "cross_framework_value": [
+     "example-baseline:EX-7"
+    ],
+    "equivalent_controls_in_inventory": [
+     "EX-7"
+    ],
+    "framework": "example-baseline",
+    "gap_description": "Reviews are late. Prüfung abgeschlossen, 確認済み.",
+    "gap_severity": "high",
+    "id": "8a2ec949-c759-43ca-a5e4-9576cbb574d6",
+    "implementation_effort": "medium",
+    "implementation_status": "missing",
+    "jira_issue_key": "EXAMPLE-1",
+    "poam_milestones": [
+     {
+      "created_at": "2026-08-17T12:00:08.123456Z",
+      "description": "Step 1. Prüfung abgeschlossen, 確認済み.",
+      "evidence_ref": "evidence-1",
+      "id": "fdf67868-548c-4da5-9c13-5bb049e7e6f4",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com",
+      "status": "completed",
+      "target_date": "2026-09-01",
+      "updated_at": "2026-08-17T12:00:09.123456Z"
+     }
+    ],
+    "priority_score": 7.25,
+    "remediated_at": "2026-08-01T09:30:00Z",
+    "remediation_guidance": "Keep the signed record.",
+    "servicenow_ticket_id": "INC0000001",
+    "status": "in_progress",
+    "tags": [
+     "example",
+     "quarterly"
+    ]
+   }
+  ],
+  "high_gaps": 4,
+  "id": "f98b8636-7f60-43ae-aaa9-16eb25cc55fe",
+  "informational_gaps": 1,
+  "inventory_source": "example-inventory.yaml",
+  "low_gaps": 2,
+  "medium_gaps": 3,
+  "notes": "Prüfung abgeschlossen, 確認済み.",
+  "organization": "Example Corp",
+  "prioritized_roadmap": [
+   "EX-2"
+  ],
+  "total_controls_in_inventory": 4,
+  "total_controls_required": 10,
+  "total_gaps": 1
+ },
+ "a10234d2fbdcb27a": {
+  "analyzed_at": "2026-08-17T12:00:07.123456Z",
+  "coverage_percentage": 16.7,
+  "critical_gaps": 3,
+  "efficiency_opportunities": [],
+  "evidentia_version": "0.11.2",
+  "frameworks_analyzed": [
+   "example-baseline"
+  ],
+  "gaps": [
+   {
+    "assigned_to": null,
+    "control_description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+    "control_family": "Logging",
+    "control_id": "EX-4",
+    "control_title": "Example control 4",
+    "created_at": "2026-08-17T12:00:04.123456Z",
+    "cross_framework_value": [],
+    "equivalent_controls_in_inventory": [],
+    "framework": "example-baseline",
+    "gap_description": "Control EX-4 (Example control 4) is required by example-baseline but is not present in the organization's control inventory.",
+    "gap_severity": "critical",
+    "id": "7bdf4fc2-e85c-4326-88ae-fd7934717215",
+    "implementation_effort": "low",
+    "implementation_status": "missing",
+    "jira_issue_key": null,
+    "poam_milestones": [],
+    "priority_score": 4.0,
+    "remediated_at": null,
+    "remediation_guidance": "Implement EX-4 (Example control 4) to meet the following requirement:\nAn invented control. Prüfung abgeschlossen, 確認済み.\n\nConsider: existing tools, processes, or compensating controls that may partially address this requirement.",
+    "servicenow_ticket_id": null,
+    "status": "open",
+    "tags": []
+   },
+   {
+    "assigned_to": null,
+    "control_description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+    "control_family": "Logging",
+    "control_id": "EX-5",
+    "control_title": "Example control 5",
+    "created_at": "2026-08-17T12:00:05.123456Z",
+    "cross_framework_value": [],
+    "equivalent_controls_in_inventory": [],
+    "framework": "example-baseline",
+    "gap_description": "Control EX-5 (Example control 5) is required by example-baseline but is not present in the organization's control inventory.",
+    "gap_severity": "critical",
+    "id": "ed3c4e3d-b0e2-49ef-898b-e4593d0bf79d",
+    "implementation_effort": "low",
+    "implementation_status": "missing",
+    "jira_issue_key": null,
+    "poam_milestones": [],
+    "priority_score": 4.0,
+    "remediated_at": null,
+    "remediation_guidance": "Implement EX-5 (Example control 5) to meet the following requirement:\nAn invented control. Prüfung abgeschlossen, 確認済み.\n\nConsider: existing tools, processes, or compensating controls that may partially address this requirement.",
+    "servicenow_ticket_id": null,
+    "status": "open",
+    "tags": []
+   },
+   {
+    "assigned_to": null,
+    "control_description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+    "control_family": "Logging",
+    "control_id": "EX-6",
+    "control_title": "Example control 6",
+    "created_at": "2026-08-17T12:00:06.123456Z",
+    "cross_framework_value": [],
+    "equivalent_controls_in_inventory": [],
+    "framework": "example-baseline",
+    "gap_description": "Control EX-6 (Example control 6) is required by example-baseline but is not present in the organization's control inventory.",
+    "gap_severity": "critical",
+    "id": "179d942d-93a3-4fc6-bf74-51ed97f9958a",
+    "implementation_effort": "low",
+    "implementation_status": "missing",
+    "jira_issue_key": null,
+    "poam_milestones": [],
+    "priority_score": 4.0,
+    "remediated_at": null,
+    "remediation_guidance": "Implement EX-6 (Example control 6) to meet the following requirement:\nAn invented control. Prüfung abgeschlossen, 確認済み.\n\nConsider: existing tools, processes, or compensating controls that may partially address this requirement.",
+    "servicenow_ticket_id": null,
+    "status": "open",
+    "tags": []
+   },
+   {
+    "assigned_to": null,
+    "control_description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+    "control_family": "Access control",
+    "control_id": "EX-3",
+    "control_title": "Example control 3",
+    "created_at": "2026-08-17T12:00:03.123456Z",
+    "cross_framework_value": [],
+    "equivalent_controls_in_inventory": [
+     "EX-3"
+    ],
+    "framework": "example-baseline",
+    "gap_description": "Control EX-3 (Example control 3) is planned but not yet implemented.",
+    "gap_severity": "medium",
+    "id": "ec54684d-648b-41ae-bcbd-198a33b148fd",
+    "implementation_effort": "low",
+    "implementation_status": "planned",
+    "jira_issue_key": null,
+    "poam_milestones": [],
+    "priority_score": 2.0,
+    "remediated_at": null,
+    "remediation_guidance": "Execute the planned implementation for EX-3. Ensure implementation addresses all assessment objectives.",
+    "servicenow_ticket_id": null,
+    "status": "open",
+    "tags": []
+   },
+   {
+    "assigned_to": null,
+    "control_description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+    "control_family": "Access control",
+    "control_id": "EX-2",
+    "control_title": "Example control 2",
+    "created_at": "2026-08-17T12:00:02.123456Z",
+    "cross_framework_value": [],
+    "equivalent_controls_in_inventory": [
+     "EX-2"
+    ],
+    "framework": "example-baseline",
+    "gap_description": "Control EX-2 (Example control 2) is partially implemented. Notes: Prüfung läuft, 確認中.",
+    "gap_severity": "high",
+    "id": "19993478-4b6c-4d2a-8a66-df815e8fc64b",
+    "implementation_effort": "medium",
+    "implementation_status": "partial",
+    "jira_issue_key": null,
+    "poam_milestones": [],
+    "priority_score": 1.5,
+    "remediated_at": null,
+    "remediation_guidance": "Complete the implementation of EX-2 (Example control 2). Review the control description and assessment objectives to identify which aspects are not yet covered. Key requirements:\nAn invented control. Prüfung abgeschlossen, 確認済み.",
+    "servicenow_ticket_id": null,
+    "status": "open",
+    "tags": []
+   }
+  ],
+  "high_gaps": 1,
+  "id": "b2abd278-de53-4fc6-93bf-d6632ad77407",
+  "informational_gaps": 0,
+  "inventory_source": "inventory.yaml",
+  "low_gaps": 0,
+  "medium_gaps": 1,
+  "notes": null,
+  "organization": "Example Corp",
+  "prioritized_roadmap": [
+   "7bdf4fc2-e85c-4326-88ae-fd7934717215",
+   "ed3c4e3d-b0e2-49ef-898b-e4593d0bf79d",
+   "179d942d-93a3-4fc6-bf74-51ed97f9958a",
+   "ec54684d-648b-41ae-bcbd-198a33b148fd",
+   "19993478-4b6c-4d2a-8a66-df815e8fc64b"
+  ],
+  "total_controls_in_inventory": 3,
+  "total_controls_required": 6,
+  "total_gaps": 5
+ }
+}

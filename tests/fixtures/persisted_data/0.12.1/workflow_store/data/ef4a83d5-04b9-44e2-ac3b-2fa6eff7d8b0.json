@@ -1,0 +1,13 @@
+{
+  "id": "ef4a83d5-04b9-44e2-ac3b-2fa6eff7d8b0",
+  "name": "Example workflow 5",
+  "template": null,
+  "description": "An invented approval.",
+  "subject": null,
+  "steps": [],
+  "status": "canceled",
+  "initiator": "initiator@example.com",
+  "created_at": "2026-08-17T12:00:21.123456Z",
+  "updated_at": "2026-08-17T12:00:23.123456Z",
+  "evidentia_version": "0.12.1"
+}

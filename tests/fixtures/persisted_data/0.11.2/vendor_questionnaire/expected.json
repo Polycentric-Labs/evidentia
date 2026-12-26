@@ -1,0 +1,74 @@
+{
+ "caiq-full.json": {
+  "format": "caiq-full",
+  "questionnaire_id": "ca035b5c-7d7b-4965-85ff-1c6bfbcb84ff",
+  "responses": {
+   "CAIQ-AAC-01": "Yes",
+   "CAIQ-AAC-02": "Yes"
+  },
+  "vendor_id": "e5643972-1a1c-48c5-8af8-ea25f914ff93"
+ },
+ "caiq-lite.json": {
+  "format": "caiq-lite",
+  "questionnaire_id": "04efce9f-b57b-41a8-9c92-74a500f66566",
+  "responses": {
+   "CAIQ-AAC-01": "Yes",
+   "CAIQ-AAC-02": "Yes"
+  },
+  "vendor_id": "e5643972-1a1c-48c5-8af8-ea25f914ff93"
+ },
+ "questionnaire.csv": {
+  "format": "evidentia-generic",
+  "questionnaire_id": "4b648c1b-d633-4985-9f6b-8ddfda0fb1b8",
+  "responses": {
+   "EVG-AC-01": "Yes",
+   "EVG-AC-02": "Yes",
+   "EVG-AC-03": "Yes",
+   "EVG-BC-01": "Yes",
+   "EVG-BC-02": "Yes",
+   "EVG-COMP-01": "Yes",
+   "EVG-DH-01": "Yes",
+   "EVG-DH-02": "Yes",
+   "EVG-DH-03": "Yes",
+   "EVG-DH-04": "Yes",
+   "EVG-FP-01": "Yes",
+   "EVG-FP-02": "Yes",
+   "EVG-GOV-01": "Answer 1. Prüfung abgeschlossen, 確認済み.",
+   "EVG-GOV-02": "Yes",
+   "EVG-GOV-03": "Yes",
+   "EVG-INS-01": "Yes",
+   "EVG-IR-01": "Yes",
+   "EVG-IR-02": "Yes",
+   "EVG-IR-03": "Yes",
+   "EVG-PERS-01": "Yes"
+  },
+  "vendor_id": "e5643972-1a1c-48c5-8af8-ea25f914ff93"
+ },
+ "questionnaire.json": {
+  "format": "evidentia-generic",
+  "questionnaire_id": "f9447831-acfd-4477-87f9-dc085d327ebf",
+  "responses": {
+   "EVG-AC-01": "Yes",
+   "EVG-AC-02": "Yes",
+   "EVG-AC-03": "Yes",
+   "EVG-BC-01": "Yes",
+   "EVG-BC-02": "Yes",
+   "EVG-COMP-01": "Yes",
+   "EVG-DH-01": "Yes",
+   "EVG-DH-02": "Yes",
+   "EVG-DH-03": "Yes",
+   "EVG-DH-04": "Yes",
+   "EVG-FP-01": "Yes",
+   "EVG-FP-02": "Yes",
+   "EVG-GOV-01": "Answer 1. Prüfung abgeschlossen, 確認済み.",
+   "EVG-GOV-02": "Yes",
+   "EVG-GOV-03": "Yes",
+   "EVG-INS-01": "Yes",
+   "EVG-IR-01": "Yes",
+   "EVG-IR-02": "Yes",
+   "EVG-IR-03": "Yes",
+   "EVG-PERS-01": "Yes"
+  },
+  "vendor_id": "e5643972-1a1c-48c5-8af8-ea25f914ff93"
+ }
+}

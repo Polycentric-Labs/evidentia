@@ -1,0 +1,1267 @@
+{
+  "releases": [
+    "0.11.2",
+    "0.12.1",
+    "0.13.3"
+  ],
+  "stores": [
+    {
+      "store": "poam_store",
+      "holds": "POA&M items with their milestones",
+      "modules": [
+        "evidentia_core/poam_store.py"
+      ],
+      "format": "one JSON file per record, tenants in tenants/<tenant>/",
+      "environment": [
+        "EVIDENTIA_POAM_STORE_DIR"
+      ],
+      "files": {
+        "**/*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "vendor_store",
+      "holds": "Vendors",
+      "modules": [
+        "evidentia_core/vendor_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_VENDOR_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "model_store",
+      "holds": "Model inventory",
+      "modules": [
+        "evidentia_core/model_risk_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_MODEL_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "challenge_store",
+      "holds": "Effective challenges",
+      "modules": [
+        "evidentia_core/effective_challenge_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_CHALLENGE_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "workflow_store",
+      "holds": "Governance workflows",
+      "modules": [
+        "evidentia_core/workflow_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_WORKFLOW_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "metric_store",
+      "holds": "Governance metrics with their observations",
+      "modules": [
+        "evidentia_core/metric_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_METRIC_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "retention_store",
+      "holds": "Retention metadata",
+      "modules": [
+        "evidentia_core/retention_metadata_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_RETENTION_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "ai_registry",
+      "holds": "AI system registry",
+      "modules": [
+        "evidentia_core/ai_governance/registry_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_AI_REGISTRY_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "ai_registry_idempotency",
+      "holds": "Idempotency keys of POST /api/ai-gov/register, kept for 24 hours",
+      "modules": [
+        "evidentia_api/routers/ai_gov.py"
+      ],
+      "format": "one JSON object, _idempotency.json in the AI system registry",
+      "environment": [
+        "EVIDENTIA_AI_REGISTRY_DIR"
+      ],
+      "files": {
+        "_idempotency.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        },
+        "*-*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "ai_acquisition",
+      "holds": "AI acquisitions",
+      "modules": [
+        "evidentia_core/ai_governance/acquisition_store.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [
+        "EVIDENTIA_AI_ACQUISITION_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "storage_plugin",
+      "holds": "Records of the file backend for storage plugins",
+      "modules": [
+        "evidentia_core/plugins/storage/file_backend.py"
+      ],
+      "format": "one JSON file per record",
+      "environment": [],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "evidence_store",
+      "holds": "Evidence artifacts and their version chains",
+      "modules": [
+        "evidentia_core/evidence_store.py"
+      ],
+      "format": "<lineage>/v<number>.json, tenants in tenants/<tenant>/",
+      "environment": [
+        "EVIDENTIA_EVIDENCE_STORE_DIR"
+      ],
+      "files": {
+        "**/v*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "evidence_worm_mirror",
+      "holds": "Write-once copies of evidence with their retention sidecars",
+      "modules": [
+        "evidentia_core/evidence_store_worm.py",
+        "evidentia_core/retention/worm.py"
+      ],
+      "format": "<lineage>_v<number>.bin and .meta.json, both JSON",
+      "environment": [],
+      "files": {
+        "*.bin": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        },
+        "*.meta.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "conmon_series",
+      "holds": "Cadence observations, kept as evidence artifacts",
+      "modules": [
+        "evidentia_core/conmon/series.py"
+      ],
+      "format": "evidence artifacts with cadence_slug in their metadata",
+      "environment": [
+        "EVIDENTIA_EVIDENCE_STORE_DIR"
+      ],
+      "files": {
+        "*/v*.json": {
+          "version_field": null,
+          "unknown_field": "skipped",
+          "newer_version": "skipped"
+        }
+      },
+      "without_fixture": {
+        "0.11.2": "No cadence series in this release.",
+        "0.12.1": "No cadence series in this release."
+      }
+    },
+    {
+      "store": "release_cadence",
+      "holds": "Recorded releases of a repository and the observations about them",
+      "modules": [
+        "evidentia_core/release_cadence/_store.py",
+        "evidentia_core/release_cadence/_identity.py"
+      ],
+      "format": "evidence artifacts whose ids derive from their content",
+      "environment": [
+        "EVIDENTIA_EVIDENCE_STORE_DIR"
+      ],
+      "files": {
+        "*/v*.json": {
+          "version_field": "metadata.schema_version",
+          "unknown_field": "refused",
+          "newer_version": "refused",
+          "missing_version": "refused"
+        }
+      },
+      "without_fixture": {
+        "0.11.2": "No release-cadence collector in this release.",
+        "0.12.1": "No release-cadence collector in this release."
+      }
+    },
+    {
+      "store": "user_catalogs",
+      "holds": "Catalogs an operator imported",
+      "modules": [
+        "evidentia_core/catalogs/user_dir.py"
+      ],
+      "format": "frameworks.yaml and one JSON file per catalog. The entry for *.json describes catalogs of controls; a catalog of techniques, vulnerabilities or obligations refuses an unknown field and a newer version.",
+      "environment": [
+        "EVIDENTIA_CATALOG_DIR"
+      ],
+      "options": [
+        "catalog import SOURCE"
+      ],
+      "files": {
+        "frameworks.yaml": {
+          "version_field": "version",
+          "unknown_field": "refused",
+          "newer_version": "refused",
+          "missing_version": "read as 1"
+        },
+        "**/*.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        }
+      }
+    },
+    {
+      "store": "gap_store",
+      "holds": "Gap reports and the gap history",
+      "modules": [
+        "evidentia_core/gap_store.py"
+      ],
+      "format": "one JSON file per report",
+      "environment": [
+        "EVIDENTIA_GAP_STORE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "gap_report_file",
+      "holds": "Gap report that gap diff, risk generate and poam create read",
+      "modules": [
+        "evidentia_core/gap_analyzer/reporter.py",
+        "evidentia/cli/integrations.py"
+      ],
+      "format": "one JSON object",
+      "environment": [],
+      "options": [
+        "gap diff --base",
+        "gap diff --head",
+        "poam create --from-gap-report",
+        "eval risk-determinism --gaps",
+        "integrations jira push --gaps",
+        "integrations jira sync --gaps",
+        "integrations powerbi publish --gaps",
+        "integrations servicenow push --gaps",
+        "integrations tableau publish --gaps",
+        "risk generate --gaps"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "risk_statements_file",
+      "holds": "Risk statements that the integrations read",
+      "modules": [
+        "evidentia/cli/risk.py"
+      ],
+      "format": "JSON array of records",
+      "environment": [],
+      "options": [
+        "integrations powerbi publish --risks",
+        "integrations tableau publish --risks"
+      ],
+      "files": {
+        "risks.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "findings_file",
+      "holds": "Findings that gap analyze and collect convert read",
+      "modules": [
+        "evidentia/cli/collect.py",
+        "evidentia/cli/conmon.py"
+      ],
+      "format": "JSON array of records",
+      "environment": [],
+      "options": [
+        "collect convert --input",
+        "gap analyze --findings"
+      ],
+      "files": {
+        "findings.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "vendor_inventory_file",
+      "holds": "Vendor list that gap analyze reads",
+      "modules": [
+        "evidentia/cli/tprm.py"
+      ],
+      "format": "JSON array of records",
+      "environment": [],
+      "options": [
+        "gap analyze --vendor-inventory"
+      ],
+      "files": {
+        "vendors.json": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "vendor_questionnaire",
+      "holds": "Questionnaire a vendor fills in and sends back",
+      "modules": [
+        "evidentia_core/tprm/questionnaire.py"
+      ],
+      "format": "one JSON object, or CSV rows",
+      "environment": [],
+      "options": [
+        "tprm dd-questionnaire ingest --questionnaire"
+      ],
+      "files": {
+        "questionnaire.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        },
+        "caiq-*.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "explain_cache",
+      "holds": "Explanations a language model wrote",
+      "modules": [
+        "evidentia_ai/explain/cache.py"
+      ],
+      "format": "one JSON file per explanation",
+      "environment": [
+        "EVIDENTIA_EXPLAIN_CACHE_DIR"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": null,
+          "unknown_field": "skipped",
+          "newer_version": "skipped"
+        }
+      }
+    },
+    {
+      "store": "conmon_state",
+      "holds": "Date of the last completed cycle per cadence",
+      "modules": [
+        "evidentia_core/conmon/daemon.py"
+      ],
+      "format": "YAML mapping of cadence slug to date",
+      "environment": [
+        "EVIDENTIA_CONMON_STATE_FILE"
+      ],
+      "options": [
+        "conmon check --state-file",
+        "conmon health --state-file",
+        "conmon ksi --state-file",
+        "conmon mark-completed --state-file",
+        "conmon watch --state-file",
+        "conmon check --last-completed-file"
+      ],
+      "files": {
+        "conmon-state.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "conmon_daemon_status",
+      "holds": "Result of the last poll of the monitoring daemon",
+      "modules": [
+        "evidentia_core/conmon/daemon.py"
+      ],
+      "format": "one JSON object",
+      "environment": [
+        "EVIDENTIA_CONMON_DAEMON_STATUS_FILE"
+      ],
+      "options": [
+        "conmon watch --status-file"
+      ],
+      "files": {
+        "daemon-status.json": {
+          "version_field": null,
+          "unknown_field": "kept",
+          "newer_version": "skipped"
+        }
+      }
+    },
+    {
+      "store": "conmon_daemon_history",
+      "holds": "Results of earlier polls",
+      "modules": [
+        "evidentia_core/conmon/daemon.py"
+      ],
+      "format": "one JSON object per line",
+      "environment": [
+        "EVIDENTIA_CONMON_DAEMON_HISTORY_FILE"
+      ],
+      "options": [
+        "conmon watch --history-file"
+      ],
+      "files": {
+        "daemon-history.jsonl": {
+          "version_field": null,
+          "unknown_field": "kept",
+          "newer_version": "skipped"
+        }
+      }
+    },
+    {
+      "store": "conmon_alert_dedup",
+      "holds": "Alerts that were already sent",
+      "modules": [
+        "evidentia_core/conmon/alerting.py"
+      ],
+      "format": "JSON object of <slug>|<state> to time",
+      "environment": [
+        "EVIDENTIA_CONMON_ALERT_DEDUP_FILE"
+      ],
+      "options": [
+        "conmon dedup-list --alert-dedup-file",
+        "conmon watch --alert-dedup-file"
+      ],
+      "files": {
+        "alert-dedup.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "config_file",
+      "holds": "Project settings, evidentia.yaml",
+      "modules": [
+        "evidentia_core/config.py",
+        "evidentia_api/routers/config.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "files": {
+        "**/evidentia.yaml": {
+          "version_field": null,
+          "unknown_field": "kept",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "init_wizard",
+      "holds": "Project files that evidentia init writes",
+      "modules": [
+        "evidentia_core/init_wizard.py",
+        "evidentia_core/gap_analyzer/inventory.py",
+        "evidentia_ai/risk_statements/templates.py",
+        "evidentia/cli/init.py",
+        "evidentia_api/routers/init_wizard.py"
+      ],
+      "format": "YAML files",
+      "environment": [],
+      "files": {
+        "evidentia.yaml": {
+          "version_field": null,
+          "unknown_field": "kept",
+          "newer_version": "refused"
+        },
+        "my-controls*.yaml": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        },
+        "system-context.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "rbac_policy",
+      "holds": "Roles per identity",
+      "modules": [
+        "evidentia_core/rbac/policy.py"
+      ],
+      "format": "YAML or JSON mapping",
+      "environment": [
+        "EVIDENTIA_RBAC_POLICY_FILE"
+      ],
+      "files": {
+        "rbac-policy.*": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "rbac_multi_tenant_policy",
+      "holds": "Roles per tenant and identity",
+      "modules": [
+        "evidentia_core/rbac/multi_tenant.py"
+      ],
+      "format": "YAML or JSON mapping with a tenants key",
+      "environment": [
+        "EVIDENTIA_RBAC_POLICY_FILE"
+      ],
+      "files": {
+        "rbac-tenants.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "mcp_client_registry",
+      "holds": "Allowed MCP clients and what each may call",
+      "modules": [
+        "evidentia_mcp/cimd.py",
+        "evidentia_mcp/cli.py"
+      ],
+      "format": "one JSON object",
+      "environment": [],
+      "options": [
+        "mcp cimd-migrate REGISTRY_FILE",
+        "mcp serve --cimd-registry"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": "version",
+          "unknown_field": "ignored",
+          "newer_version": "refused",
+          "missing_version": "read as 1"
+        }
+      }
+    },
+    {
+      "store": "incident_clock_profiles",
+      "holds": "Sources and event mappings of the incident-clock collector",
+      "modules": [
+        "evidentia_collectors/incident_clock/_profiles.py"
+      ],
+      "format": "one JSON object",
+      "environment": [
+        "EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE"
+      ],
+      "options": [
+        "collect incident-clock --profiles-file"
+      ],
+      "files": {
+        "incident-clock-profiles.json": {
+          "version_field": "schema_version",
+          "unknown_field": "refused",
+          "newer_version": "refused",
+          "missing_version": "refused"
+        }
+      },
+      "without_fixture": {
+        "0.11.2": "No incident-clock collector in this release.",
+        "0.12.1": "No incident-clock collector in this release."
+      }
+    },
+    {
+      "store": "enterprise_retention_profiles",
+      "holds": "Sources of the enterprise-retention collector",
+      "modules": [
+        "evidentia_collectors/enterprise_retention/_profiles.py"
+      ],
+      "format": "one JSON object",
+      "environment": [
+        "EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE"
+      ],
+      "files": {
+        "enterprise-retention-profiles.json": {
+          "version_field": "schema_version",
+          "unknown_field": "refused",
+          "newer_version": "refused",
+          "missing_version": "refused"
+        }
+      },
+      "without_fixture": {
+        "0.11.2": "No enterprise-retention collector in this release.",
+        "0.12.1": "No enterprise-retention collector in this release."
+      }
+    },
+    {
+      "store": "dlp_export_file",
+      "holds": "Data loss prevention settings exported from Microsoft 365",
+      "modules": [
+        "evidentia_collectors/entra_m365/dlp_export.py"
+      ],
+      "format": "one JSON object",
+      "environment": [],
+      "options": [
+        "collect entra-m365 --dlp-export"
+      ],
+      "files": {
+        "*.json": {
+          "version_field": "schema_version",
+          "unknown_field": "refused",
+          "newer_version": "refused",
+          "missing_version": "refused"
+        }
+      },
+      "without_fixture": {
+        "0.11.2": "No Entra ID and Microsoft 365 collector in this release.",
+        "0.12.1": "No Entra ID and Microsoft 365 collector in this release."
+      }
+    },
+    {
+      "store": "ksi_status_file",
+      "holds": "Status of the FedRAMP key security indicators",
+      "modules": [
+        "evidentia_core/models/fedramp_ksi.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "conmon ksi --status-file"
+      ],
+      "files": {
+        "*.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "fair_scenarios_file",
+      "holds": "FAIR scenarios for risk quantify",
+      "modules": [
+        "evidentia_core/risk_quant/open_fair.py"
+      ],
+      "format": "YAML list",
+      "environment": [],
+      "options": [
+        "risk quantify --scenarios"
+      ],
+      "files": {
+        "fair-scenarios.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "traceability_matrix_file",
+      "holds": "Controls mapped to threats",
+      "modules": [
+        "evidentia_core/models/traceability.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "traceability emit --input"
+      ],
+      "files": {
+        "traceability.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "ocsf_bundle_file",
+      "holds": "Findings as OCSF Compliance Findings",
+      "modules": [
+        "evidentia/cli/collect.py",
+        "evidentia_collectors/ocsf/collector.py"
+      ],
+      "format": "JSON list",
+      "environment": [],
+      "options": [
+        "collect ocsf --input"
+      ],
+      "files": {
+        "bundle.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        }
+      }
+    },
+    {
+      "store": "oscal_profile_file",
+      "holds": "Traceability matrix as an OSCAL profile",
+      "modules": [
+        "evidentia/cli/traceability.py"
+      ],
+      "format": "JSON mapping, next to the catalog that it selects from",
+      "environment": [],
+      "options": [
+        "catalog import --profile"
+      ],
+      "files": {
+        "profile.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        },
+        "catalogs/example-baseline.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        }
+      }
+    },
+    {
+      "store": "control_inventory_file",
+      "holds": "Implemented controls for gap analyze",
+      "modules": [
+        "evidentia_core/gap_analyzer/inventory.py"
+      ],
+      "format": "YAML, CSV or JSON, also an OSCAL component definition or an export of CISO Assistant",
+      "environment": [],
+      "options": [
+        "gap analyze --inventory"
+      ],
+      "files": {
+        "inventory.yaml": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        },
+        "inventory.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "refused"
+        },
+        "oscal-component.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        },
+        "ciso-assistant*.json": {
+          "version_field": null,
+          "unknown_field": "ignored",
+          "newer_version": "ignored"
+        }
+      }
+    },
+    {
+      "store": "system_context_file",
+      "holds": "Description of a system for risk statements",
+      "modules": [
+        "evidentia_ai/risk_statements/templates.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "eval risk-determinism --context",
+        "risk generate --context"
+      ],
+      "files": {
+        "system-context.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "workflow_template_file",
+      "holds": "Template that starts a governance workflow",
+      "modules": [
+        "evidentia/cli/governance.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "governance workflow run --template"
+      ],
+      "files": {
+        "workflow-template.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "ai_system_descriptor_file",
+      "holds": "Description of an AI system to classify or register",
+      "modules": [
+        "evidentia/cli/ai_gov.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "ai-gov classify --descriptor",
+        "ai-gov register --descriptor"
+      ],
+      "files": {
+        "ai-system.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "evidence_file",
+      "holds": "One evidence record to save",
+      "modules": [
+        "evidentia/cli/evidence.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "evidence save YAML_FILE"
+      ],
+      "files": {
+        "evidence.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "vendor_file",
+      "holds": "One vendor to add or edit",
+      "modules": [
+        "evidentia/cli/tprm.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "tprm vendor add --from-yaml",
+        "tprm vendor edit --from-yaml"
+      ],
+      "files": {
+        "vendor.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "model_file",
+      "holds": "One model to add or edit",
+      "modules": [
+        "evidentia/cli/model_risk.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "model-risk model add --from-yaml",
+        "model-risk model edit --from-yaml"
+      ],
+      "files": {
+        "model.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "owner_classifications_file",
+      "holds": "Lines of defense of the model owners",
+      "modules": [
+        "evidentia/cli/governance.py"
+      ],
+      "format": "YAML list",
+      "environment": [],
+      "options": [
+        "governance lines-report --classifications"
+      ],
+      "files": {
+        "owners.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    },
+    {
+      "store": "source_clauses_file",
+      "holds": "Source clauses per gap for the faithfulness check",
+      "modules": [
+        "evidentia/cli/eval.py"
+      ],
+      "format": "YAML mapping",
+      "environment": [],
+      "options": [
+        "eval risk-determinism --source-clauses-file"
+      ],
+      "files": {
+        "source-clauses.yaml": {
+          "version_field": null,
+          "unknown_field": "refused",
+          "newer_version": "refused"
+        }
+      }
+    }
+  ],
+  "not_covered": [
+    {
+      "what": "Signed documents",
+      "modules": [
+        "evidentia_core/oscal/keysign.py",
+        "evidentia_core/oscal/sigstore.py",
+        "evidentia_eval/signing.py",
+        "evidentia_mcp/signatures.py",
+        "evidentia/cli/eval.py"
+      ],
+      "environment": [
+        "EVIDENTIA_SIGNING_KEY_PASSPHRASE_FILE"
+      ],
+      "options": [
+        "eval verify OUTPUT_PATH",
+        "eval verify --bundle",
+        "gap analyze --sigstore-bundle",
+        "oscal verify PATH",
+        "oscal verify --dsse-bundle",
+        "oscal verify --signature",
+        "oscal verify --sigstore-bundle"
+      ],
+      "reason": "Their signatures cover exact bytes and need keys, so they have tests of their own. The variable names a file with a secret, which must not be recorded."
+    },
+    {
+      "what": "Secrets and keys",
+      "modules": [],
+      "environment": [
+        "EVIDENTIA_API_AUTH_TOKEN_FILE"
+      ],
+      "options": [
+        "collect snowflake --private-key-path",
+        "conmon watch --smtp-password-file",
+        "conmon watch --webhook-secret-file",
+        "gap analyze --sign-with-key",
+        "traceability emit --sign-with-key",
+        "oscal verify --verify-key",
+        "serve --auth-token-file"
+      ],
+      "reason": "An operator gets them from somewhere else, and a secret must not be recorded."
+    },
+    {
+      "what": "Folder that the SQLite collector may read from",
+      "modules": [
+        "evidentia_collectors/sql/sqlite/collector.py"
+      ],
+      "environment": [
+        "EVIDENTIA_SQLITE_SAFE_ROOT"
+      ],
+      "reason": "A limit on paths. Evidentia stores nothing there."
+    },
+    {
+      "what": "WORM mirrors in S3, Azure Blob Storage and Google Cloud Storage",
+      "modules": [
+        "evidentia_core/retention/worm_s3.py",
+        "evidentia_core/retention/worm_azure.py",
+        "evidentia_core/retention/worm_gcs.py"
+      ],
+      "environment": [],
+      "reason": "They keep the two documents of evidence_worm_mirror under object names. Recording them needs a cloud account."
+    },
+    {
+      "what": "Imported BSI Grundschutz++ catalog",
+      "modules": [
+        "evidentia_core/catalogs/open_corpora.py"
+      ],
+      "environment": [],
+      "options": [
+        "catalog import --source-dir"
+      ],
+      "reason": "Holds up to 8 MiB of publisher files and names the hash of the converter that read them. Any other converter refuses it, so the catalog has to be imported again after a converter change."
+    },
+    {
+      "what": "Vendor questionnaire as an Excel workbook",
+      "modules": [
+        "evidentia_core/tprm/questionnaire.py"
+      ],
+      "environment": [],
+      "reason": "The workbook library writes the time of day into every file. The JSON and CSV files in vendor_questionnaire hold the same rows."
+    },
+    {
+      "what": "Evidence saved before v0.9.6 as <store>/<id>.json",
+      "modules": [
+        "evidentia_core/evidence_store.py"
+      ],
+      "environment": [],
+      "reason": "None of the recorded releases writes this layout. The evidence store documents that it does not read it."
+    },
+    {
+      "what": "Directory of the local marketplace plugin",
+      "modules": [
+        "evidentia_core/plugins/marketplace/local_directory.py"
+      ],
+      "environment": [],
+      "reason": "A reference plugin that no command uses. It reads catalogs that somebody else publishes."
+    },
+    {
+      "what": "Reports and collection results",
+      "modules": [
+        "evidentia/cli/_incident_clock_io.py",
+        "evidentia/cli/_retention_io.py",
+        "evidentia/cli/ai_gov.py",
+        "evidentia/cli/conmon.py",
+        "evidentia/cli/explain.py",
+        "evidentia/cli/gap.py",
+        "evidentia/cli/governance.py",
+        "evidentia/cli/model_risk.py",
+        "evidentia/cli/retention.py",
+        "evidentia/cli/risk.py",
+        "evidentia/cli/tprm.py",
+        "evidentia_collectors/scap/_files.py",
+        "evidentia_core/risk_quant/monte_carlo.py"
+      ],
+      "environment": [],
+      "reason": "Written for people or for other tools. What a command can read back is a store: findings, OCSF bundles, OSCAL profiles, gap reports, evidence records, risk statements, vendor lists and questionnaires."
+    },
+    {
+      "what": "Temporary files",
+      "modules": [
+        "evidentia/cli/catalog.py",
+        "evidentia_api/routers/catalog.py",
+        "evidentia_api/routers/tprm.py",
+        "evidentia_integrations/tableau/client.py"
+      ],
+      "environment": [],
+      "reason": "They exist only while one command or request runs."
+    },
+    {
+      "what": "Files that other programs write",
+      "modules": [],
+      "environment": [],
+      "options": [
+        "catalog import --catalog",
+        "collect greenbone --file",
+        "collect nessus --file",
+        "collect scap --file",
+        "tprm dd-questionnaire generate --from-template"
+      ],
+      "reason": "Scan results, OSCAL catalogs and licensed workbooks. Their publishers define the formats, and the tests of each reader have samples."
+    },
+    {
+      "what": "Requests to a collector",
+      "modules": [],
+      "environment": [],
+      "options": [
+        "collect enterprise-retention --request-file",
+        "collect incident-clock --request-file",
+        "collect registry --request-file",
+        "collect retention --request-file",
+        "collect scap --completion-assertion"
+      ],
+      "reason": "The API takes the same JSON. docs/api-stability.md describes each format, and the tests of the collectors pin it."
+    },
+    {
+      "what": "Theme of the web console",
+      "modules": [],
+      "environment": [],
+      "reason": "The browser keeps the word light or dark. With any other value the console follows the system."
+    },
+    {
+      "what": "Run record of a collection",
+      "modules": [
+        "evidentia/cli/_collection_io.py"
+      ],
+      "environment": [],
+      "options": [
+        "gap analyze --collection-manifest"
+      ],
+      "reason": "New in v0.14.0, so none of the recorded releases writes it. It becomes a store when v0.14.0 is recorded."
+    }
+  ],
+  "not_recorded": [
+    {
+      "names": [
+        "AISystemClassification.disclaimer",
+        "CIMDRegistry.version",
+        "ControlCatalog.category",
+        "FrameworkManifestEntry.category",
+        "ObligationCatalog.category",
+        "TechniqueCatalog.category",
+        "VulnerabilityCatalog.category"
+      ],
+      "reason": "The field has the same value in every file."
+    },
+    {
+      "names": [
+        "ControlImplementation.last_assessed",
+        "ControlInventory.metadata",
+        "ControlInventory.system_name",
+        "ControlInventory.updated_at"
+      ],
+      "reason": "No loader of an inventory fills in these fields."
+    },
+    {
+      "names": [
+        "FrameworkManifestEntry.crosswalk_family",
+        "FrameworkManifestEntry.extras",
+        "FrameworkManifestEntry.refresh"
+      ],
+      "reason": "Only the manifest of the bundled catalogs uses them; an import never writes them."
+    },
+    {
+      "names": [
+        "ControlCatalog.annex_iii_risk_categories",
+        "ControlCatalog.family_hierarchy",
+        "ControlCatalog.v0_9_3_note",
+        "FrameworkManifestEntry.license_required",
+        "FrameworkManifestEntry.license_url",
+        "FrameworkManifestEntry.source_url"
+      ],
+      "reason": "0.11.2 and 0.12.1 do not take them from an imported catalog. The 0.13.3 recording has them."
+    },
+    {
+      "names": [
+        "CatalogControl.native_source_ref",
+        "ControlCatalog.native_source",
+        "FrameworkManifestEntry.native_registration"
+      ],
+      "reason": "Only the import of the BSI catalog writes them, and not_covered says why that is left out."
+    },
+    {
+      "names": [
+        "QuestionnaireFormat=sig",
+        "QuestionnaireFormat=sig-lite"
+      ],
+      "reason": "The rows of these questionnaires come from a licensed workbook."
+    },
+    {
+      "names": [
+        "CadenceSeries.interval_days",
+        "SeriesVerdict=insufficient",
+        "SeriesVerdict=unknown"
+      ],
+      "reason": "Evidentia works them out from the evidence each time; no file holds them."
+    }
+  ]
+}

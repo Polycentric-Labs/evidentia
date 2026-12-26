@@ -583,6 +583,9 @@ statuses are documented in its OpenAPI ``responses``. The 401 that the
 server sends before a handler runs has the same payload, with
 ``error: authentication_required``. If a token is configured,
 ``reason`` and ``provider`` stand beside ``detail``.
+statuses are documented in its OpenAPI ``responses``, with one exception:
+any operation that reads stored data can answer 409 with the key
+``newer_schema_version``, see [Persisted data](#persisted-data).
 
 ---
 
@@ -705,6 +708,50 @@ The release pipeline validates API stability via:
    output compared between releases (reserved for v1.0)
 
 ---
+
+## Persisted data
+
+The promise covers the files that Evidentia keeps for a later run, such as
+the POA&M, evidence, vendor, model and governance stores, the ConMon files,
+imported catalogs, `evidentia.yaml` and the role policy. It also covers the
+files that you write for a command, such as a control inventory or a KSI
+status file. The full list, with the files of each store, is
+[`inventory.json`](https://github.com/Polycentric-Labs/evidentia/blob/main/tests/fixtures/persisted_data/inventory.json). Its
+`not_covered` entries are outside this section.
+
+- **An upgrade keeps them readable.** Data written by an earlier release of
+  the same major version loads in a later one. The unit tests load stores
+  recorded with released packages from 0.11 on.
+- **1.0.0 will read data from 0.11 and later as well.** A former name in a
+  file, such as the old id of a framework, works until the release that the
+  deprecation calendar gives for its removal. Replace it before that upgrade,
+  as described under
+  [Former names in stored files](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/deprecation-calendar.md#former-names-in-stored-files).
+- **Going back is not supported.** After a newer release has written to a
+  store, an older one may refuse those records or leave them out of a list.
+  Copy your stores before an upgrade, and restore that copy if you go back.
+  Their default folder is `~/.local/share/evidentia` on Linux,
+  `~/Library/Application Support/evidentia` on macOS and
+  `%LOCALAPPDATA%\Evidentia` on Windows. An `EVIDENTIA_*_DIR` variable can
+  move a store, and files such as `evidentia.yaml` and the ConMon state file
+  are where you put them.
+- **A newer format is not read in part.** A file whose `schema_version` is a
+  higher number than the reader knows is refused or left out with a warning.
+  A command that needs the file ends with an error. The REST API answers with
+  the key `newer_schema_version`: 409 for stored data, 400 for data in the
+  request. An operation whose answer has a fixed list of codes, such as
+  catalog import, keeps its code and logs the reason.
+- **`schema_version: 1` stands for the first format** in a file that needs no
+  number, and `1.0` means the same. Another value there, such as `v1` or a
+  date, does not come from Evidentia and counts as an unknown field. A control
+  inventory, a vendor questionnaire and `evidentia.yaml` are read without it.
+  A file that may not have unknown fields is refused.
+- **A newer file is not overwritten** unless you ask for it, for example with
+  `--force`. The explanation cache and the status file of the ConMon daemon
+  are different: Evidentia can produce them again, so it replaces them.
+- **Some readers ignore the number.** They are the ones for imported catalog
+  JSON files and for formats that other projects define: OCSF, OSCAL and
+  CISO Assistant.
 
 ## Scope of this document
 
@@ -846,6 +893,7 @@ cycle.
 | **NORMATIVE** | **2026-12-25** | **Exit code 4 for missing evidence (v0.14).** A `collect` command that wrote its result but missed some of the requested evidence exits 4. The new flag `--allow-incomplete` turns that into 0. Six commands from v0.13 (`entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry`, `release-cadence`) exited 1 in that case, and the others exited 0. Exit 1 now means that the command itself failed. `collect scap` exits 4 when the selected assessment holds no evaluated outcome. With `--output PATH`, every command that writes a findings list, except `collect ocsf`, also writes the run record to `PATH.manifest.json`. New options raise the limits of three collectors: `collect aws --max-findings`, `collect okta --max-mfa-users` and `collect snowflake --login-history-max-rows`. No flag was removed or renamed. |
 | **NORMATIVE** | **2026-12-25** | **Completeness of a collection over REST (v0.14).** The 15 routes that read a source system and return a findings list take the optional query parameter `include_manifest`; with `true` they answer `{"findings": [...], "manifest": {...}}`. The default list is unchanged. Their answers carry the header `X-Evidentia-Collection-Complete` and, for an incomplete run, `X-Evidentia-Collection-Reason`. Three request bodies take a new optional limit from 1 to 100000: `max_findings` (`aws`), `max_mfa_users` (`okta`) and `login_history_max_rows` (`snowflake`). A value outside that range gives 400 `invalid_field`. No route, field or status code was removed. |
 | **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for the commands that check a role. `GET /api/health` gains the nullable `loopback_role`. |
+| **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
 
 
 ### Public registry collection contract (v0.13)

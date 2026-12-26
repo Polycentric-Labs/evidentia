@@ -1,0 +1,60 @@
+{
+ "annex_iii_risk_categories": null,
+ "audit_contexts": {},
+ "category": "control",
+ "controls": [
+  {
+   "assessment_objectives": [],
+   "baseline_impact": [],
+   "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+   "enhancements": [],
+   "examples": [],
+   "family": "Access control",
+   "id": "EX-1",
+   "license_required": false,
+   "parameters": {},
+   "placeholder": false,
+   "properties": {},
+   "related_controls": [],
+   "source_rows": [],
+   "title": "Example control 1",
+   "withdrawn": false
+  },
+  {
+   "assessment_objectives": [],
+   "baseline_impact": [],
+   "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+   "enhancements": [],
+   "examples": [],
+   "family": "Access control",
+   "id": "EX-3",
+   "license_required": false,
+   "parameters": {},
+   "placeholder": false,
+   "properties": {},
+   "related_controls": [],
+   "source_rows": [],
+   "title": "Example control 3",
+   "withdrawn": false
+  }
+ ],
+ "families": [
+  "Access control"
+ ],
+ "family_hierarchy": null,
+ "framework_id": "example-matrix",
+ "framework_name": "Example matrix",
+ "license_required": false,
+ "license_terms": null,
+ "license_url": null,
+ "notes": null,
+ "placeholder": false,
+ "publication_notices": [],
+ "source": "OSCAL profile: profile.json",
+ "status": null,
+ "superseded_by": null,
+ "tier": null,
+ "v0_9_3_note": null,
+ "verified_on": null,
+ "version": "0.13.3"
+}

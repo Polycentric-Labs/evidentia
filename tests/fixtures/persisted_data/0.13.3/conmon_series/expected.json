@@ -1,0 +1,116 @@
+{
+ "latest": {
+  "fedramp-conmon-scans": "2026-06-05",
+  "nist-800-53-rev5-ca7": "2026-05-01"
+ },
+ "lineages": [
+  "44b6160b-c8a4-413a-89a8-34657580aa3d",
+  "46a8424e-8b5e-4506-96e0-e418e0bd7e69",
+  "80e3416f-2c1d-4ebc-9c29-f4809f76d410",
+  "81777dad-c210-42a3-99ad-a03b648cf1cd",
+  "ba62087c-f8b2-4dca-aa9c-fe7c34b21deb",
+  "bcb7c215-0c19-457a-8c5e-12b2813c453d",
+  "beb285b1-993e-42f8-ad22-d4d075400ca2",
+  "c6178c2e-0422-4b37-9d2f-0f8f77e43565",
+  "d3da8ea5-bc7e-49cf-a727-97dee0112259",
+  "e8cd0763-9058-4b60-a8aa-34d4e5d57a89",
+  "fc1f00f2-7e53-46f4-b8aa-80544d002870"
+ ],
+ "series": {
+  "fedramp-conmon-scans": {
+   "excluded_observations": 2,
+   "frequency": "monthly",
+   "gaps": [],
+   "interval_days": null,
+   "observations": [
+    {
+     "collected_at": "2026-01-05T06:00:00Z",
+     "lineage_id": "80e3416f-2c1d-4ebc-9c29-f4809f76d410",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-02-05T06:00:00Z",
+     "lineage_id": "81777dad-c210-42a3-99ad-a03b648cf1cd",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-03-05T06:00:00Z",
+     "lineage_id": "46a8424e-8b5e-4506-96e0-e418e0bd7e69",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-04-05T06:00:00Z",
+     "lineage_id": "ba62087c-f8b2-4dca-aa9c-fe7c34b21deb",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-05-05T06:00:00Z",
+     "lineage_id": "bcb7c215-0c19-457a-8c5e-12b2813c453d",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-06-05T06:00:00Z",
+     "lineage_id": "e8cd0763-9058-4b60-a8aa-34d4e5d57a89",
+     "source_system": "example-system",
+     "version": 1
+    }
+   ],
+   "slug": "fedramp-conmon-scans",
+   "tolerance_days": 5,
+   "verdict": "continuous",
+   "window_end": "2026-06-30T00:00:00Z",
+   "window_start": "2026-01-01T00:00:00Z"
+  },
+  "nist-800-53-rev5-ca7": {
+   "excluded_observations": 0,
+   "frequency": "monthly",
+   "gaps": [
+    {
+     "after": "2026-02-01T00:00:00Z",
+     "allowed_days": 33,
+     "before": "2026-05-01T00:00:00Z",
+     "boundary": false,
+     "days": 89
+    },
+    {
+     "after": "2026-05-01T00:00:00Z",
+     "allowed_days": 36,
+     "before": "2026-06-30T00:00:00Z",
+     "boundary": true,
+     "days": 60
+    }
+   ],
+   "interval_days": null,
+   "observations": [
+    {
+     "collected_at": "2026-01-01T00:00:00Z",
+     "lineage_id": "d3da8ea5-bc7e-49cf-a727-97dee0112259",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-02-01T00:00:00Z",
+     "lineage_id": "c6178c2e-0422-4b37-9d2f-0f8f77e43565",
+     "source_system": "example-system",
+     "version": 1
+    },
+    {
+     "collected_at": "2026-05-01T00:00:00Z",
+     "lineage_id": "fc1f00f2-7e53-46f4-b8aa-80544d002870",
+     "source_system": "example-system",
+     "version": 1
+    }
+   ],
+   "slug": "nist-800-53-rev5-ca7",
+   "tolerance_days": 5,
+   "verdict": "gapped",
+   "window_end": "2026-06-30T00:00:00Z",
+   "window_start": "2026-01-01T00:00:00Z"
+  }
+ }
+}

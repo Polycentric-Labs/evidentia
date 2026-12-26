@@ -1,0 +1,45 @@
+{
+  "system_id": "90196500-23d3-4334-9b03-79333fd73c67",
+  "descriptor": {
+    "name": "Example system 1",
+    "purpose": "An invented system.",
+    "annex_iii_domain": "biometrics",
+    "decision_role": "advisory",
+    "affects_natural_persons": false,
+    "interacts_with_natural_persons": false,
+    "generates_synthetic_content": false,
+    "is_prohibited_practice": false
+  },
+  "classification": {
+    "descriptor_name": "Example system 1",
+    "eu_ai_act_tier": "high",
+    "applicable_nist_ai_rmf_functions": [
+      "govern",
+      "map",
+      "measure",
+      "manage"
+    ],
+    "rationale": [
+      "Annex III domain 'biometrics' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+      "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+    ],
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests."
+  },
+  "provider": "Example Corp",
+  "owner": "owner@example.com",
+  "deployment_status": "proposed",
+  "linked_controls": [],
+  "last_assessed_at": null,
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "updated_at": "2026-08-17T12:00:06.123456Z",
+  "fips_199_categorization": null,
+  "ato_reference": null,
+  "ssp_reference": null,
+  "omb_impact": "rights_impacting",
+  "omb_high_impact": {
+    "determination": "high_impact",
+    "bases": [],
+    "rationale": null,
+    "practices": {}
+  }
+}

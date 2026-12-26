@@ -1,0 +1,32 @@
+{
+ "evidentia.yaml": {
+  "frameworks": [
+   "example-baseline",
+   "soc2-tsc"
+  ],
+  "llm": {
+   "model": "example-model",
+   "temperature": 0.25
+  },
+  "logging": {
+   "level": "info"
+  },
+  "organization": "Example Corp",
+  "storage": {
+   "path": ".evidentia"
+  },
+  "system_name": "Prüfsystem",
+  "version": "1"
+ },
+ "saved/evidentia.yaml": {
+  "frameworks": [
+   "example-baseline"
+  ],
+  "llm": {
+   "model": "example-model",
+   "temperature": 0.25
+  },
+  "organization": "Example Corp",
+  "system_name": "Prüfsystem"
+ }
+}

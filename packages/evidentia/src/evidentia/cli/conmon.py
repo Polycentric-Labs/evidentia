@@ -85,6 +85,7 @@ from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
 from evidentia_core.exit_codes import ExitCode, most_important
 from evidentia_core.network_guard import OfflineViolationError
 from evidentia_core.release_cadence._limits import _start_invocation
+from evidentia_core.schema_version import NewerFormatError, without_format_number
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -177,6 +178,11 @@ def _load_last_completed_map(
             f"[red]Error:[/red] {path} must be a YAML mapping of slug → ISO-8601 date; got {type(raw).__name__}"
         )
         raise typer.Exit(code=1)
+    try:
+        raw = without_format_number(raw, str(path))
+    except NewerFormatError as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
 
     out: dict[str, date] = {}
     for slug, value in raw.items():
@@ -1110,6 +1116,7 @@ def conmon_ksi(
         build_sdr_document,
         frr_coverage,
         ksi_coverage,
+        removed_requirements,
         validate_sdr_document,
     )
     from evidentia_core.models.fedramp_ksi import KsiStatusDocument
@@ -1195,6 +1202,14 @@ def conmon_ksi(
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=2) from exc
+
+    if removed := removed_requirements(status):
+        console.print(
+            f"[yellow]Warning:[/yellow] FedRAMP has removed {len(removed)} "
+            f"rule(s) that {escape(str(status_file))} addresses: {', '.join(removed)}. "
+            f"The SDR still contains your statements, but they do not count "
+            f"toward coverage. Delete the entries once you no longer need them."
+        )
 
     errors = validate_sdr_document(document)
     if errors:
@@ -1329,7 +1344,7 @@ def conmon_health(
     try:
         state = load_state_file(state_file) if state_file is not None else {}
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
     left_out: list[str] = []
     unreadable: list[str] = []

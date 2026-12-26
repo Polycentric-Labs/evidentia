@@ -38,6 +38,8 @@ repos:
         # `<br>`); keep markdown out of this hook.
         exclude: '\.md$'
       - id: end-of-file-fixer
+        # Recorded stores keep the bytes that a released version wrote.
+        exclude: '^tests/fixtures/persisted_data/[0-9]'
       - id: check-yaml
         args: ['--allow-multiple-documents']
         # The 82-catalog YAML files use anchors and aliases that

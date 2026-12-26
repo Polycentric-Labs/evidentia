@@ -1,0 +1,92 @@
+{
+  "id": "6dd12977-c246-49cd-9aae-ea4e87203e5a",
+  "name": "Example Model 2",
+  "purpose": "An invented model.",
+  "methodology": "ml",
+  "vendor_or_internal": "vendor",
+  "vendor_id": "example-vendor",
+  "tier": "tier_2",
+  "owner": "owner@example.com",
+  "inputs": [
+    {
+      "name": "Example input",
+      "source_system": "example-system",
+      "transformation": "Average per month",
+      "data_classification": "internal",
+      "refresh_cadence": "monthly"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "Example score",
+      "decision_type": "advice",
+      "downstream_consumers": [
+        "example-report"
+      ]
+    }
+  ],
+  "last_validation_date": "2026-03-01",
+  "validation_findings": [
+    {
+      "id": "6878eedf-039e-48a6-9f84-fbc358bcbfde",
+      "title": "Finding 1",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "severity": "high",
+      "status": "remediated",
+      "detected_at": "2026-03-01",
+      "remediation_plan": "Retrain the model.",
+      "remediation_due_date": "2026-09-01",
+      "remediated_at": "2026-08-01"
+    },
+    {
+      "id": "7058c09f-76d6-4f9c-9077-9b184d4dedf4",
+      "title": "Finding 2",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "severity": "medium",
+      "status": "accepted",
+      "detected_at": "2026-03-01",
+      "remediation_plan": "Retrain the model.",
+      "remediation_due_date": "2026-09-01",
+      "remediated_at": "2026-08-01"
+    },
+    {
+      "id": "4fa617a6-ccb4-43a6-aec0-d96e147a445e",
+      "title": "Finding 3",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "severity": "low",
+      "status": "deferred",
+      "detected_at": "2026-03-01",
+      "remediation_plan": "Retrain the model.",
+      "remediation_due_date": "2026-09-01",
+      "remediated_at": "2026-08-01"
+    },
+    {
+      "id": "13aaee60-cb2b-4677-b1e2-4d48bf8886a9",
+      "title": "Finding 4",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "severity": "high",
+      "status": "open",
+      "detected_at": "2026-03-01",
+      "remediation_plan": "Retrain the model.",
+      "remediation_due_date": "2026-09-01",
+      "remediated_at": "2026-08-01"
+    }
+  ],
+  "next_validation_due": "2027-03-01",
+  "retirement_plan": "Replace in 2028.",
+  "notes": "Prüfung abgeschlossen, 確認済み.",
+  "evidence_refs": [
+    {
+      "title": "Example report",
+      "artifact_id": "example-artifact",
+      "file_path": "reports/example.pdf",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sigstore_bundle_path": "reports/example.pdf.sigstore.json",
+      "collected_at": "2026-08-17T12:00:01.123456Z",
+      "notes": "Prüfung abgeschlossen, 確認済み."
+    }
+  ],
+  "created_at": "2026-08-17T12:00:02.123456Z",
+  "updated_at": "2026-08-17T12:00:04.123456Z",
+  "evidentia_version": "0.13.3"
+}

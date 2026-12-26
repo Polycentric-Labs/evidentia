@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -25,6 +26,7 @@ from platformdirs import user_data_dir
 from pydantic import ValidationError
 
 from evidentia_core.models.evidence import EvidenceArtifact
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal, refuse_later_version
 
 from ._contracts import (
     DiscoveryResult,
@@ -39,9 +41,16 @@ from ._limits import PAGE_BYTES, STORE_TOTAL_BYTES, STORED_BYTES, Budget, Releas
 from ._source import canonical_repository
 from ._time import utc_text
 
+logger = logging.getLogger(__name__)
+
 _PATH_TYPE = type(Path())
 _REPARSE = 0x400
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_FORMATS = (
+    ("metadata", "release-evidence-metadata-v1"),
+    ("content", "release-publication-content-v1"),
+    ("content", "release-source-observation-content-v1"),
+)
 _VERSION = re.compile(r"v([1-9][0-9]{0,15})\.json")
 _TEMPORARY = re.compile(r"\.v[0-9]+\.json\..*\.tmp")
 _STATUS = {
@@ -471,6 +480,14 @@ def _release_marker(native: dict[str, object]) -> bool:
     )
 
 
+def _refuse_later_versions(record: dict[str, object]) -> None:
+    """Raise if a later version of Evidentia wrote the metadata or the content of a record."""
+    for part, known in _FORMATS:
+        value = record.get(part)
+        if isinstance(value, dict):
+            refuse_later_version(value.get("schema_version"), known, f"The {part}")
+
+
 def _classify(
     raw: bytes,
     relative: str,
@@ -493,6 +510,7 @@ def _classify(
         counts.releases += 1
         if counts.releases > 2048 or len(raw) > STORED_BYTES:
             raise ReleaseFailure("store_limit_exceeded")
+        _refuse_later_versions(mapping)
         if version != 1:
             content = mapping.get("content")
             metadata = mapping.get("metadata")
@@ -518,7 +536,10 @@ def _classify(
             raise ReleaseFailure("store_identity_conflict")
         _work(budget, reserve)
         return artifact
-    except ValidationError:
+    except (NewerFormatError, ValidationError) as error:
+        # The result has a closed list of reasons, so this one goes to the log.
+        if (refusal := newer_format_refusal(error)) is not None:
+            logger.warning("Release record %s: %s", relative, refusal)
         raise ReleaseFailure("store_record_invalid") from None
     except ReleaseFailure as error:
         if error.reason in _STATUS:

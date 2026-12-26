@@ -1,0 +1,161 @@
+{
+ "2c21a62a-b4f3-4046-ac0d-b11c1d355ea1": {
+  "created_at": "2026-08-17T12:00:15.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "2c21a62a-b4f3-4046-ac0d-b11c1d355ea1",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 3",
+  "status": "approved",
+  "steps": [],
+  "subject": null,
+  "template": null,
+  "updated_at": "2026-08-17T12:00:17.123456Z"
+ },
+ "837f3218-fe08-4f59-9d03-53267ef6a653": {
+  "created_at": "2026-08-17T12:00:09.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "837f3218-fe08-4f59-9d03-53267ef6a653",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 1",
+  "status": "draft",
+  "steps": [],
+  "subject": null,
+  "template": null,
+  "updated_at": "2026-08-17T12:00:11.123456Z"
+ },
+ "8b8c9531-1bef-40ec-9562-8113daf7cc37": {
+  "created_at": "2026-08-17T12:00:18.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "8b8c9531-1bef-40ec-9562-8113daf7cc37",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 4",
+  "status": "rejected",
+  "steps": [],
+  "subject": null,
+  "template": null,
+  "updated_at": "2026-08-17T12:00:20.123456Z"
+ },
+ "b787198f-dd16-4c50-81d2-2094c2bde062": {
+  "created_at": "2026-08-17T12:00:12.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "b787198f-dd16-4c50-81d2-2094c2bde062",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 2",
+  "status": "in_progress",
+  "steps": [],
+  "subject": null,
+  "template": null,
+  "updated_at": "2026-08-17T12:00:14.123456Z"
+ },
+ "ef4a83d5-04b9-44e2-ac3b-2fa6eff7d8b0": {
+  "created_at": "2026-08-17T12:00:21.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "ef4a83d5-04b9-44e2-ac3b-2fa6eff7d8b0",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 5",
+  "status": "canceled",
+  "steps": [],
+  "subject": null,
+  "template": null,
+  "updated_at": "2026-08-17T12:00:23.123456Z"
+ },
+ "fcda9efd-77cb-4fe6-81e3-7f478083ca16": {
+  "created_at": "2026-08-17T12:00:06.123456Z",
+  "description": "An invented approval.",
+  "evidentia_version": "0.12.1",
+  "id": "fcda9efd-77cb-4fe6-81e3-7f478083ca16",
+  "initiator": "initiator@example.com",
+  "name": "Example workflow 2",
+  "status": "in_progress",
+  "steps": [
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "history": [
+     {
+      "actor": "reviewer@example.com",
+      "from_status": "pending",
+      "note": "Example note",
+      "occurred_at": "2026-08-17T12:00:01.123456Z",
+      "to_status": "pending"
+     }
+    ],
+    "name": "Step 1",
+    "required_role": "reviewer",
+    "sla_days": 5,
+    "status": "pending"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "history": [
+     {
+      "actor": "reviewer@example.com",
+      "from_status": "pending",
+      "note": "Example note",
+      "occurred_at": "2026-08-17T12:00:02.123456Z",
+      "to_status": "in_progress"
+     }
+    ],
+    "name": "Step 2",
+    "required_role": "reviewer",
+    "sla_days": 5,
+    "status": "in_progress"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "history": [
+     {
+      "actor": "reviewer@example.com",
+      "from_status": "pending",
+      "note": "Example note",
+      "occurred_at": "2026-08-17T12:00:03.123456Z",
+      "to_status": "approved"
+     }
+    ],
+    "name": "Step 3",
+    "required_role": "reviewer",
+    "sla_days": 5,
+    "status": "approved"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "history": [
+     {
+      "actor": "reviewer@example.com",
+      "from_status": "pending",
+      "note": "Example note",
+      "occurred_at": "2026-08-17T12:00:04.123456Z",
+      "to_status": "rejected"
+     }
+    ],
+    "name": "Step 4",
+    "required_role": "reviewer",
+    "sla_days": 5,
+    "status": "rejected"
+   },
+   {
+    "description": "Prüfung abgeschlossen, 確認済み.",
+    "history": [
+     {
+      "actor": "reviewer@example.com",
+      "from_status": "pending",
+      "note": "Example note",
+      "occurred_at": "2026-08-17T12:00:05.123456Z",
+      "to_status": "skipped"
+     }
+    ],
+    "name": "Step 5",
+    "required_role": "reviewer",
+    "sla_days": 5,
+    "status": "skipped"
+   }
+  ],
+  "subject": "example-policy",
+  "template": "example-template",
+  "updated_at": "2026-08-17T12:00:08.123456Z"
+ }
+}

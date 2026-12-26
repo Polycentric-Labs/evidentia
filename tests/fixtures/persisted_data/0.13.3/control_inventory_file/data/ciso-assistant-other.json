@@ -1,0 +1,12 @@
+{
+  "ciso_assistant": {},
+  "compliance_assessments": [
+    {
+      "requirements": [
+        {
+          "urn": "urn:example:ex-1"
+        }
+      ]
+    }
+  ]
+}

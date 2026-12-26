@@ -1,0 +1,12 @@
+{
+  "acquisition_id": "5ef642de-8a3c-4884-8906-fce37d77247d",
+  "name": "Example acquisition 2",
+  "solicitation_reference": null,
+  "description": null,
+  "linked_system_id": null,
+  "likely_high_impact": "high_impact",
+  "covered_note": null,
+  "phases": {},
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "updated_at": "2026-08-17T12:00:06.123456Z"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "80e3416f-2c1d-4ebc-9c29-f4809f76d410",
+  "title": "Example scan 2",
+  "description": null,
+  "evidence_type": "log",
+  "source_system": "example-system",
+  "collected_at": "2026-01-05T06:00:00Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 1
+  },
+  "content_hash": "9caf1f672d20295b64f5671e7ac13b5ce4788a1758a88aa35e7f52e6f547fbe0",
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "partial",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {
+    "cadence_slug": "fedramp-conmon-scans",
+    "timestamp_source": "record"
+  },
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

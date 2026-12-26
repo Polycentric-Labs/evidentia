@@ -23,6 +23,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.retention.metadata import RetentionMetadata
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -74,6 +75,7 @@ def save_retention(metadata: RetentionMetadata, *, override: Path | None = None)
         out_path = validate_within(candidate, store_dir)
     except PathTraversalError as e:
         raise InvalidRetentionIdError(f"Invalid retention ID: path-traversal violation: {metadata.id!r}") from e
+    refuse_to_replace_newer(out_path)
     tmp_path = store_dir / f"{metadata.id}.json.tmp"
     tmp_path.write_text(payload, encoding="utf-8")
     os.replace(tmp_path, out_path)

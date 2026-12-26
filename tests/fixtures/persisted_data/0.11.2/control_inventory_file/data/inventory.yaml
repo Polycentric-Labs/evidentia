@@ -1,0 +1,16 @@
+organization: Example Corp
+controls:
+  - id: EX-1
+    title: Example control 1
+    description: Prüfung abgeschlossen, 確認済み.
+    status: implemented
+    implementation_notes: Example note
+    responsible_roles: [Example analyst]
+    evidence_references: [reports/example.pdf]
+    owner: owner@example.com
+    frameworks: [example-baseline]
+    tags: [example]
+  - id: EX-2
+    status: partially_implemented
+    notes: Example note
+  - id: EX-3

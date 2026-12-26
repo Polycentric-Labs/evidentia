@@ -1,0 +1,73 @@
+{
+ "authored-synthetic.json": {
+  "policies": [],
+  "rules": [],
+  "schema_version": 1,
+  "source": {
+   "captured_at": null,
+   "kind": "authored-synthetic",
+   "parent_sha256": null,
+   "producer": "Example",
+   "producer_version": null,
+   "sanitization": "synthetic",
+   "source_uri": null
+  }
+ },
+ "dlp-export.json": {
+  "policies": [
+   {
+    "DistributionStatus": "Success",
+    "Enabled": true,
+    "Guid": "11111111-1111-1111-1111-111111111111",
+    "IsValid": true,
+    "Mode": "Enable",
+    "Name": "Prüfregel",
+    "Workload": "Exchange"
+   }
+  ],
+  "rules": [
+   {
+    "Disabled": false,
+    "Guid": "22222222-2222-2222-2222-222222222222",
+    "IsValid": null,
+    "Mode": "Enforce",
+    "ParentPolicyName": "Prüfregel",
+    "Policy": "11111111-1111-1111-1111-111111111111",
+    "Workload": "Exchange"
+   },
+   {
+    "Disabled": true,
+    "Guid": "22222222-2222-2222-2222-222222222222",
+    "IsValid": true,
+    "Mode": "Enforce",
+    "ParentPolicyName": "Prüfregel",
+    "Policy": "11111111-1111-1111-1111-111111111111",
+    "Workload": "Exchange"
+   }
+  ],
+  "schema_version": 1,
+  "source": {
+   "captured_at": "2026-08-17T12:00:00Z",
+   "kind": "operator-export",
+   "parent_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "producer": "Example exporter",
+   "producer_version": "1.0.0",
+   "sanitization": "operator-declared",
+   "source_uri": "https://example.com/dlp-export"
+  }
+ },
+ "recorded-provider-projection.json": {
+  "policies": [],
+  "rules": [],
+  "schema_version": 1,
+  "source": {
+   "captured_at": null,
+   "kind": "recorded-provider-projection",
+   "parent_sha256": null,
+   "producer": "Example",
+   "producer_version": null,
+   "sanitization": "publisher-attested",
+   "source_uri": null
+  }
+ }
+}

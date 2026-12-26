@@ -1,0 +1,17 @@
+- id: example-scenario
+  name: Example scenario
+  description: Prüfung abgeschlossen, 確認済み.
+  tef: {low: 0.5, most_likely: 2, high: 6}
+  vulnerability: {low: 0.1, most_likely: 0.25, high: 0.5}
+  primary_loss: {low: 1000, most_likely: 5000, high: 25000}
+  secondary_loss: 1500.5
+  asset: Example database
+  threat_actor: Outsider
+  notes: Example note
+  created_at: 2026-08-01T09:00:00Z
+  updated_at: 2026-08-02T09:00:00Z
+- name: Example point estimate
+  description: One number per factor.
+  tef: 1.5
+  vulnerability: 0.2
+  primary_loss: 10000

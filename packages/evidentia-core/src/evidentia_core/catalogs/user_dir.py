@@ -51,6 +51,7 @@ from evidentia_core.models.open_corpora import (
     NativeSourceError,
     native_operation,
 )
+from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,15 @@ class CatalogStorageError(ValueError):
             raise ValueError("catalog_storage_failed")
         self.code = code
         super().__init__(code)
+
+
+class NewerManifestError(CatalogStorageError, NewerFormatError):
+    """A manifest of a later version: the code for a transaction, the reason as the text."""
+
+    def __init__(self, refusal: NewerFormatError) -> None:
+        super().__init__("catalog_manifest_invalid")
+        self.args = refusal.args
+        self.public = refusal.public
 
 
 def _configured_user_dir(override: Path | None) -> Path:
@@ -381,6 +391,10 @@ def _parse_manifest(raw: bytes | None, budget: NativeBudget) -> FrameworkManifes
             data = {}
         if type(data) is not dict:
             raise CatalogStorageError("catalog_manifest_invalid")
+        try:
+            refuse_newer_format(data, "The catalog manifest frameworks.yaml", field="version")
+        except NewerFormatError as refusal:
+            raise NewerManifestError(refusal) from None
         data.setdefault("version", 1)
         data.setdefault("frameworks", [])
         if type(data["frameworks"]) is not list or len(data["frameworks"]) > _ENTRY_LIMIT:
@@ -1588,6 +1602,8 @@ def load_registered_native_catalog(
                 raise NativeSourceError("catalog_generation_changed")
             budget.check()
             return catalog
+        except NewerFormatError:
+            raise
         except CatalogStorageError as error:
             raise NativeSourceError() from error
         except OSError as error:
@@ -1597,6 +1613,18 @@ def load_registered_native_catalog(
                 raise
             budget.check()
             raise NativeSourceError() from error
+
+
+def find_user_entry(manifest: FrameworkManifest, framework_id: str) -> FrameworkManifestEntry | None:
+    """The catalog that the user imported for a framework, or ``None``.
+
+    An import from before the framework id was renamed is stored under the
+    old id. It counts for the new id unless that one was imported as well.
+    """
+    from evidentia_core.catalogs.loader import _FRAMEWORK_ID_ALIASES
+
+    old_ids = [old for old, new in _FRAMEWORK_ID_ALIASES.items() if new == framework_id]
+    return next((entry for name in (framework_id, *old_ids) if (entry := manifest.get(name)) is not None), None)
 
 
 def resolve_catalog_path(
@@ -1615,7 +1643,7 @@ def resolve_catalog_path(
     # User manifest wins if the framework is declared there
     if user_manifest is None:
         user_manifest = load_user_manifest(user_dir_override)
-    user_entry = user_manifest.get(framework_id)
+    user_entry = find_user_entry(user_manifest, framework_id)
     if user_entry is not None:
         user_dir = get_user_catalog_dir(user_dir_override)
         path = user_dir / user_entry.path

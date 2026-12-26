@@ -18,6 +18,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
@@ -65,6 +66,8 @@ async def explain(
     registry = FrameworkRegistry.get_instance()
     try:
         catalog = registry.get_catalog(framework)
+    except NewerFormatError:
+        raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(
             404,

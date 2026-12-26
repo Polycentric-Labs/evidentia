@@ -1,0 +1,72 @@
+{
+  "framework_id": "example-baseline",
+  "framework_name": "Example Baseline",
+  "version": "1.0",
+  "source": "https://example.com/baseline",
+  "families": [
+    "Access control",
+    "Logging"
+  ],
+  "controls": [
+    {
+      "id": "EX-1",
+      "title": "Example control 1",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Access control",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    },
+    {
+      "id": "EX-2",
+      "title": "Example control 2",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Access control",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    },
+    {
+      "id": "EX-3",
+      "title": "Example control 3",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Access control",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    },
+    {
+      "id": "EX-4",
+      "title": "Example control 4",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Logging",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    },
+    {
+      "id": "EX-5",
+      "title": "Example control 5",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Logging",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    },
+    {
+      "id": "EX-6",
+      "title": "Example control 6",
+      "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+      "family": "Logging",
+      "priority": "P1",
+      "related_controls": [
+        "EX-1"
+      ]
+    }
+  ]
+}

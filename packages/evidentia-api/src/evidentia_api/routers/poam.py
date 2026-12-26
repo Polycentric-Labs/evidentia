@@ -56,6 +56,7 @@ from evidentia_core.poam_store import (
     load_poam_by_id,
     save_poam,
 )
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
@@ -193,6 +194,8 @@ async def create_poam_item(payload: ControlGap) -> ControlGap:
     poam = payload.model_copy()
     try:
         save_poam(poam)
+    except NewerFormatError:
+        raise
     except (InvalidPoamIdError, ValueError) as exc:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).

@@ -14,10 +14,12 @@ or an explicit argument.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
 
+from evidentia_core.schema_version import without_format_number
 from platformdirs import user_cache_dir
 
 from evidentia_ai.explain.models import PlainEnglishExplanation
@@ -59,7 +61,8 @@ def load_cached(
     if not path.exists():
         return None
     try:
-        return PlainEnglishExplanation.model_validate_json(path.read_text(encoding="utf-8"))
+        document = without_format_number(json.loads(path.read_text(encoding="utf-8")), path.name)
+        return PlainEnglishExplanation.model_validate(document)
     except Exception as exc:
         logger.warning("Corrupt cache file %s (%s); ignoring", path, exc)
         return None

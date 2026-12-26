@@ -76,6 +76,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.gap import ControlGap, GapSeverity, POAMState
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -210,6 +211,7 @@ def save_poam(
     # default_factory already stamped utc_now at construction).
     candidate = store / f"{canonical_id}.json"
     out_path = validate_within(candidate, store)
+    refuse_to_replace_newer(out_path)
     if out_path.is_file():
         try:
             prior = ControlGap.model_validate_json(out_path.read_text(encoding="utf-8"))

@@ -1,0 +1,12 @@
+{
+  "example-key-1": {
+    "body_hash": "d4519729dc26f7199f3ce9b1193a3a2d4b2e2ab7aa55e11d56e9e703ee324716",
+    "recorded_at": "2026-08-17T12:00:04.123456+00:00",
+    "system_id": "9bdca9f8-d4f0-44cd-83b3-3428d4ebb5f8"
+  },
+  "example-key-2": {
+    "body_hash": "d4f775a5d84fb8e51ec4874c6814c24c2f60d570dda044218e5561c0ea584cae",
+    "recorded_at": "2026-08-17T12:00:09.123456+00:00",
+    "system_id": "9be7711f-f1af-4291-abd3-50ad605dcaa4"
+  }
+}

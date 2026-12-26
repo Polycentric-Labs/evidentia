@@ -54,6 +54,9 @@ Key                          Meaning (typical status)
 ``worm_violation``           Evidence WORM version collision (409);
                              context: ``lineage_id``,
                              ``attempted_version``, ``next_version``
+``newer_schema_version``     A later version of Evidentia wrote the
+                             stored data (409) or the data in the
+                             request (400)
 ``verification_failed``      Signed-artifact verification failed (400)
 ``feature_unavailable``      Optional dependency/extra not installed
                              or subsystem not configured (400/500/503)
@@ -99,13 +102,17 @@ deliberately raises to it (undocumented-status noise → contract).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
+from evidentia_core.schema_version import newer_format_refusal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorDetail(BaseModel):
@@ -301,6 +308,33 @@ async def request_validation_error_handler(request: Request, exc: Exception) -> 
     if not isinstance(exc, RequestValidationError):  # pragma: no cover - registration guarantees the type
         raise exc
     return JSONResponse(status_code=422, content={"detail": _scrub_surrogates(jsonable_encoder(exc.errors()))})
+
+
+async def newer_format_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 409 when a later version of Evidentia wrote the stored data.
+
+    The app registers this for ``NewerFormatError`` and for the validation
+    error of a model. A validation error with any other cause is raised again
+    and stays a 500. The log names the file with its folder, the answer
+    without it.
+    """
+    message = newer_format_refusal(exc, public=True)
+    if message is None:
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, newer_format_refusal(exc))
+    return JSONResponse(status_code=409, content={"detail": {"error": "newer_schema_version", "message": message}})
+
+
+def log_newer_format(error: BaseException) -> None:
+    """Log the reason of a refusal when the answer has a closed list of codes."""
+    if (refusal := newer_format_refusal(error)) is not None:
+        logger.warning("%s", refusal)
+
+
+def newer_request_data(what: str, **context: Any) -> HTTPException:
+    """The 400 for data in the request that a later version of Evidentia wrote."""
+    message = f"{what} has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
+    return api_error(400, "newer_schema_version", message, **context)
 
 
 async def body_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:

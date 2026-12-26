@@ -41,6 +41,7 @@ from evidentia_core.risk_quant.open_fair import (
     compute_lef,
     compute_loss_magnitude,
 )
+from evidentia_core.schema_version import newer_format_refusal
 from evidentia_core.security.paths import PathTraversalError, validate_within
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -162,15 +163,10 @@ async def _stream_risk_generation(
         # the client, and a pydantic error carries an excerpt of the file's
         # values. Log the detail server-side and send a fixed message.
         _warn_malformed_context(context_path, e)
-        yield json.dumps(
-            {
-                "phase": "error",
-                "detail": (
-                    "system_context YAML could not be parsed as a SystemContext; "
-                    "see the server log for the parser message."
-                ),
-            }
-        )
+        problem = "could not be parsed as a SystemContext; see the server log for the parser message."
+        if newer_format_refusal(e) is not None:
+            problem = "has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
+        yield json.dumps({"phase": "error", "detail": f"system_context YAML {problem}"})
         return
 
     generated = 0
