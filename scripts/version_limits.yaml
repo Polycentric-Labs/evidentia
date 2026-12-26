@@ -44,27 +44,6 @@ entries:
     checked_by: Maintainer
     review_by: 2027-02-15
 
-  - id: ui-js-yaml
-    limits:
-      js-yaml: ^4.3.2
-    where: [packages/evidentia-ui/package.json]
-    why: >-
-      Build time only. openapi-typescript brings in @redocly/openapi-core, and the
-      locked 1.34.15 pins js-yaml to 4.1.1. Five advisories about parsing that
-      takes too much CPU or memory affect that version. The override covers the
-      first four, up to GHSA-2883-xcg3-v3hh (fixed in 4.3.2). The fifth,
-      GHSA-2xrw-5p2q-h55j (high), also affects the locked 4.3.2 and is fixed in
-      4.3.3. osv-scanner does not report it: on 2026-12-25 only the js-yaml
-      repository listed it.
-    ends: >-
-      Nothing is left to wait for, so this can go before the date.
-      @redocly/openapi-core pins js-yaml 4.3.3 since 1.34.25 (2026-12-08), and
-      openapi-typescript 7.13.0 allows that release (^1.34.6). Re-lock it to
-      1.34.25 or later, because 1.34.20 to 1.34.24 pin 4.3.2, then remove the
-      override together with this entry.
-    checked_by: Maintainer
-    review_by: 2027-02-16
-
   - id: gap-analysis-default
     limits:
       evidentia-core: "<0.8"

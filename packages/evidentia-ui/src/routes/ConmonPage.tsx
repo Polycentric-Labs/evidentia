@@ -349,6 +349,11 @@ function CheckPanel() {
                 as of {check.data.today} ({check.data.window_days}-day window)
               </span>
             </div>
+            <UnusedEvidence
+              leftOut={check.data.left_out_slugs}
+              unreadable={check.data.unreadable_records}
+              files={check.data.unreadable_files}
+            />
             {check.data.unknown_slugs.length > 0 && (
               <p className="text-xs muted">
                 Unknown slugs: {check.data.unknown_slugs.join(", ")}
@@ -479,6 +484,51 @@ function HealthPanel() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** The command line stops after as many file names. */
+const UNREADABLE_SHOWN = 20;
+
+/**
+ * Names the stored evidence that an answer leaves out. Without it, an empty
+ * "overdue" count would read as an all-clear. Renders nothing when all evidence
+ * was used.
+ */
+function UnusedEvidence({
+  leftOut = [],
+  unreadable,
+  files = [],
+}: {
+  leftOut?: string[];
+  unreadable: number;
+  files?: string[];
+}) {
+  if (leftOut.length === 0 && unreadable === 0) return null;
+  const more = files.length - UNREADABLE_SHOWN;
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>Not everything was checked</AlertTitle>
+      <AlertDescription>
+        {unreadable > 0 && (
+          <p>
+            {unreadable === 1
+              ? "1 evidence record could not be read: "
+              : `${unreadable} evidence records could not be read: `}
+            {files.slice(0, UNREADABLE_SHOWN).join(", ")}
+            {more > 0 && ` and ${more} more`}
+          </p>
+        )}
+        {leftOut.length > 0 && (
+          <p>
+            None of the stored evidence counts for {leftOut.join(", ")}.
+            Evidence counts when its record can be read, its run is complete,
+            and its date comes from the run itself and is not after the day of
+            the check.
+          </p>
+        )}
+      </AlertDescription>
+    </Alert>
   );
 }
 

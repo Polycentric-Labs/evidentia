@@ -1,6 +1,7 @@
-"""Regression checks for native filesystem admission and CI coverage guards."""
+"""Regression checks for native filesystem admission, the CI download and coverage guards."""
 
 import ctypes
+import hashlib
 import importlib.util
 import platform
 from pathlib import Path
@@ -61,6 +62,97 @@ def witness():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+PINNED = b"pinned publisher bytes"
+
+
+@pytest.fixture
+def publisher(monkeypatch, tmp_path):
+    """Run the download against scripted answers; return the call, the requests and the waits."""
+    module = witness()
+    requests, waits = [], []
+
+    def run(*answers):
+        left = iter(answers)
+
+        class Connection:
+            def __init__(self, host, timeout):
+                self.host = host
+
+            def request(self, method, path, headers):
+                requests.append((method, self.host, path))
+
+            def getresponse(self):
+                answer = next(left)
+                if isinstance(answer, Exception):
+                    raise answer
+                status, body, headers = answer
+                return SimpleNamespace(
+                    status=status,
+                    getheader=lambda name, default=None: headers.get(name, default),
+                    read=lambda limit: body[:limit],
+                )
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(module.http.client, "HTTPSConnection", Connection)
+        monkeypatch.setattr(module.time, "sleep", waits.append)
+        row = {
+            "upstream_path": "a file.xml",
+            "name": "a.xml",
+            "bytes": len(PINNED),
+            "sha256": hashlib.sha256(PINNED).hexdigest(),
+        }
+        spec = {"repository": "publisher/catalogs", "commit": "a" * 16, "files": [row]}
+        return module.fetch(tmp_path / f"inputs-{len(requests)}", spec)
+
+    return SimpleNamespace(run=run, requests=requests, waits=waits)
+
+
+@pytest.mark.parametrize(
+    "failure", [(403, b"", {}), (429, b"", {}), (503, b"", {}), TimeoutError("timed out"), ConnectionResetError()]
+)
+def test_a_download_is_tried_again_after_a_passing_failure(publisher, failure):
+    assert [row["name"] for row in publisher.run(failure, failure, (200, PINNED, {}))] == ["a.xml"]
+
+    path = f"/publisher/catalogs/{'a' * 16}/a%20file.xml"
+    assert publisher.requests == [("GET", "raw.githubusercontent.com", path)] * 3
+    assert publisher.waits == [3, 6]
+
+
+@pytest.mark.parametrize(
+    ("asked", "waited"), [("20", 20), ("100000", 60), ("0", 3), ("Sat, 26 Dec 2026 05:08:00 GMT", 3)]
+)
+def test_a_download_waits_as_long_as_the_publisher_asks(publisher, asked, waited):
+    publisher.run((429, b"", {"Retry-After": asked}), (200, PINNED, {}))
+
+    assert publisher.waits == [waited]
+
+
+def test_a_download_that_keeps_failing_names_the_last_answer(publisher):
+    with pytest.raises(RuntimeError, match=r"a file\.xml: HTTP 429 after 6 attempts"):
+        publisher.run(*[(503, b"", {})] * 5, (429, b"", {}))
+
+    assert publisher.waits == [3, 6, 12, 24, 48]
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ((301, b"", {"Location": "https://example.com/"}), "HTTP 301"),
+        ((404, b"", {}), "HTTP 404"),
+        ((200, PINNED[:-1], {}), "byte count changed"),
+        ((200, PINNED[:-1] + b"!", {}), "hash changed"),
+        ((200, PINNED, {"Content-Encoding": "gzip"}), "content encoding"),
+    ],
+)
+def test_a_wrong_answer_is_refused_at_once(publisher, answer, message):
+    with pytest.raises(RuntimeError, match=message):
+        publisher.run(answer, (200, PINNED, {}))
+
+    assert len(publisher.requests) == 1 and publisher.waits == []
 
 
 @pytest.mark.parametrize("version,name", [((3, 12), "CTracer"), ((3, 14), "SysMonitor"), ((3, 15), "SysMonitor")])

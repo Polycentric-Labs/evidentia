@@ -1042,6 +1042,7 @@ export const demoApi = {
       due_soon: [],
       overdue: [],
       unknown_slugs: [],
+      unreadable_records: 0,
     }),
   conmonHealth: (
     _body: ConmonHealthRequest,

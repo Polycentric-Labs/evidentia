@@ -345,6 +345,41 @@ describe("ConmonPage", () => {
     await waitFor(() => expect(listConmonCadences).toHaveBeenCalledTimes(2));
   });
 
+  it("names the evidence that a status check could not use", async () => {
+    listConmonCadences.mockResolvedValue(CADENCES);
+    conmonCheck.mockResolvedValue({
+      today: "2026-07-25",
+      window_days: 14,
+      overdue: [],
+      due_soon: [],
+      current: [],
+      unknown_slugs: [],
+      left_out_slugs: ["pci-dss-11-6-1-weekly"],
+      unreadable_records: 21,
+      unreadable_files: Array.from(
+        { length: 21 },
+        (_, i) => `record-${i}/v1.json`,
+      ),
+    });
+    renderPage();
+    await screen.findByRole("button", { name: "Check status" });
+
+    const user = userEvent.setup();
+    const [checkSwitch] = screen.getAllByRole("switch", {
+      name: "Use evidence store",
+    });
+    await user.click(checkSwitch);
+    await user.click(screen.getByRole("button", { name: "Check status" }));
+
+    // Three zeros alone would read as "nothing is overdue".
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Not everything was checked");
+    expect(notice).toHaveTextContent("pci-dss-11-6-1-weekly");
+    expect(notice).toHaveTextContent("21 evidence records could not be read");
+    expect(notice).toHaveTextContent("record-19/v1.json and 1 more");
+    expect(notice).not.toHaveTextContent("record-20/v1.json");
+  });
+
   it("checks the evidence store when the switch is on", async () => {
     listConmonCadences.mockResolvedValue(CADENCES);
     conmonCheck.mockResolvedValue({
@@ -366,6 +401,7 @@ describe("ConmonPage", () => {
       ],
       current: [],
       unknown_slugs: [],
+      unreadable_records: 0,
     });
     renderPage();
     await screen.findByRole("button", { name: "Check status" });
@@ -383,6 +419,7 @@ describe("ConmonPage", () => {
     );
     const verdicts = await screen.findByLabelText("Series verdicts");
     expect(verdicts).toHaveTextContent("pci-dss-11-6-1-weekly gapped");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("loads deduplicated alert entries through conmonDedupList", async () => {

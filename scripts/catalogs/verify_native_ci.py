@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 INPUT_SHA256 = "275f34e45b8f2270e7619bc288a34e5223565cc4c8330dac61c1eb98dd75e4d8"
+ATTEMPTS = 6  # as many as "curl --retry 5" makes in the workflows
 NATIVE_TESTS = [
     "test_f2_manifest_save_replaces_one_complete_file",
     "test_f2_legacy_generations_retain_prior_and_remove_does_not_open_payload",
@@ -59,26 +60,43 @@ def save(path, value):
         stream.write("\n")
 
 
+def download(url_path, name, size):
+    """Read one publisher file; try again when the publisher is busy or the connection breaks."""
+    for attempt in range(1, ATTEMPTS + 1):
+        wait = 3 * 2 ** (attempt - 1)
+        connection = http.client.HTTPSConnection("raw.githubusercontent.com", timeout=45)
+        try:
+            connection.request("GET", url_path, headers={"Accept-Encoding": "identity"})
+            response = connection.getresponse()
+            if response.status == 200:
+                require(response.getheader("Content-Encoding", "identity") == "identity", "Unexpected content encoding")
+                return response.read(size + 1)
+            problem = f"HTTP {response.status}"
+            # GitHub answers too many requests with 403 or 429. A redirect or a missing file stays what it is.
+            require(response.status in {403, 408, 429} or response.status >= 500, f"{name}: {problem}")
+            asked = response.getheader("Retry-After", "")
+            wait = min(int(asked), 60) if asked.isdecimal() and int(asked) else wait
+        except (OSError, http.client.HTTPException) as error:
+            problem = f"{type(error).__name__}: {error}"
+        finally:
+            connection.close()
+        if attempt < ATTEMPTS:
+            time.sleep(wait)
+    raise RuntimeError(f"{name}: {problem} after {ATTEMPTS} attempts")
+
+
 def fetch(destination, spec):
     """Fetch only the three pinned HTTPS paths; reject redirects and changed bytes."""
     destination.mkdir()
     results = []
     for row in spec["files"]:
         url_path = "/" + spec["repository"] + "/" + spec["commit"] + "/" + quote(row["upstream_path"], safe="/")
-        connection = http.client.HTTPSConnection("raw.githubusercontent.com", timeout=45)
-        try:
-            connection.request("GET", url_path, headers={"Accept-Encoding": "identity"})
-            response = connection.getresponse()
-            require(response.status == 200, "Publisher response was not HTTP 200")
-            require(response.getheader("Content-Encoding", "identity") == "identity", "Unexpected content encoding")
-            raw = response.read(row["bytes"] + 1)
-            require(len(raw) == row["bytes"], "Publisher byte count changed")
-            require(hashlib.sha256(raw).hexdigest() == row["sha256"], "Publisher hash changed")
-            with (destination / row["name"]).open("xb") as stream:
-                stream.write(raw)
-            results.append({"name": row["name"], "bytes": len(raw), "sha256": row["sha256"]})
-        finally:
-            connection.close()
+        raw = download(url_path, row["upstream_path"], row["bytes"])
+        require(len(raw) == row["bytes"], "Publisher byte count changed")
+        require(hashlib.sha256(raw).hexdigest() == row["sha256"], "Publisher hash changed")
+        with (destination / row["name"]).open("xb") as stream:
+            stream.write(raw)
+        results.append({"name": row["name"], "bytes": len(raw), "sha256": row["sha256"]})
     return results
 
 
