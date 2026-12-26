@@ -196,7 +196,7 @@ class TestConmonCheck:
                 "--json",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         body = json.loads(result.output)
         assert len(body["overdue"]) == 1
         assert body["overdue"][0]["slug"] == "nist-800-53-rev5-ca7"
@@ -271,7 +271,7 @@ class TestConmonCheck:
         assert "evidentia.conmon.cycle_due" not in captured_actions
         assert "evidentia.conmon.cycle_overdue" not in captured_actions
 
-    def test_unknown_slug_warned_not_errored(self, runner: CliRunner, tmp_path: Path) -> None:
+    def test_unknown_slug_is_reported_and_not_a_pass(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
         state_file.write_text(
             "totally-not-a-real-slug: 2026-04-01\n",
@@ -289,7 +289,7 @@ class TestConmonCheck:
                 "--json",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 4  # the only cycle in the file was not checked
         body = json.loads(result.output)
         assert "totally-not-a-real-slug" in body["unknown_slugs"]
 
@@ -350,7 +350,7 @@ class TestConmonCheck:
                 "2026-05-08",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         assert "OVERDUE" in result.output
 
     def test_clean_state_message(self, runner: CliRunner, tmp_path: Path) -> None:
@@ -500,7 +500,7 @@ class TestConmonWatchAlertingFlags:
                 # Missing --smtp-sender and --smtp-recipient
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert "--smtp-sender" in _normalize(result.output)
 
     def test_smtp_host_without_password_errors(
@@ -530,7 +530,7 @@ class TestConmonWatchAlertingFlags:
                 "to@example.com",
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 1
         assert "SMTP password" in _normalize(result.output)
 
     def test_webhook_without_secret_errors(
@@ -555,7 +555,7 @@ class TestConmonWatchAlertingFlags:
                 "https://1.1.1.1/in",
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 1
         assert "webhook" in _normalize(result.output).lower()
 
     def test_alerting_without_dedup_file_errors(
@@ -578,7 +578,7 @@ class TestConmonWatchAlertingFlags:
                 # Missing --alert-dedup-file
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert "--alert-dedup-file" in _normalize(result.output)
 
     def test_no_password_value_flag(self, runner: CliRunner) -> None:
@@ -598,7 +598,7 @@ class TestConmonWatchAlertingFlags:
                     "anything",
                 ],
             )
-            assert result.exit_code != 0
+            assert result.exit_code == 2
             assert (
                 "no such option" in result.output.lower()
                 or "unexpected" in result.output.lower()
@@ -629,7 +629,7 @@ class TestConmonHealth:
                 "2026-05-15",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3  # nist-800-53-rev5-ca7 is overdue
         assert "CONMON health" in result.output
         assert "nist-800-53-rev5" in result.output
         assert "fedramp-rev5-mod" in result.output
@@ -760,7 +760,7 @@ class TestConmonSeries:
                 "2026-06-22",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 3, result.output
         out = _normalize(result.output)
         assert "verdict: gapped" in out
         assert "Observations" in out
@@ -790,7 +790,7 @@ class TestConmonSeries:
                 str(findings_path),
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 3, result.output
         findings = json.loads(findings_path.read_text(encoding="utf-8"))
         assert len(findings) == 1
         assert findings[0]["source_system"] == "evidentia-cadence"
@@ -881,7 +881,7 @@ class TestConmonSeries:
                 "--json",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 4, result.output  # the store is empty
         body = json.loads(result.output)
         assert body["series"]["window_start"].startswith("2026-06-01")
         assert body["series"]["window_end"] >= body["series"]["window_start"]

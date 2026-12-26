@@ -191,6 +191,7 @@ evidentia mcp          evidentia serve        evidentia evidence (v0.9.6)
   in CHANGELOG)
 - Adding new flags is non-breaking (minor bump)
 - Adding new commands or subcommands is non-breaking (minor bump)
+- [Exit codes](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md) keep their meaning, and a number is never reused
 
 **Deprecation for CLI**: a deprecated flag emits a
 `DeprecationWarning` for at least 1 minor-release cycle before

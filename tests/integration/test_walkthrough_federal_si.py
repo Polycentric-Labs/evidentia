@@ -65,7 +65,7 @@ def test_step2_conmon_check_surfaces_overdue(runner: CliRunner) -> None:
             "2026-05-18",
         ],
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 3
     # nist-800-53-rev5-ca7 monthly + last 2026-03-15 → overdue.
     # Use short substring + lowercased output since rich truncates
     # long slugs at narrow terminal widths (CI ~80 col).
@@ -94,7 +94,7 @@ def test_step3_conmon_health_score(runner: CliRunner) -> None:
             "--json",
         ],
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 3
     body = json.loads(result.output)
     assert body["total_cycles"] == 7
     assert body["total_overdue"] >= 1

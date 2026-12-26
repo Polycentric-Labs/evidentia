@@ -86,6 +86,7 @@ from evidentia_core.conmon.daemon import (
     run_daemon,
     save_state_file,
 )
+from evidentia_core.conmon.evidence import CadenceEvidence, read_cadence_evidence
 from evidentia_core.conmon.health import (
     FrameworkHealth,
     HealthReport,
@@ -121,6 +122,7 @@ __all__ = [
     "MIN_POLL_INTERVAL_SECONDS",
     "AlertChannel",
     "AlertDeduper",
+    "CadenceEvidence",
     "CadenceFrequency",
     "CadenceSeries",
     "ConmonCadence",
@@ -152,6 +154,7 @@ __all__ = [
     "migrate_deprecated_slugs",
     "next_due",
     "poll_once",
+    "read_cadence_evidence",
     "register_cadence",
     "resolve_secret",
     "run_daemon",

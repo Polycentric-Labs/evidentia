@@ -43,6 +43,7 @@ from evidentia_core.oscal.collection_runs import (
     whole_result_completeness,
 )
 from evidentia_core.oscal.digest import digest_bytes, format_digest
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
 
 if TYPE_CHECKING:
     from evidentia_core.audit.provenance import CollectionManifest
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
 # v0.7.0 namespace for Evidentia-specific OSCAL prop extensions. Downstream
 # tools that don't recognize this namespace will ignore the props (per
 # OSCAL's extension rules) rather than rejecting the document.
-EVIDENTIA_OSCAL_NS = "https://evidentia.dev/oscal"
+EVIDENTIA_OSCAL_NS = OSCAL_PROPERTY_NS.emitted
 
 
 def gap_report_to_oscal_ar(

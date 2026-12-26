@@ -246,6 +246,8 @@ def test_a_changed_statement_is_noticed(tmp_path: Path, place: str) -> None:
     # Every digest still fits, which is why the digests alone are not enough.
     assert report.digests_valid
     assert not report.overall_valid
+    # A failed check, and not one that could not run: a caller has to tell the two apart.
+    assert report.status == "failed"
     assert report.errors == [
         f"{PREFIX}the document states complete, the evidence shows incomplete ({_place(document, place)})"
     ]

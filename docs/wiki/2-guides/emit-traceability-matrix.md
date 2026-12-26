@@ -151,14 +151,16 @@ defense-in-depth.
 
 The emitted profile verifies through the same `evidentia oscal verify` path as
 any signed OSCAL document. `--require-signature` fails if no detached signature
-is found next to the file; either a GPG `.asc` *or* a Sigstore bundle satisfies
-the requirement:
+is found next to the file. A GPG `.asc`, a Sigstore bundle or a DSSE envelope
+(with `--verify-key`) satisfies the requirement:
 
 ```bash
 evidentia oscal verify traceability-profile.json --require-signature
 ```
 
-It exits `0` on success and `1` otherwise, so it drops straight into a CI gate.
+It exits `0` when everything it checked is valid, `3` when the signature is
+missing or a check failed, and `1` when it could not do the check, so it drops
+straight into a CI gate.
 For an air-gap-only check (no Sigstore/Rekor contact) add `--no-check-sigstore`;
 for machine-readable output add `--json`. See
 [Sign and verify evidence](sign-and-verify-evidence.md) for the full verification

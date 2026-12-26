@@ -154,6 +154,7 @@ nav:
   - Reference:
       - 4-reference/index.md
       - CLI reference: 4-reference/cli.md
+      - Exit codes: 4-reference/exit-codes.md
       - MCP tools: 4-reference/mcp-tools.md
       - Configuration: 4-reference/configuration.md
       - Bundled catalogs: 4-reference/catalogs.md

@@ -8,7 +8,8 @@ Every Evidentia release produces:
 - 1 CycloneDX 1.7 SBOM attached to the GitHub Release
 
 All four can be verified by consumers using standard open-source tooling.
-This doc covers the recipes.
+This doc covers the recipes. The last section covers something else: the
+OSCAL documents that Evidentia signs for you.
 
 ## Verifying PEP 740 attestations on PyPI wheels
 
@@ -193,6 +194,47 @@ cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
 # Expected output: "The cosign claims were validated", and a JSON envelope
 #   with the provenance as its base64 payload
 ```
+
+## Verifying signed OSCAL documents
+
+`evidentia oscal verify` checks the documents that `gap analyze` and
+`traceability emit` write. For the commands, see
+[Sign and verify evidence](wiki/2-guides/sign-and-verify-evidence.md).
+
+There are three results. `PASS` means that at least one check ran and every
+check passed. `FAIL` means that a digest or a signature did not pass, or that a
+required signature is missing. `NOT VERIFIED` is never a pass: there was nothing
+to check, or a check could not run. Checks that were left out, such as the
+digest of evidence that is linked and not embedded, are listed as skipped.
+The [exit code](exit-codes.md) tells a script which of these happened.
+
+### Two sets of identifiers
+
+Evidentia names its OSCAL properties and its signing predicate with URIs. They
+are names only, and Evidentia never fetches them. Through v0.14 it writes them
+on `evidentia.dev`, a domain that belongs to somebody else. v0.15.0 will write
+the same paths on `evidentiagrc.com`, which the project owns.
+
+| What it names | Written through v0.14 | Written from v0.15.0 |
+|---|---|---|
+| Properties in Assessment Results and POA&M documents | `https://evidentia.dev/oscal` | `https://evidentiagrc.com/oscal` |
+| Properties in traceability profiles | `https://evidentia.dev/ns/oscal/traceability` | `https://evidentiagrc.com/ns/oscal/traceability` |
+| The predicate type of a key signature | `https://evidentia.dev/attestations/oscal-signing/v1` | `https://evidentiagrc.com/attestations/oscal-signing/v1` |
+
+Verifiers from v0.14.0 on accept both predicate types. They compare the value as
+a whole string and refuse any other. The old one has no end date, so a document
+that an earlier release signed keeps verifying.
+
+The verifier does not check property namespaces. An `ns` that is in neither
+column is no reason for it to refuse a document, although a signature covers the
+value like the rest of the file.
+
+Upgrade the machines that verify before the machines that sign. A verifier older
+than v0.14.0 knows only the `evidentia.dev` predicate type, and it will refuse a
+v0.15.0 key signature with `unexpected predicateType`.
+
+If one of your own scripts selects on these strings, for example a `jq` filter on
+the `ns` of a property, make it accept both.
 
 ## Cross-references
 

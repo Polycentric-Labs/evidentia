@@ -16,6 +16,7 @@ starting point.
 | `my-controls.yaml`                   | Baseline control inventory — 48 controls across 15 NIST 800-53 families, mixed implementation states, mixed NIST-pub (`AC-2(1)`) and NIST-OSCAL (`ac-2.3`) ID conventions to exercise the v0.2.1 normalizer |
 | `my-controls.csv`                    | Same 48 controls in CSV form so the CSV parser + `--organization` override flow is demonstrated |
 | `my-controls-pr.yaml`                | "PR branch" inventory — same org but with intentional regressions (AC-17, CP-10) and improvements (AU-2, AU-6, SI-2, SI-4, SR-3) plus one net-new control (AU-12) |
+| `findings.json`                      | Two synthetic collector findings to embed as evidence with `gap analyze --format oscal-ar --findings` |
 | `system-context.yaml`                | Realistic system context for `evidentia risk generate` — covers threat actors, data classifications, sub-processors, regulatory scope |
 | `snapshots/baseline.json`            | Pre-generated gap report from `my-controls.yaml` — ready for `gap diff` |
 | `snapshots/pr-branch.json`           | Pre-generated gap report from `my-controls-pr.yaml` |
@@ -58,7 +59,13 @@ Also exported in the four other formats for comparison:
 ```bash
 evidentia gap analyze --inventory my-controls.yaml --output report.md      --format markdown
 evidentia gap analyze --inventory my-controls.yaml --output report.csv     --format csv
-evidentia gap analyze --inventory my-controls.yaml --output report.oscal.json --format oscal-ar
+evidentia gap analyze --inventory my-controls.yaml --output report.oscal.json --format oscal-ar --findings findings.json
+```
+
+The OSCAL export stores a digest of each embedded finding. Check them with:
+
+```bash
+evidentia oscal verify report.oscal.json
 ```
 
 ### 3. Gap-analyze the PR-branch inventory
@@ -88,7 +95,7 @@ evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --format github
 
-# CI gate — exits 1 because the PR opens AU-12 and regresses AC-17 / CP-10
+# CI gate: exits 3 because the PR opens AU-12 and regresses AC-17 / CP-10
 evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --fail-on-regression

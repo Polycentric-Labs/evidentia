@@ -332,7 +332,7 @@ class TestVerifySignedArtifact:
         from evidentia_core.oscal.sigstore import SigstoreVerifyResult
 
         ar_path = tmp_path / "audit.oscal-ar.json"
-        ar_path.write_text("{}", encoding="utf-8")
+        ar_path.write_text('{"assessment-results": {"uuid": "u1"}}', encoding="utf-8")
         bundle = ar_path.with_suffix(ar_path.suffix + ".sigstore.json")
         bundle.write_text('{"fake": "bundle"}', encoding="utf-8")
         monkeypatch.setattr(
@@ -559,6 +559,11 @@ class TestVerifySignedArtifactDSSE:
             verify_key_path=str(pub),
         )
         assert result["dsse_signature_valid"] is True
+        assert (result["status"], result["skipped_checks"]) == ("verified", [])
+
+        ar.with_name("audit.oscal-ar.json.dsse.json").unlink()
+        result = _invoke_tool(server, "verify_signed_artifact", ar_path=str(ar), require_signature=False)
+        assert (result["status"], result["overall_valid"]) == ("not_verified", True)
 
 
 class TestVerifySignedArtifactPathGating:

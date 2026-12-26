@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import date
 from pathlib import Path
+from typing import Any
 
+import pytest
 from evidentia_core.models.common import Severity
 from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.models.gap import (
@@ -19,10 +22,26 @@ from evidentia_core.models.gap import (
     GapSeverity,
     GapStatus,
     ImplementationEffort,
+    Milestone,
 )
-from evidentia_core.oscal import keysign
+from evidentia_core.models.risk import (
+    ImpactRating,
+    LikelihoodRating,
+    ReasoningTrace,
+    RiskLevel,
+    RiskStatement,
+    TraceClaim,
+)
+from evidentia_core.models.tprm import CriticalityTier, Vendor, VendorType
+from evidentia_core.models.traceability import ControlThreatMapping, TraceabilityMatrix
+from evidentia_core.network_guard import offline_mode
+from evidentia_core.oscal import keysign, signing
+from evidentia_core.oscal import sigstore as sigstore_module
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
-from evidentia_core.oscal.verify import verify_ar_file, verify_digests
+from evidentia_core.oscal.poam_exporter import gap_report_to_oscal_poam
+from evidentia_core.oscal.sigstore import SigstoreNotAvailableError, SigstoreVerifyError, SigstoreVerifyResult
+from evidentia_core.oscal.traceability_exporter import traceability_matrix_to_oscal_profile
+from evidentia_core.oscal.verify import VerifyReport, verify_ar_file, verify_digests
 
 # ── fixtures ─────────────────────────────────────────────────────────────
 
@@ -516,3 +535,433 @@ def test_require_signature_satisfied_by_dsse(tmp_path: Path) -> None:
     ar, pub = _signed_ar(tmp_path)
     report = verify_ar_file(ar, require_signature=True, verify_key_path=pub)
     assert report.overall_valid is True
+
+
+# ── status: verified, failed or not_verified ─────────────────────────────
+
+LINK_UUID = "33333333-3333-4333-8333-333333333333"
+
+
+def _link(**extra: Any) -> dict[str, Any]:
+    """A resource that stores the digest of its evidence and links to the content."""
+    return {
+        "uuid": LINK_UUID,
+        "title": "Quarterly scan",
+        "rlinks": [{"href": "https://example.com/scan.pdf", "hashes": [{"algorithm": "SHA-256", "value": "0" * 64}]}],
+        **extra,
+    }
+
+
+def _document(folder: Path, *, evidence: bool = True, tampered: bool = False, links: tuple[Any, ...] = ()) -> Path:
+    """Write an Assessment Result with or without embedded evidence and links."""
+    doc = gap_report_to_oscal_ar(_make_report(), findings=[_make_finding()] if evidence else None)
+    resources = doc["assessment-results"].setdefault("back-matter", {"resources": []})["resources"]
+    if tampered:
+        resources[0]["base64"]["value"] = base64.b64encode(b"rewritten").decode("ascii")
+    resources.extend(links)
+    path = folder / "ar.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def _bundle(document: Path) -> None:
+    document.with_suffix(document.suffix + ".sigstore.json").write_text('{"fake": "bundle"}', encoding="utf-8")
+
+
+def _skipped(report: VerifyReport) -> list[str]:
+    return [skipped.check for skipped in report.skipped_checks]
+
+
+@pytest.mark.parametrize(
+    ("document", "status"),
+    [
+        ({}, "verified"),
+        ({"links": (_link(),)}, "verified"),
+        ({"tampered": True}, "failed"),
+        ({"evidence": False}, "not_verified"),
+        ({"evidence": False, "links": (_link(),)}, "not_verified"),
+    ],
+    ids=["valid-digest", "valid-digest-and-link", "rewritten-evidence", "nothing-to-check", "only-a-link"],
+)
+def test_the_checks_that_ran_decide_the_status(tmp_path: Path, document: dict[str, Any], status: str) -> None:
+    assert verify_ar_file(_document(tmp_path, **document)).status == status
+
+
+def test_the_digest_of_a_link_is_listed_as_skipped(tmp_path: Path) -> None:
+    report = verify_ar_file(_document(tmp_path, links=(_link(),)))
+    assert [check.valid for check in report.digest_checks] == [True]
+    (skipped,) = report.skipped_checks
+    assert (skipped.check, skipped.resource_uuid, skipped.title) == ("digest", LINK_UUID, "Quarterly scan")
+    assert "linked" in skipped.reason
+
+
+def test_a_link_with_another_kind_of_digest_is_listed_too(tmp_path: Path) -> None:
+    digest = {"algorithm": "SHA-512", "value": "0" * 128}
+    link = _link(rlinks=[{"href": "https://example.com/scan.pdf", "hashes": [digest]}])
+    assert _skipped(verify_ar_file(_document(tmp_path, links=(link,)))) == ["digest"]
+
+
+@pytest.mark.parametrize("other", [{}, {"rlinks": []}], ids=["stored-digest", "no-digest"])
+@pytest.mark.parametrize(
+    "block",
+    [{"filename": "scan.pdf", "valu": "e30="}, {}, {"value": None}, None, "e30=", 7, []],
+    ids=["renamed-key", "empty-object", "null-value", "null", "string", "number", "list"],
+)
+def test_embedded_content_that_cannot_be_read_fails(tmp_path: Path, block: Any, other: dict[str, Any]) -> None:
+    """Damage must not turn a digest that would fail into one that is left out."""
+    report = verify_ar_file(_document(tmp_path, links=(_link(base64=block, **other),)))
+    assert [(check.resource_uuid == LINK_UUID, check.valid) for check in report.digest_checks] == [
+        (False, True),
+        (True, False),
+    ]
+    assert report.skipped_checks == []
+    assert (report.status, report.overall_valid) == ("failed", False)
+
+
+def _exported(kind: str) -> dict[str, Any]:
+    """A document with one embedded record of the kind that an exporter writes."""
+    report = _make_report()
+    if kind == "finding":
+        return gap_report_to_oscal_ar(report, findings=[_make_finding()])
+    if kind == "vendor":
+        vendor = Vendor(
+            name="Example Vendor",
+            type=VendorType.SAAS,
+            criticality_tier=CriticalityTier.HIGH,
+            relationship_owner="owner@example.com",
+            contract_start_date=date(2026, 1, 1),
+        )
+        return gap_report_to_oscal_ar(report, vendor_inventory=[vendor])
+    if kind == "reasoning-trace":
+        statement = RiskStatement(
+            asset="Example database",
+            threat_source="Outsider",
+            threat_event="Unauthorized access",
+            vulnerability="Accounts without an owner",
+            likelihood=LikelihoodRating.MODERATE,
+            likelihood_rationale="Synthetic.",
+            impact=ImpactRating.HIGH,
+            impact_rationale="Synthetic.",
+            risk_level=RiskLevel.HIGH,
+            risk_description="Synthetic.",
+            recommended_controls=["AC-2"],
+            remediation_priority=2,
+            reasoning_trace=ReasoningTrace(claims=[TraceClaim(claim="Synthetic.", confidence=0.9)]),
+        )
+        return gap_report_to_oscal_ar(report, risk_statements_with_traces=[statement])
+    if kind == "poam":
+        report.gaps[0].poam_milestones = [Milestone(target_date="2027-06-30", description="Synthetic")]
+        return gap_report_to_oscal_poam(report)
+    mapping = ControlThreatMapping(control_id="AC-2", threat_id="T1078", threat_framework="mitre-attack")
+    return traceability_matrix_to_oscal_profile(
+        TraceabilityMatrix(
+            title="Example matrix", catalog_href="catalog.json", framework_id="nist-800-53-rev5", mappings=[mapping]
+        )
+    )
+
+
+@pytest.mark.parametrize("kind", ["finding", "vendor", "reasoning-trace", "poam", "traceability"])
+def test_embedded_content_that_was_removed_fails(tmp_path: Path, kind: str) -> None:
+    """The stored digest points into the document, so this is not evidence that is only linked."""
+    document = _exported(kind)
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert verify_ar_file(path).status == "verified"
+
+    (model,) = document.values()
+    del model["back-matter"]["resources"][0]["base64"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    report = verify_ar_file(path)
+    assert [check.valid for check in report.digest_checks].count(False) == 1
+    assert (report.status, report.skipped_checks) == ("failed", [])
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        {"uuid": LINK_UUID, "title": "Citation", "rlinks": [{"href": "https://example.com/policy.html"}]},
+        {"uuid": LINK_UUID, "title": "Blind spot", "props": []},
+        "not a resource",
+    ],
+)
+def test_a_resource_without_a_stored_digest_calls_for_no_check(tmp_path: Path, resource: Any) -> None:
+    assert verify_ar_file(_document(tmp_path, links=(resource,))).skipped_checks == []
+
+
+@pytest.mark.parametrize("decoy", [{"back-matter": {"resources": []}}, {"back-matter": None}])
+def test_the_evidence_of_the_model_is_checked_whatever_stands_before_it(tmp_path: Path, decoy: dict[str, Any]) -> None:
+    path = _document(tmp_path, tampered=True)
+    path.write_text(json.dumps({"notes": decoy, **json.loads(path.read_text(encoding="utf-8"))}), encoding="utf-8")
+    assert verify_ar_file(path).status == "failed"
+
+
+def test_every_model_in_the_document_is_checked(tmp_path: Path) -> None:
+    good = json.loads(_document(tmp_path).read_text(encoding="utf-8"))["assessment-results"]
+    path = _document(tmp_path, tampered=True)
+    rewritten = json.loads(path.read_text(encoding="utf-8"))["assessment-results"]
+    path.write_text(json.dumps({"assessment-results": good, "profile": rewritten}), encoding="utf-8")
+    report = verify_ar_file(path)
+    assert sorted(check.valid for check in report.digest_checks) == [False, True]
+    assert report.status == "failed"
+
+
+# ── input that cannot be verified ────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "AR file not found"),
+        (b"{not json", "Malformed JSON"),
+        (b"", "Malformed JSON"),
+        (b'{"assessment-results": {"title": "\xff"}}', "Cannot read"),
+        (b"[" * 200_000, "Cannot read"),
+        (b"{}", "Not an OSCAL document"),
+        (b"[]", "Not an OSCAL document"),
+        (b'"assessment-results"', "Not an OSCAL document"),
+        (b'{"openapi": "3.1.0", "info": {}}', "Not an OSCAL document"),
+        (b'{"assessment-results": []}', "Not an OSCAL document"),
+    ],
+    ids=["missing", "not-json", "empty", "not-utf8", "nested", "no-model", "list", "string", "other-json", "no-body"],
+)
+def test_input_that_is_not_an_oscal_document_is_an_error(tmp_path: Path, content: bytes | None, message: str) -> None:
+    path = tmp_path / "ar.json"
+    if content is not None:
+        path.write_bytes(content)
+    report = verify_ar_file(path)
+    assert report.status == "not_verified"
+    assert report.overall_valid is False
+    assert len(report.errors) == 1
+    assert report.errors[0].startswith(message)
+
+
+def test_a_file_the_system_refuses_to_open_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _document(tmp_path)
+
+    def refuse(*args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    report = verify_ar_file(path)
+    assert report.status == "not_verified"
+    assert report.errors[0].startswith("Cannot read")
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "assessment-plan",
+        "assessment-results",
+        "catalog",
+        "component-definition",
+        "mapping-collection",
+        "plan-of-action-and-milestones",
+        "profile",
+        "system-security-plan",
+    ],
+)
+def test_every_oscal_model_is_accepted(tmp_path: Path, model: str) -> None:
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps({"$schema": "https://example.com/schema.json", model: {"uuid": "u1"}}), encoding="utf-8")
+    report = verify_ar_file(path)
+    assert (report.errors, report.status) == ([], "not_verified")
+
+
+# ── signatures: failed, skipped, or not able to run ──────────────────────
+
+
+def test_a_signature_by_another_key_fails_and_says_why(tmp_path: Path) -> None:
+    ar, _ = _signed_ar(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    _, another_key = _signed_ar(other)
+    report = verify_ar_file(ar, verify_key_path=another_key)
+    assert (report.dsse_signature_valid, report.status) == (False, "failed")
+    assert report.errors[0].startswith("DSSE verification failed: ")
+    assert report.skipped_checks == []
+
+
+def test_an_invalid_sigstore_signature_fails_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _document(tmp_path)
+    _bundle(path)
+    result = SigstoreVerifyResult(valid=False, details="signature mismatch")
+    monkeypatch.setattr(sigstore_module, "verify_file", lambda *a, **k: result)
+    report = verify_ar_file(path)
+    assert report.status == "failed"
+    assert report.errors == ["Sigstore verification failed: signature mismatch"]
+
+
+def test_an_invalid_gpg_signature_fails_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _document(tmp_path)
+    path.with_suffix(".json.asc").write_text("not a signature", encoding="utf-8")
+    result = signing.VerifyResult(valid=False, stderr="gpg: Signature made today\ngpg: BAD signature")
+    monkeypatch.setattr(signing, "verify_file", lambda *a, **k: result)
+    report = verify_ar_file(path)
+    assert (report.signature_valid, report.status) == (False, "failed")
+    assert report.errors == ["GPG signature verification failed: gpg: Signature made today gpg: BAD signature"]
+
+
+def test_an_envelope_without_a_key_still_fails(tmp_path: Path) -> None:
+    """No trusted key confirms the signature, so the document is refused, not skipped."""
+    ar, _ = _signed_ar(tmp_path)
+    report = verify_ar_file(ar)
+    assert report.status == "failed"
+    assert report.skipped_checks == []
+
+
+def test_a_required_signature_that_is_missing_fails(tmp_path: Path) -> None:
+    assert verify_ar_file(_document(tmp_path), require_signature=True).status == "failed"
+
+
+@pytest.mark.parametrize("evidence", [True, False])
+@pytest.mark.parametrize("reason", ["offline", "turned-off"])
+def test_a_sigstore_check_that_was_left_out_is_skipped(tmp_path: Path, evidence: bool, reason: str) -> None:
+    path = _document(tmp_path, evidence=evidence)
+    _bundle(path)
+    if reason == "offline":
+        with offline_mode():
+            report = verify_ar_file(path)
+    else:
+        report = verify_ar_file(path, check_sigstore=False)
+    assert _skipped(report) == ["sigstore"]
+    assert ("offline" if reason == "offline" else "turned off") in report.skipped_checks[0].reason
+    assert report.sigstore_signature_valid is None
+    assert (report.errors, report.warnings) == ([], [])
+    assert report.status == ("verified" if evidence else "not_verified")
+
+
+def test_offline_wins_over_a_missing_sigstore_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An air-gapped host rarely installs the library, and installing it would not help there."""
+    path = _document(tmp_path)
+    _bundle(path)
+    monkeypatch.setattr(sigstore_module, "sigstore_available", lambda: False)
+    with offline_mode():
+        report = verify_ar_file(path)
+    assert (report.errors, _skipped(report), report.status) == ([], ["sigstore"], "verified")
+
+
+def test_offline_without_a_bundle_lists_nothing(tmp_path: Path) -> None:
+    with offline_mode():
+        assert verify_ar_file(_document(tmp_path)).skipped_checks == []
+
+
+def _sigstore_raises(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> SigstoreVerifyResult:
+        raise error
+
+    monkeypatch.setattr(sigstore_module, "verify_file", refuse)
+
+
+@pytest.mark.parametrize(
+    "error", [SigstoreNotAvailableError("not installed"), SigstoreVerifyError("the trust root is unreachable")]
+)
+def test_a_sigstore_check_that_could_not_run_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    path = _document(tmp_path)
+    _bundle(path)
+    _sigstore_raises(monkeypatch, error)
+    report = verify_ar_file(path)
+    assert (report.sigstore_signature_valid, report.overall_valid) == (False, False)
+    assert str(error) in report.errors[0]
+    assert _skipped(report) == ["sigstore"]
+    assert report.status == "not_verified"
+
+
+def test_a_gpg_check_that_could_not_run_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _document(tmp_path)
+    path.with_suffix(".json.asc").write_text("a signature", encoding="utf-8")
+    monkeypatch.setattr(signing, "gpg_available", lambda: False)
+    report = verify_ar_file(path)
+    assert (report.signature_valid, report.overall_valid) == (False, False)
+    assert _skipped(report) == ["gpg"]
+    assert (len(report.errors), report.status) == (1, "not_verified")
+
+
+def test_a_failed_check_decides_even_when_another_could_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _document(tmp_path, tampered=True)
+    path.with_suffix(".json.asc").write_text("a signature", encoding="utf-8")
+    monkeypatch.setattr(signing, "gpg_available", lambda: False)
+    report = verify_ar_file(path)
+    assert report.errors
+    assert report.status == "failed"
+
+
+def test_a_key_that_cannot_be_loaded_is_an_error(tmp_path: Path) -> None:
+    ar, _ = _signed_ar(tmp_path)
+    broken = tmp_path / "broken.pub"
+    broken.write_text("not a key", encoding="utf-8")
+    report = verify_ar_file(ar, verify_key_path=broken)
+    assert (report.dsse_signature_valid, report.overall_valid) == (False, False)
+    assert (_skipped(report), report.status) == (["dsse"], "not_verified")
+
+
+@pytest.mark.parametrize("sigstore", ["offline", "broken"])
+def test_the_envelope_is_checked_whatever_happened_to_sigstore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sigstore: str
+) -> None:
+    ar, pub = _signed_ar(tmp_path)
+    _bundle(ar)
+    if sigstore == "offline":
+        with offline_mode():
+            report = verify_ar_file(ar, verify_key_path=pub, require_signature=True)
+    else:
+        _sigstore_raises(monkeypatch, SigstoreVerifyError("the trust root is unreachable"))
+        report = verify_ar_file(ar, verify_key_path=pub, require_signature=True)
+    assert report.dsse_signature_valid is True
+    assert _skipped(report) == ["sigstore"]
+    assert report.status == ("verified" if sigstore == "offline" else "not_verified")
+
+
+@pytest.mark.parametrize("reason", ["offline", "turned-off"])
+def test_a_required_signature_that_was_only_skipped_fails(tmp_path: Path, reason: str) -> None:
+    """The message must not claim that the bundle beside the document is missing."""
+    path = _document(tmp_path)
+    _bundle(path)
+    if reason == "offline":
+        with offline_mode():
+            report = verify_ar_file(path, require_signature=True)
+    else:
+        report = verify_ar_file(path, require_signature=True, check_sigstore=False)
+    assert (report.status, report.overall_valid) == ("failed", False)
+    assert report.errors == ["Signature required but the only signature found was not checked"]
+    assert report.sigstore_signature_valid is None
+    assert _skipped(report) == ["sigstore"]
+
+
+@pytest.mark.parametrize(
+    ("request_", "check"),
+    [
+        ({"verify_key_path": "signer.pub"}, "dsse"),
+        (
+            {"expected_sigstore_identity": "ci@example.com", "expected_sigstore_issuer": "https://example.com"},
+            "sigstore",
+        ),
+    ],
+    ids=["key-without-envelope", "signer-without-bundle"],
+)
+def test_a_signature_that_was_asked_for_and_not_found_is_listed(
+    tmp_path: Path, request_: dict[str, str], check: str
+) -> None:
+    """A caller who names a signer must see that nothing was compared with it."""
+    report = verify_ar_file(_document(tmp_path), **request_)  # type: ignore[arg-type]
+    assert (_skipped(report), report.status) == ([check], "verified")
+
+
+def test_the_reason_of_a_skipped_check_never_carries_a_path_or_library_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The REST API returns the reasons unchanged, so they must be fixed sentences."""
+    path = _document(tmp_path, links=(_link(),))
+    _bundle(path)
+    path.with_suffix(".json.asc").write_text("a signature", encoding="utf-8")
+    monkeypatch.setattr(signing, "gpg_available", lambda: False)
+    _sigstore_raises(monkeypatch, SigstoreVerifyError("library text"))
+    report = verify_ar_file(path, verify_key_path=tmp_path / "signer.pub")
+    assert sorted(_skipped(report)) == ["digest", "dsse", "gpg", "sigstore"]
+    for skipped in report.skipped_checks:
+        assert "library text" not in skipped.reason
+        assert str(tmp_path) not in skipped.reason
+        assert path.name not in skipped.reason

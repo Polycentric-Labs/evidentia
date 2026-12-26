@@ -16,8 +16,8 @@
 # Before the wiki push, three generators regenerate the auto-generated wiki
 # pages from their canonical sources so the wiki always pushes content that
 # matches HEAD:
-#   - scripts/wiki/sync_mirrors.py     -> the 13 mirror pages
-#                                         (docs/wiki/{6-project,5-compliance}/*)
+#   - scripts/wiki/sync_mirrors.py     -> the 15 mirror pages (in
+#                                         docs/wiki/{4-reference,5-compliance,6-project})
 #                                         from repo-root / docs/ canonical docs.
 #                                         Stdlib-only -> runs under bare python.
 #   - scripts/wiki/sync_reference.py   -> the 5 reference pages
@@ -60,7 +60,7 @@ on:
       - "scripts/wiki/sync_reference.py"
       - "scripts/wiki/sync_api_docs.py"
       - ".github/workflows/sync-wiki.yml"
-      # sync_mirrors.py inputs: the 13 canonical mirror sources (MIRRORS tuple).
+      # sync_mirrors.py inputs: the 15 canonical mirror sources (MIRRORS tuple).
       #   6-project (9):
       - "docs/ROADMAP.md"
       - "CHANGELOG.md"
@@ -71,11 +71,14 @@ on:
       - ".github/CONTRIBUTING.md"
       - "docs/EOL.md"
       - "docs/verification.md"
-      #   5-compliance (4):
+      #   5-compliance (5):
+      - "docs/catalog-currency.md"
       - "docs/ocsf-mapping.md"
       - "docs/gemara-mapping.md"
       - "docs/financial-sector-overlay.md"
       - "docs/contributing-a-catalog.md"
+      #   4-reference (1):
+      - "docs/exit-codes.md"
       # sync_reference.py + sync_api_docs.py inputs: the live package surface
       # (Typer CLI app, MCP server, config models, catalogs/mappings data, and
       # every package's public __init__/pyproject) that the reference + per-

@@ -22,10 +22,12 @@ def new_id() -> str:
 
 # v0.10.5 Phase 10: deterministic finding-ID derivation namespace.
 #
-# Generated once via ``uuid.uuid5(uuid.NAMESPACE_DNS, "finding.evidentia.dev")``
-# and pinned forever. Rotating this UUID would re-key every
-# ``SecurityFinding.id`` ever produced and break every cached OSCAL
-# Assessment Results document, OCSF round-trip, and historical evidence
+# The literal below is the definition. It stands for ``finding.evidentia.dev``
+# but cannot be derived from that name: ``uuid5(NAMESPACE_DNS, ...)`` of it is
+# 6447fc21-1240-51bc-aade-10f51613c0f7. Do not recompute it, and do not change
+# it when other identifiers move to a new domain. Rotating this UUID would
+# re-key every ``SecurityFinding.id`` ever produced and break every cached
+# OSCAL Assessment Results document, OCSF round-trip, and historical evidence
 # archive. The namespace constant must NEVER change post-v0.10.5; if a
 # future major-version bump introduces an incompatible identity scheme,
 # add a SECOND namespace constant rather than mutating this one.

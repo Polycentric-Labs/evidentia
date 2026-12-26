@@ -63,7 +63,9 @@ evidentia --offline risk generate --gap-id GAP-0001 \
   --context system-context.yaml
 ```
 
-Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. Its prefix/base checks do not cover all completion routing options. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+
+The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
 
 ## Local inference server configuration
 
@@ -85,7 +87,7 @@ export OPENAI_API_BASE=http://127.0.0.1:8000/v1
 
 For Ollama, the global `litellm.api_base` takes priority over a per-call `api_base` or `base_url`, then `OLLAMA_API_BASE`, then localhost. A global base that conflicts with an explicit base is refused. For OpenAI-compatible routes, the per-call base takes priority over the global base, then `OPENAI_API_BASE` or `OPENAI_BASE_URL`; the vLLM prefixes use `HOSTED_VLLM_API_BASE` instead. Conflicting per-call bases are always refused.
 
-`EVIDENTIA_LLM_API_BASE` is read by diagnostic/status code. It does not configure completions. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
+`EVIDENTIA_LLM_API_BASE` does not configure completions, and the doctor report ignores it. Only the provider status in the web UI reads it. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
 
 Offline calls support text messages, function schemas, structured output through Instructor, and sync or async streaming. Unknown completion options, aliases, per-call fallbacks, custom clients/callbacks and multimodal message content are refused. The dedicated transport ignores environment proxy settings and refuses redirects. It does not enter LiteLLM provider dispatch or consult its model-discovery, tokenizer-download or shared-client paths. Online routing is unchanged.
 

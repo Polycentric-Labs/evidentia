@@ -86,7 +86,7 @@ class TestCheck:
                 "--json",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 3, result.output
         payload = json.loads(result.output)
         rows = {r["slug"]: r for r in payload["overdue"] + payload["due_soon"]}
         assert rows[WEEKLY]["last_completed"] == "2026-05-01"

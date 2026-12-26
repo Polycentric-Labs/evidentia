@@ -23,6 +23,7 @@ import base64
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evidentia_core.models.common import Severity
@@ -124,6 +125,14 @@ def _tampered_ar_doc() -> dict:
     return doc
 
 
+def _damaged_ar_doc() -> dict:
+    """A valid AR next to a finding whose embedded content can no longer be read."""
+    doc = _valid_ar_doc()
+    resources = doc["assessment-results"]["back-matter"]["resources"]
+    resources.append({**resources[0], "base64": {"valu": resources[0]["base64"]["value"]}})
+    return doc
+
+
 # ── POST /api/oscal/verify — valid AR ──────────────────────────────
 
 
@@ -202,6 +211,7 @@ class TestVerifyTamperedAR:
         r = oscal_client.post("/api/oscal/verify", json={"content": json.dumps(document)})
         assert r.status_code == 200, r.text
         body = r.json()
+        assert body["status"] == "failed"
         assert body["overall_valid"] is False
         assert body["digests_valid"] is True
         assert body["errors"] == ["Collection completeness mismatch"]
@@ -353,6 +363,92 @@ class TestVerifyDSSEInline:
         body = resp.json()
         assert body["dsse_signature_valid"] is None
         assert body["dsse_status"] == "not checked (no DSSE envelope)"
+
+
+# ── POST /api/oscal/verify: status and skipped checks ───────────────
+
+
+def _linked_ar_doc(*, evidence: bool) -> dict:
+    """An AR that stores the digest of evidence it only links to."""
+    doc = _valid_ar_doc() if evidence else gap_report_to_oscal_ar(_make_report())
+    digest = {"algorithm": "SHA-256", "value": "0" * 64}
+    link = {
+        "uuid": "33333333-3333-4333-8333-333333333333",
+        "title": "Quarterly scan",
+        "rlinks": [{"href": "https://example.com/scan.pdf", "hashes": [digest]}],
+    }
+    doc["assessment-results"].setdefault("back-matter", {"resources": []})["resources"].append(link)
+    return doc
+
+
+class TestVerifyStatus:
+    @staticmethod
+    def _verify(client: TestClient, document: Any, **body: str) -> dict[str, Any]:
+        response = client.post("/api/oscal/verify", json={"content": json.dumps(document), **body})
+        assert response.status_code == 200, response.text
+        result: dict[str, Any] = response.json()
+        return result
+
+    @pytest.mark.parametrize(
+        ("document", "status", "valid"),
+        [
+            pytest.param(_valid_ar_doc(), "verified", True, id="intact"),
+            pytest.param(_tampered_ar_doc(), "failed", False, id="rewritten"),
+            pytest.param(_damaged_ar_doc(), "failed", False, id="damaged"),
+            pytest.param(gap_report_to_oscal_ar(_make_report()), "not_verified", False, id="nothing-to-check"),
+            pytest.param({}, "not_verified", False, id="not-oscal"),
+        ],
+    )
+    def test_the_checks_that_ran_decide(
+        self, oscal_client: TestClient, document: dict[str, Any], status: str, valid: bool
+    ) -> None:
+        body = self._verify(oscal_client, document)
+        assert (body["status"], body["overall_valid"], body["skipped_checks"]) == (status, valid, [])
+
+    def test_input_that_is_not_oscal_is_named_as_such(self, oscal_client: TestClient) -> None:
+        assert self._verify(oscal_client, {"openapi": "3.1.0"})["errors"] == ["Not an OSCAL document"]
+
+    @pytest.mark.parametrize(("evidence", "status"), [(True, "verified"), (False, "not_verified")])
+    def test_a_link_is_listed_as_skipped(self, oscal_client: TestClient, evidence: bool, status: str) -> None:
+        body = self._verify(oscal_client, _linked_ar_doc(evidence=evidence))
+        assert body["status"] == status
+        (skipped,) = body["skipped_checks"]
+        assert (skipped["check"], skipped["title"]) == ("digest", "Quarterly scan")
+        assert skipped["resource_uuid"] == "33333333-3333-4333-8333-333333333333"
+        assert skipped["reason"]
+
+    def test_a_key_that_cannot_be_loaded_leaves_the_document_unverified(self, oscal_client: TestClient) -> None:
+        body = self._verify(oscal_client, _valid_ar_doc(), dsse_envelope="{}", verify_public_key="not a key")
+        assert (body["status"], body["overall_valid"]) == ("not_verified", False)
+        assert [skipped["check"] for skipped in body["skipped_checks"]] == ["dsse"]
+        assert body["errors"] == ["DSSE verification failed"]
+
+    def test_no_earlier_field_is_gone(self, oscal_client: TestClient) -> None:
+        """The response is a published contract: fields are only ever added."""
+        body = self._verify(oscal_client, _valid_ar_doc())
+        assert set(body) == {
+            "collection_completeness",
+            "digest_checks",
+            "digests_valid",
+            "dsse_algorithm",
+            "dsse_signature_valid",
+            "dsse_signer_key_id",
+            "dsse_status",
+            "errors",
+            "has_verification_surface",
+            "offline",
+            "overall_valid",
+            "signature_fingerprint",
+            "signature_signer",
+            "signature_valid",
+            "sigstore_checked",
+            "sigstore_rekor_log_index",
+            "sigstore_signature_valid",
+            "sigstore_signer_identity",
+            "sigstore_signer_issuer",
+            "sigstore_status",
+            "warnings",
+        } | {"skipped_checks", "status"}
 
 
 # ── OpenAPI error-status documentation (2026-07-06 convergence) ─────

@@ -131,6 +131,18 @@ Due within 7 day(s) (2) as of 2026-05-08
 YYYY-MM-DD` overrides the system clock for deterministic CI
 snapshots.
 
+The exit code carries the outcome, with and without `--json`:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No milestone is overdue. One that is only due soon still counts as fine. |
+| 2 | An argument is wrong, for example a mistyped `--today`. |
+| 3 | At least one milestone is overdue. |
+| 4 | No milestone that could be read is overdue, but at least one record in the store could not be read. |
+| 5 | Nothing was checked: the store holds no milestone. If you expected some, look at `EVIDENTIA_POAM_STORE_DIR`. |
+
+The [exit code page](exit-codes.md) shows how to branch on these.
+
 For dashboard integration:
 
 ```

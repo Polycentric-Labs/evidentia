@@ -17,7 +17,7 @@ Two verbs ship in v0.8.1:
   against the live :class:`RiskStatementGenerator`. Loads a
   system context YAML + gap report JSON (same shape as
   ``evidentia risk generate``); fires N samples per gap;
-  exits 1 if the overall determinism rate falls below the CI
+  exits 3 if the overall determinism rate falls below the CI
   threshold.
 
 The library API (:class:`DFAHarness` + result models) is the
@@ -36,15 +36,16 @@ from LiteLLM env vars by the underlying generator.
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 from evidentia_core.audit.provenance import (
     GenerationContext,
     compute_prompt_hash,
 )
-from evidentia_eval import DFAHarness, EvalSample
+from evidentia_core.exit_codes import ExitCode
+from evidentia_eval import DFAHarness, EvalResult, EvalSample
 
 
 def _resolve_sign(sign_flag: bool | None, output: Path | None) -> bool:
@@ -125,19 +126,64 @@ def _eval_callback() -> None:
     direct invocation."""
 
 
-def _exit_per_threshold(overall_rate: float, threshold: float, output_path: Path | None) -> None:
-    """Exit 0 if rate >= threshold, 1 otherwise."""
-    if overall_rate < threshold:
+def _ratio(value: float | None) -> float | None:
+    """Accept a number from 0 to 1. The range check of Click lets ``nan`` through."""
+    if value is not None and not 0.0 <= value <= 1.0:
+        raise typer.BadParameter(f"{value} is not a number from 0 to 1.")
+    return value
+
+
+def _exit_with_verdict(
+    result: EvalResult,
+    *,
+    threshold: float,
+    output_path: Path | None,
+    faithfulness_requested: bool = False,
+) -> NoReturn:
+    """Print the verdict and exit with its code. One failed check fails the gate."""
+    rate = result.overall_determinism_rate
+    # A single sample has nothing to be compared with, so its rate is always 1.0.
+    compared = result.sample_count_per_prompt > 1
+    scored = {prompt.prompt_id for prompt in result.faithfulness_results if prompt.claims}
+    unscored = [
+        sample.prompt_id for sample in result.samples if faithfulness_requested and sample.prompt_id not in scored
+    ]
+    if unscored:
         typer.echo(
-            f"Determinism rate {overall_rate:.4f} BELOW threshold {threshold:.4f} — failing CI gate.",
+            f"Faithfulness was not checked for {len(unscored)} of {len(result.samples)} prompt(s), "
+            f"because no claim could be scored: {', '.join(unscored)}. "
+            "Compare these ids with the keys in --source-clauses-file.",
             err=True,
         )
+
+    failures: list[str] = []
+    if rate < threshold:
+        failures.append(f"determinism rate {rate:.4f} is below the threshold {threshold:.4f}")
+    if result.replay_violations:
+        failures.append(f"{len(result.replay_violations)} replay violation(s)")
+    if result.faithfulness_violations:
+        failures.append(f"{len(result.faithfulness_violations)} prompt(s) with faithfulness violations")
+    if failures:
+        typer.echo("Eval gate FAILED: " + "; ".join(failures), err=True)
         if output_path is not None:
             typer.echo(f"Full per-prompt report: {output_path}", err=True)
-        sys.exit(1)
-    typer.echo(
-        f"Determinism rate {overall_rate:.4f} >= threshold {threshold:.4f} — PASS.",
-    )
+        raise typer.Exit(code=ExitCode.GATE_FAILED)
+
+    if unscored:
+        raise typer.Exit(code=ExitCode.INCOMPLETE)
+    if not (compared or result.replay_results or scored):
+        typer.echo(
+            "Nothing was checked: one sample per prompt has nothing to be compared with. "
+            "Raise --samples-per-prompt to 2 or more.",
+            err=True,
+        )
+        raise typer.Exit(code=ExitCode.NOT_VERIFIED)
+
+    if compared:
+        typer.echo(f"Determinism rate {rate:.4f} >= threshold {threshold:.4f}: PASS.")
+    else:
+        typer.echo("PASS. Determinism itself was not checked: there was one sample per prompt.")
+    raise typer.Exit(code=ExitCode.OK)
 
 
 @app.command("stub-smoke")
@@ -146,13 +192,15 @@ def stub_smoke(
         5,
         "--samples-per-prompt",
         "-n",
+        min=1,
         help=("Number of generation calls per prompt for the determinism check."),
     ),
     fail_on_determinism_rate_below: float = typer.Option(
         0.95,
         "--fail-on-determinism-rate-below",
+        callback=_ratio,
         help=(
-            "Exit 1 if the overall determinism rate falls below "
+            "Exit 3 if the overall determinism rate falls below "
             "this threshold. Default 0.95 (per arXiv 2601.15322 "
             "DFAH guidance)."
         ),
@@ -244,11 +292,7 @@ def stub_smoke(
     typer.echo(f"  • overall determinism rate: {result.overall_determinism_rate:.4f}")
     typer.echo(f"  • determinism violations: {len(result.determinism_violations)}")
     typer.echo(f"  • replay violations: {len(result.replay_violations)}")
-    _exit_per_threshold(
-        result.overall_determinism_rate,
-        fail_on_determinism_rate_below,
-        output,
-    )
+    _exit_with_verdict(result, threshold=fail_on_determinism_rate_below, output_path=output)
 
 
 @app.command("risk-determinism")
@@ -281,11 +325,13 @@ def risk_determinism(
         None,
         "--limit",
         "-n",
+        min=0,
         help="Maximum number of gaps to process (post --gap-id filter).",
     ),
     samples_per_prompt: int = typer.Option(
         5,
         "--samples-per-prompt",
+        min=1,
         help=(
             "Number of generation calls per gap. Each call is a "
             "live LLM round-trip; 5×N gaps × per-call latency = "
@@ -296,8 +342,9 @@ def risk_determinism(
     fail_on_determinism_rate_below: float = typer.Option(
         0.95,
         "--fail-on-determinism-rate-below",
+        callback=_ratio,
         help=(
-            "Exit 1 if the overall determinism rate falls below "
+            "Exit 3 if the overall determinism rate falls below "
             "this threshold. Default 0.95 per arXiv 2601.15322 "
             "DFAH guidance."
         ),
@@ -361,6 +408,7 @@ def risk_determinism(
     faithfulness_threshold: float | None = typer.Option(
         None,
         "--faithfulness-threshold",
+        callback=_ratio,
         help=(
             "Minimum claim-score below which a "
             "FAITHFULNESS_VIOLATION fires. When unset (default), "
@@ -417,8 +465,13 @@ def risk_determinism(
     Loads the system context + gap report (same shape as
     ``evidentia risk generate``), wires
     :meth:`RiskStatementGenerator.generate` into the harness as
-    the per-call generator, and exits 1 if the overall
-    determinism rate falls below the CI threshold.
+    the per-call generator, and exits 3 if the overall
+    determinism rate falls below the CI threshold or a requested
+    replay or faithfulness check finds a violation. Exits 4 when
+    --check-faithfulness could not score every gap, 5 when
+    nothing was checked (no gaps, or one sample per gap and no
+    other check), 1 when an input cannot be read and 2 for a
+    wrong argument.
 
     Each per-gap output is the canonical-JSON model_dump of the
     LLM-returned ``RiskStatement``. Two outputs hash identically
@@ -494,14 +547,14 @@ def risk_determinism(
                 f"Error loading --source-clauses-file at {source_clauses_file}: {exc}",
                 err=True,
             )
-            raise typer.Exit(code=2) from exc
+            raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Load the gap report.
     try:
         report = GapAnalysisReport.model_validate(_json.loads(gaps.read_text(encoding="utf-8")))
     except Exception as exc:
         typer.echo(f"Error loading gap report at {gaps}: {exc}", err=True)
-        raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Load the system context.
     try:
@@ -511,7 +564,7 @@ def risk_determinism(
             f"Error loading system context at {context}: {exc}",
             err=True,
         )
-        raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Filter target gaps.
     target_gaps: list[ControlGap] = list(report.gaps)
@@ -523,8 +576,8 @@ def risk_determinism(
     if limit:
         target_gaps = target_gaps[:limit]
     if not target_gaps:
-        typer.echo("No gaps to evaluate.", err=True)
-        raise typer.Exit(code=2)
+        typer.echo("Nothing was checked: the report has no gaps to evaluate.", err=True)
+        raise typer.Exit(code=ExitCode.NOT_VERIFIED)
 
     # Build the prompt_id → ControlGap index. Use
     # ``framework:control_id`` as a stable, human-readable
@@ -566,7 +619,7 @@ def risk_determinism(
             f"RiskStatementGenerator construction failed: {type(exc).__name__}: {exc}",
             err=True,
         )
-        raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     def _live_generator(prompt: str, _ctx: GenerationContext) -> str:
         # ``prompt`` is the prompt_id (we set EvalSample.prompt =
@@ -680,22 +733,11 @@ def risk_determinism(
             f"({prompts_with_violations} prompt(s) with at "
             f"least one below-threshold claim)"
         )
-    # v0.13.0 review (M20): replay and faithfulness violations used to print
-    # and then pass, because only the determinism rate reached the exit code.
-    gate_failures: list[str] = []
-    if check_replay and result.replay_violations:
-        gate_failures.append(f"{len(result.replay_violations)} replay violation(s)")
-    if check_faithfulness and result.faithfulness_violations:
-        gate_failures.append(f"{len(result.faithfulness_violations)} prompt(s) with faithfulness violations")
-    if gate_failures:
-        typer.echo("Eval gate FAILED: " + "; ".join(gate_failures), err=True)
-        if output is not None:
-            typer.echo(f"Full per-prompt report: {output}", err=True)
-        sys.exit(1)
-    _exit_per_threshold(
-        result.overall_determinism_rate,
-        fail_on_determinism_rate_below,
-        output,
+    _exit_with_verdict(
+        result,
+        threshold=fail_on_determinism_rate_below,
+        output_path=output,
+        faithfulness_requested=check_faithfulness,
     )
 
 
@@ -742,11 +784,12 @@ def verify(
 
     Reads the eval JSON + its sibling Sigstore bundle, runs the
     keyless-OIDC verification against Fulcio + Rekor, and prints
-    the verification outcome. Exits 0 on a clean verification +
-    1 on any failure mode (invalid signature, missing bundle,
-    transparency-log unreachable) + 2 on usage / infrastructure
-    errors (a lone --expected-identity / --expected-issuer flag,
-    sigstore not installed, air-gap mode).
+    the verification outcome. Exits 0 when the signature verifies
+    and 3 when it does not. Exits 1 when the check could not run
+    (missing bundle, unreachable trust root, sigstore not
+    installed), 2 for a lone --expected-identity or
+    --expected-issuer flag, and 5 in offline mode, where nothing
+    is checked.
 
     Identity pinning is both-or-neither (F-V109-1, cosign model):
     pass --expected-identity AND --expected-issuer together, or
@@ -766,13 +809,8 @@ def verify(
     )
     from evidentia_eval.signing import verify_eval_result
 
-    # v0.8.3 F-V82-S2: tighter exception filtering — distinguish
-    # infrastructure availability (SigstoreNotAvailableError) +
-    # air-gap refusal (SigstoreAirGapError) from cryptographic
-    # verification failures (SigstoreVerifyError). Each maps to a
-    # distinct exit code so CI gates can react appropriately
-    # (e.g., availability errors → install [sigstore] extra +
-    # retry; verify errors → fail the build).
+    # "Could not check" must never look like "does not verify": a job may
+    # retry the first, and only the second says something about the file.
     try:
         verify_result = verify_eval_result(
             output_path,
@@ -788,22 +826,18 @@ def verify(
             f"Underlying: {exc}",
             err=True,
         )
-        sys.exit(2)  # 2 = infrastructure missing; distinct from verify failure
+        raise typer.Exit(code=ExitCode.ERROR) from exc
     except SigstoreAirGapError as exc:
         typer.echo(
-            f"Verification unavailable: Sigstore requires network "
+            f"Nothing was checked: Sigstore requires network "
             f"(Fulcio + Rekor). Use GPG signing for air-gapped "
             f"deployments. Underlying: {exc}",
             err=True,
         )
-        sys.exit(2)
+        raise typer.Exit(code=ExitCode.NOT_VERIFIED) from exc
     except SigstoreVerifyError as exc:
-        # Cryptographic verification fails for a known infrastructure
-        # reason (missing bundle, malformed cert chain, transparency-
-        # log unreachable). Distinct from valid=False which is a
-        # successful check that returned negative.
-        typer.echo(f"Verification failed: {exc}", err=True)
-        sys.exit(1)
+        typer.echo(f"Verification could not run: {exc}", err=True)
+        raise typer.Exit(code=ExitCode.ERROR) from exc
     except ValueError as exc:
         # F-V109-1: exactly one of --expected-identity /
         # --expected-issuer — verify_file fails closed (identity
@@ -814,8 +848,8 @@ def verify(
     except (FileNotFoundError, OSError) as exc:
         # File-system errors (output_path missing, bundle_path
         # missing) — the CLI's own filesystem issues, not Sigstore's.
-        typer.echo(f"Verification failed: {exc}", err=True)
-        sys.exit(1)
+        typer.echo(f"Verification could not run: {exc}", err=True)
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # F-V109-2: flagless verify checks the signature + transparency-
     # log inclusion only — it asserts nothing about WHO signed.
@@ -838,9 +872,9 @@ def verify(
             typer.echo(f"  • issuer: {verify_result.signer_issuer}")
         if verify_result.rekor_log_index is not None:
             typer.echo(f"  • rekor log index: {verify_result.rekor_log_index}")
-        sys.exit(0)
+        return
     typer.echo(
         f"INVALID — {output_path.name}: {verify_result.details or 'verification returned valid=False'}",
         err=True,
     )
-    sys.exit(1)
+    raise typer.Exit(code=ExitCode.GATE_FAILED)

@@ -540,6 +540,14 @@ def save_evidence_version_one(
     return EvidenceVersionOneSaveResult("created", out_path)
 
 
+def _version_number(path: Path) -> int:
+    """Return N for ``v<N>.json``, and 0 for a name without a number, like ``vfoo.json``."""
+    try:
+        return int(path.stem[1:])
+    except ValueError:
+        return 0
+
+
 def _chain_head_version(
     lineage_id: str,
     store_root: Path,
@@ -554,16 +562,7 @@ def _chain_head_version(
     lineage_dir = _lineage_dir(lineage_id, store_root)
     if not lineage_dir.exists():
         return 0
-    versions = []
-    for path in lineage_dir.glob("v*.json"):
-        stem = path.stem  # "vN"
-        if stem.startswith("v"):
-            try:
-                versions.append(int(stem[1:]))
-            except ValueError:
-                # Skip files like "vfoo.json" — defensive
-                continue
-    return max(versions, default=0)
+    return max((_version_number(path) for path in lineage_dir.glob("v*.json")), default=0)
 
 
 def load_evidence_version(
@@ -595,6 +594,62 @@ def load_evidence_version(
     return EvidenceArtifact.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+@dataclass(frozen=True)
+class EvidenceLineage:
+    """One lineage chain as it is on disk."""
+
+    versions: list[EvidenceArtifact]
+    """The versions that load, ascending."""
+
+    unreadable_head: str | None = None
+    """``<lineage_id>/v<N>.json`` of the current version, when that file does not load."""
+
+
+def read_lineage(
+    lineage_id: str,
+    evidence_store_dir: Path | None = None,
+) -> EvidenceLineage:
+    """Read a lineage chain, and say when its current version does not load.
+
+    A file that does not load is logged and left out of ``versions``, so an
+    older version can end up last. ``unreadable_head`` then names the file
+    that is really the current version. A damaged version that a newer one
+    replaced is only logged. If the lineage directory cannot be listed,
+    ``unreadable_head`` is ``<lineage_id>/``.
+
+    Args:
+        lineage_id: The lineage identifier (UUID string).
+        evidence_store_dir: Optional store-root override.
+
+    Raises:
+        InvalidEvidenceIdError: If ``lineage_id`` is not a valid
+            UUID string.
+    """
+    canonical_lineage = _validate_id_shape(lineage_id)
+    store = get_evidence_store_dir(evidence_store_dir)
+    lineage_dir = _lineage_dir(canonical_lineage, store)
+    if not lineage_dir.exists():
+        return EvidenceLineage(versions=[])
+    try:
+        # Path.glob would hide the error and report an empty lineage.
+        paths = [path for path in lineage_dir.iterdir() if path.match("v*.json")]
+    except OSError as exc:
+        logger.warning("Skipping evidence lineage %s, which cannot be listed: %s", lineage_dir, exc)
+        return EvidenceLineage(versions=[], unreadable_head=f"{canonical_lineage}/")
+    versions: list[EvidenceArtifact] = []
+    unreadable_head: str | None = None
+    for path in sorted(paths, key=lambda path: (_version_number(path), path.name)):
+        try:
+            versions.append(EvidenceArtifact.model_validate_json(path.read_text(encoding="utf-8")))
+        except Exception as exc:
+            logger.warning("Skipping malformed evidence record %s: %s", path, exc)
+            unreadable_head = f"{canonical_lineage}/{path.name}"
+        else:
+            unreadable_head = None
+    versions.sort(key=lambda a: a.version)
+    return EvidenceLineage(versions=versions, unreadable_head=unreadable_head)
+
+
 def list_lineage(
     lineage_id: str,
     evidence_store_dir: Path | None = None,
@@ -603,7 +658,8 @@ def list_lineage(
 
     Returns an empty list if the lineage has no records on disk
     (well-formed but unknown lineage_id). Skips malformed JSON
-    files with a logger warning rather than crashing.
+    files with a logger warning rather than crashing; use
+    :func:`read_lineage` where the caller has to know about them.
 
     Args:
         lineage_id: The lineage identifier (UUID string).
@@ -616,19 +672,7 @@ def list_lineage(
         InvalidEvidenceIdError: If ``lineage_id`` is not a valid
             UUID string.
     """
-    canonical_lineage = _validate_id_shape(lineage_id)
-    store = get_evidence_store_dir(evidence_store_dir)
-    lineage_dir = _lineage_dir(canonical_lineage, store)
-    if not lineage_dir.exists():
-        return []
-    artifacts: list[EvidenceArtifact] = []
-    for path in sorted(lineage_dir.glob("v*.json")):
-        try:
-            artifacts.append(EvidenceArtifact.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as exc:  # pragma: no cover — defensive
-            logger.warning("Skipping malformed evidence record %s: %s", path, exc)
-    artifacts.sort(key=lambda a: a.version)
-    return artifacts
+    return read_lineage(lineage_id, evidence_store_dir).versions
 
 
 def list_lineages(
@@ -661,6 +705,7 @@ def list_lineages(
 
 __all__ = [
     "EVIDENCE_STORE_ENV_VAR",
+    "EvidenceLineage",
     "EvidenceVersionOneSaveResult",
     "EvidenceWORMViolation",
     "InvalidEvidenceIdError",
@@ -669,6 +714,7 @@ __all__ = [
     "list_lineage",
     "list_lineages",
     "load_evidence_version",
+    "read_lineage",
     "save_evidence",
     "save_evidence_version_one",
 ]

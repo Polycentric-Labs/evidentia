@@ -1090,6 +1090,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         # MCP consumers rely on for the pass/fail summary.
         report_dict: dict[str, Any] = dataclasses.asdict(report)
         report_dict["ar_path"] = str(report.ar_path)
+        report_dict["status"] = report.status
         report_dict["overall_valid"] = report.overall_valid
         report_dict["digests_valid"] = report.digests_valid
         report_dict["has_verification_surface"] = report.has_verification_surface

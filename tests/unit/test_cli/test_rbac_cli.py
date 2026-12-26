@@ -758,10 +758,9 @@ class TestConmonCheckFlagNormalization:
     def test_canonical_state_file_works(self, runner: CliRunner, state_file: Path) -> None:
         from evidentia.cli.main import app
 
-        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file)])
-        # Exit 0 (or 1 if cycle overdue; check it's not the new exit-2
-        # for "missing required flag" or "both flags set").
-        assert result.exit_code in (0, 1), result.output
+        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-05-18"])
+        # Not 2, which means "missing required flag" or "both flags set".
+        assert result.exit_code == 3, result.output
 
     def test_deprecated_flag_still_works(
         self,
@@ -779,9 +778,11 @@ class TestConmonCheckFlagNormalization:
                     "check",
                     "--last-completed-file",
                     str(state_file),
+                    "--today",
+                    "2026-05-18",
                 ],
             )
-        assert result.exit_code in (0, 1), result.output
+        assert result.exit_code == 3, result.output
         # CliRunner may or may not surface warnings depending on
         # pytest warning filters. We confirm the flag is at least
         # accepted (didn't exit-2 with "missing required"). The

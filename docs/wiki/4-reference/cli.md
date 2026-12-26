@@ -566,7 +566,7 @@ Report due-soon + overdue cycles from a tracked-state YAML.
 
 | Flag / argument | Description |
 | --- | --- |
-| `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates per cycle. Canonical flag (v0.9.6 P1.4 normalized name; matches `conmon watch`, `conmon health`, and `conmon mark-completed`). Unknown slugs are warned (not errored). |
+| `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates per cycle. Canonical flag (v0.9.6 P1.4 normalized name; matches `conmon watch`, `conmon health`, and `conmon mark-completed`). Unknown slugs are warned about and not checked. |
 | `--last-completed-file` | DEPRECATED v0.9.6: use --state-file. This name is retained for a 6-month deprecation window; removal target = v1.0. Emits a DeprecationWarning when set. |
 | `--today` | Override 'today' for deterministic CLI snapshots (YYYY-MM-DD). Production operators omit this flag. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
@@ -717,7 +717,7 @@ Run the DFAH harness against the live RiskStatementGenerator.
 | `--gap-id` | Run determinism check against a single gap by ID (otherwise all gaps). |
 | `--limit, -n` | Maximum number of gaps to process (post --gap-id filter). |
 | `--samples-per-prompt` | Number of generation calls per gap. Each call is a live LLM round-trip; 5×N gaps × per-call latency = the wall-clock cost. Operators tune for their LLM provider rate-limits + token budget. |
-| `--fail-on-determinism-rate-below` | Exit 1 if the overall determinism rate falls below this threshold. Default 0.95 per arXiv 2601.15322 DFAH guidance. |
+| `--fail-on-determinism-rate-below` | Exit 3 if the overall determinism rate falls below this threshold. Default 0.95 per arXiv 2601.15322 DFAH guidance. |
 | `--output, -o` | Write the EvalResult JSON to this path. When omitted, only the summary line goes to stdout. |
 | `--model, -m` | LiteLLM model identifier passed through to RiskStatementGenerator. Defaults to whatever the EVIDENTIA_LLM_MODEL env var or evidentia.yaml specifies. |
 | `--temperature` | Sampling temperature. 0.0 maximises determinism; the harness will report violations if the LLM provider is non-deterministic at this temperature. |
@@ -736,7 +736,7 @@ Run the harness against a built-in deterministic stub.
 | Flag / argument | Description |
 | --- | --- |
 | `--samples-per-prompt, -n` | Number of generation calls per prompt for the determinism check. |
-| `--fail-on-determinism-rate-below` | Exit 1 if the overall determinism rate falls below this threshold. Default 0.95 (per arXiv 2601.15322 DFAH guidance). |
+| `--fail-on-determinism-rate-below` | Exit 3 if the overall determinism rate falls below this threshold. Default 0.95 (per arXiv 2601.15322 DFAH guidance). |
 | `--output, -o` | Write the full :class:`EvalResult` JSON to this path. When omitted, only the summary line goes to stdout. |
 | `--sign, --no-sign` | v0.8.2 P3.2: produce a Sigstore bundle alongside the JSON output (audit-grade evidence). Default: auto-detect — sign in CI release context (GITHUB_ACTIONS=true with an OIDC token available), skip otherwise. Requires --output to be set; explicit --sign without --output is a no-op. |
 
@@ -856,7 +856,7 @@ Compare two gap-analysis snapshots.
 | --- | --- |
 | `--base, -b` | Base gap report JSON (the 'before' state). If omitted with --head also omitted, auto-picks the two most recent reports from the gap store. |
 | `--head, -H` | Head gap report JSON (the 'after' state). |
-| `--fail-on-regression` | Exit with code 1 if new gaps were opened or severities increased. Use this in CI to fail PR checks on compliance regressions. |
+| `--fail-on-regression` | Exit with code 3 if new gaps were opened or severities increased, and with code 4 if the head report leaves out a framework of the base report. Use this in CI to fail PR checks on compliance regressions. |
 | `--format` | Output format: console (Rich tables, default), json (machine-readable), markdown (PR-comment friendly), github (Actions workflow annotations). |
 | `--output, -o` | Write diff to this file instead of stdout. |
 
@@ -1288,21 +1288,21 @@ OSCAL integrity + signature tooling (v0.7.0).
 
 ### `evidentia oscal verify`
 
-Verify digests + optional GPG and/or Sigstore signatures of an OSCAL AR document.
+Verify the digests and the GPG, Sigstore or DSSE signatures of an OSCAL document.
 
 | Flag / argument | Description |
 | --- | --- |
 | `PATH` | — |
-| `--require-signature` | Fail verification if no detached GPG signature is found next to the AR file. Default behaviour is opportunistic — verify the sig if present, pass on digests alone if absent. |
+| `--require-signature` | Fail unless at least one signature (GPG, Sigstore or DSSE) was checked and is valid. By default signatures are checked when they are present, and an unsigned document whose digests match passes. |
 | `--signature` | Custom signature file path. Defaults to <path>.asc next to the AR file. |
 | `--gnupghome` | Override GNUPGHOME for signature verification. Useful when verifying against a specific keyring rather than the operator's default ~/.gnupg. |
 | `--check-sigstore, --no-check-sigstore` | Verify a Sigstore bundle (<path>.sigstore.json) if present. Default True. Use --no-check-sigstore to skip Sigstore checks entirely (e.g., for air-gap-only verification). |
 | `--sigstore-bundle` | Custom Sigstore bundle path. Defaults to <path>.sigstore.json next to the AR file. |
 | `--verify-key` | PEM public key (Ed25519 or RSA) pinning the expected DSSE signer. Required to verify a <path>.dsse.json envelope; without it a present envelope fails closed. |
 | `--dsse-bundle` | Custom DSSE envelope path. Defaults to <path>.dsse.json. |
-| `--expected-identity` | Expected Sigstore signer identity (email or OIDC subject). When omitted along with --expected-issuer, the verifier accepts ANY signer (UnsafeNoOp policy) and emits a warning. Both-or-neither with --expected-issuer (cosign model); supplying exactly one fails verification. Production audit pipelines should always set both. |
+| `--expected-identity` | Expected Sigstore signer identity (email or OIDC subject). When omitted along with --expected-issuer, the verifier accepts ANY signer (UnsafeNoOp policy) and emits a warning. Both-or-neither with --expected-issuer (cosign model); supplying exactly one is a usage error. Production audit pipelines should always set both. |
 | `--expected-issuer` | Expected Sigstore identity issuer URL (e.g., 'https://token.actions.githubusercontent.com' for GitHub Actions OIDC). Both-or-neither with --expected-identity (cosign model). |
-| `--json` | Emit the verification report as machine-readable JSON to stdout. Exit code reflects overall pass/fail regardless of output mode. |
+| `--json` | Emit the verification report as machine-readable JSON to stdout. The exit code is the same in both output modes. |
 
 ## `evidentia poam`
 

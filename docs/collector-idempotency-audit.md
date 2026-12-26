@@ -134,11 +134,12 @@ posture **after v0.10.5 Phase 10** lands.
 Added v0.10.5 Phase 10 in `evidentia_core.models.common`:
 
 ```python
-# Project-scoped DNS namespace for deterministic SecurityFinding IDs.
-# Generated via uuid.uuid5(uuid.NAMESPACE_DNS, "finding.evidentia.dev").
+# Project-scoped namespace for deterministic SecurityFinding IDs.
+# The literal is the definition: uuid5 of "finding.evidentia.dev" gives
+# a different UUID, so never derive it again.
 # Fixed forever; rotating would re-key every finding ID in existence
 # and break every cached OSCAL Assessment Results document.
-NAMESPACE_EVIDENTIA_FINDING = UUID("c2c9c8c8-...")  # see common.py
+NAMESPACE_EVIDENTIA_FINDING = UUID("c81bcb44-9b41-5b18-9f10-72b3b9b4d3d6")
 
 
 def deterministic_finding_id(

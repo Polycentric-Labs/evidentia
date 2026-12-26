@@ -6,6 +6,23 @@ from types import SimpleNamespace
 
 import pytest
 
+ENDPOINT_VARIABLES = (
+    "EVIDENTIA_LLM_API_BASE",
+    "OLLAMA_API_BASE",
+    "OPENAI_API_BASE",
+    "OPENAI_BASE_URL",
+    "HOSTED_VLLM_API_BASE",
+)
+LOCAL = "http://127.0.0.1:8000/v1"
+PUBLIC = "https://example.com/v1"
+
+
+def _set_endpoints(monkeypatch: pytest.MonkeyPatch, endpoints: dict[str, str]) -> None:
+    for name in ENDPOINT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in endpoints.items():
+        monkeypatch.setenv(name, value)
+
 
 class _Table:
     def __init__(self, **kwargs: object) -> None:
@@ -38,11 +55,7 @@ async def test_cli_and_api_reports_suppress_configured_values(
     from evidentia_core import config
 
     monkeypatch.setenv("EVIDENTIA_LLM_MODEL", model)
-    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
-    if base is None:
-        monkeypatch.delenv("EVIDENTIA_LLM_API_BASE", raising=False)
-    else:
-        monkeypatch.setenv("EVIDENTIA_LLM_API_BASE", base)
+    _set_endpoints(monkeypatch, {} if base is None else dict.fromkeys(ENDPOINT_VARIABLES, base))
     monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(llm=None))
     monkeypatch.setattr(api_doctor, "load_config", lambda: SimpleNamespace(llm=None))
     emitted: list[object] = []
@@ -67,3 +80,52 @@ async def test_cli_and_api_reports_suppress_configured_values(
     assert "not checked" in api_telemetry.detail
     assert set(response.model_dump()) == {"air_gapped", "checks"}
     assert all(row.status in {"ok", "would_leak", "skipped"} for row in response.checks)
+    llm_row = next(row for row in table.rows if row[0] == "LLM client")
+    api_llm = next(row for row in response.checks if row.subsystem == "llm_client")
+    assert (llm_row[1], llm_row[2]) == ("CONFIG ONLY" if api_llm.status == "ok" else "REVIEW CONFIG", api_llm.detail)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "ollama/synthetic",
+        "ollama_chat/synthetic",
+        "openai/synthetic",
+        "text-completion-openai/synthetic",
+        "vllm/synthetic",
+        "hosted_vllm/synthetic",
+        "organization/synthetic",
+        "gpt-4o",
+        "OLLAMA/synthetic",
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_reports_predict_what_an_offline_call_does(model: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A report that reads another variable than the call passes a public server."""
+    from evidentia.cli import main as cli
+    from evidentia_ai import _offline_completion as boundary
+    from evidentia_api.routers import doctor as api_doctor
+    from evidentia_core import config
+    from evidentia_core.network_guard import OfflineViolationError
+
+    monkeypatch.setenv("EVIDENTIA_LLM_MODEL", model)
+    monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(llm=None))
+    monkeypatch.setattr(api_doctor, "load_config", lambda: SimpleNamespace(llm=None))
+    monkeypatch.setattr(cli, "console", SimpleNamespace(print=lambda *cells: None))
+    monkeypatch.setattr(boundary.litellm, "api_base", None)
+    monkeypatch.setattr(boundary.litellm, "model_alias_map", {})
+    addresses = (LOCAL, PUBLIC, "127.0.0.1:8000", "http://user:synthetic@127.0.0.1:8000", LOCAL + "?key=synthetic")
+    for endpoints in (
+        {},
+        *({name: address} for name in ENDPOINT_VARIABLES for address in addresses),
+        {"OPENAI_API_BASE": LOCAL, "OPENAI_BASE_URL": PUBLIC},
+        {"OPENAI_API_BASE": PUBLIC, "OPENAI_BASE_URL": LOCAL},
+    ):
+        _set_endpoints(monkeypatch, endpoints)
+        try:
+            boundary._prepare((), {"model": model, "messages": [{"role": "user", "content": "synthetic"}]})
+            accepted = True
+        except OfflineViolationError:
+            accepted = False
+        assert ("LLM client" not in cli._render_air_gap_report()) is accepted, f"CLI report with {endpoints}"
+        assert (await api_doctor.check_air_gap()).air_gapped is accepted, f"API report with {endpoints}"

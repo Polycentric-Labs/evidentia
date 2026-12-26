@@ -556,7 +556,7 @@ def render_configuration(
         " for OpenAI-compatible routes, or `HOSTED_VLLM_API_BASE` for vLLM prefixes. Incl"
         "ude the server API root, such as `/v1`, where required. Only Ollama defaults to "
         "localhost. Conflicting explicit bases are refused. `EVIDENTIA_LLM_API_BASE` affe"
-        "cts diagnostic/status code, not completions.\n\nThe dedicated transport ignores en"
+        "cts the provider status in the web UI, not completions.\n\nThe dedicated transport ignores en"
         "vironment proxies and refuses redirects. Unknown per-call routing options, custo"
         "m transports/callbacks and multimodal content are refused. Text messages, functi"
         "on schemas, structured output and streaming remain supported. In-process vLLM lo"

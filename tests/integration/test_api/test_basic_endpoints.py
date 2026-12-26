@@ -87,6 +87,7 @@ class TestDoctor:
         self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("EVIDENTIA_LLM_MODEL", "ollama/llama3")
+        monkeypatch.delenv("OLLAMA_API_BASE", raising=False)
         r = api_client.post("/api/doctor/check-air-gap")
         assert r.status_code == 200
         llm_check = next(c for c in r.json()["checks"] if c["subsystem"] == "llm_client")
@@ -96,8 +97,8 @@ class TestDoctor:
         self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("EVIDENTIA_LLM_MODEL", raising=False)
-        monkeypatch.delenv("EVIDENTIA_LLM_API_BASE", raising=False)
         monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
         r = api_client.post("/api/doctor/check-air-gap")
         payload = r.json()
         llm_check = next(c for c in payload["checks"] if c["subsystem"] == "llm_client")

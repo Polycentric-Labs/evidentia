@@ -22,6 +22,12 @@ Assessment Results export:
    verifier falls back to ``UnsafeNoOp`` (accepts any signer) and
    emits a structured warning.
 
+:attr:`VerifyReport.status` is the answer: ``verified`` when at least one
+check ran and all of them passed, ``failed`` when one did not pass, and
+``not_verified`` when there was nothing to check, the document could not be
+read or a check could not run. ``skipped_checks`` lists every check that was
+due and did not run.
+
 A "clean" AR passes every check that's applicable. A "tampered" AR
 fails the digest check (someone rewrote an embedded finding). A
 "forged" AR passes digests but fails the signature check (someone
@@ -38,10 +44,38 @@ import base64
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from evidentia_core.oscal.completeness import CompletenessCheck, check_completeness, property_values
 from evidentia_core.oscal.digest import digest_bytes, parse_digest
+
+CheckKind = Literal["digest", "gpg", "sigstore", "dsse"]
+VerifyStatus = Literal["verified", "failed", "not_verified"]
+
+# The root name of every OSCAL model. A JSON document without one is not OSCAL.
+_OSCAL_MODELS = (
+    "assessment-plan",
+    "assessment-results",
+    "catalog",
+    "component-definition",
+    "mapping-collection",
+    "plan-of-action-and-milestones",
+    "profile",
+    "system-security-plan",
+)
+
+# The exporters point the digest of an embedded record at the record itself, by
+# fragment or by digest. No other evidence is at such an address.
+_SELF_REFERENCES = ("#", "sha256:")
+
+# Why a check did not run. The REST API returns these sentences unchanged, so
+# none may carry a path or the text of a library error.
+_LINKED = "the content is linked, not embedded, and links are not fetched"
+_SIGSTORE_OFFLINE = "Sigstore needs the network and offline mode is on"
+_SIGSTORE_TURNED_OFF = "the Sigstore check is turned off"
+_NO_BUNDLE = "a signer was named but there is no Sigstore bundle"
+_NO_ENVELOPE = "a public key was given but there is no DSSE envelope"
+_COULD_NOT_RUN = "the check could not run, see the errors"
 
 
 @dataclass
@@ -56,11 +90,26 @@ class DigestCheck:
 
 
 @dataclass
+class SkippedCheck:
+    """A check that was due and did not run.
+
+    ``resource_uuid`` and ``title`` name the evidence behind a digest check and
+    are empty for a signature.
+    """
+
+    check: CheckKind
+    reason: str
+    resource_uuid: str = ""
+    title: str = ""
+
+
+@dataclass
 class VerifyReport:
     """Full verification outcome for an OSCAL AR document.
 
-    ``overall_valid`` is the top-line pass/fail. Every other field is
-    there so a CLI or audit UI can drill into *why* the document failed.
+    ``status`` is the answer to act on. ``overall_valid`` only says that no
+    check failed, so it is also True when nothing was checked. Every other
+    field is there so a CLI or audit UI can drill into *why*.
 
     v0.7.0 added the ``sigstore_*`` fields to surface Sigstore/Rekor
     signature verification alongside the existing GPG fields. Both can
@@ -84,6 +133,38 @@ class VerifyReport:
     dsse_algorithm: str | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    skipped_checks: list[SkippedCheck] = field(default_factory=list)
+    # Set when a signature was required and none is present or was checked.
+    required_signature_missing: bool = False
+
+    @property
+    def status(self) -> VerifyStatus:
+        """``verified``, ``failed`` or ``not_verified``.
+
+        One failed check is enough for ``failed``, also when another check
+        could not run: nothing that check could say would make the document
+        good again.
+        """
+        # A signature check that could not run leaves False in its field, which
+        # JSON consumers rely on, but it is not a failed check.
+        did_not_run = {skipped.check for skipped in self.skipped_checks}
+        outcomes = [check.valid for check in self.digest_checks]
+        for check, valid in (
+            ("gpg", self.signature_valid),
+            ("sigstore", self.sigstore_signature_valid),
+            ("dsse", self.dsse_signature_valid),
+        ):
+            if valid is not None and check not in did_not_run:
+                outcomes.append(valid)
+        # A false statement on completeness is a failed check. A true one is no
+        # check of its own: it rests on digests, and those are counted above.
+        completeness = self.collection_completeness
+        misstated = completeness is not None and not completeness.valid
+        if self.required_signature_missing or misstated or not all(outcomes):
+            return "failed"
+        if self.errors or not outcomes:
+            return "not_verified"
+        return "verified"
 
     @property
     def digests_valid(self) -> bool:
@@ -100,12 +181,10 @@ class VerifyReport:
 
     @property
     def has_verification_surface(self) -> bool:
-        """True if at least one verification check ran (digest, GPG, or
-        Sigstore). False means the AR is a metadata-only document with
-        nothing to verify — when ``overall_valid`` is also True, the
-        result is a "no-op PASS" rather than a meaningful trust assertion.
-        Surfaced by the CLI so users see ``PASS (no verification surface)``
-        instead of an unqualified PASS.
+        """True if at least one verification check ran (digest, GPG,
+        Sigstore or DSSE). False means the document gave nothing to verify;
+        ``overall_valid`` is then vacuously True and says nothing about
+        trust. ``status`` is ``not_verified`` in that case.
         """
         return (
             bool(self.digest_checks)
@@ -159,51 +238,19 @@ def verify_digests(ar_doc: dict[str, Any]) -> list[DigestCheck]:
 
     Walks ``back-matter.resources[]``, decodes each resource's ``base64``
     content, and computes its SHA-256. Returns one :class:`DigestCheck`
-    per resource. A resource without an embedded ``base64`` block is
-    skipped (it might reference an external URL, which is out of scope
-    for v0.7.0 digest verification).
+    per resource that embeds its content. Content that is damaged or was
+    taken out does not match its digest, so that check is not valid.
+    Evidence that is only linked has no entry here:
+    :func:`verify_ar_file` lists it in ``skipped_checks``.
     """
     checks: list[DigestCheck] = []
-    # OSCAL wraps a single top-level model object (assessment-results, profile,
-    # plan-of-action-and-milestones, component-definition, …). Locate that
-    # model's back-matter generically so digest verification works for ANY
-    # signed OSCAL artifact — e.g. the v0.10.11 Control↔Threat traceability
-    # profile — not just Assessment Results.
-    resources: list[dict[str, Any]] = []
-    if not isinstance(ar_doc, dict):
-        # A non-object JSON root (list/scalar) is not a verifiable OSCAL
-        # document — return no checks rather than raising on ``.values()``.
-        return checks
-    for model_body in ar_doc.values():
-        if isinstance(model_body, dict) and "back-matter" in model_body:
-            bm = model_body.get("back-matter") or {}
-            if isinstance(bm, dict):
-                rs = bm.get("resources")
-                resources = rs if isinstance(rs, list) else []
-            break
-
-    for resource in resources:
-        if not isinstance(resource, dict):
-            # Malformed back-matter entry (not an object) — nothing to hash.
-            # A non-dict `resources` value or non-dict entry is rejected
-            # gracefully rather than raising AttributeError (found by the
-            # tests/fuzz Hypothesis robustness pass; CWE-248 hardening).
-            continue
+    for resource in _resources(ar_doc):
         uuid_ = str(resource.get("uuid", ""))
         title = str(resource.get("title", ""))
-        b64_block = resource.get("base64")
-        if not isinstance(b64_block, dict) or "value" not in b64_block:
-            # External resource, metadata-only, or a malformed (non-object)
-            # base64 block — no content to hash. The isinstance guard stops a
-            # non-dict base64 value (a bare string / int from a crafted
-            # document) from raising on the ``in`` membership test
-            # (CWE-248 uncaught-exception hardening; F-V1012-1).
+        if not _is_embedded(resource):
             continue
 
-        rlinks = resource.get("rlinks", [])
-        if not isinstance(rlinks, list):
-            rlinks = []
-        expected_hex = _extract_expected_digest(rlinks)
+        expected_hex = _extract_expected_digest(_rlinks(resource))
         if expected_hex is None:
             # Resource embeds content but has no hash to verify against.
             # Flag as invalid — silent pass would defeat the whole point.
@@ -218,9 +265,11 @@ def verify_digests(ar_doc: dict[str, Any]) -> list[DigestCheck]:
             )
             continue
 
+        # Content that cannot be read has to fail here. Left out, one intact
+        # record would be enough for the whole document to pass.
         try:
-            content = base64.b64decode(b64_block["value"], validate=True)
-        except (ValueError, TypeError):
+            content = base64.b64decode(resource["base64"]["value"], validate=True)
+        except (KeyError, TypeError, ValueError):
             checks.append(
                 DigestCheck(
                     resource_uuid=uuid_,
@@ -248,6 +297,79 @@ def verify_digests(ar_doc: dict[str, Any]) -> list[DigestCheck]:
     return checks
 
 
+def _resources(ar_doc: Any) -> list[dict[str, Any]]:
+    """Return the well-formed back-matter resources of a document.
+
+    Every OSCAL model counts, not only Assessment Results, so that any signed
+    OSCAL artifact can be verified. Other top-level keys do not: a stray one
+    must not stand in for the evidence.
+    """
+    # A value of the wrong type has nothing to hash and is passed over rather
+    # than raising (CWE-248 hardening, found by the tests/fuzz robustness pass).
+    if not isinstance(ar_doc, dict):
+        return []
+    found: list[dict[str, Any]] = []
+    for model in _OSCAL_MODELS:
+        body = ar_doc.get(model)
+        back_matter = body.get("back-matter") if isinstance(body, dict) else None
+        resources = back_matter.get("resources") if isinstance(back_matter, dict) else None
+        if isinstance(resources, list):
+            found += [resource for resource in resources if isinstance(resource, dict)]
+    return found
+
+
+def _is_embedded(resource: dict[str, Any]) -> bool:
+    """Say whether the content belongs in the document, readable or not."""
+    return "base64" in resource or any(
+        str(rlink.get("href", "")).startswith(_SELF_REFERENCES) for rlink in _hashed_rlinks(resource)
+    )
+
+
+def _rlinks(resource: dict[str, Any]) -> list[Any]:
+    rlinks = resource.get("rlinks")
+    return rlinks if isinstance(rlinks, list) else []
+
+
+def _hashed_rlinks(resource: dict[str, Any]) -> list[dict[str, Any]]:
+    return [rlink for rlink in _rlinks(resource) if isinstance(rlink, dict) and rlink.get("hashes")]
+
+
+def _skipped_digests(ar_doc: dict[str, Any]) -> list[SkippedCheck]:
+    """List the evidence that has a digest and is only linked."""
+    skipped: list[SkippedCheck] = []
+    for resource in _resources(ar_doc):
+        if _is_embedded(resource) or not _hashed_rlinks(resource):
+            continue
+        skipped.append(
+            SkippedCheck(
+                check="digest",
+                reason=_LINKED,
+                resource_uuid=str(resource.get("uuid", "")),
+                title=str(resource.get("title", "")),
+            )
+        )
+    return skipped
+
+
+def _read_document(report: VerifyReport) -> dict[str, Any] | None:
+    """Load the document, or record why it cannot be verified."""
+    if not report.ar_path.is_file():
+        report.errors.append(f"AR file not found: {report.ar_path}")
+        return None
+    try:
+        document = json.loads(report.ar_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        report.errors.append(f"Malformed JSON: {e}")
+        return None
+    except (OSError, UnicodeDecodeError, RecursionError) as e:
+        report.errors.append(f"Cannot read the document: {e}")
+        return None
+    if isinstance(document, dict) and any(isinstance(document.get(model), dict) for model in _OSCAL_MODELS):
+        return document
+    report.errors.append("Not an OSCAL document: no OSCAL model, such as assessment-results, at the top level")
+    return None
+
+
 def verify_ar_file(
     ar_path: str | Path,
     *,
@@ -268,11 +390,10 @@ def verify_ar_file(
     ar_path:
         Path to the ``.oscal-ar.json`` (or any ``.json``) OSCAL AR file.
     require_signature:
-        If True, a missing signature is a verification failure. With
-        ``check_sigstore=True`` (default), EITHER a GPG ``.asc`` OR a
-        Sigstore ``.sigstore.json`` satisfies the requirement. If False
-        (default), an unsigned AR passes if digests check out —
-        signature checks are opportunistic.
+        If True, the report fails unless at least one signature (GPG,
+        Sigstore or DSSE) was checked and is valid; a Sigstore bundle that
+        was skipped does not count. If False (default), an unsigned AR
+        passes if digests check out; signature checks are opportunistic.
     signature_path:
         Custom GPG signature-file path. Defaults to ``<ar_path>.asc``.
     gnupghome:
@@ -282,7 +403,9 @@ def verify_ar_file(
     check_sigstore:
         When True (default), look for a Sigstore bundle alongside the AR
         and verify it if present. Set to False to skip Sigstore checks
-        entirely (e.g., for air-gap-only verification).
+        entirely (e.g., for air-gap-only verification). In offline mode
+        they are skipped too. A bundle that is present and not checked is
+        listed in ``skipped_checks``.
     sigstore_bundle_path:
         Custom Sigstore bundle path. Defaults to ``<ar_path>.sigstore.json``.
     expected_sigstore_identity:
@@ -314,17 +437,12 @@ def verify_ar_file(
     ar_path = Path(ar_path)
     report = VerifyReport(ar_path=ar_path)
 
-    if not ar_path.is_file():
-        report.errors.append(f"AR file not found: {ar_path}")
-        return report
-
-    try:
-        ar_doc = json.loads(ar_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        report.errors.append(f"Malformed JSON: {e}")
+    ar_doc = _read_document(report)
+    if ar_doc is None:
         return report
 
     report.digest_checks = verify_digests(ar_doc)
+    report.skipped_checks = _skipped_digests(ar_doc)
 
     # Content that does not fit its digest could show anything.
     if all(check.valid for check in report.digest_checks):
@@ -342,114 +460,153 @@ def verify_ar_file(
     sigstore_path = (
         Path(sigstore_bundle_path) if sigstore_bundle_path else ar_path.with_suffix(ar_path.suffix + ".sigstore.json")
     )
-    sigstore_exists = check_sigstore and sigstore_path.is_file()
+    sigstore_exists = sigstore_path.is_file()
+    if sigstore_exists and not check_sigstore:
+        report.skipped_checks.append(SkippedCheck(check="sigstore", reason=_SIGSTORE_TURNED_OFF))
+    elif not sigstore_exists and (expected_sigstore_identity or expected_sigstore_issuer):
+        report.skipped_checks.append(SkippedCheck(check="sigstore", reason=_NO_BUNDLE))
 
     # ── DSSE (cryptography-native) path ─────────────────────────────────
     dsse_path = Path(dsse_bundle_path) if dsse_bundle_path else ar_path.with_suffix(ar_path.suffix + ".dsse.json")
     dsse_exists = dsse_path.is_file()
+    if not dsse_exists and verify_key_path is not None:
+        report.skipped_checks.append(SkippedCheck(check="dsse", reason=_NO_ENVELOPE))
 
     # require_signature is satisfied by GPG, Sigstore, or DSSE (v0.11+)
     if require_signature and not gpg_exists and not sigstore_exists and not dsse_exists:
         report.errors.append(f"Signature required but none found: {sig_path}, {sigstore_path}, or {dsse_path}")
+        report.required_signature_missing = True
         report.signature_valid = False
         report.sigstore_signature_valid = False
         report.dsse_signature_valid = False
         return report
 
+    # Every signature that is present gets its own verdict: trouble with one
+    # must not hide what another has to say.
     if gpg_exists:
-        # Deferred import — callers that don't need signature checks get
-        # loaded without touching the gpg-availability probe.
-        from evidentia_core.oscal.signing import (
-            GPGError,
-        )
-        from evidentia_core.oscal.signing import (
-            verify_file as gpg_verify_file,
-        )
-
-        try:
-            result = gpg_verify_file(ar_path, signature_path=sig_path, gnupghome=gnupghome)
-        except GPGError as e:
-            report.errors.append(f"GPG signature verification failed: {e}")
-            report.signature_valid = False
-        else:
-            report.signature_valid = result.valid
-            report.signature_signer = result.signer_key_id
-            report.signature_fingerprint = result.signer_fingerprint
-
-    if sigstore_exists:
-        # Deferred import — sigstore-python is an optional extra; callers
-        # that didn't install [sigstore] still get GPG + digest checks.
-        try:
-            from evidentia_core.oscal.sigstore import (
-                SigstoreError,
-                SigstoreNotAvailableError,
-            )
-            from evidentia_core.oscal.sigstore import (
-                verify_file as sigstore_verify_file,
-            )
-        except ImportError as e:  # pragma: no cover — sigstore module always importable
-            report.errors.append(f"Sigstore module unavailable: {e}")
-            report.sigstore_signature_valid = False
-            return report
-
-        if expected_sigstore_identity is None and expected_sigstore_issuer is None:
-            report.warnings.append(
-                "Sigstore signature found but no --expected-identity / "
-                "--expected-issuer supplied. Using UnsafeNoOp policy "
-                "(accepts ANY signer). Production audit pipelines should "
-                "always set both flags."
-            )
-
-        try:
-            ss_result = sigstore_verify_file(
-                ar_path,
-                bundle_path=sigstore_path,
-                expected_identity=expected_sigstore_identity,
-                expected_issuer=expected_sigstore_issuer,
-            )
-        except SigstoreNotAvailableError as e:
-            report.errors.append(f"Sigstore verification unavailable: {e}")
-            report.sigstore_signature_valid = False
-            return report
-        except SigstoreError as e:
-            report.errors.append(f"Sigstore verification failed: {e}")
-            report.sigstore_signature_valid = False
-            return report
-        except ValueError as e:
-            # F-V109-1: exactly one identity-pinning flag — verify_file
-            # fails closed (usage error) rather than silently dropping
-            # the constraint. Surface as a report error so CLI / MCP
-            # callers render a clean FAIL instead of a stack trace.
-            report.errors.append(f"Sigstore verification rejected: {e}")
-            report.sigstore_signature_valid = False
-            return report
-
-        report.sigstore_signature_valid = ss_result.valid
-        report.sigstore_signer_identity = ss_result.signer_identity
-        report.sigstore_signer_issuer = ss_result.signer_issuer
-        report.sigstore_rekor_log_index = ss_result.rekor_log_index
-
+        _check_gpg(report, sig_path, gnupghome)
+    if sigstore_exists and check_sigstore:
+        _check_sigstore(report, sigstore_path, expected_sigstore_identity, expected_sigstore_issuer)
     if dsse_exists:
-        if verify_key_path is None:
-            report.errors.append(
-                f"DSSE envelope found ({dsse_path}) but no --verify-key supplied; "
-                "key-based DSSE verification requires a pinned public key (fail-closed)."
-            )
-            report.dsse_signature_valid = False
-            return report
-        from evidentia_core.oscal.keysign import KeySignError, verify_oscal_file
+        _check_dsse(report, dsse_path, verify_key_path)
 
-        try:
-            ds_result = verify_oscal_file(ar_path, verify_key_path=verify_key_path, dsse_path=dsse_path)
-        except KeySignError as e:
-            report.errors.append(f"DSSE verification failed: {e}")
-            report.dsse_signature_valid = False
-            return report
-        report.dsse_signature_valid = ds_result.valid
-        report.dsse_signer_key_id = ds_result.signer_key_id
-        report.dsse_algorithm = ds_result.algorithm
+    confirmed = (report.signature_valid, report.sigstore_signature_valid, report.dsse_signature_valid)
+    if require_signature and True not in confirmed and not report.errors:
+        report.errors.append("Signature required but the only signature found was not checked")
+        report.required_signature_missing = True
 
     return report
+
+
+def _could_not_run(report: VerifyReport, check: CheckKind, error: str) -> None:
+    """Record a check that was due and broke before it could give an answer."""
+    report.errors.append(error)
+    report.skipped_checks.append(SkippedCheck(check=check, reason=_COULD_NOT_RUN))
+
+
+def _check_gpg(report: VerifyReport, signature_path: Path, gnupghome: str | Path | None) -> None:
+    # Deferred import: callers that don't need signature checks get
+    # loaded without touching the gpg-availability probe.
+    from evidentia_core.oscal.signing import (
+        GPGError,
+    )
+    from evidentia_core.oscal.signing import (
+        verify_file as gpg_verify_file,
+    )
+
+    try:
+        result = gpg_verify_file(report.ar_path, signature_path=signature_path, gnupghome=gnupghome)
+    except GPGError as e:
+        _could_not_run(report, "gpg", f"GPG signature verification failed: {e}")
+        report.signature_valid = False
+        return
+    report.signature_valid = result.valid
+    report.signature_signer = result.signer_key_id
+    report.signature_fingerprint = result.signer_fingerprint
+    if not result.valid:
+        detail = " ".join(result.stderr.split())[:500] or "the signature does not match"
+        report.errors.append(f"GPG signature verification failed: {detail}")
+
+
+def _check_sigstore(
+    report: VerifyReport, bundle_path: Path, expected_identity: str | None, expected_issuer: str | None
+) -> None:
+    # Deferred import: sigstore-python is an optional extra; callers
+    # that didn't install [sigstore] still get GPG + digest checks.
+    from evidentia_core.oscal.sigstore import (
+        SigstoreAirGapError,
+        SigstoreError,
+        SigstoreNotAvailableError,
+    )
+    from evidentia_core.oscal.sigstore import (
+        verify_file as sigstore_verify_file,
+    )
+
+    try:
+        result = sigstore_verify_file(
+            report.ar_path,
+            bundle_path=bundle_path,
+            expected_identity=expected_identity,
+            expected_issuer=expected_issuer,
+        )
+    except SigstoreAirGapError:
+        report.skipped_checks.append(SkippedCheck(check="sigstore", reason=_SIGSTORE_OFFLINE))
+        return
+    except SigstoreNotAvailableError as e:
+        _could_not_run(report, "sigstore", f"Sigstore verification unavailable: {e}")
+        report.sigstore_signature_valid = False
+        return
+    except SigstoreError as e:
+        _could_not_run(report, "sigstore", f"Sigstore verification failed: {e}")
+        report.sigstore_signature_valid = False
+        return
+    except ValueError as e:
+        # F-V109-1: exactly one identity-pinning flag. verify_file
+        # fails closed (usage error) rather than silently dropping
+        # the constraint. Surface as a report error so that callers
+        # render a clean message instead of a stack trace.
+        _could_not_run(report, "sigstore", f"Sigstore verification rejected: {e}")
+        report.sigstore_signature_valid = False
+        return
+
+    if expected_identity is None and expected_issuer is None:
+        report.warnings.append(
+            "Sigstore signature found but no --expected-identity / "
+            "--expected-issuer supplied. Using UnsafeNoOp policy "
+            "(accepts ANY signer). Production audit pipelines should "
+            "always set both flags."
+        )
+    report.sigstore_signature_valid = result.valid
+    report.sigstore_signer_identity = result.signer_identity
+    report.sigstore_signer_issuer = result.signer_issuer
+    report.sigstore_rekor_log_index = result.rekor_log_index
+    if not result.valid:
+        report.errors.append(f"Sigstore verification failed: {result.details or 'the bundle does not match'}")
+
+
+def _check_dsse(report: VerifyReport, envelope_path: Path, verify_key_path: str | Path | None) -> None:
+    if verify_key_path is None:
+        # Fail closed: a signature that no trusted key confirms is a failed
+        # check, not a skipped one.
+        report.errors.append(
+            f"DSSE envelope found ({envelope_path}) but no --verify-key supplied; "
+            "key-based DSSE verification requires a pinned public key (fail-closed)."
+        )
+        report.dsse_signature_valid = False
+        return
+    from evidentia_core.oscal.keysign import KeySignError, verify_oscal_file
+
+    try:
+        result = verify_oscal_file(report.ar_path, verify_key_path=verify_key_path, dsse_path=envelope_path)
+    except KeySignError as e:
+        _could_not_run(report, "dsse", f"DSSE verification failed: {e}")
+        report.dsse_signature_valid = False
+        return
+    report.dsse_signature_valid = result.valid
+    report.dsse_signer_key_id = result.signer_key_id
+    report.dsse_algorithm = result.algorithm
+    if not result.valid:
+        report.errors.append(f"DSSE verification failed: {result.details or 'the envelope does not match'}")
 
 
 def _extract_expected_digest(rlinks: list[dict[str, Any]]) -> str | None:

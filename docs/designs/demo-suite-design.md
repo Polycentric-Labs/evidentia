@@ -50,7 +50,8 @@ evidentia catalog list --tier A | head
 evidentia gap analyze --inventory my-controls.yaml \
   --frameworks nist-800-53-rev5-moderate,soc2-tsc --output report.json
 evidentia gap analyze --inventory my-controls.yaml \
-  --frameworks nist-800-53-rev5-moderate --output ar.oscal.json --format oscal-ar
+  --frameworks nist-800-53-rev5-moderate --output ar.oscal.json --format oscal-ar \
+  --findings findings.json
 evidentia oscal verify ar.oscal.json
 ```
 

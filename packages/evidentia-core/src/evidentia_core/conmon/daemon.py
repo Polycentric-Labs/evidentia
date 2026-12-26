@@ -341,7 +341,7 @@ def load_state_file(
 
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml_mod.YAMLError as exc:
+    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
         raise ValueError(f"could not parse {path}: {exc}") from exc
 
     if not isinstance(raw, dict):

@@ -99,6 +99,12 @@ class TestStateFileRoundTrip:
         with pytest.raises(ValueError, match="could not parse"):
             load_state_file(state_file)
 
+    def test_load_names_a_file_that_is_not_text(self, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_bytes(bytes([0xFF, 0xFE, 0x00]))
+        with pytest.raises(ValueError, match=r"could not parse .*state\.yaml"):
+            load_state_file(state_file)
+
 
 # ── mark_completed ────────────────────────────────────────────────
 

@@ -36,7 +36,8 @@ inputs:
   fail-on-regression:
     description: >-
       When "true", exits non-zero if any new gaps were opened or severities
-      increased compared to the base-branch baseline. Set to "false" for
+      increased compared to the base-branch baseline, or if a framework of
+      that baseline is not analyzed any more. Set to "false" for
       reporting-only runs.
     required: false
     default: 'true'

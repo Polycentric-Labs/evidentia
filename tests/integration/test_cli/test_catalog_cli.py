@@ -653,7 +653,7 @@ def _isolated_air_gap_report(
         if name == "evidentia_core.config":
             return SimpleNamespace(load_config=config)
         if name == "evidentia_core.network_guard":
-            return SimpleNamespace(LOCAL_LLM_PREFIXES=("ollama/",), is_loopback_or_private=unexpected_host_check)
+            return SimpleNamespace(inspect_llm_endpoint=inspect)
         if name == "evidentia_api":
             events.append("import")
             if import_error is not None:
@@ -663,8 +663,9 @@ def _isolated_air_gap_report(
             return SimpleNamespace()
         raise AssertionError("Unexpected import in isolated report: " + name)
 
-    def unexpected_host_check(host: str) -> bool:
-        raise AssertionError("The local model prefix needs no host check")
+    def inspect(model: str) -> tuple[bool, str]:
+        assert model == "ollama/synthetic"
+        return True, "Synthetic endpoint detail."
 
     original = cli_main._render_air_gap_report
     private_builtins = dict(vars(builtins))
@@ -699,7 +700,7 @@ def test_air_gap_optional_api_preserves_normal_table(available: bool) -> None:
         (
             "LLM client",
             "CONFIG ONLY",
-            "A local model prefix is configured; completion routing is checked when a call runs.",
+            "Synthetic endpoint detail.",
         ),
         ("Catalog loader", "CONFIG ONLY", "v0.4.0 loads only from bundled + user-dir catalogs (no URL fetch)"),
         (

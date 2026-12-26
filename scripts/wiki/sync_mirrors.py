@@ -3,8 +3,8 @@
 
 The Evidentia GitHub wiki (synced from ``docs/wiki/`` by
 ``.github/workflows/sync-wiki.yml`` -> ``scripts/sync_wiki_to_github.py``)
-wants its ``6-project/`` and ``5-compliance/`` sections to MIRROR the
-canonical project docs that live at the repo root / under ``docs/`` so
+wants its ``6-project/``, ``5-compliance/`` and ``4-reference/`` pages to
+MIRROR the canonical project docs that live at the repo root / under ``docs/`` so
 wiki readers see them in-context. Hand-copying drifts; this script
 generates each mirror from its canonical source instead, and a
 ``--check`` mode detects drift (same idiom as
@@ -12,7 +12,7 @@ generates each mirror from its canonical source instead, and a
 
 What a mirror page is
 ---------------------
-For each of the 14 ``(canonical_source, wiki_mirror)`` mappings in
+For each of the 15 ``(canonical_source, wiki_mirror)`` mappings in
 :data:`MIRRORS`, the generator:
 
 1. Reads the canonical source verbatim.
@@ -60,7 +60,7 @@ break rendering -- raw URLs differ).
 Modes
 -----
 ``sync_mirrors.py``
-    Generate / update all 14 mirror pages in place under ``docs/wiki/``.
+    Generate / update all 15 mirror pages in place under ``docs/wiki/``.
 ``sync_mirrors.py --check``
     Do not write. Exit 0 if every committed mirror matches what would be
     regenerated from its canonical source; exit 1 + print which mirrors
@@ -104,8 +104,8 @@ class Mirror:
     mirror: str
 
 
-# The 14 mirror mappings (canonical source -> generated wiki mirror).
-# 6-project (9) + 5-compliance (5). Order is the order the index pages
+# The 15 mirror mappings (canonical source -> generated wiki mirror).
+# 6-project (9) + 5-compliance (5) + 4-reference (1). Order is the order the index pages
 # list them, for a readable default-mode log.
 MIRRORS: tuple[Mirror, ...] = (
     # --- 6-project (9) ---
@@ -130,6 +130,8 @@ MIRRORS: tuple[Mirror, ...] = (
         "docs/contributing-a-catalog.md",
         "docs/wiki/5-compliance/contributing-a-catalog.md",
     ),
+    # --- 4-reference (1) ---
+    Mirror("docs/exit-codes.md", "docs/wiki/4-reference/exit-codes.md"),
 )
 
 # Markdown link matcher. The leading ``(?<!\!)`` excludes image links

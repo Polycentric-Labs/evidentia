@@ -269,6 +269,20 @@ class TestGapDiff:
         assert summary["severity_increased"] == 0
         assert summary["severity_decreased"] == 0
 
+    def test_a_framework_that_the_head_report_leaves_out_is_named(
+        self, api_client: TestClient, meridian_inventory: str
+    ) -> None:
+        keys = []
+        for frameworks in (["soc2-tsc", "nist-800-53-rev5-moderate"], ["soc2-tsc"]):
+            body = {"frameworks": frameworks, "inventory_content": meridian_inventory}
+            assert api_client.post("/api/gap/analyze", json=body).status_code == 200
+            stored = api_client.get("/api/gap/reports").json()["reports"]
+            keys.append(next(r["key"] for r in stored if r["frameworks_analyzed"] == frameworks))
+        diff = api_client.post("/api/gap/diff", json={"base_key": keys[0], "head_key": keys[1]}).json()
+        assert diff["frameworks_missing_from_head"] == ["nist-800-53-rev5-moderate"]
+        assert diff["summary"]["closed"] == 0
+        assert {entry["framework"] for entry in diff["entries"]} == {"soc2-tsc"}
+
 
 class TestGapsOpenApiErrorDocs:
     """2026-07-06 error-shape convergence: every deliberate 4xx the

@@ -94,7 +94,7 @@ jobs:
 | `github-token` | yes | — | `GITHUB_TOKEN` with `pull-requests: write`. |
 | `evidentia-version` | no | `>=0.7,<0.8` | pip spec for evidentia-core. |
 | `python-version` | no | `3.12` | Python interpreter version. |
-| `fail-on-regression` | no | `true` | Exit non-zero on opened gaps or severity increases. |
+| `fail-on-regression` | no | `true` | Exit non-zero on opened gaps, on severity increases, and when a framework of the baseline is not analyzed any more. |
 | `emit-oscal-ar` | no | `false` | Also produce OSCAL AR JSON. |
 | `emit-sigstore-bundle` | no | `false` | Sign OSCAL AR with Sigstore (requires `id-token: write`). |
 | `output-dir` | no | `.evidentia-out` | Output directory under `$GITHUB_WORKSPACE`. |
@@ -126,10 +126,16 @@ jobs:
    using `marocchino/sticky-pull-request-comment@v2`. The header
    `evidentia-gap-analysis` is used for idempotent find-or-create.
 7. **Gate**: if `fail-on-regression: true`, runs `evidentia gap diff
-   --format github --fail-on-regression`, which exits non-zero (failing
+   --format github --fail-on-regression`, which exits 3 (failing
    the PR check) when:
    - **Opened** count > 0 (a new gap appeared)
    - **Severity increased** count > 0 (an existing gap got worse)
+
+   Two more codes fail the check. 1 means that a report could not be
+   read. 4 means that the head report leaves out a framework of the
+   baseline, so the gaps of that framework were not compared. Versions
+   before v0.14.0 exit 1 for a regression too, and count those gaps as
+   closed.
 8. **Artifact upload**: uploads the entire `output-dir/` as a workflow
    artifact, retained for 90 days.
 
@@ -182,6 +188,21 @@ and the current run isn't a push to the default branch. Either run the
 workflow manually on `main` once to seed the cache, or commit a
 pre-generated baseline file (not recommended — keeps drift-prone state
 in version control).
+
+**Exit code 4 after a framework was removed**: the cached baseline still
+covers that framework, so the pull request that removes it cannot pass the
+gate. Do not delete the caches before the merge: without a baseline the
+action compares nothing, and the check passes all the same. If you removed
+the framework on purpose:
+
+1. Set `fail-on-regression: 'false'` in that pull request. The reports are
+   still compared, and the comment names the framework that was left out.
+2. After the merge, delete the `evidentia-baseline-*` caches of the
+   repository (Actions, then Caches) and re-run the latest run of the
+   workflow on the default branch. It stores a baseline for the new list.
+3. Restore the input in the next pull request.
+
+If your branch rules let you merge with a failed check, step 2 is enough.
 
 **PR comment has no content** — confirm `pull-requests: write` is in the
 workflow's `permissions:` block. GitHub 2023-03 tightened defaults;

@@ -12,6 +12,7 @@ from evidentia_core.exit_codes import ExitCode
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
 from evidentia_core.models.gap import GapAnalysisReport
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from evidentia.cli._console_text import printable
@@ -501,16 +502,27 @@ def analyze(
 # ---------------------------------------------------------------------------
 
 
+def _load_report_or_exit(path: Path) -> GapAnalysisReport:
+    """Read one side of the diff, or say why that is not possible and exit 1."""
+    try:
+        return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]Error: cannot read the gap report {escape(str(path))}[/red]")
+        console.print(escape(str(exc)))
+        raise typer.Exit(code=ExitCode.ERROR) from exc
+
+
+# Click would answer 2 for a missing file. A report that is not there is an
+# unreadable input here, usually a baseline that an earlier CI step should have
+# produced, so both options leave the check to _load_report_or_exit.
 @app.command("diff")
 def diff(
     base: Path | None = typer.Option(
         None,
         "--base",
         "-b",
-        exists=True,
-        file_okay=True,
         dir_okay=False,
-        readable=True,
+        readable=False,
         help=(
             "Base gap report JSON (the 'before' state). "
             "If omitted with --head also omitted, auto-picks the two most "
@@ -521,18 +533,18 @@ def diff(
         None,
         "--head",
         "-H",
-        exists=True,
-        file_okay=True,
         dir_okay=False,
-        readable=True,
+        readable=False,
         help="Head gap report JSON (the 'after' state).",
     ),
     fail_on_regression: bool = typer.Option(
         False,
         "--fail-on-regression",
         help=(
-            "Exit with code 1 if new gaps were opened or severities increased. "
-            "Use this in CI to fail PR checks on compliance regressions."
+            "Exit with code 3 if new gaps were opened or severities increased, "
+            "and with code 4 if the head report leaves out a framework of the "
+            "base report. Use this in CI to fail PR checks on compliance "
+            "regressions."
         ),
     ),
     format: str = typer.Option(
@@ -560,12 +572,21 @@ def diff(
     Primary use: PR-level compliance checks. Pair with ``--fail-on-regression``
     in a GitHub Action to block PRs that make the compliance posture worse.
     See ``docs/github-action/`` for a full example workflow.
+
+    With ``--fail-on-regression`` a regression exits 3. A report that cannot
+    be read exits 1, so a job can tell a worse posture from a missing baseline.
+    A head report without one of the base frameworks exits 4: its gaps were not
+    compared, and dropping a framework must not look like closing them.
     """
     from evidentia_core.gap_diff import (
         compute_gap_diff,
         render_github_annotations,
         render_markdown,
     )
+
+    if format not in ("console", "json", "markdown", "github"):
+        console.print(f"[red]Unknown --format: {format!r}[/red]")
+        raise typer.Exit(code=ExitCode.USAGE)
 
     # Resolve base and head — explicit files > gap store auto-pick.
     if base is None or head is None:
@@ -579,7 +600,7 @@ def diff(
                 "`evidentia gap analyze` twice so the gap store has "
                 "something to compare.[/dim]"
             )
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=ExitCode.ERROR)
         # Newest two — head is newest, base is second-newest
         if head is None:
             head = reports[0]
@@ -587,10 +608,7 @@ def diff(
             base = reports[1 if reports[0] == head else 0]
         console.print(f"[dim]Auto-picked from gap store — base: {base.name}, head: {head.name}[/dim]")
 
-    base_report = GapAnalysisReport.model_validate_json(base.read_text(encoding="utf-8"))
-    head_report = GapAnalysisReport.model_validate_json(head.read_text(encoding="utf-8"))
-
-    diff_result = compute_gap_diff(base_report, head_report)
+    diff_result = compute_gap_diff(_load_report_or_exit(base), _load_report_or_exit(head))
 
     # Render output. Non-console branches populate `text` (str); console
     # renders directly via Rich and leaves `text` unset.
@@ -600,11 +618,8 @@ def diff(
         text = diff_result.model_dump_json(indent=2)
     elif format == "markdown":
         text = render_markdown(diff_result)
-    elif format == "github":
-        text = render_github_annotations(diff_result)
     else:
-        console.print(f"[red]Unknown --format: {format!r}[/red]")
-        raise typer.Exit(code=1)
+        text = render_github_annotations(diff_result)
 
     if format != "console":
         if output is not None:
@@ -617,14 +632,23 @@ def diff(
             sys.stdout.write("\n")
 
     # Exit code for CI gating
-    if fail_on_regression and diff_result.summary.is_regression:
+    if not fail_on_regression:
+        return
+    if diff_result.summary.is_regression:
         console.print(
             f"\n[red]Compliance regression detected:[/red] "
             f"{diff_result.summary.opened} new gap(s), "
             f"{diff_result.summary.severity_increased} severity increase(s). "
-            f"Exiting with code 1 (--fail-on-regression)."
+            f"Exiting with code {ExitCode.GATE_FAILED:d} (--fail-on-regression)."
         )
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=ExitCode.GATE_FAILED)
+    if diff_result.frameworks_missing_from_head:
+        console.print(
+            f"\n[yellow]Comparison incomplete:[/yellow] the head report leaves out "
+            f"{escape(', '.join(diff_result.frameworks_missing_from_head))}. "
+            f"Exiting with code {ExitCode.INCOMPLETE:d} (--fail-on-regression)."
+        )
+        raise typer.Exit(code=ExitCode.INCOMPLETE)
 
 
 def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
@@ -636,7 +660,13 @@ def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
     renderer, which target UTF-8-clean surfaces.
     """
     s = diff.summary
-    title = "[red]FAIL - Compliance regression[/red]" if s.is_regression else "[green]PASS - No regression[/green]"
+    missing = escape(", ".join(diff.frameworks_missing_from_head))
+    if s.is_regression:
+        title = "[red]FAIL - Compliance regression[/red]"
+    elif missing:
+        title = "[yellow]INCOMPLETE - Not every framework was compared[/yellow]"
+    else:
+        title = "[green]PASS - No regression[/green]"
     header = Table(title=f"Gap Diff -- {title}")
     header.add_column("Status", style="cyan")
     header.add_column("Count", justify="right", style="bold")
@@ -646,6 +676,11 @@ def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
     header.add_row("Closed", f"[green]{s.closed}[/green]")
     header.add_row("Unchanged", str(s.unchanged))
     console.print(header)
+    if missing:
+        console.print(
+            f"[yellow]Not compared: {missing}.[/yellow] Gaps of a framework that the head "
+            "report leaves out count neither as open nor as closed."
+        )
 
     if diff.opened_entries:
         t = Table(title="Opened gaps")

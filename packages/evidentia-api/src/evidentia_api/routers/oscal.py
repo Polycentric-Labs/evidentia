@@ -64,6 +64,8 @@ router = APIRouter()
 _ERROR_CATEGORIES: tuple[str, ...] = (
     "AR file not found",
     "Malformed JSON",
+    "Cannot read the document",
+    "Not an OSCAL document",
     "Signature required but none found",
     "GPG signature verification failed",
     "Sigstore module unavailable",
@@ -193,7 +195,13 @@ def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
     Returns 200 with a structured verdict whether the document is valid
     OR invalid — a tampered AR is a NEGATIVE verdict, not a server error
     (the verification ran successfully and concluded the document is
-    bad). 400 is reserved for input that cannot be verified at all
+    bad). ``status`` is the answer: ``verified`` when at least one check
+    ran and all of them passed, ``failed`` when a check did not pass, and
+    ``not_verified`` when there was nothing to check or a check could not
+    run. ``skipped_checks`` lists what was left out and why, for example
+    the digest of evidence that is linked instead of embedded.
+
+    400 is reserved for input that cannot be verified at all
     (unparseable JSON, both-or-neither identity violation). Pydantic body
     validation failures surface as 422.
     """
@@ -316,6 +324,7 @@ def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
         sigstore_status = "invalid"
 
     return {
+        "status": report.status,
         # A document with no digests and no signature verified nothing; it
         # is not valid, it is unverifiable (v0.13.0 review, CWE-345).
         "overall_valid": bool(report.overall_valid and report.has_verification_surface),
@@ -355,4 +364,5 @@ def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             }
             for c in report.digest_checks
         ],
+        "skipped_checks": [asdict(skipped) for skipped in report.skipped_checks],
     }

@@ -38,8 +38,10 @@ evidentia gap analyze `
   --output gap-results.sarif
 ```
 
-**Gate on regressions** — `gap diff --fail-on-regression` exits non-zero when a
-change opens new gaps or increases severities relative to a base report:
+**Gate on regressions**: `gap diff --fail-on-regression` exits 3 when a change
+opens new gaps or increases severities relative to a base report, 4 when the
+head report leaves out a framework of the base report, and 1 when one of the two
+reports cannot be read:
 
 **Bash / Linux / macOS**
 
@@ -194,6 +196,13 @@ pipeline {
 }
 ```
 
+## Branch on the exit code
+
+A CI step fails on any code except 0, which is enough for a gate. A job that has
+to tell "the answer is no" (3) from "the command broke" (1) can read the code.
+[Exit codes](../4-reference/exit-codes.md) lists what each command returns and
+shows how to branch on it in bash and in GitHub Actions.
+
 ## Offline / self-hosted runners
 
 In an air-gapped CI environment, install from a wheelhouse instead of PyPI and
@@ -202,6 +211,7 @@ analyze ...`). See [Air-gapped install](air-gapped-install.md).
 
 ## What's next
 
+- **What a failed step means**: [Exit codes](../4-reference/exit-codes.md).
 - **SARIF details**: [Emit SARIF](emit-sarif.md) — severity mapping,
   fingerprints, Code Scanning specifics.
 - **SIEM instead of Code Scanning**: [Emit OCSF Detection](emit-ocsf-detection.md).
@@ -214,6 +224,10 @@ analyze ...`). See [Air-gapped install](air-gapped-install.md).
   uploaded the `--output` file (not the console summary).
 - **No results in Code Scanning** — the job needs `security-events: write`
   permission and a stable `category` across runs.
-- **The regression gate never fails** — `gap diff` only exits non-zero with
-  `--fail-on-regression`, and only when the *head* report has new/worse gaps than
-  the *base*. Confirm both report paths are correct.
+- **The regression gate never fails**: `gap diff` answers a regression with exit
+  code 3 only when `--fail-on-regression` is set, and only when the *head* report
+  has new/worse gaps than the *base*. Confirm that the two paths are not swapped.
+- **The regression gate exits 4**: the *head* report leaves out a framework that
+  the *base* report covers, so its gaps were not compared. Run both analyses with
+  the same `--frameworks`. If you dropped the framework on purpose, make the base
+  report again.

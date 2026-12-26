@@ -38,14 +38,18 @@ from evidentia_core.models.traceability import (
 )
 from evidentia_core.oscal._version import OSCAL_SCHEMA_VERSION
 from evidentia_core.oscal.digest import digest_bytes
+from evidentia_core.oscal.identifiers import TRACEABILITY_PROPERTY_NS
 
 #: Evidentia property namespace for traceability extensions. Tools that don't
 #: speak this ns still find the SHA-256 in the standard ``rlinks[].hashes[]``.
-EVIDENTIA_NS = "https://evidentia.dev/ns/oscal/traceability"
+EVIDENTIA_NS = TRACEABILITY_PROPERTY_NS.emitted
 
-#: A stable namespace UUID so threat-resource + mapping IDs are deterministic
-#: across runs (reproducible evidence). Derived once from the ns string.
-_NS_UUID = uuid.uuid5(uuid.NAMESPACE_URL, EVIDENTIA_NS)
+#: Seed of the deterministic threat-resource + mapping UUIDs. A literal of its
+#: own, because ``EVIDENTIA_NS`` will move to another domain and this may not:
+#: a new seed gives every threat and mapping a new UUID, and a profile emitted
+#: again would no longer match the ones already signed.
+_UUID_SEED = "https://evidentia.dev/ns/oscal/traceability"
+_NS_UUID = uuid.uuid5(uuid.NAMESPACE_URL, _UUID_SEED)
 
 
 def _now_iso() -> str:

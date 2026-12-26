@@ -197,8 +197,10 @@ def verify_file(
             "(cosign model)."
         )
 
-    _ensure_available()
+    # Offline first: an air-gapped host rarely has the library, and installing
+    # it would not make the check possible there.
     _ensure_online()
+    _ensure_available()
 
     artifact = Path(artifact_path)
     if not artifact.is_file():
@@ -207,6 +209,7 @@ def verify_file(
     if not resolved_bundle.is_file():
         raise SigstoreVerifyError(f"Sigstore bundle not found: {resolved_bundle}")
 
+    from sigstore.errors import NetworkError, TUFError
     from sigstore.models import Bundle
     from sigstore.verify import Verifier, policy
 
@@ -244,6 +247,9 @@ def verify_file(
         )
     except SigstoreError:
         raise
+    except (NetworkError, TUFError) as e:
+        # Nothing was checked, so this says nothing about the signature.
+        raise SigstoreVerifyError(f"Sigstore verification could not run: {e}") from e
     except Exception as e:
         _log.warning(
             action=EventAction.VERIFY_SIGNATURE_FAILED,

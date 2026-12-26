@@ -67,7 +67,7 @@ evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --format github
 
-# 6. CI gate — this exits 1 (regression detected)
+# 6. CI gate: this exits 3 (regression detected)
 evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --fail-on-regression || echo "[demo] Exit code $? confirms regression gating works"

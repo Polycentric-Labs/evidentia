@@ -263,8 +263,10 @@ def test_nessus_and_greenbone_ingests_produce_two_conmon_series_observations(
             "--json",
         ],
     )
-    assert series_result.exit_code == 0, series_result.output
+    # Two scans in a whole year leave gaps, so the cadence check says no.
+    assert series_result.exit_code == 3, series_result.output
     body = json.loads(series_result.output)
+    assert body["series"]["verdict"] == "gapped"
     assert len(body["series"]["observations"]) == 2
     assert {o["source_system"] for o in body["series"]["observations"]} == {
         "nessus",

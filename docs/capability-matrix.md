@@ -791,8 +791,8 @@ existing public-surface behavior changed.
 - **CONMON YAML state-file parse-error probe**: `--last-
   completed-file` with malformed dates → exit 1 with ISO-8601
   format hint; YAML root not a dict → exit 1 with "must be a
-  YAML mapping" hint; unknown cadence slugs → warning (not
-  error) so operators can keep deprecated entries during
+  YAML mapping" hint; unknown cadence slugs → warning and exit
+  code 4, not a parse error, so operators can keep deprecated entries during
   transitions. Tested in `TestConmonCheck::test_invalid_yaml_errors`
   + `test_yaml_root_not_dict_errors` + `test_unknown_slug_warned_not_errored`.
 - **CONMON calendar-arithmetic leap-year probe**:

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import typer
+from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import Role
 from rich.console import Console
 from rich.markup import escape
@@ -302,7 +303,12 @@ def doctor(
         ),
     ),
 ) -> None:
-    """Run a diagnostic check of the Evidentia installation."""
+    """Run a diagnostic check of the Evidentia installation.
+
+    With --check-air-gap, exits 3 when a subsystem is configured in a way
+    that may leave the network. Exit 0 covers the inspected configuration
+    only: a row marked NOT CHECKED stays open.
+    """
     from evidentia_core.catalogs.registry import FrameworkRegistry
 
     table = Table(title="Evidentia Diagnostics")
@@ -380,11 +386,12 @@ def doctor(
 
     if check_air_gap:
         console.print()
-        _render_air_gap_report()
+        if _render_air_gap_report():
+            raise typer.Exit(code=ExitCode.GATE_FAILED)
 
 
-def _render_air_gap_report() -> None:
-    """Print a per-subsystem air-gap posture table.
+def _render_air_gap_report() -> list[str]:
+    """Print a per-subsystem air-gap posture table; return the subsystems to review.
 
     The rows describe selected configuration, not live network behavior or
     every effective completion option. A positive row does not establish
@@ -394,52 +401,22 @@ def _render_air_gap_report() -> None:
     from importlib.util import find_spec
 
     from evidentia_core.config import load_config
-    from evidentia_core.network_guard import (
-        LOCAL_LLM_PREFIXES,
-        is_loopback_or_private,
-    )
+    from evidentia_core.network_guard import inspect_llm_endpoint
 
     cfg = load_config()
 
+    to_review: list[str] = []
     table = Table(title="Air-gap Posture Report")
     table.add_column("Subsystem", style="cyan")
     table.add_column("Posture", style="green")
     table.add_column("Detail")
 
-    # 1. LLM client — inspect configured model + EVIDENTIA_LLM_API_BASE env
+    # 1. LLM client: the configured model and the server its provider would use
     model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg.llm else None) or "gpt-4o"
-    api_base = os.environ.get("EVIDENTIA_LLM_API_BASE") or os.environ.get("OPENAI_API_BASE")
-    if any(model.lower().startswith(p) for p in LOCAL_LLM_PREFIXES):
-        table.add_row(
-            "LLM client",
-            "CONFIG ONLY",
-            "A local model prefix is configured; completion routing is checked when a call runs.",
-        )
-    elif api_base:
-        from urllib.parse import urlparse
-
-        try:
-            host = urlparse(api_base).hostname or ""
-        except ValueError:
-            host = ""
-        if is_loopback_or_private(host):
-            table.add_row(
-                "LLM client",
-                "CONFIG ONLY",
-                "A local/private endpoint is configured; effective completion options are not fully checked.",
-            )
-        else:
-            table.add_row(
-                "LLM client",
-                "REVIEW CONFIG",
-                "The diagnostic endpoint is not local/private. Configure a supported local inference server.",
-            )
-    else:
-        table.add_row(
-            "LLM client",
-            "REVIEW CONFIG",
-            "No local endpoint was found in diagnostic configuration. Configure a supported local inference server.",
-        )
+    local, detail = inspect_llm_endpoint(model)
+    if not local:
+        to_review.append("LLM client")
+    table.add_row("LLM client", "CONFIG ONLY" if local else "REVIEW CONFIG", detail)
 
     # 2. Catalog loader — v0.4.0 only loads from bundled + user data dirs,
     # no URL-based imports yet. Reserved for v0.5.0 when --from-url lands.
@@ -478,6 +455,9 @@ def _render_air_gap_report() -> None:
         "\n[dim]This report describes selected configuration only. Use --offline guards "
         "and host/container network isolation; verify actual workload behavior separately.[/dim]"
     )
+    if to_review:
+        console.print(f"[red]Review needed:[/red] {', '.join(to_review)}")
+    return to_review
 
 
 @app.command()

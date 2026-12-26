@@ -287,9 +287,11 @@ deployment requires RSA). The `cryptography` library (PyPI) is the only
 dependency; no subprocess, no network.
 
 **Trust model.** The operator pins the expected public key via `--verify-key
-<pubkey.pem>`. Verification is fail-closed: if the DSSE file is absent, the
-envelope is malformed, or the signature does not verify against the pinned key,
-the `evidentia oscal verify` command exits non-zero. The `keyId` field in the
+<pubkey.pem>`. Verification is fail-closed: `evidentia oscal verify` exits 3 if
+the envelope is malformed, if its signature does not verify against the pinned
+key, or if there is an envelope and no key was given. An absent envelope is
+listed as a skipped check, and `--require-signature` makes a document without a
+valid signature a failure as well. The `keyId` field in the
 envelope is a hint (the SHA-256 of the public key's DER-encoded SubjectPublicKeyInfo)
 — it is informational, not an authority decision. The decision is made by
 `--verify-key`: only the pinned key can make the verification pass.

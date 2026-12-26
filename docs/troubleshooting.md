@@ -134,27 +134,33 @@ proxy allowlist. The first sign call caches the TUF metadata locally
 under `~/.local/share/python-tuf/`, so subsequent sign operations
 work even with intermittent connectivity.
 
-### `evidentia oscal verify` returns `FAIL` on a signature-free AR
+### `evidentia oscal verify` reports `NOT VERIFIED` and exits 5
 
-**Symptom**: running `evidentia oscal verify <ar.json>` against an
-Assessment Results document with no embedded evidence and no
-signature returns `FAIL` with messaging like "No embedded evidence
-resources (digests skipped). No GPG signature checked. No Sigstore
-signature checked."
+**Symptom**: `evidentia oscal verify ar.json` prints `NOT VERIFIED` and
+"Nothing was checked, so this says nothing about the document."
 
-**Why**: the verifier ran 3 checks, all skipped because there was
-nothing to verify and no `--require-signature` was supplied. The
-`FAIL` verdict is misleading — the right verdict is `PASS (no
-verification surface)` when no signature was required.
+**Why**: the document has no embedded evidence and no signature file
+beside it, or every check was skipped. Before v0.14.0 the same document
+printed `PASS` and exited 0, although nothing had been checked then
+either.
 
-**Fix**: this is fixed in v0.7.5. If you're on v0.7.4 or earlier,
-either supply `--require-signature` so the FAIL is intentional, or
-upgrade to v0.7.5+:
+**Fix**: give the command something to check. Embed the evidence when
+you export the document, sign it, or do both:
 
 ```bash
-evidentia oscal verify --require-signature ar.json   # FAIL is correct
-evidentia oscal verify ar.json                       # v0.7.5+: PASS
+evidentia gap analyze \
+  --inventory my-controls.yaml \
+  --frameworks nist-800-53-rev5-moderate \
+  --findings findings.json \
+  --format oscal-ar \
+  --output ar.json \
+  --sign-with-gpg YOUR_KEY_ID
+evidentia oscal verify ar.json --require-signature
 ```
+
+If the output has a "Skipped checks" list, it names each check that did
+not run and the reason. With `--require-signature` a document without a
+valid signature is a failure, exit code 3.
 
 ---
 
@@ -266,7 +272,7 @@ gotcha:
 
 - Prepare the local server and model files before disconnecting.
 - Select its model with `EVIDENTIA_LLM_MODEL`. Use `OLLAMA_API_BASE` for Ollama, `OPENAI_API_BASE` or `OPENAI_BASE_URL` for OpenAI-compatible routes, or `HOSTED_VLLM_API_BASE` for vLLM prefixes. Include the server's API root, such as `/v1`, where required.
-- `EVIDENTIA_LLM_API_BASE` only affects diagnostic/status code. Check for conflicting explicit bases and, for Ollama, a conflicting global LiteLLM base.
+- `EVIDENTIA_LLM_API_BASE` does not configure completions. If the server address is missing or not local, `evidentia doctor --check-air-gap` names the variable to set. Check for conflicting explicit bases and, for Ollama, a conflicting global LiteLLM base.
 - Configure the final local address if the server returns a redirect. Environment proxies are ignored by the offline transport.
 - Migrate in-process vLLM use to a separately running local server for v0.13. See the [deferred qualification work](ROADMAP.md#offline-in-process-inference-follow-up).
 - Keep routing stable, restrict the server's own network access, and enforce host/container network isolation. Doctor output is a configuration diagnostic, not proof that every dependency stays offline.

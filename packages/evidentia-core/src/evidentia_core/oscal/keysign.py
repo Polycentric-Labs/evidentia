@@ -31,6 +31,7 @@ from evidentia_core.audit.events import EventAction, EventOutcome
 from evidentia_core.audit.logger import get_logger
 from evidentia_core.oscal import dsse
 from evidentia_core.oscal.digest import canonical_json_bytes, digest_json
+from evidentia_core.oscal.identifiers import SIGNING_PREDICATE_TYPE
 
 _log = get_logger("evidentia.oscal.keysign")
 
@@ -39,7 +40,7 @@ EVIDENTIA_SIGNING_KEY_PASSPHRASE_FILE = "EVIDENTIA_SIGNING_KEY_PASSPHRASE_FILE"
 
 _PAYLOAD_TYPE = "application/vnd.in-toto+json"
 _STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
-_PREDICATE_TYPE = "https://evidentia.dev/attestations/oscal-signing/v1"
+_PREDICATE_TYPE = SIGNING_PREDICATE_TYPE.emitted
 _ALG_ED25519 = "ed25519"
 _ALG_RSA_PSS = "rsa-pss-sha256"
 
@@ -297,7 +298,7 @@ def verify_oscal_file(
     try:
         envelope = dsse.parse_envelope(resolved.read_text(encoding="utf-8"))
         payload_bytes = dsse.decode_b64(envelope.payload_b64)
-    except dsse.DSSEError as e:
+    except (dsse.DSSEError, UnicodeDecodeError) as e:
         return fail(f"malformed envelope: {e}")
 
     message = dsse.pae(envelope.payload_type, payload_bytes)
@@ -323,7 +324,7 @@ def verify_oscal_file(
         return fail("payload is not a JSON object")
     if statement.get("_type") != _STATEMENT_TYPE:
         return fail("unexpected statement _type")
-    if statement.get("predicateType") != _PREDICATE_TYPE:
+    if statement.get("predicateType") not in SIGNING_PREDICATE_TYPE:
         return fail("unexpected predicateType")
 
     predicate = statement.get("predicate")

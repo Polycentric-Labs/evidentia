@@ -1,13 +1,11 @@
 """Exit codes of the ``evidentia`` commands that scripts and CI jobs branch on.
 
-Through v0.13 exit code 1 meant both "the command could not run" and "the
-command ran and the answer is no", so a pipeline could not tell a broken tool
-from a compliance regression. Each number now has one meaning. The published
-table is ``docs/exit-codes.md``.
+Each number has one meaning, so that a pipeline can tell a command that could
+not run from one that ran and answered no. The published table is
+``docs/exit-codes.md``.
 
-Click exits 2 for an unknown option, so 2 stays "usage error". 77 is
-``EX_NOPERM`` from BSD ``sysexits.h`` and has meant "role denied" here since
-v0.9.6. A script that only tests for non-zero needs no change.
+Click exits 2 for an unknown option, so 2 is "usage error". 77 is
+``EX_NOPERM`` from BSD ``sysexits.h`` and means "role denied".
 """
 
 from __future__ import annotations

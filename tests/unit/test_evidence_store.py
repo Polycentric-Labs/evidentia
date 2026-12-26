@@ -15,6 +15,7 @@ import errno
 import logging
 import multiprocessing
 import os
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -31,6 +32,7 @@ from evidentia_core.evidence_store import (
     list_lineage,
     list_lineages,
     load_evidence_version,
+    read_lineage,
     save_evidence,
 )
 from evidentia_core.evidence_store_worm import (
@@ -300,6 +302,71 @@ class TestListLineage:
         # v2 → predecessor_id is v1.id.
         assert chain[0].predecessor_id is None
         assert chain[1].predecessor_id == v1.id
+
+
+class TestReadLineage:
+    """``read_lineage`` says when the current version does not load."""
+
+    @staticmethod
+    def _chain(store_dir: Path, length: int) -> tuple[str, Path]:
+        artifact = _make_artifact()
+        path = save_evidence(artifact, evidence_store_dir=store_dir)
+        for _ in range(length - 1):
+            artifact = artifact.new_version()
+            save_evidence(artifact, evidence_store_dir=store_dir)
+        return artifact.effective_lineage_id, path.parent
+
+    def test_a_chain_that_loads(self, store_dir: Path) -> None:
+        lineage_id, _ = self._chain(store_dir, 3)
+        lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
+        assert [a.version for a in lineage.versions] == [1, 2, 3]
+        assert lineage.unreadable_head is None
+
+    def test_an_unknown_lineage_is_empty(self, store_dir: Path) -> None:
+        lineage = read_lineage(str(uuid4()), evidence_store_dir=store_dir)
+        assert (lineage.versions, lineage.unreadable_head) == ([], None)
+
+    def test_a_malformed_id_is_refused(self, store_dir: Path) -> None:
+        with pytest.raises(InvalidEvidenceIdError):
+            read_lineage("../elsewhere", evidence_store_dir=store_dir)
+
+    @pytest.mark.parametrize(
+        ("damaged", "head"),
+        [
+            pytest.param({1}, None, id="replaced"),
+            pytest.param({9}, None, id="replaced-by-a-two-digit-version"),
+            pytest.param({10}, "v10.json", id="current"),
+            pytest.param({9, 10}, "v10.json", id="the-last-two"),
+        ],
+    )
+    def test_only_the_highest_version_is_the_head(self, store_dir: Path, damaged: set[int], head: str | None) -> None:
+        lineage_id, folder = self._chain(store_dir, 10)
+        for version in damaged:
+            (folder / f"v{version}.json").write_text("{", encoding="utf-8")
+        lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
+        assert [a.version for a in lineage.versions] == [n for n in range(1, 11) if n not in damaged]
+        assert lineage.unreadable_head == (f"{lineage_id}/{head}" if head else None)
+
+    def test_a_directory_that_cannot_be_listed(self, store_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        lineage_id, folder = self._chain(store_dir, 1)
+        iterdir = Path.iterdir
+
+        def refuse(self: Path) -> Iterator[Path]:
+            if self.name == folder.name:
+                raise PermissionError(13, "Permission denied", str(self))
+            return iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", refuse)
+        lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
+        assert (lineage.versions, lineage.unreadable_head) == ([], f"{lineage_id}/")
+
+    def test_list_lineage_still_skips_and_logs(self, store_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+        lineage_id, folder = self._chain(store_dir, 2)
+        (folder / "v2.json").write_text("{", encoding="utf-8")
+        with caplog.at_level("WARNING", logger="evidentia_core.evidence_store"):
+            chain = list_lineage(lineage_id, evidence_store_dir=store_dir)
+        assert [a.version for a in chain] == [1]
+        assert "v2.json" in caplog.text
 
 
 class TestListLineages:

@@ -596,9 +596,9 @@ class TestRiskDeterminismFaithfulnessCLI:
         )
         assert result.exit_code == 2
 
-    def test_source_clauses_file_malformed_yaml_exits_2(self, tmp_path: Path) -> None:
+    def test_source_clauses_file_malformed_yaml_exits_1(self, tmp_path: Path) -> None:
         """--source-clauses-file with non-mapping top-level YAML
-        → exit 2.
+        → exit 1: the argument is fine, the file cannot be used.
         """
         gaps_file, ctx_file = self._make_minimal_fixture(tmp_path)
         bad_yaml = tmp_path / "clauses.yaml"
@@ -618,10 +618,10 @@ class TestRiskDeterminismFaithfulnessCLI:
                 str(bad_yaml),
             ],
         )
-        assert result.exit_code == 2
+        assert result.exit_code == 1
 
-    def test_source_clauses_file_non_string_clauses_exits_2(self, tmp_path: Path) -> None:
-        """--source-clauses-file entry value not list[str] → exit 2."""
+    def test_source_clauses_file_non_string_clauses_exits_1(self, tmp_path: Path) -> None:
+        """--source-clauses-file entry value not list[str] → exit 1."""
         gaps_file, ctx_file = self._make_minimal_fixture(tmp_path)
         bad_yaml = tmp_path / "clauses.yaml"
         # Map value is a dict, not list[str].
@@ -643,7 +643,7 @@ class TestRiskDeterminismFaithfulnessCLI:
                 str(bad_yaml),
             ],
         )
-        assert result.exit_code == 2
+        assert result.exit_code == 1
 
     def test_check_faithfulness_passes_with_mocked_scoring(self, tmp_path: Path) -> None:
         """Happy path: --check-faithfulness + --source-clauses-file

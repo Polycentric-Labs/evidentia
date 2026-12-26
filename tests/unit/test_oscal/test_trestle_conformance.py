@@ -23,8 +23,8 @@ Trestle integration notes
   ``"assessment-results"``.
 - **Custom-namespace props are accepted.** OSCAL ``ns`` is an
   ``AnyUrl`` with no enumeration validator, so
-  ``EVIDENTIA_OSCAL_NS = "https://evidentia.dev/oscal"`` props
-  survive unchanged.
+  Evidentia's own props (``ns`` in ``OSCAL_PROPERTY_NS``) survive
+  unchanged.
 
 The test module skips entirely if trestle isn't installed (it's a
 dev-only dep). Production install of evidentia-core does not pull
@@ -53,6 +53,7 @@ from evidentia_core.models.gap import (  # noqa: E402
     ImplementationEffort,
 )
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar  # noqa: E402
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS  # noqa: E402
 
 
 def _make_minimal_report() -> GapAnalysisReport:
@@ -154,9 +155,8 @@ def test_blind_spots_in_back_matter_accepted() -> None:
     for r in bm.resources:
         for p in r.props or []:
             if p.name == "blind-spot-id":
-                # ns may be None or AnyUrl-coerced; stringify and check
-                assert p.ns is not None
-                assert "evidentia.dev/oscal" in str(p.ns)
+                # trestle coerces ns to AnyUrl; compare the whole string
+                assert str(p.ns) in OSCAL_PROPERTY_NS
                 blind_spot_ids.add(p.value)
     assert blind_spot_ids == {"kms-grants", "service-linked-roles"}
 

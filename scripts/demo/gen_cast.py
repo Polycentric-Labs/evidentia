@@ -18,7 +18,7 @@ THE SEQUENCE (frozen/stable CLI verbs)
         --frameworks nist-800-53-rev5-moderate,soc2-tsc --output report.json
     evidentia gap analyze --inventory <inv> \
         --frameworks nist-800-53-rev5-moderate,soc2-tsc \
-        --output ar.oscal.json --format oscal-ar
+        --output ar.oscal.json --format oscal-ar --findings <findings>
     evidentia oscal verify ar.oscal.json
 
 Each command is run with ``PYTHONIOENCODING=utf-8``, ``FORCE_COLOR=1`` and
@@ -58,6 +58,9 @@ SCENARIO_DIR = REPO_ROOT / "examples" / "meridian-fintech-v2"
 # Repo-relative so it renders cleanly in the typed prompt AND resolves under
 # ``cwd=REPO_ROOT`` (an absolute path would leak the operator's home dir).
 INVENTORY = "examples/meridian-fintech-v2/my-controls.yaml"
+# The evidence in the OSCAL export. Without it ``oscal verify`` has nothing to
+# check and exits 5, which stops the generator.
+FINDINGS = "examples/meridian-fintech-v2/findings.json"
 
 # asciicast v2 header geometry (must match the player on the demo page).
 WIDTH = 100
@@ -101,6 +104,8 @@ COMMANDS: list[list[str]] = [
         "{oscal}",
         "--format",
         "oscal-ar",
+        "--findings",
+        FINDINGS,
     ],
     ["oscal", "verify", "{oscal}"],
 ]

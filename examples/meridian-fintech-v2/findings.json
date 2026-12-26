@@ -1,0 +1,40 @@
+[
+  {
+    "id": "5d0f7c1e-3a64-4f0b-9c55-7be1d2a90c11",
+    "title": "Application logs do not reach the central log store",
+    "description": "Synthetic finding. Splunk receives the AWS CloudTrail, Okta and GitHub audit logs. The application logs of the bill-pay service stay on the cluster nodes.",
+    "severity": "medium",
+    "source_system": "synthetic-demo",
+    "source_finding_id": "demo-1",
+    "control_mappings": [
+      {
+        "framework": "nist-800-53-rev5-moderate",
+        "control_id": "AU-2",
+        "control_title": "Event Logging",
+        "relationship": "related-to",
+        "justification": "AU-2 asks for the event types that the system logs."
+      }
+    ],
+    "first_observed": "2026-01-15T09:00:00Z",
+    "last_observed": "2026-01-15T09:00:00Z"
+  },
+  {
+    "id": "b86a1f42-9e07-4d3c-8a21-0c94f6e5d732",
+    "title": "Every analyst can read every row of the data warehouse",
+    "description": "Synthetic finding. The warehouse has one role for all analysts. Row-level security is planned but not in place.",
+    "severity": "high",
+    "source_system": "synthetic-demo",
+    "source_finding_id": "demo-2",
+    "control_mappings": [
+      {
+        "framework": "nist-800-53-rev5-moderate",
+        "control_id": "AC-3",
+        "control_title": "Access Enforcement",
+        "relationship": "related-to",
+        "justification": "AC-3 asks the system to enforce approved access."
+      }
+    ],
+    "first_observed": "2026-01-15T09:00:00Z",
+    "last_observed": "2026-01-15T09:00:00Z"
+  }
+]

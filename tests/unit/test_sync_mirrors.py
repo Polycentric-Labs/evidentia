@@ -25,8 +25,9 @@ Test plan:
 8. ``compare`` (the pure comparison the ``--check`` gate builds on)
    returns no drift on a match, flags a mutated committed mirror, and
    reports a missing committed mirror.
-9. The 14 ``MIRRORS`` mappings are well-formed: unique mirror paths, each
-   mirror under ``docs/wiki/{5-compliance,6-project}/``.
+9. The 15 ``MIRRORS`` mappings are well-formed: unique mirror paths, each
+   mirror under ``docs/wiki/{4-reference,5-compliance,6-project}/``.
+10. ``sync-wiki.yml`` runs when any canonical source changes.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GEN_PATH = REPO_ROOT / "scripts" / "wiki" / "sync_mirrors.py"
@@ -192,18 +194,23 @@ def test_compare_flags_missing_committed_file(mod: Any, tmp_path: Path) -> None:
 
 def test_mirror_mappings_are_well_formed(mod: Any) -> None:
     mirrors = mod.MIRRORS
-    assert len(mirrors) == 14
+    assert len(mirrors) == 15
     mirror_paths = [m.mirror for m in mirrors]
     # Unique mirror destinations.
-    assert len(set(mirror_paths)) == 14
-    # Every mirror lands under one of the two wiki sections.
+    assert len(set(mirror_paths)) == 15
+    # Every mirror lands under one of the three wiki sections.
+    sections = ("docs/wiki/6-project/", "docs/wiki/5-compliance/", "docs/wiki/4-reference/")
     for m in mirrors:
-        assert m.mirror.startswith(("docs/wiki/6-project/", "docs/wiki/5-compliance/")), m.mirror
+        assert m.mirror.startswith(sections), m.mirror
         assert m.mirror.endswith(".md")
         # Source is a repo-relative path (no leading slash, no scheme).
         assert not m.source.startswith(("/", "http"))
-    # Nine project mirrors and five compliance mirrors.
-    proj = sum(1 for m in mirrors if m.mirror.startswith("docs/wiki/6-project/"))
-    comp = sum(1 for m in mirrors if m.mirror.startswith("docs/wiki/5-compliance/"))
-    assert proj == 9
-    assert comp == 5
+    # Nine project mirrors, five compliance mirrors and one reference mirror.
+    assert [sum(1 for path in mirror_paths if path.startswith(section)) for section in sections] == [9, 5, 1]
+
+
+def test_every_canonical_source_triggers_the_wiki_sync(mod: Any) -> None:
+    # A source that is missing here leaves a stale page on the published wiki.
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/sync-wiki.yml").read_text(encoding="utf-8"))
+    paths = workflow[True]["push"]["paths"]  # YAML 1.1 reads the key ``on`` as true
+    assert {m.source for m in mod.MIRRORS} - set(paths) == set()

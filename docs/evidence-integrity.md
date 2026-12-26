@@ -78,7 +78,12 @@ The `evidentia oscal verify` verb checks signatures, AR
 integrity (per-finding SHA-256), and Sigstore certificate
 validity in one call. CI gates can wire `evidentia oscal
 verify` against every emitted AR to block tampered
-artifacts from publishing.
+artifacts from publishing. The command exits 3 when a check
+fails and 5 when there was nothing to check
+([exit codes](exit-codes.md)), so a job that
+accepts only 0 also stops an AR that carries neither evidence
+nor a signature. Add `--require-signature` if every AR has to
+be signed.
 
 ### 2.2 Hashed back-matter resources
 
@@ -297,7 +302,7 @@ evidentia oscal verify path/to/assessment-results.json
 osv-scanner --sbom path/to/cyclonedx-sbom.json
 
 # Confirm process-wide audit logging is on
-evidentia doctor --json-logs
+evidentia --json-logs doctor
 
 # Smoke-test the determinism harness (v0.8.0 P0.1)
 evidentia eval stub-smoke --samples-per-prompt 5
@@ -310,9 +315,11 @@ curl -fs http://127.0.0.1:8000/api/metrics | grep evidentia_app_info
 evidentia mcp doctor
 ```
 
-All commands should exit 0; any non-zero exit indicates a
-posture regression worth investigating before publishing
-audit artifacts.
+All commands should exit 0. Investigate anything else before
+you publish audit artifacts. For the `evidentia` commands the
+number says what happened: 3 is a check that failed, 5 means
+that there was nothing to check, and 1 that the command could
+not do its job.
 
 ## 6. Threat model alignment
 

@@ -211,12 +211,19 @@ Every risk statement is now SR-11-7-traceable.
 ### Step 8 — OSCAL emit for examiner handoff
 
 ```
-$ evidentia oscal export gap-report.json \
+$ evidentia tprm vendor list --json > vendors.json
+$ evidentia gap analyze \
+    --inventory my-controls.yaml \
+    --frameworks nist-800-53-rev5-moderate \
+    --format oscal-ar \
     --vendor-inventory vendors.json \
+    --sign-with-sigstore \
     --output examiner-package.json
-$ evidentia oscal verify examiner-package.json
-PASS — all 3 checks pass.
+$ evidentia oscal verify examiner-package.json --require-signature
 ```
+
+`oscal verify` prints `PASS` and exits 0 when every vendor record
+still matches its digest and the signature is valid.
 
 The OSCAL Assessment Results JSON carries the full vendor
 inventory in back-matter (v0.7.9 P0.5), Sigstore-signed for

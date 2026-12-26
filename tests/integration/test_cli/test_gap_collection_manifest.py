@@ -552,7 +552,7 @@ def test_oscal_verify_fails_when_the_statement_was_changed(tmp_path: Path) -> No
 
     shown = CliRunner().invoke(app, ["oscal", "verify", str(output)])
 
-    assert shown.exit_code != ExitCode.OK, shown.output
+    assert shown.exit_code == ExitCode.GATE_FAILED, shown.output
     problem = "Collection completeness mismatch: the document states complete, the evidence shows incomplete"
     assert problem in _plain(shown)
     assert "Collection completeness: incomplete" in _plain(shown)

@@ -2,9 +2,10 @@
 
 The generator runs the real Meridian-v2 ``evidentia`` sequence and emits an
 asciicast v2 file. These tests exercise the pure builders against a *stubbed*
-command runner — they never invoke the real CLI (that happens only in the
-manual ``gen_cast.py <out>`` gen step). The module is loaded via importlib
-because ``scripts/`` is not an importable package.
+command runner. Only ``TestSequence`` invokes the real CLI, for the two OSCAL
+commands; the whole sequence runs in the manual ``gen_cast.py <out>`` gen step.
+The module is loaded via importlib because ``scripts/`` is not an importable
+package.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from evidentia.cli.main import app
+from typer.testing import CliRunner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GEN_PATH = REPO_ROOT / "scripts" / "demo" / "gen_cast.py"
@@ -39,6 +42,19 @@ def gen() -> Any:
 def _stub_runner(_argv: list[str]) -> bytes:
     # A canned frame with a Rich-ish box char + ANSI to mimic real output.
     return "\x1b[32mOK\x1b[0m ─ captured frame\n".encode()
+
+
+class TestSequence:
+    def test_the_oscal_commands_succeed(self, gen: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The generator stops at a non-zero exit code, and a document without evidence gives one."""
+        monkeypatch.chdir(gen.REPO_ROOT)
+        monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(tmp_path / "store"))
+        export, verify = gen.COMMANDS[-2:]
+        assert verify[:2] == ["oscal", "verify"]
+        for command in (export, verify):
+            argv = [str(tmp_path / gen.OSCAL_OUT) if token == "{oscal}" else token for token in command]
+            result = CliRunner().invoke(app, argv)
+            assert result.exit_code == 0, result.output
 
 
 class TestBuildEvents:

@@ -18,6 +18,7 @@ the audit event.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
@@ -72,6 +73,8 @@ class HealthReport:
     window_days: int
     frameworks: list[FrameworkHealth] = field(default_factory=list)
     unknown_slugs: list[str] = field(default_factory=list)
+    left_out_slugs: list[str] = field(default_factory=list)
+    unreadable_files: list[str] = field(default_factory=list)
 
     @property
     def total_cycles(self) -> int:
@@ -111,7 +114,16 @@ class HealthReport:
             "overall_health_score": self.overall_health_score,
             "frameworks": [{**asdict(fh), "health_score": fh.health_score} for fh in self.frameworks],
             "unknown_slugs": list(self.unknown_slugs),
+            "left_out_slugs": list(self.left_out_slugs),
+            "unreadable_records": len(self.unreadable_files),
+            "unreadable_files": list(self.unreadable_files),
         }
+
+
+def _may_belong_to(framework_filter: str | None, slug: str) -> bool:
+    """An unknown slug has no framework, so a filter cannot rule it out."""
+    cadence = get_cadence(slug)
+    return framework_filter is None or cadence is None or cadence.framework == framework_filter
 
 
 def compute_health(
@@ -119,6 +131,8 @@ def compute_health(
     today: date,
     window_days: int = 14,
     framework_filter: str | None = None,
+    left_out_slugs: Iterable[str] = (),
+    unreadable_files: Iterable[str] = (),
 ) -> HealthReport:
     """Compute attention-bucket counts from a slug -> last_completed
     mapping. Pure function; suitable for both CLI + REST.
@@ -133,6 +147,13 @@ def compute_health(
             the report to a single framework (e.g.,
             ``"nist-800-53-rev5"``). Other framework cycles are
             excluded from totals.
+        left_out_slugs: Cadences that are not in ``state`` because none
+            of their stored evidence counts
+            (:func:`evidentia_core.conmon.evidence.read_cadence_evidence`).
+            The report names them; no bucket and no score includes them.
+        unreadable_files: Stored records that could not be read, carried
+            into the report. ``framework_filter`` keeps all of them,
+            because nothing in such a file is certain.
 
     Returns:
         A :class:`HealthReport` with one :class:`FrameworkHealth`
@@ -184,6 +205,8 @@ def compute_health(
         window_days=window_days,
         frameworks=frameworks,
         unknown_slugs=unknown_slugs,
+        left_out_slugs=[slug for slug in left_out_slugs if _may_belong_to(framework_filter, slug)],
+        unreadable_files=list(unreadable_files),
     )
 
 

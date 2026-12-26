@@ -34,6 +34,14 @@ from pydantic import ValidationError
 from evidentia.cli import _rbac_lifecycle
 from evidentia.cli._collection_io import exit_incomplete, say_incomplete
 
+# "conflict" and "unavailable" are errors: the records do not support any
+# verdict, so there is no answer a job could gate on.
+_SERIES_EXIT_CODES = {
+    "continuous": ExitCode.OK,
+    "gapped": ExitCode.GATE_FAILED,
+    "insufficient": ExitCode.INCOMPLETE,
+}
+
 
 def _exit(message: str, code: int) -> Never:
     typer.echo(message, err=True)
@@ -189,7 +197,7 @@ def _accepted(wire: object, captured: bytes, clock: _Invocation, *, series: bool
         raise ReleaseFailure("operation_failed")
     clock.check()
     if series:
-        return 0 if checked["state"] in {"continuous", "gapped", "insufficient"} else 1
+        return _SERIES_EXIT_CODES.get(cast(str, checked["state"]), ExitCode.ERROR)
     persistence = cast(dict[str, object], checked["persistence"])
     if checked["collection_state"] != "complete":
         return ExitCode.INCOMPLETE

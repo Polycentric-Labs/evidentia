@@ -281,6 +281,53 @@ def test_verify_rejects_wrong_predicate_type(tmp_path):
     assert "predicateType" in result.details
 
 
+@pytest.mark.parametrize(
+    "predicate_type",
+    [
+        "https://evidentia.dev/attestations/oscal-signing/v1",
+        "https://evidentiagrc.com/attestations/oscal-signing/v1",
+    ],
+)
+def test_verify_accepts_the_predicate_type_of_either_domain(tmp_path, predicate_type):
+    ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    stmt = _get_base_statement(ar, dsse_path)
+    stmt["predicateType"] = predicate_type
+    _resign_with_statement(tmp_path, stmt, tmp_path / "signing.key", ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is True, result.details
+
+
+@pytest.mark.parametrize(
+    "predicate_type",
+    [
+        "https://evidentiagrc.com/attestations/oscal-signing/v1/",
+        "https://evidentiagrc.com/attestations/oscal-signing/v2",
+        "https://evidentiagrc.com/attestations/oscal-signing",
+        "https://evidentiagrc.com/",
+        "https://evidentiagrc.com.evil.example/attestations/oscal-signing/v1",
+        "https://sub.evidentiagrc.com/attestations/oscal-signing/v1",
+        "http://evidentiagrc.com/attestations/oscal-signing/v1",
+        "https://EvidentiaGRC.com/attestations/oscal-signing/v1",
+        " https://evidentiagrc.com/attestations/oscal-signing/v1",
+        "",
+        None,
+        1,
+        ["https://evidentiagrc.com/attestations/oscal-signing/v1"],
+        {"https://evidentiagrc.com/attestations/oscal-signing/v1": True},
+    ],
+)
+def test_verify_refuses_every_other_predicate_type(tmp_path, predicate_type):
+    # The signature is good and the key is the right one, so only the predicate
+    # type can be the reason for the refusal.
+    ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    stmt = _get_base_statement(ar, dsse_path)
+    stmt["predicateType"] = predicate_type
+    _resign_with_statement(tmp_path, stmt, tmp_path / "signing.key", ar)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert result.details == "unexpected predicateType"
+
+
 def test_verify_rejects_wrong_statement_type(tmp_path):
     ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
     priv = tmp_path / "signing.key"
@@ -308,3 +355,16 @@ def test_verify_rejects_non_dict_payload(tmp_path):
     keysign.default_dsse_path(ar).write_text(keysign.dsse.serialize_envelope(env), encoding="utf-8")
     result = keysign.verify_oscal_file(ar, verify_key_path=pub)
     assert result.valid is False
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"{}", b"[]", b"not json", b"[" * 100_000, b"\xff\xfe\x00"],
+    ids=["empty", "empty-object", "list", "text", "deeply-nested", "not-utf-8"],
+)
+def test_an_envelope_that_cannot_be_parsed_fails_the_check(tmp_path, content):
+    ar, pub, dsse_path = _sign_fixture(tmp_path, _write_ed25519_keypair(tmp_path))
+    dsse_path.write_bytes(content)
+    result = keysign.verify_oscal_file(ar, verify_key_path=pub)
+    assert result.valid is False
+    assert "malformed envelope" in result.details

@@ -10,29 +10,13 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
-from evidentia_core.network_guard import OfflineViolationError, is_loopback_or_private
+from evidentia_core.network_guard import OfflineViolationError, is_local_endpoint
 
 
 def _validated_url(url: str) -> str:
-    try:
-        parts = urlsplit(url)
-        allowed = (
-            parts.scheme in {"http", "https"}
-            and is_loopback_or_private(parts.hostname or "")
-            and parts.username is None
-            and parts.password is None
-            and not parts.query
-            and not parts.fragment
-            and "\\" not in url
-            and not any(char.isspace() or ord(char) < 32 for char in url)
-        )
-        _ = parts.port
-    except (TypeError, ValueError):
-        allowed = False
-    if not allowed:
+    if not is_local_endpoint(url):
         raise OfflineViolationError(
             subsystem="evidentia_ai",
             target="unsupported offline endpoint",

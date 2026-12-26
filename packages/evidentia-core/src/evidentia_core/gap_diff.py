@@ -9,14 +9,21 @@ classifies entries into five buckets:
 - **severity_increased** / **severity_decreased**: both reports, rank differs
 - **unchanged**: both reports, same rank
 
+A gap is closed only if the head report analyzed its framework. The frameworks
+that head leaves out are listed in ``frameworks_missing_from_head``, and their
+gaps are in no bucket.
+
 Usage from CLI::
 
+    from evidentia_core.exit_codes import ExitCode
     from evidentia_core.gap_diff import compute_gap_diff, render_markdown
 
     diff = compute_gap_diff(base_report, head_report)
     print(render_markdown(diff))
     if diff.summary.is_regression:
-        sys.exit(1)
+        sys.exit(ExitCode.GATE_FAILED)
+    if diff.frameworks_missing_from_head:
+        sys.exit(ExitCode.INCOMPLETE)
 """
 
 from __future__ import annotations
@@ -95,6 +102,8 @@ def compute_gap_diff(
     base_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in base.gaps if _is_open(g)}
     head_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in head.gaps if _is_open(g)}
 
+    missing_from_head = sorted(set(base.frameworks_analyzed) - set(head.frameworks_analyzed))
+
     all_keys = set(base_by_key) | set(head_by_key)
     entries: list[GapDiffEntry] = []
 
@@ -103,6 +112,9 @@ def compute_gap_diff(
         head_gap = head_by_key.get(key)
 
         if base_gap is not None and head_gap is None:
+            if base_gap.framework in missing_from_head:
+                # Nobody looked, which is not the same as fixed.
+                continue
             # Gap fixed.
             entries.append(
                 GapDiffEntry(
@@ -201,6 +213,7 @@ def compute_gap_diff(
         head_organization=head.organization,
         head_inventory_source=head.inventory_source,
         frameworks_analyzed=frameworks,
+        frameworks_missing_from_head=missing_from_head,
         summary=summary,
         entries=entries,
     )
@@ -219,18 +232,30 @@ def render_markdown(diff: GapDiff) -> str:
     the rest drills into specifics.
     """
     s = diff.summary
-    verdict = (
-        "❌ **Compliance regression detected**"
-        if s.is_regression
-        else ("✅ **No compliance regression**" if s.total_changes > 0 else "No changes")
-    )
+    missing = diff.frameworks_missing_from_head
+    if s.is_regression:
+        verdict = "❌ **Compliance regression detected**"
+    elif missing:
+        verdict = "🟡 **Comparison incomplete**"
+    elif s.total_changes > 0:
+        verdict = "✅ **No compliance regression**"
+    else:
+        verdict = "No changes"
     lines: list[str] = [
         "# Evidentia gap diff",
         "",
         verdict,
         "",
-        f"**Frameworks analyzed:** {', '.join(diff.frameworks_analyzed)}",
+        f"**Frameworks analyzed:** {', '.join(fw for fw in diff.frameworks_analyzed if fw not in missing)}",
         "",
+    ]
+    if missing:
+        lines += [
+            f"**Not compared:** {', '.join(missing)}. Gaps of a framework that the head report "
+            "leaves out count neither as open nor as closed.",
+            "",
+        ]
+    lines += [
         "## Summary",
         "",
         "| Status | Count |",
@@ -288,9 +313,16 @@ def render_github_annotations(diff: GapDiff) -> str:
     Each opened gap and each severity-increase becomes a ``::error::`` or
     ``::warning::`` line, which GitHub surfaces inline in the Actions tab
     and on the Checks page. Closed gaps emit ``::notice::`` for positive
-    acknowledgment.
+    acknowledgment. A framework that the head report leaves out is a warning.
     """
     lines: list[str] = []
+    # These come first because GitHub shows only ten warnings per step.
+    for framework in diff.frameworks_missing_from_head:
+        lines.append(
+            f"::warning title=Framework not compared: {framework}::"
+            f"The base report covers {framework} and the head report does not. "
+            "Its gaps count neither as open nor as closed."
+        )
     for e in diff.opened_entries:
         lines.append(
             f"::error title=New gap: {e.control_id}::"

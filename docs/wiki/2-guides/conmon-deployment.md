@@ -101,6 +101,11 @@ evidentia conmon health --state-file conmon-state.yaml --json
 evidentia conmon health --state-file conmon-state.yaml --framework nist-800-53-rev5
 ```
 
+Both commands report through the exit code, so a cron job or CI step can branch
+on it: 0 when no cycle is overdue, 3 when one is, 4 when the file names a slug
+that is not a known cadence, and 5 when no cycle is tracked. A state file that
+cannot be read exits 1.
+
 **Compute the next-due date** for a single cadence from its last completion:
 
 ```bash

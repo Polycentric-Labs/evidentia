@@ -40,7 +40,9 @@ scope-gating registry.
 Before wiring anything into a host, run the built-in preflight. `mcp doctor`
 imports the MCP SDK, loads the bundled catalog registry, constructs the MCP
 server (which registers every tool), and confirms the core tools are present. It
-exits `0` on success and `1` on any failure, with a diagnostic on stderr.
+exits `0` when all of that works, `3` when a check fails because a tool or the
+frameworks are missing, and `1` when a check could not run. The diagnostic goes
+to stderr.
 
 ```bash
 evidentia mcp doctor

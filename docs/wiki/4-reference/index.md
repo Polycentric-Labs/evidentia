@@ -9,10 +9,13 @@ Most pages below are **auto-generated from the live codebase / data** by
 `scripts/wiki/sync_api_docs.py` (the 7 API pages); each carries a "do not edit
 directly" banner — edit the underlying code/data and re-run the generator, and a
 `--check` mode on both scripts (wired into `sync-wiki.yml`) fails on drift. The
+**Exit codes** page is a copy of `docs/exit-codes.md`. The
 **Inventory + system-context** page below is hand-authored: its field tables are
 sourced from the Pydantic models, with example files from `evidentia init`.
 
 - **[CLI](cli.md)** — every CLI command + subcommand + flag, introspected from the live Typer app.
+
+- **[Exit codes](exit-codes.md)**: what each number means, which commands answer with it, and how to branch on it in a script or a CI job.
 
 - **API reference (`api/`)** — a concise public-surface index per workspace package (symbols + submodules + a pointer to the live MkDocs API site for full signatures):
   - [`evidentia-core`](api/evidentia-core.md)

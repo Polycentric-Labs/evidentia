@@ -124,6 +124,20 @@ Due within 14 day(s) (1) as of 2026-05-08
 `--today YYYY-MM-DD` overrides the system clock for deterministic
 CI assertions.
 
+The exit code carries the outcome of `conmon check` and
+`conmon health`, with and without `--json`:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No tracked cycle is overdue. A cycle that is only due soon still counts as fine. |
+| 1 | The state file could not be read. |
+| 2 | An argument is wrong, for example a mistyped `--today`. |
+| 3 | At least one cycle is overdue. |
+| 4 | No checked cycle is overdue, but something was not checked: a slug that is not a known cadence, or [stored evidence that cannot be used](#evidence-that-the-checks-cannot-use). The output names it. |
+| 5 | Nothing was checked, because no cycle is tracked. The file is empty, for example. |
+
+The [exit code page](exit-codes.md) shows how to branch on these.
+
 ## Workflow 4 — CI integration
 
 The `--json` flag emits machine-readable output for ingestion by a
@@ -152,13 +166,30 @@ $ evidentia conmon check \
     }
   ],
   "due_soon": [...],
-  "unknown_slugs": []
+  "unknown_slugs": [],
+  "left_out_slugs": [],
+  "unreadable_records": 0,
+  "unreadable_files": []
 }
 ```
 
 `unknown_slugs[]` lists entries in your state file whose cadence
-slug isn't in the registered set — useful for catching typos +
-deprecated slugs without errors (the check verb keeps running).
+slug isn't in the registered set. The check still covers every other
+entry, and it exits 4 so that a mistyped slug cannot pass for a cycle
+that is on time. The three fields after it name
+[stored evidence that cannot be used](#evidence-that-the-checks-cannot-use).
+They stay empty without `--evidence-store`.
+
+An overdue cycle exits 3, which ends a CI step that stops at the first
+failing command. To publish the JSON first and decide afterwards, keep
+the code:
+
+```bash
+status=0
+evidentia conmon check --state-file state.yaml --json > conmon-state.json || status=$?
+# publish conmon-state.json here
+exit "$status"
+```
 
 ## Workflow 5 — Operator-extensible cadences
 
@@ -268,12 +299,14 @@ export never manufactures cadence evidence. Artifacts saved without the
 keys (for example through `POST /api/evidence`) count as before. The same
 rule governs the evidence-store anchor that `conmon check --evidence-store`
 and `conmon health --evidence-store` use, which also ignores artifacts
-dated after `--today`.
+dated after `--today`. Those two commands
+[name a cadence](#evidence-that-the-checks-cannot-use) that has no other
+evidence.
 
 **Annual and longer cadences.** The default look-back window is 365 days,
 so an annual cadence rarely holds two observations inside it and a
 biennial or triennial one never does; those report `insufficient` by
-construction. Pass `--lookback-days` (for example `--lookback-days 800`
+construction, which is exit code 4. Pass `--lookback-days` (for example `--lookback-days 800`
 for an annual control, `--lookback-days 1200` for a triennial one) so the
 window spans at least two intervals.
 
@@ -331,8 +364,10 @@ holds, not what was performed.
 platform user-data directory. `--since`/`--until` default to a
 `--lookback-days`-wide window ending today (default 365 days, the
 twelve months HITECH §13412 asks for); when only one bound is given,
-the other is filled from that same default window. An unknown cadence
-slug or a window with `--until` before `--since` both exit 2.
+the other is filled from that same default window. The exit code follows
+the verdict: 0 for `continuous`, 3 for `gapped`, 4 for `insufficient`. An
+unknown cadence slug, a malformed date and a window with `--until` before
+`--since` exit 2.
 `--emit-findings <path>` writes a JSON array holding the
 `SecurityFinding` a `gapped` or `insufficient` verdict produces (an
 empty array for `continuous`), ready for the same exporters (OCSF,
@@ -357,8 +392,10 @@ mapping tables, blind spots, and security notes.
 A cadence missing from the state file takes the date of its latest evidence
 artifact (matched by `metadata.cadence_slug`), the state file always wins where
 it has a date, and `check` rows gain a `series` verdict over the last 365 days
-(a `Series` column in the tables, a `series` key in `--json`). With the store,
-`--state-file` becomes optional; without either the command exits 2. The API
+(a `Series` column in the tables, a `series` key in `--json`). That verdict is
+information only: `check` exits 3 for an overdue cycle, `conmon series` for a
+gap. With the store, `--state-file` becomes optional; without either the command
+exits 2. The API
 equivalents are `use_evidence_store: true` on `POST /api/conmon/check` (entries
 may then be empty; every row carries `series`) and on `POST /api/conmon/health`;
 the server reads its own configured store and the request never carries a path.
@@ -366,6 +403,28 @@ the server reads its own configured store and the request never carries a path.
 ```bash
 evidentia conmon check --evidence-store ~/.local/share/evidentia/evidence_store --json
 ```
+
+#### Evidence that the checks cannot use
+
+Evidence that cannot be used must not make a cadence look fine. `conmon check`
+and `conmon health` then exit 4, or 3 if another cycle is overdue, and the text
+names what was left out. So do three fields, in `--json` and in the answers of
+both API endpoints:
+
+- `left_out_slugs` lists every cadence that has no date in the state file and no
+  evidence that counts. Each of its records is incomplete, was dated by the
+  importer's own clock, carries a date after the day of the check, or cannot be
+  read. Import a completed scan, or record the date with `conmon mark-completed`.
+- `unreadable_files` lists the records that could not be read, as
+  `<lineage>/v<N>.json` inside the store, and `unreadable_records` is their
+  number. The file is damaged, this account is not allowed to open it, or a later
+  release of Evidentia wrote a field that this one does not know. Restore the file
+  from a backup, give the account read access, or upgrade. Only the current version
+  of a record matters here. An unreadable record gives 4 even if the state file has
+  a date for its cadence, because its content is unknown.
+
+The text output stops after 20 file names. Evidence is dated in UTC, so without
+`--today` everything up to the current day in UTC counts.
 
 ## Future work
 

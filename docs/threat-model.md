@@ -109,9 +109,9 @@ publish `server_url` (closed v0.10.12).
 - Network guards on LLM `model` + `api_base` request fields via
   `evidentia_core.network_guard.check_llm_model()`
 - CORS origin allowlist on the FastAPI app
-- v0.7.5 R2 / `oscal verify` UX fix lives here — `/api/oscal/verify`
-  now returns `PASS (no verification surface)` for metadata-only
-  ARs instead of misleading FAIL
+- `/api/oscal/verify` answers `status: not_verified` for a
+  metadata-only AR. Nothing was checked, so it is neither a pass
+  nor a failure
 
 ### Tier B — CLI + file deserialization (18 surfaces)
 
@@ -1434,7 +1434,7 @@ non-Linux hosts. Documented in `docs/dockerfile-pinning.md`.
 **Surface change**: replaces broad `except Exception` with
 specific `SigstoreError` subclass catches mapped to distinct
 exit codes (2 = infrastructure missing; 1 = cryptographic
-failure).
+failure). The current codes are in [exit-codes.md](exit-codes.md).
 
 **Threat coverage**: reduces info-disclosure surface (broad
 except echoed unfiltered exception messages including
@@ -2162,9 +2162,10 @@ monthly + 3 FedRAMP ConMon + CMMC L2 triennial + DoD RMF annual
 - *State-file YAML parse hardening*: the `check` verb's YAML
   loader uses `yaml.safe_load` (no arbitrary Python object
   instantiation). Date-format validation surfaces parse errors
-  at file-load time with clear messages. Unknown cadence slugs
-  warn (don't error) — operators can keep deprecated entries
-  during transitions without breaking the check.
+  at file-load time with clear messages. An unknown cadence slug
+  gives a warning and exit code 4, not a parse error. The check
+  still covers every other entry, so operators can keep
+  deprecated ones during transitions.
 - *Calendar arithmetic correctness*: month-add uses the same
   calendar-aware + last-day-clamping pattern as
   `Vendor.compute_next_review_due` (`2026-01-31 + 1 month →

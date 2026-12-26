@@ -142,9 +142,27 @@ def _patch_verify_env(
     policy_module = MagicMock(name="policy-module")
     fake_models = MagicMock(Bundle=bundle_class)
     fake_verify = MagicMock(Verifier=verifier_class, policy=policy_module)
+    fake_errors = MagicMock(
+        NetworkError=type("NetworkError", (Exception,), {}), TUFError=type("TUFError", (Exception,), {})
+    )
+    monkeypatch.setitem(sys.modules, "sigstore.errors", fake_errors)
     monkeypatch.setitem(sys.modules, "sigstore.models", fake_models)
     monkeypatch.setitem(sys.modules, "sigstore.verify", fake_verify)
-    return {"policy": policy_module}
+    return {"policy": policy_module, "verifier": verifier_class, "errors": fake_errors}
+
+
+@pytest.mark.parametrize("name", ["NetworkError", "TUFError"])
+def test_a_trust_root_that_cannot_be_fetched_is_not_a_bad_signature(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    """Without the trust root nothing was checked, so valid=False would accuse the signer."""
+    stubs = _patch_verify_env(monkeypatch)
+    stubs["verifier"].production.side_effect = getattr(stubs["errors"], name)("synthetic outage")
+    artifact = tmp_path / "x.json"
+    artifact.write_text("{}")
+    default_bundle_path(artifact).write_text('{"fake": "bundle"}')
+    with pytest.raises(SigstoreVerifyError, match="synthetic outage"):
+        verify_file(artifact)
 
 
 def test_verify_both_flags_builds_identity_policy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
