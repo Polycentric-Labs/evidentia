@@ -1707,7 +1707,9 @@ export interface paths {
          *     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
          *     matches ``slug`` inside the resolved window, then asserts the dated
          *     series (:func:`evidentia_core.conmon.series.assert_series`). A
-         *     gap-free series is evidence of cadence and nothing more.
+         *     gap-free series is evidence of cadence and nothing more, and
+         *     ``continuous`` is an all-clear only when ``unreadable_files`` is
+         *     empty as well.
          */
         post: operations["assert_conmon_series_api_conmon_series_post"];
         delete?: never;
@@ -2422,9 +2424,7 @@ export interface paths {
          *     closed set — there is no client-controlled path, so the write cannot be
          *     steered elsewhere (no traversal). Existing files are SKIPPED unless
          *     ``overwrite`` is true (mirrors the CLI's ``--force``), so the wizard cannot
-         *     silently clobber an existing project. This is a local-store mutation under
-         *     the same host-owner trust model as ``evidentia init`` — the security-posture
-         *     banner surfaces when the API is unauthenticated.
+         *     silently clobber an existing project. The caller needs the ``write`` action.
          */
         post: operations["init_commit_api_init_commit_post"];
         delete?: never;
@@ -4063,6 +4063,11 @@ export interface components {
             slug: string;
             /** Tolerance Days */
             tolerance_days: number;
+            /**
+             * Unreadable Files
+             * @description Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.
+             */
+            unreadable_files?: string[];
             verdict: components["schemas"]["SeriesVerdict"];
             /**
              * Window End
@@ -10589,6 +10594,12 @@ export interface components {
             collected_at: string;
             /** Lineage Id */
             lineage_id: string;
+            /**
+             * Newer Version Unreadable
+             * @description True when a newer version of the record is stored but could not be read.
+             * @default false
+             */
+            newer_version_unreadable: boolean;
             /** Source System */
             source_system: string;
             /** Version */
@@ -10628,6 +10639,17 @@ export interface components {
             /** Description */
             description: string;
             series: components["schemas"]["CadenceSeries"];
+            /**
+             * Unreadable Files
+             * @description The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.
+             */
+            unreadable_files?: string[];
+            /**
+             * Unreadable Records
+             * @description How many stored evidence records that may belong to the cadence could not be read.
+             * @default 0
+             */
+            unreadable_records: number;
         };
         /** SeriesScope */
         SeriesScope: {
@@ -17221,7 +17243,7 @@ export interface operations {
                     "application/json": components["schemas"]["GapAnalysisReport"];
                 };
             };
-            /** @description Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``). */
+            /** @description Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``), or a framework that is unknown or has no controls to compare (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;

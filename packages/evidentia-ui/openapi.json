@@ -1111,6 +1111,14 @@
             "title": "Tolerance Days",
             "type": "integer"
           },
+          "unreadable_files": {
+            "description": "Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Files",
+            "type": "array"
+          },
           "verdict": {
             "$ref": "#/components/schemas/SeriesVerdict"
           },
@@ -16490,6 +16498,12 @@
             "title": "Lineage Id",
             "type": "string"
           },
+          "newer_version_unreadable": {
+            "default": false,
+            "description": "True when a newer version of the record is stored but could not be read.",
+            "title": "Newer Version Unreadable",
+            "type": "boolean"
+          },
           "source_system": {
             "title": "Source System",
             "type": "string"
@@ -16581,6 +16595,20 @@
           },
           "series": {
             "$ref": "#/components/schemas/CadenceSeries"
+          },
+          "unreadable_files": {
+            "description": "The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unreadable Files",
+            "type": "array"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored evidence records that may belong to the cadence could not be read.",
+            "title": "Unreadable Records",
+            "type": "integer"
           }
         },
         "required": [
@@ -28227,7 +28255,7 @@
     },
     "/api/conmon/series": {
       "post": {
-        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). A\ngap-free series is evidence of cadence and nothing more.",
+        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). A\ngap-free series is evidence of cadence and nothing more, and\n``continuous`` is an all-clear only when ``unreadable_files`` is\nempty as well.",
         "operationId": "assert_conmon_series_api_conmon_series_post",
         "requestBody": {
           "content": {
@@ -28969,7 +28997,7 @@
                 }
               }
             },
-            "description": "Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``)."
+            "description": "Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``), or a framework that is unknown or has no controls to compare (``error: invalid_field``)."
           },
           "403": {
             "content": {
@@ -30235,7 +30263,7 @@
     },
     "/api/init/commit": {
       "post": {
-        "description": "Write the generated starter files to the SERVER's working directory.\n\nMirrors ``evidentia init``: the three YAMLs are regenerated server-side from\nthe onboarding answers (the request NEVER carries file content), then\nwritten to the directory the server was launched from. The filenames are a\nclosed set — there is no client-controlled path, so the write cannot be\nsteered elsewhere (no traversal). Existing files are SKIPPED unless\n``overwrite`` is true (mirrors the CLI's ``--force``), so the wizard cannot\nsilently clobber an existing project. This is a local-store mutation under\nthe same host-owner trust model as ``evidentia init`` — the security-posture\nbanner surfaces when the API is unauthenticated.",
+        "description": "Write the generated starter files to the SERVER's working directory.\n\nMirrors ``evidentia init``: the three YAMLs are regenerated server-side from\nthe onboarding answers (the request NEVER carries file content), then\nwritten to the directory the server was launched from. The filenames are a\nclosed set — there is no client-controlled path, so the write cannot be\nsteered elsewhere (no traversal). Existing files are SKIPPED unless\n``overwrite`` is true (mirrors the CLI's ``--force``), so the wizard cannot\nsilently clobber an existing project. The caller needs the ``write`` action.",
         "operationId": "init_commit_api_init_commit_post",
         "requestBody": {
           "content": {

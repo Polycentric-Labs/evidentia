@@ -219,6 +219,8 @@ describe("ConmonPage", () => {
     conmonSeries.mockResolvedValue({
       description:
         "One evidence artifact was collected in the window, with one gap of 14 days against an allowed 9.",
+      unreadable_records: 0,
+      unreadable_files: [],
       series: {
         slug: "pci-dss-11-6-1-weekly",
         frequency: "weekly",
@@ -234,6 +236,7 @@ describe("ConmonPage", () => {
             lineage_id: "lineage-0123456789abcdef",
             source_system: "aws-security-hub",
             version: 3,
+            newer_version_unreadable: false,
           },
         ],
         gaps: [
@@ -280,6 +283,67 @@ describe("ConmonPage", () => {
     // The gap row shows the actual spacing against the allowed interval.
     expect(screen.getByText("14")).toBeInTheDocument();
     expect(screen.getByText("9")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Not everything was checked"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show a continuous series as an all-clear when records could not be read", async () => {
+    const user = userEvent.setup();
+    listConmonCadences.mockResolvedValue([]);
+    conmonSeries.mockResolvedValue({
+      description: "The verdict rests on incomplete evidence.",
+      unreadable_records: 2,
+      unreadable_files: ["lineage-0123/v4.json", "lineage-4567/v1.json"],
+      series: {
+        slug: "pci-dss-11-6-1-weekly",
+        frequency: "weekly",
+        interval_days: 7,
+        tolerance_days: 2,
+        excluded_observations: 0,
+        verdict: "continuous",
+        window_start: "2026-06-01T00:00:00Z",
+        window_end: "2026-06-07T00:00:00Z",
+        observations: [
+          {
+            collected_at: "2026-06-01T00:00:00Z",
+            lineage_id: "lineage-0123",
+            source_system: "nessus",
+            version: 3,
+            newer_version_unreadable: true,
+          },
+        ],
+        gaps: [],
+      },
+    });
+
+    renderPage();
+
+    await user.type(
+      screen.getByLabelText("Cadence slug", {
+        selector: "#conmon-series-slug",
+      }),
+      "pci-dss-11-6-1-weekly",
+    );
+    await user.click(screen.getByRole("button", { name: /assert series/i }));
+
+    const result = await screen.findByLabelText("Series result");
+    const notice = within(result).getByRole("alert");
+    expect(notice).toHaveTextContent("Not everything was checked");
+    expect(notice).toHaveTextContent(
+      "2 evidence records could not be read: lineage-0123/v4.json, lineage-4567/v1.json",
+    );
+    // "default" is the badge of an all-clear.
+    const verdict = within(result).getByText("continuous");
+    expect(verdict).toHaveClass("secondary");
+    expect(verdict).not.toHaveClass("default");
+    expect(within(result).getByText("3*")).toBeInTheDocument();
+    expect(result).toHaveTextContent(
+      "* not the current version, which could not be read",
+    );
+    expect(result).toHaveTextContent(
+      "No gaps in the window by the records that could be read.",
+    );
   });
 
   it("shows the error card when the series request fails", async () => {

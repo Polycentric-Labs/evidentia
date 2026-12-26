@@ -542,11 +542,13 @@ function formatDateTime(value: string): string {
  * `continuous` gets the default (positive) tone; `insufficient` and `unknown`
  * are both a plain neutral tone since neither says the cadence failed.
  */
-function seriesVerdictVariant(
-  verdict: ConmonSeriesResponse["series"]["verdict"],
-): "default" | "destructive" | "secondary" {
-  if (verdict === "gapped") return "destructive";
-  if (verdict === "continuous") return "default";
+function seriesVerdictVariant({
+  series,
+  unreadable_records: unreadable,
+}: ConmonSeriesResponse): "default" | "destructive" | "secondary" {
+  if (series.verdict === "gapped") return "destructive";
+  // Without all of its evidence, a continuous series is not an all-clear.
+  if (series.verdict === "continuous" && unreadable === 0) return "default";
   return "secondary";
 }
 
@@ -580,6 +582,7 @@ function SeriesPanel() {
   const canSubmit = Boolean(slug.trim()) && !series.isPending;
   const observations = series.data?.series.observations ?? [];
   const gaps = series.data?.series.gaps ?? [];
+  const unreadable = series.data?.unreadable_records ?? 0;
 
   return (
     <Card>
@@ -678,11 +681,15 @@ function SeriesPanel() {
         {series.isSuccess && (
           <div className="stack-3" aria-label="Series result">
             <div className="row gap-2 wrap">
-              <Badge variant={seriesVerdictVariant(series.data.series.verdict)}>
+              <Badge variant={seriesVerdictVariant(series.data)}>
                 {series.data.series.verdict}
               </Badge>
             </div>
             <p className="text-sm">{series.data.description}</p>
+            <UnusedEvidence
+              unreadable={unreadable}
+              files={series.data.unreadable_files}
+            />
 
             <div className="table-wrap">
               <table className="tbl">
@@ -705,13 +712,21 @@ function SeriesPanel() {
                           {obs.lineage_id.slice(0, 8)}
                         </code>
                       </td>
-                      <td>{obs.version}</td>
+                      <td>
+                        {obs.version}
+                        {obs.newer_version_unreadable && "*"}
+                      </td>
                       <td>{obs.source_system}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {observations.some((obs) => obs.newer_version_unreadable) && (
+              <p className="text-xs muted">
+                * not the current version, which could not be read
+              </p>
+            )}
 
             {gaps.length > 0 ? (
               <div className="table-wrap">
@@ -747,7 +762,11 @@ function SeriesPanel() {
                 </table>
               </div>
             ) : (
-              <p className="text-sm muted">No gaps in the window.</p>
+              <p className="text-sm muted">
+                {unreadable > 0
+                  ? "No gaps in the window by the records that could be read."
+                  : "No gaps in the window."}
+              </p>
             )}
           </div>
         )}
