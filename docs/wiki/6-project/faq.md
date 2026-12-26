@@ -142,16 +142,16 @@ drive them from a small script (the
 [Guides → OSPS self-assessment](../2-guides/osps-self-assessment.md)
 pages show the pattern). They were shipped as library helpers because
 they are most useful composed into a project's own conformance-attestation
-tooling — exactly how Evidentia's own
-[`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md)
-+ `verify-osps-conformance.yml` CI gate uses them.
+tooling, next to a document like Evidentia's own
+[`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md)
+with its `verify-osps-conformance.yml` CI gate.
 
 ## How do I verify a release I downloaded?
 
 Every tagged release ships PEP 740 attestations on the wheels + sdist
-(Sigstore-signed, Rekor-logged), a cosign SLSA Provenance v1 attestation
-on the container, and a CycloneDX 1.7 SBOM attached to the GitHub
-Release. Consumer-side recipes for `pip`/`pypi-attestations`, `cosign`,
+(Sigstore-signed, Rekor-logged), a cosign signature and SLSA build
+provenance on the container image, and a CycloneDX 1.7 SBOM attached to the
+GitHub Release. Consumer-side recipes for `pip`/`pypi-attestations`, `cosign`,
 `osv-scanner`, and SLSA provenance verification are in
 [Project → Verification](../6-project/verification.md). The supply-chain
 attestations Evidentia itself produces are summarized on
@@ -159,11 +159,11 @@ attestations Evidentia itself produces are summarized on
 
 ## Is Evidentia audited / certified?
 
-No third-party audit has been conducted. Evidentia's OpenSSF OSPS
-Baseline conformance (Maturity 2, with partial Maturity 3) is a
-**self-assessment** backed by a re-validating CI gate; it holds the
-OpenSSF Best Practices Badge at **Silver** and runs OpenSSF Scorecard
-weekly. See [Framework conformance](../5-compliance/framework-conformance.md)
+No third-party audit has been conducted. Evidentia has published a
+**self-assessment** against the OpenSSF OSPS Baseline, which claims no
+maturity level; a CI gate checks that its evidence links resolve. The
+project holds the OpenSSF Best Practices Badge at **Silver** and runs
+OpenSSF Scorecard weekly. See [Framework conformance](../5-compliance/framework-conformance.md)
 for exactly what is and is not claimed.
 
 ## See also

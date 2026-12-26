@@ -258,7 +258,7 @@ for the per-alert rationale on:
 
 These categories are **not** addressed by this threat model:
 
-- **Supply-chain attacks**: covered separately by the SLSA L3 +
+- **Supply-chain attacks**: covered separately by the SLSA provenance +
   PEP 740 + cosign + CycloneDX SBOM chain documented in
   [`enterprise-grade.md`](enterprise-grade.md) §HIGH and the
   [`sigstore-quickstart.md`](sigstore-quickstart.md) walkthrough.
@@ -1121,7 +1121,7 @@ All v0.7.x mitigations remain in force:
 - Retention metadata + cloud-WORM backends (S3/Azure/GCS)
 - GDPR Article 17 purge flow
 - Pinned dependencies + uv.lock hashed transitives
-- SLSA L3 build provenance + cosign-signed container
+- SLSA build provenance + cosign-signed container
 - Standing-rule keyword sweep (file content + commit msg)
 
 ---
@@ -3075,7 +3075,9 @@ findings CLOSED**.
 - `SecurityFinding` → `Finding` rename — `Finding = SecurityFinding`
   alias. Both names refer to the same class object; no runtime or
   trust-model difference. Target removal of the `SecurityFinding`
-  alias: v1.0.0.
+  alias: v1.0.0 at the time; the
+  [deprecation calendar](deprecation-calendar.md) moved it to v2.0.0 in
+  December 2026.
 
 ### Findings ledger summary
 

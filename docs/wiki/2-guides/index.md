@@ -36,7 +36,7 @@ Task-oriented how-tos. Each page solves a specific operational need.
 
 - **[CI integration](ci-integration.md)** — GitHub Actions sample workflow (gap analysis on PR + SARIF upload); GitLab CI sample; Jenkins sample.
 
-- **[OSPS self-assessment](osps-self-assessment.md)** — walk through [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md) + the `verify-osps-conformance.yml` CI gate; how to fork the pattern for your own project.
+- **[OSPS self-assessment](osps-self-assessment.md)**: walk through [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md) + the `verify-osps-conformance.yml` CI gate; how to fork the pattern for your own project.
 
 - **[MCP client setup](mcp-client-setup.md)** — run the Evidentia MCP server and wire its 15 tools into Claude Desktop / Claude Code (`mcp`).
 

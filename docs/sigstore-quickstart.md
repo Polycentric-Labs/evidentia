@@ -294,9 +294,10 @@ gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
 ```
 
 This validates the build provenance predicate (workflow run id,
-commit SHA, builder identity) for the image digest — the same SLSA
-L3 path the wheels use, just keyed on the OCI digest instead of the
-wheel filename.
+commit SHA, builder identity) for the image digest. The wheels use the
+same path, just keyed on the wheel file instead of the OCI digest.
+[GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+SLSA v1.0 Build Level 2 for these attestations.
 
 ### Pinning by digest for production deployment
 
@@ -320,7 +321,7 @@ binding is digest-based, not tag-based.
 - [`docs/air-gapped.md`](air-gapped.md) — the GPG path for environments
   that cannot reach Fulcio / Rekor
 - [`docs/release-checklist.md`](release-checklist.md) Step 9 — the
-  release-time verifier checklist (PEP 740 + SLSA L3 + container
+  release-time verifier checklist (PEP 740 + SLSA provenance + container
   paths covered as of v0.7.5)
 - [`docs/enterprise-grade.md`](enterprise-grade.md) BLOCKER B1 / B6 /
   H4 — the enterprise-grade quality bar Sigstore signing closes;

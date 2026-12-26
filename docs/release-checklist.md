@@ -796,9 +796,9 @@ This checklist explicitly aligns with:
   Security-Policy)
 - **CISA Secure by Design Pledge** (signed software, transparency)
 - **PEP 740** (Index-Hosted Attestations for Python Package Index)
-- **SLSA L3** (build provenance with isolated builders, target for
-  v0.7.2 per `docs/releases/plans/v0.7.2-plan.md` item S3 - deferred from v0.7.1
-  when that release narrowed to P0-only AI features hardening)
+- **SLSA v1.0 Build Level 2** (signed build provenance from a hosted build
+  platform; Level 3 needs a build in an isolated, reusable workflow, which
+  `release.yml` does not use)
 
 The 11 steps map to GRC release-management discipline:
 

@@ -73,7 +73,7 @@ weakening):
   + admin-bypass review is tracked in v0.7.6 P0.8 GE3.
 - Trusted Publisher OIDC handles PyPI publish; no long-lived tokens.
 - The `softprops/action-gh-release` SHA is pinned; v0.7.5 ship
-  validated via cosign + SLSA L3 verification end-to-end.
+  validated via cosign + SLSA provenance verification end-to-end.
 
 **Action**: dismiss as `won't_fix` with the above mitigations
 listed in the dismissal comment.
@@ -84,8 +84,8 @@ listed in the dismissal comment.
 
 | Alert | File:Line | Pin form | Why Scorecard flags it | Why it's accepted |
 |---|---|---|---|---|
-| **#74** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.5`) | Exact-version pin (`==X.Y.Z`) | Scorecard wants `--hash=sha256:<digest>` style cryptographic pin | The `evidentia==X.Y.Z` wheel on PyPI is signed with PEP 740 attestations + SLSA L3 build provenance; verification runs in the docker build's pre-PyPI propagation wait step (`pip index versions`) and again post-image via `pypi-attestations verify pypi`. The end-to-end chain is more rigorous than `--hash=sha256:` alone. |
-| **#84** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.7.1`) | Exact-version pin (`==X.Y.Z`) | Same as #74 (Scorecard re-flags on each Dockerfile pin update) | Same rationale as #74. v0.7.8 P0.5 S5 considered switching to `pip install --require-hashes -r Dockerfile.requirements.txt` but deferred — generating + maintaining a hash-pinned requirements.txt for evidentia[gui]'s ~80-element transitive dep graph adds CI complexity (regenerate-on-each-release-bump) without changing the security posture in a meaningful way given the PEP 740 + SLSA L3 chain already enforced. |
+| **#74** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.5`) | Exact-version pin (`==X.Y.Z`) | Scorecard wants `--hash=sha256:<digest>` style cryptographic pin | The `evidentia==X.Y.Z` wheel on PyPI is signed with PEP 740 attestations + SLSA build provenance; verification runs in the docker build's pre-PyPI propagation wait step (`pip index versions`) and again post-image via `pypi-attestations verify pypi`. The end-to-end chain is more rigorous than `--hash=sha256:` alone. |
+| **#84** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.7.1`) | Exact-version pin (`==X.Y.Z`) | Same as #74 (Scorecard re-flags on each Dockerfile pin update) | Same rationale as #74. v0.7.8 P0.5 S5 considered switching to `pip install --require-hashes -r Dockerfile.requirements.txt` but deferred it: generating + maintaining a hash-pinned requirements.txt for evidentia[gui]'s ~80-element transitive dep graph adds CI complexity (regenerate-on-each-release-bump) without changing the security posture in a meaningful way given the PEP 740 + SLSA provenance chain already enforced. |
 
 Other `apt-get install` floating-version pins in the Dockerfile are
 intentional and already documented in-line per the v0.7.5 S5
@@ -140,7 +140,7 @@ v0.7.9 review (carried forward):
   under the existing single-writer-on-tag-push rationale.
 - Scorecard `Pinned-Dependencies` accept on the Dockerfile pin:
   re-flagged on every patch bump (each new exact-pin string is a
-  fresh alert) — accepted under the existing PEP 740 + SLSA L3
+  fresh alert). Accepted under the existing PEP 740 + SLSA provenance
   chain rationale. The Dockerfile is now pinned to
   `evidentia[gui]==0.7.9` (was 0.7.7.1 at v0.7.8 review). When
   Scorecard surfaces a new alert for the 0.7.9 pin, dismiss with

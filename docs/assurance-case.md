@@ -150,18 +150,22 @@ elements:
 
 ## Compliance framework cross-mapping
 
-The assurance case satisfies (in addition to the OpenSSF Silver
-`assurance_case` criterion):
+The OpenSSF Silver `assurance_case` criterion is recorded as met. The
+evidence is also relevant to the requirements below. This mapping is the
+project's own reading; no assessor has confirmed it:
 
 - **NIST SSDF v1.1**: PS.3.1 (protect releases from unauthorized
   changes), RV.1.1 (identify + confirm vulnerabilities prior to
   release), RV.1.3 (analyze vulnerabilities + identify root
   causes)
-- **SLSA Level 3**: build provenance, build platform isolation
+- **SLSA v1.0 Build Level 2**: signed build provenance from a hosted
+  build platform, the level that
+  [GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+  for its artifact attestations
 - **ISO 27001:2022**: Annex A 8.25 (secure development lifecycle),
   8.28 (secure coding)
-- **SOC 2 Type II**: CC7.1 (vulnerability management), CC8.1
-  (change management)
+- **SOC 2 Trust Services Criteria**: CC7.1 (vulnerability management),
+  CC8.1 (change management). There is no SOC 2 report.
 - **DORA (EU 2022/2554)**: Article 9(4) (operational resilience
   testing), Article 28(7) (third-party risk register —
   materially advanced by the v0.7.9 TPRM module)

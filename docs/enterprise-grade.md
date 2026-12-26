@@ -37,11 +37,13 @@ Priority tiers:
 The BLOCKER baseline has remained closed since v0.7.0. The enterprise
 posture has advanced materially across the v0.8.x–v0.10.x line:
 
-- **Supply chain — all six release credentials ship and are independently
+- **Supply chain: all six release credentials ship and are independently
   verifiable** on every release: PEP 740 attestations, Sigstore/Rekor
-  signing, SLSA L3 build provenance, a cosign-signed container, a
+  signing, SLSA build provenance, a cosign-signed container, a
   CycloneDX 1.7 SBOM, and a public OpenSSF Scorecard. This closes the
-  v0.7.0 ⚠️ on **H2** (SLSA L3 was "planned") and **H7** (PyPI Trusted
+  v0.7.0 ⚠️ on **H2**, which asks for SLSA Level 2 or higher
+  ([GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+  Build Level 2 for its artifact attestations), and on **H7** (PyPI Trusted
   Publisher OIDC was "planned").
 - **Continuous fuzzing** — six `atheris` harnesses + ClusterFuzzLite CI +
   cross-platform Hypothesis property tests (v0.10.12) harden the
@@ -52,10 +54,12 @@ posture has advanced materially across the v0.8.x–v0.10.x line:
 - **WORM evidence store + retention / legal-hold** (v0.9.6) provide
   first-class anti-tamper evidence lineage at the product layer, advancing
   **H8** and **H13** beyond operator-only responsibility.
-- **Collector breadth** — 14 credentialed collectors now ship (AWS,
-  GitHub, Okta, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata,
-  BitSight, SecurityScorecard) plus third-party OCSF ingest, advancing
-  **M3** (Azure / GCP remain roadmap).
+- **Collector breadth**: 19 credentialed collectors now ship (AWS,
+  GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage
+  retention, enterprise retention, incident clocks, 5 SQL adapters,
+  Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard)
+  plus third-party OCSF ingest, advancing **M3** (Azure / GCP remain
+  roadmap).
 - **Federal + AI-governance surface** — FIPS 199 / OMB impact leveling,
   the **OMB M-25-21** high-impact AI model (v0.10.12, replacing the
   rescinded M-24-10), and a signed Control↔Threat traceability **OSCAL
@@ -134,7 +138,7 @@ evidence lineage).
 |---|---|---|
 | M1 | Mutation testing ≥ 65% | ❌ Not run in CI at v0.7.0. *Later: weekly out-of-band mutmut CI runs since v0.8.2 (`mutmut.yml`: Sundays 03:00 UTC + dispatch); the ≥65% kill-rate gate is not yet enforced.* |
 | M2 | Air-gapped deployment mode | ✅ `--offline` flag refuses network egress; GPG signing works offline |
-| M3 | Multi-cloud + SaaS support | ⚠️ AWS + GitHub at v0.7.0. *Later: grown to 15 collectors (adds Okta, Google Workspace, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard); Azure, GCP remain roadmap.* |
+| M3 | Multi-cloud + SaaS support | ⚠️ AWS + GitHub at v0.7.0. *Later: grown to 19 collectors (adds Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard); Azure, GCP remain roadmap.* |
 | M4 | Performance benchmarks | ⚠️ Not documented; ad-hoc testing on 10k-resource sample |
 | M5 | Dry-run mode | ✅ `dry_run=True` kwarg on all collectors; `--dry-run` CLI flag |
 | M6 | Custom OSCAL finding fields | ✅ `back-matter.resources[].props[]` with Evidentia-namespaced prop extensions |
@@ -147,7 +151,7 @@ evidence lineage).
 
 | # | Item | v0.7.0 status |
 |---|---|---|
-| L1 | Container image (Docker Hub / ECR / ghcr) | ✅ Published to `ghcr.io/polycentric-labs/evidentia` per release with cosign keyless OIDC signing + SLSA L3 build provenance attestation against the image digest (v0.7.5+). Verifiable via `cosign verify ghcr.io/polycentric-labs/evidentia:vX.Y.Z` (PEP 740-equivalent for OCI) and `gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z` (SLSA path). Repo-root `Dockerfile` + CI smoke test on every Dockerfile-touching PR (`.github/workflows/container-build.yml`) provides an early-warning signal independent of release cadence. |
+| L1 | Container image (Docker Hub / ECR / ghcr) | ✅ Published to `ghcr.io/polycentric-labs/evidentia` per release with cosign keyless OIDC signing + SLSA build provenance attestation against the image digest (v0.7.5+). Verifiable via `cosign verify` (PEP 740-equivalent for OCI) and `gh attestation verify` (SLSA path); [`verification.md`](verification.md) has the full commands. Repo-root `Dockerfile` + CI smoke test on every Dockerfile-touching PR (`.github/workflows/container-build.yml`) provides an early-warning signal independent of release cadence. |
 | L2 | SLA documentation | ❌ Not currently documented |
 | L3 | Terraform / CloudFormation templates | ❌ Not currently provided |
 | L4 | Pre-built compliance profile library | ⚠️ 82 frameworks bundled (v0.2+); not OSCAL Profile format |
@@ -192,7 +196,7 @@ The supply-chain hardening narrative is end-to-end:
 - **Build provenance**: GitHub Actions workflow with OIDC identity
 - **Signed publish**: PyPI Trusted Publisher (OIDC, no long-lived tokens)
 - **Per-artifact attestations**: PEP 740 Sigstore attestations on every wheel + sdist, logged to Rekor
-- **Container image provenance**: ghcr.io publish with cosign keyless signing + `actions/attest-build-provenance` SLSA L3 build provenance against the image digest (v0.7.5+); independent verification via `cosign verify` (Fulcio identity binding) AND `gh attestation verify oci://...` (SLSA predicate)
+- **Container image provenance**: ghcr.io publish with cosign keyless signing + `actions/attest-build-provenance` SLSA build provenance against the image digest (v0.7.5+); independent verification with the commands in [`verification.md`](verification.md): `cosign verify` for the signature (Fulcio identity binding) and `gh attestation verify` for the provenance (SLSA predicate)
 - **Software bill of materials**: CycloneDX SBOM attached to every GitHub Release
 - **Schema conformance**: `compliance-trestle` round-trip in CI
 - **Evidence integrity**: SHA-256 digests + GPG signatures (air-gap) or Sigstore bundles (online) on every AR

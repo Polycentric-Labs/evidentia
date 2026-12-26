@@ -85,7 +85,7 @@ defined) and that every `evidentia_core/models/*.py` module has a row.
 | `models/common.py` | `EvidentiaModel`, `ControlMapping`, `Severity`, `OLIRRelationship`, `NAMESPACE_EVIDENTIA_FINDING`. The callables `deterministic_finding_id()`, `new_id()`, `utc_now()` and `current_version()` are also frozen. |
 | `models/control.py` | `ControlImplementation`, `ControlInventory`, `ControlStatus` |
 | `models/evidence.py` | `EvidenceArtifact`, `EvidenceBundle`, `EvidenceType`, `EvidenceSufficiency`. v0.9.5+ adds `EvidenceArtifact.version` / `lineage_id` / `predecessor_id` optional fields plus the `new_version()` factory helper; these are now frozen. |
-| `models/finding.py` (v0.10.0+) | `SecurityFinding`, `Finding` (v0.10.1 alias: both names refer to the same class), `FindingStatus`, `ComplianceStatus`. Frozen following the v0.10.0 OCSF-alignment evolution. Field changes are additive-only. v0.10.0 added the `compliance_status` and `remediation` optional fields. v0.10.1 introduces `Finding` as the canonical name alongside `SecurityFinding`; the `SecurityFinding` alias is retained for at least 1 minor cycle per the deprecation policy. Target removal of the `SecurityFinding` alias: v1.0.0 (the earliest major bump). See [deprecation-calendar.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/deprecation-calendar.md). v0.10.5 Phase 10 adds the **deterministic-`id` derivation contract**: when a `SecurityFinding` is constructed with both `source_system` and `source_finding_id` present and no explicit `id=`, the `id` field derives as uuid5(NAMESPACE_EVIDENTIA_FINDING, f"{source_system}\x00{source_finding_id}") via `deterministic_finding_id()` in `models/common.py`. The NAMESPACE_EVIDENTIA_FINDING UUID (`c81bcb44-9b41-5b18-9f10-72b3b9b4d3d6`) is pinned forever. Two collect() calls against an unchanged source produce findings with byte-identical `id` values. Per-collector verdicts in [collector-idempotency-audit.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/collector-idempotency-audit.md). |
+| `models/finding.py` (v0.10.0+) | `SecurityFinding`, `Finding` (v0.10.1 alias: both names refer to the same class), `FindingStatus`, `ComplianceStatus`. Frozen following the v0.10.0 OCSF-alignment evolution. Field changes are additive-only. v0.10.0 added the `compliance_status` and `remediation` optional fields. v0.10.1 introduces `Finding` as the canonical name alongside `SecurityFinding`; the `SecurityFinding` name keeps working through the 1.x line and starts to warn before v1.0. Its target removal is v2.0.0 (the earliest major). See [deprecation-calendar.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/deprecation-calendar.md). v0.10.5 Phase 10 adds the **deterministic-`id` derivation contract**: when a `SecurityFinding` is constructed with both `source_system` and `source_finding_id` present and no explicit `id=`, the `id` field derives as uuid5(NAMESPACE_EVIDENTIA_FINDING, f"{source_system}\x00{source_finding_id}") via `deterministic_finding_id()` in `models/common.py`. The NAMESPACE_EVIDENTIA_FINDING UUID (`c81bcb44-9b41-5b18-9f10-72b3b9b4d3d6`) is pinned forever. Two collect() calls against an unchanged source produce findings with byte-identical `id` values. Per-collector verdicts in [collector-idempotency-audit.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/collector-idempotency-audit.md). |
 | `models/gap.py` | `GapStatus`, `GapSeverity`, `GapAnalysisReport`, `ControlGap`, `Milestone`, `POAMState`, `ImplementationEffort`, `EfficiencyOpportunity`. v0.9.5 adds `Milestone.owner` / `Milestone.reviewer` optional fields; these are now frozen. |
 | `models/catalog.py` | `CatalogControl`, `CatalogSourceRow`, `ControlCatalog`, `CatalogAuditContext`, `CatalogPublicationNotice`, `CatalogStatus`, `FrameworkMapping`, `CrosswalkDefinition`, `RelationshipType`, `TextDepth`, `StatementRow`, `has_statement()`, `derive_text_depth()`. v0.10.6 added the `CrosswalkDefinition.provenance` / `verification` / `verification_note` optional fields (additive-only and backward-compatible: the eight pre-v0.10.6 crosswalks load unchanged). v0.13 adds the optional `withdrawn` field, set from the OSCAL `status` prop. |
 | `models/open_corpora.py` (v0.13+) | `ValueRef`, `FieldRef`, `FieldSelection`, `SourceBinding`, `SourceDocument`, `SemanticSelection`, `Occurrence`, `ControlSourceRef`, `Diagnostic`, `ControlBinding` |
@@ -193,9 +193,9 @@ evidentia mcp          evidentia serve        evidentia evidence (v0.9.6)
 - Adding new commands or subcommands is non-breaking (minor bump)
 - [Exit codes](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md) keep their meaning, and a number is never reused
 
-**Deprecation for CLI**: a deprecated flag emits a
-`DeprecationWarning` for at least 1 minor-release cycle before
-removal. The warning includes the replacement flag name.
+**Deprecation for CLI**: a deprecated flag keeps working and emits a
+warning that names its replacement for the whole notice period of the
+[deprecation policy](#deprecation-policy).
 
 ### 4. Plugin contracts
 
@@ -662,29 +662,39 @@ a breaking change.
 
 When a frozen surface must change:
 
-1. **Announce**: add a `DeprecationWarning` (Python) or
-   deprecation notice (REST response header) in minor release N.
-   Document in CHANGELOG under "Deprecated".
+1. **Announce.** A minor release begins to tell users: the command or the
+   library emits a warning, or the REST response carries a `Deprecation`
+   header. The same release adds an entry under "Deprecated" to the
+   CHANGELOG and a row to the
+   [deprecation calendar](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/deprecation-calendar.md).
 
-2. **Maintain**: the deprecated surface continues to work
-   unchanged for at least 1 full minor-release cycle (release
-   N through N+1).
+2. **Maintain.** The deprecated surface keeps working unchanged, and keeps
+   warning, for the whole notice period.
 
-3. **Remove**: earliest removal is in release N+2. Document
-   in CHANGELOG under "Removed". This constitutes a major-
-   version bump.
+3. **Remove.** The surface goes in a major version, with an entry under
+   "Removed" in the CHANGELOG.
+
+**Notice period.** For a deprecation announced from v0.14.0 on, it is two
+minor releases and at least 180 days, whichever is later. It is counted
+from the first release that emitted the warning or the header.
+Deprecations announced before v0.14.0 follow the rule of their time, at
+least one full minor release cycle, and their target in the calendar.
+
+**Release candidates.** A removal targeted at vX.0.0 may land in that
+version's release candidates.
 
 **Example timeline**:
 
 ```
-v1.2.0 — deprecate --old-flag (warning emitted; --new-flag added)
-v1.3.0 — --old-flag still works (warning still emitted)
-v2.0.0 — --old-flag removed; major bump
+v1.2.0: --old-flag starts to warn; --new-flag is added
+v1.3.0: --old-flag still works and still warns
+v1.4.0: --old-flag still works and still warns
+v2.0.0: --old-flag is removed, at least 180 days after v1.2.0
 ```
 
-For REST endpoints, deprecation is signaled via:
-- `Deprecation: true` response header (RFC 8594)
-- `Sunset: <date>` header when removal date is known
+A deprecated REST operation carries these response headers:
+- `Deprecation: true`
+- `Sunset: <date>`, when the removal date is known
 
 **Security exception**: when a default exposes data or control to an
 unauthenticated caller, the fix takes effect in the release that
@@ -803,10 +813,16 @@ adding new tools through CIMD registry updates (via
 `evidentia mcp cimd-migrate` in v0.9.7+) is a deployment-time
 concern, not an API contract.
 
-In v0.13, the server uses MCP Python SDK 2.2. The original fourteen tool names,
-descriptions and input/output schemas match the prior locked SDK 1.29.1
-contract. Python SDK attributes use snake case; protocol fields retain their
-wire aliases. The three CLI transport selectors and bind defaults are unchanged.
+The promise covers tool names and input schemas, and both only grow. No tool is
+renamed or removed. An input schema may gain an optional parameter; it does not
+lose a parameter, and no optional one becomes required. A change that breaks this
+takes a major version. The promise holds whatever version of the MCP SDK the
+server runs on; `evidentia-mcp` requires `mcp>=2.2.0,<3.0` today. Result types are
+not part of it yet, apart from the models that section 1 freezes. The
+[v0.15 plan](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.15-plan.md) gives `verify_signed_artifact` a typed
+result (item V15-02). The results of the other tools stay outside the contract until
+the register of public surfaces (item V15-07) marks each of them. Python SDK
+attributes use snake case; protocol fields retain their wire aliases.
 
 With a CIMD registry, request metadata `client_id` takes precedence over the
 configured fallback. Missing, null or empty-string metadata uses the fallback;
@@ -877,6 +893,7 @@ cycle.
 | **NORMATIVE** | **2026-09-06** | **v0.13 batch 7 (V13-03): the Google Workspace collector and the Okta extension.** New `evidentia collect google-workspace` CLI leaf and `POST /api/collectors/google-workspace/collect` mirror the Vanta route's shape (base_url and customer normalization, per-field integer range validation, a token_env-named credentials_missing 503); `collectors_status()` gains a `google-workspace` entry. The collector's `GOOGLE_WORKSPACE_ACCESS_TOKEN` credential env var follows the same non-frozen convention as every other collector's token env var (`GITHUB_TOKEN`, `OKTA_API_TOKEN`, `VANTA_API_TOKEN`, etc.), none of which sit in the `EVIDENTIA_*`-scoped env-var public contract above. The Okta collector's findings now carry authored `control_mappings` instead of the discarding `control_ids` shim, gain a bounded retry on 429 and the transient 5xx class, real per-resource-type coverage counts, and a full status breakdown on the inventory finding; no Okta CLI, API or console surface changed. No removals, no renames, no breaking changes. See [designs/google-workspace-collector-design.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/designs/google-workspace-collector-design.md). |
 | **NORMATIVE** | **2026-09-07** | **v0.13 batch 8 (V13-14, V13-17).** §"Bundled catalog content" corrected: no `catalog pin` command exists or is scheduled; the documented escape hatch is `catalog import` (a user-imported catalog shadows the bundled one under the same id, `catalog where` shows which copy resolves). `SCRForm` (§1, `ai_governance/scr.py`) gains two optional fields (`certification_package_overview_uri`, `change_type_explanation`) and a `to_scn_document()` writer for the FedRAMP SCN-CSO-INF shape, validated by the new library helper `evidentia_core.fedramp.validate_scn_document` beside `validate_sdr_document`. Additive under §1: nothing renamed or removed; `to_oscal_scr_notification()` is unchanged. |
 | **NORMATIVE** | **2026-10-18** | **v0.13.0 pre-tag review tightenings.** Every mutating REST operation carries a role gate (decision D8; inert under the default policy). Body-named credential env vars must match `^[A-Z][A-Z0-9_]{0,63}$` and the integration's prefix (D9). `GET`/`PUT /api/config` return the file as written (D10). `CadenceSeries` gains `excluded_observations` (additive); `CheckEntry.slug` is non-blank and at most 128 characters, `window_days` is capped at 3660, `MarkCompletedRequest.when` may not be in the future, `inventory_content` is capped at 8 MB, and `POST /api/oscal/verify` refuses Sigstore pins without a bundle. The OpenAPI document declares `bearerAuth`. No removals, no renames. |
+| **NORMATIVE** | **2026-12-25** | **Notice period, `SecurityFinding` and the MCP promise (v0.14.0).** A deprecation announced from v0.14.0 on gets two minor releases and at least 180 days of notice, whichever is later, counted from the first release that emitted the warning or the header. Earlier deprecations keep the rule of their time. A removal targeted at vX.0.0 may land in that version's release candidates. The target for removing the name `SecurityFinding` moves from v1.0.0 to v2.0.0, and the name starts to warn before v1.0. The MCP tool contract no longer names an SDK version. It covers tool names and input schemas, both only grow, and a change that breaks this takes a major version. Result types stay outside it, apart from the models that section 1 freezes. No surface is removed or renamed. |
 | **NORMATIVE** | **2026-09-07** | **v0.13 batch 9 (V13-11, V13-13): section 1 corrected against the code and gated.** Seven section 1 rows named module files that do not exist anywhere under `packages/*/src` (`vendor.py`, `vendor_finding.py`, `vendor_manifest.py`, `assessment.py`, `claim.py`, `oscal_profile.py`, `governance.py`), sixteen listed class names had no definition (`FrameworkMetadata`, `Control`, `ControlFamily`, `CatalogEntry`, `TPRMAssessment`, `TPRMFinding`, `VendorProfile`, `VendorRiskTier`, `VendorFinding`, `VendorManifest`, `Assessment`, `AssessmentStatus`, `OSCALProfile`, `AISystem`, `AIRiskClassification`, `GovernanceRecord`), and seven real modules of `evidentia_core.models` had no row (`fedramp_ksi`, `gap_diff`, `model_risk`, `obligation`, `risk`, `threat`, `traceability`). The table now lists the real modules with paths relative to `evidentia_core/` and their public classes; callables are written with parentheses; `scripts/check_public_surface.py` imports every listed module, checks every listed symbol and callable, and requires a row for every `evidentia_core/models/*.py` module. **Not a breaking change**: no operator could have depended on a class that was never defined. Additive under section 1 in the same batch: `CatalogControl.withdrawn` (optional, default false, set from the OSCAL `status` prop), `TextDepth`, `StatementRow`, `has_statement()` and `derive_text_depth()` in `models/catalog.py`, the `text_depth` property on the four catalog models, and `FrameworkManifestEntry.text_depth` / `crosswalk_family`; `CrosswalkEngine` gains an optional `families` argument and consults a catalog's family on every lookup. Nothing renamed or removed. The bundled catalog content stays non-frozen; its truth is now gated by `scripts/check_catalog_truth.py`. CLI `catalog import` now validates direct JSON through the category-aware loader before registering it; malformed catalogs that previously passed import are rejected with exit 1. Validation completes before a `--force` replacement, preserving the existing catalog on rejection. |
 | **NORMATIVE** | **2026-09-08** | **v0.13 batch 9 import correction.** `evidentia_core.oscal.profile.resolve_profile()` adds the optional keyword-only `source_catalog_path` parameter; existing positional arguments retain their meaning. CLI `catalog import --profile ... --catalog ...` now uses the explicit local source instead of the profile href. An explicit override requires exactly one import; ambiguous multi-import overrides raise `ProfileResolutionError`. Relative override paths resolve from the caller working directory; hrefs still resolve from the profile directory. Profile resolution now includes top-level controls and recursively nested groups. API catalog imports validate a staged file before replacement; rejected invalid `force=true` imports preserve the installed catalog and manifest. No flags, payload fields, status codes or symbols were removed. |
 | **NORMATIVE** | **2026-09-08** | **Catalog API identifier validation.** Framework IDs must match the complete documented identifier pattern. Trailing newlines and Windows device basenames, including names followed by an extension, are rejected with 400 `invalid_id` on all platforms before filesystem use. All bundled framework IDs remain valid. Import destinations are resolved and checked against the user catalog directory; temporary cleanup failures do not hide an import result. Catalog and manifest publication remain separate filesystem writes. |

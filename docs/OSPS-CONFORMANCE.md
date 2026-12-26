@@ -1,9 +1,12 @@
 # OSPS Baseline Conformance Statement — Evidentia
 
-> **As of 2026-05-27** (UTC), [Polycentric-Labs/evidentia](https://github.com/Polycentric-Labs/evidentia)
-> self-attests conformance with **OSPS Baseline v2026.02.19 Maturity 2**
-> (with partial Maturity 3 coverage). This is a self-assessment; no
-> third-party audit has been conducted.
+> **Status.** On 2026-05-27 (UTC) the maintainer assessed
+> [Polycentric-Labs/evidentia](https://github.com/Polycentric-Labs/evidentia)
+> against **OSPS Baseline v2026.02.19**, at all three maturity levels. This is
+> a self-assessment. No third party has audited it, and it has not been entered
+> on the [OpenSSF Best Practices site](https://www.bestpractices.dev/projects/12724),
+> where all three Baseline levels stand at 0 percent (checked on 2026-12-25).
+> The controls have not been walked again since.
 >
 > **Method**: each control in the OSPS Baseline upstream YAML files
 > (commit
@@ -26,11 +29,14 @@ The walk covers **64 active assessment-requirements** across 41
 top-level controls. (1 assessment-requirement — `OSPS-BR-01.02` — is
 marked `state: Retired` upstream and is excluded.)
 
-| Maturity | PASS / Total | Conformance |
-|---|---|---|
-| Maturity 1 | **24 / 24** | **100%** |
-| Maturity 2 | **39 / 41** | **95%** |
-| Maturity 3 | **55 / 62** | **89%** |
+| Maturity | PASS / Total |
+|---|---|
+| Maturity 1 | **24 / 24** |
+| Maturity 2 | **39 / 41** |
+| Maturity 3 | **55 / 62** |
+
+These are the maintainer's own verdicts. Two Maturity 2 requirements are open,
+OSPS-AC-04.01 and OSPS-LE-01.01, so the project does not claim that level.
 
 **Per-family breakdown:**
 
@@ -63,6 +69,8 @@ that authoritatively answers "does this resource exist on this ref"
 `/releases/tag/<tag>` becomes
 `repos/Polycentric-Labs/evidentia/releases/tags/<tag>`) and probed
 for HTTP 200 via `gh api`; HTTP 404 on any link fails the workflow.
+The gate proves that the evidence exists. It does not judge whether the
+evidence meets the control.
 
 ### OSPS-AC (Access Control)
 
@@ -171,25 +179,30 @@ for HTTP 200 via `gh api`; HTTP 404 on any link fails the workflow.
 ## Honest gaps (Maturity 2 + Maturity 3)
 
 The following 7 assessment-requirements are declared as **HONEST_GAP**.
-Each gap has a documented resolution path. The first four are
-**structurally unreachable in Evidentia's current single-maintainer
-posture** — they require ≥2 unassociated contributors and are tied
-to the SOC 2 Type I program's segregation-of-duties + additional-governance
-milestone (see [`docs/v1.0-transition.md`](v1.0-transition.md)).
+Each gap has a documented resolution path. Two of them, OSPS-GV-04.01 and
+OSPS-QA-07.01, need a second person: one maintainer cannot review the
+maintainer's own permission grants or pull requests.
+
+The rows describe the state on 2026-05-27. Some of the work they name has
+shipped since then: the workflow-permissions gate
+([`verify-workflow-perms.yml`](../.github/workflows/verify-workflow-perms.yml))
+and the dependency review on pull requests
+([`dependency-review.yml`](../.github/workflows/dependency-review.yml)). The
+verdicts stay as they are until the controls are walked again.
 
 | Control | Applicability | Reason | Resolution path |
 |---|---|---|---|
 | OSPS-AC-04.01 | M2, M3 | Explicit CI/CD permissions audit not yet automated. `release.yml` declares top-level `permissions: contents: read` but other workflows have not been fully audited for default-deny posture. | **v0.10.7 CI gate** — scoped in `docs/releases/plans/v0.10.6-plan.md` §2.E; C7 ships the advisory-mode audit script ahead of the v0.10.7 enforcing gate. |
 | OSPS-AC-04.02 | M3 | Per-job least-privilege not yet enforced across all workflows. | **v0.10.7 CI gate** — same workflow-permissions audit as 04.01. |
-| OSPS-GV-04.01 | M3 | Formal permission-grant review requires ≥2 unassociated contributors. Single-maintainer project — no reviewer for the maintainer's own permission grants. | **SOC 2 Type I program + second-maintainer onboarding** per `docs/v1.0-transition.md`. Tracked at v1.1+ (post-second-maintainer). |
-| OSPS-QA-07.01 | M3 | Two-person merge approval requires ≥2 unassociated contributors. The maintainer is the only reviewer for the maintainer's own PRs. | **SOC 2 Type I program + second-maintainer onboarding** per `docs/v1.0-transition.md`. Tracked at v1.1+ (post-second-maintainer). |
+| OSPS-GV-04.01 | M3 | Formal permission-grant review requires ≥2 unassociated contributors. The project has one maintainer, so nobody else reviews the maintainer's own permission grants. | **A second maintainer** (see [`GOVERNANCE.md`](../GOVERNANCE.md)). No date is set. |
+| OSPS-QA-07.01 | M3 | Two-person merge approval requires ≥2 unassociated contributors. The maintainer is the only reviewer for the maintainer's own PRs. | **A second maintainer** (see [`GOVERNANCE.md`](../GOVERNANCE.md)). No date is set. |
 | OSPS-LE-01.01 | M2, M3 | DCO sign-off not yet enforced. Per upstream OSPS-LE-01.01 recommendation, GitHub ToS arguably satisfies (all contributors accept GitHub's contribution-terms clause), but explicit DCO sign-off is the stronger interpretation. Single-maintainer; all commits to date are by the maintainer. | **`.github/workflows/dco.yml` + `Signed-off-by:` trailers** enabled in the same PR that onboards the second contributor (per `GOVERNANCE.md` §Becoming a contributor). |
 | OSPS-VM-04.02 | M3 | VEX documents not yet emitted for non-affecting upstream advisories. Per-release `docs/security-review-vX.Y.Z.md` artifacts narrate non-applicability prose-style for upstream-only vulnerabilities, but no formal CycloneDX-VEX or CSAF-VEX artifact is produced. | **`evidentia vex emit` CLI verb** scoped for **v0.11.x**. The existing per-release security-review prose is the human-readable equivalent in the interim. |
 | OSPS-VM-05.03 | M3 | `osv-scanner` is run pre-tag locally (manual gate per `docs/release-checklist.md` Step 7) but is NOT yet integrated as a CI-blocking workflow on pull-request. Dependabot security_updates blocks merging via branch protection when a CVE auto-PR is filed, but there is no programmatic SCA-violation block on arbitrary PRs. | **`verify-osv-scan.yml` workflow** scoped for **v0.10.7** per `docs/releases/plans/v0.10.6-plan.md` §11 backlog. |
 
 ## Re-validation
 
-This conformance claim is re-validated automatically on every push to
+The evidence links of this self-assessment are checked on every push to
 `main` by
 [`.github/workflows/verify-osps-conformance.yml`](../.github/workflows/verify-osps-conformance.yml).
 Every claimed-PASS evidence link in the per-control evidence tables
@@ -231,6 +244,7 @@ fresh clones — that's expected).
 | Date | Version | Change |
 |---|---|---|
 | 2026-05-27 | v0.10.6 (Phase 3 / commit C3) | Initial publication. 64 active assessment-requirements walked; 57 PASS / 7 HONEST_GAP / 0 FAIL. Maturity 2 conformance at 95% (39/41), partial Maturity 3 at 89% (55/62). |
+| 2026-12-25 | v0.14 cycle | Wording only; no control was walked again. The page no longer claims a maturity level or a percentage, says what the CI gate checks, and counts two gaps that need a second person instead of four. |
 
 ## Cross-references
 
@@ -244,7 +258,7 @@ fresh clones — that's expected).
   OSPS Baseline at
   [`packages/evidentia-core/src/evidentia_core/catalogs/data/international/osps-baseline.oscal.json`](../packages/evidentia-core/src/evidentia_core/catalogs/data/international/osps-baseline.oscal.json)
   (added in v0.10.6 Phase 1 / commit C1).
-- SOC 2 Type I + second-maintainer onboarding milestones:
+- What v1.0 requires, and why OpenSSF Best Practices Gold is not part of it:
   [`docs/v1.0-transition.md`](v1.0-transition.md).
 - Security policy (CVD + GHSA Private Vulnerability Reporting):
   [`SECURITY.md`](../.github/SECURITY.md) + [`.well-known/security.txt`](../.well-known/security.txt).

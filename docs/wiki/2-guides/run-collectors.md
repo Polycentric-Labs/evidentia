@@ -55,9 +55,11 @@ overrides, this profile fixes the public GitHub destination and refuses redirect
 - **Ingest or convert OCSF** — pull third-party OCSF findings *in* (`collect ocsf`)
   or push Evidentia findings *out* to an OCSF bundle (`collect convert`).
 
-Every credentialed collector is **read-only by design**. The SQL adapters even run
-a write-privilege probe on first connect and emit an `EVIDENTIA-WRITE-PRIV-DETECTED`
-finding (mapped to NIST AC-6) if they find more access than they should have.
+The credentialed collectors only read from the source system, with one exception.
+The SQL adapters run a write-privilege probe on first connect and emit an
+`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if they find more
+access than they should have. For PostgreSQL and MySQL, that probe creates a
+temporary table.
 
 ## The credential model (read this first)
 

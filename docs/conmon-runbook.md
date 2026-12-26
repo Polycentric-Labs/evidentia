@@ -1,8 +1,8 @@
 # CONMON Cycle Calendar Operator Runbook
 
 > Status: **shipped v0.9.0 P3** (read-only cycle-calendar library +
-> CLI). Live-trigger daemon (`evidentia conmon watch`) reserved for
-> v1.0.
+> CLI). The live-trigger daemon (`evidentia conmon watch`) followed in
+> v0.9.3.
 
 Continuous Monitoring (CONMON) is the federal-compliance discipline
 of recurring assessment + reporting cycles per the framework's
@@ -426,9 +426,10 @@ both API endpoints:
 The text output stops after 20 file names. Evidence is dated in UTC, so without
 `--today` everything up to the current day in UTC counts.
 
-## Future work
+## The daemon
 
-The CONMON live-trigger daemon (`evidentia conmon watch`)
-is reserved for v1.0. It will run continuously, monitor the state
-file for updates, and emit due/overdue events without operator
-polling. v0.9.0 ships the read-only library + polling CLI only.
+Since v0.9.3, `evidentia conmon watch` runs continuously, re-reads the
+state file at an interval that you set, and emits due/overdue events
+without operator polling. The
+[deployment guide](conmon-daemon-deployment.md) covers systemd, launchd
+and Windows.

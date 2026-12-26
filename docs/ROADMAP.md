@@ -1,6 +1,6 @@
 # Evidentia roadmap
 
-**Last updated: 2026-12-01; v0.13.3 (third day-N rebuild) shipped.**
+**Last updated: 2026-12-25; the v0.14 cycle is open (current release v0.13.3).**
 
 > **Engineering practices**, how Evidentia is built, tested, and shipped (the
 > PR-flow + merge-queue gate, atomic releases, supply-chain integrity, and the
@@ -21,7 +21,7 @@ Every version heading carries a status word:
 |---|---|
 | `SHIPPED` | Release content has a matching `## [X.Y.Z]` block in [`CHANGELOG.md`](../CHANGELOG.md). |
 | `PLANNED` | The single open cycle. Exactly one may exist, and its intro must link an on-disk plan under [`releases/plans/`](releases/plans/). |
-| `RESERVED` | Scoped but not open. No work is committed against it yet. |
+| `RESERVED` | Scoped, but not the open cycle. Preparatory work for it may land in the open cycle. |
 
 The same script also asserts that nothing marked `PLANNED` or `RESERVED` has
 actually shipped, and that a `PLANNED` umbrella contains no `SHIPPED` entries.
@@ -78,45 +78,92 @@ leads with the CLI.
 Validated via a structured research pass (multi-model fleet + a primary-source survey of
 comparable tools + a 3-way adversarial validation).
 
-## v1.0 - Federal compliance shipped + API stability - PLANNED
+## v1.0 - Federal compliance shipped + API stability - RESERVED
 
-**The next planned cycle**, following preparation of the v0.13.0 release
-content. This planning status does not authorize implementation, reviewer
-outreach, tags or publication. The trajectory decision recorded in
-[`v0.13-plan.md`](releases/plans/v0.13-plan.md) moves feature expansion ahead
-of convergence: v1.0.0 tags when the feature surface is built out and
-hardened, so the API-stability freeze freezes something whole. No locked
-external clock forces v1.0 to come sooner; the plan verified that rather than
-assuming it. Content here is unchanged and stays CONVERGE, not expand. Full
-plan: [`v1.0-prep-plan.md`](releases/plans/v1.0-prep-plan.md): execute the
-freeze-candidate register into `api-stability.md`;
-execute the `Finding`/`SecurityFinding` rename via the three-step
-non-breaking plan (the schema title stays `SecurityFinding` through
-`ConfigDict(title=…)`); settle the review protocol's open questions; cut
-the frozen `v1.0.0-rc.N` candidate; reviewer outreach (its own explicit
-gate); the review loop; the three scheduled v1.0.0 removals in the final
-rc; then `v1.0.0` as a re-tag of the final reviewed tree.
+v1.0 is scoped and not open. Its prerequisites are built in v0.14 and v0.15, and
+it freezes the public surface after an outside review of a release candidate. It
+ships when its acceptance gates are met, so this roadmap gives no date for it.
 
-See [`docs/v1.0-transition.md`](v1.0-transition.md) for the full
-narrative. v1.0 combines Candidate A (federal-compliance theme
-accepted by domain expert) and Candidate B (public API contract
-frozen). Acceptance gates include: domain-expert walk-through
-completed, 1+ external operator validation, API stability docs
-published, deprecation calendar, OpenSSF Gold tier (if achievable),
-signed MCP tool output attested under its real name (`SignedToolOutput`,
-shipped v0.9.7/v0.9.8; formerly mislabelled "cryptographic CIMD
-signatures"), and pre-release-review PROCEED-CLEAN.
-Post-v1.0 packaging and distribution direction is tracked outside this
-public roadmap.
+The order of work comes from
+[`v1.0-prep-plan.md`](releases/plans/v1.0-prep-plan.md):
 
-**Recorded operator walkthrough (before reviewer outreach, added 2026-09-08):**
-once the frozen `v1.0.0-rc.N` candidate exists, an agent drives the CLI and the
+1. Write the decisions of the [freeze register](v1.0-freeze-candidates.md) into
+   [`api-stability.md`](api-stability.md).
+2. Cut the first candidate, `v1.0.0rc1`. It already contains the removals that
+   the [deprecation calendar](deprecation-calendar.md) schedules for v1.0.0.
+3. Send the review pack to the reviewers. This is a step of its own and needs
+   the maintainer's explicit approval.
+4. Fix what the review finds. A change to reviewed behavior or artifacts makes
+   the next candidate, `v1.0.0rcN`.
+5. Release `v1.0.0` after a check that it differs from its last candidate only
+   in version text and generated files.
+
+[`v1.0-transition.md`](v1.0-transition.md) holds the acceptance gates, among them
+a walk-through by a domain expert, a run by an independent operator, the
+published stability contract and deprecation calendar, signed MCP tool output
+under its real name (`SignedToolOutput`, shipped v0.9.7/v0.9.8; formerly
+mislabeled "cryptographic CIMD signatures"), and a clean pre-release review.
+OpenSSF Gold is not a gate.
+[`v1.0-review-protocol.md`](releases/plans/v1.0-review-protocol.md) holds the
+rules of the outside review.
+
+New catalogs, collectors and emitters wait for the 1.x minor releases.
+
+**Recorded operator walkthrough (before the review pack is sent, added
+2026-09-08):** once a `v1.0.0rcN` candidate exists, an agent drives the CLI and the
 web console end to end on the maintainer's machine under computer use, narrating
 each step for the maintainer as it goes, and the session is captured as demo
 videos that travel with the review pack next to the scenario pack in
 [`v1.0-review-protocol.md`](releases/plans/v1.0-review-protocol.md). The
 maintainer watches live and interrupts; nothing is published from the recording
-without a separate decision.
+without a separate decision. This walkthrough is the maintainer's own and does
+not count as the run by an independent operator.
+
+## v0.15 - Freeze groundwork - RESERVED
+
+v1.0 locks the public surface. v0.15 decides everything that the lock would
+hold, and adds checks that prove it. Full plan:
+[`v0.15-plan.md`](releases/plans/v0.15-plan.md).
+
+- **Identifiers and names**: OSCAL namespaces and the signing predicate are
+  written on `evidentiagrc.com`, the finding class is called `Finding`, and a
+  deprecation warning reaches the person who runs the command.
+- **The MCP contract**: annotations on all 15 tools, a typed result for
+  `verify_signed_artifact`, one error vocabulary, and a list of supported
+  protocol revisions and transports that stays outside the freeze.
+- **Decided surfaces**: a register marks every public surface as frozen or
+  provisional. Until it marks them, the results of the other MCP tools stay
+  outside the contract.
+- **Checks**: contract snapshots in CI, and a check that a final release differs
+  from its last candidate only in version text.
+- **For reviewers and operators**: the complete acceptance kit, a statement of
+  what 1.x supports and for how long, and regulatory notes that say how certain
+  each date is.
+
+## v0.14 - Secure defaults, honest results and release machinery - PLANNED
+
+**The open cycle, opened 2026-12-25.** Whoever runs Evidentia, or audits what it
+produced, can trust its defaults and its answers. Full plan:
+[`v0.14-plan.md`](releases/plans/v0.14-plan.md).
+
+- **Defaults and answers**: a server that other machines can reach refuses
+  callers who have not authenticated, nobody is an administrator by default,
+  every collection leaves a record of what it could not read, each exit code has
+  one meaning, and a check that did not run never reports PASS.
+- **Repairs that change a contract or a default**: role checks on the commands
+  that change data, the governance actor taken from the authenticated caller, and
+  tighter rules for outgoing requests, proxies, POA&M states and concurrent
+  writes.
+- **Platforms**: Python 3.15, and a gap-analysis GitHub Action that works on a
+  clean runner.
+- **Release machinery**: release candidates, stored data from earlier releases as
+  test fixtures, a first acceptance kit, a register of version caps, corrected
+  instructions for verifying the container, and no open dependency or code
+  quality alerts.
+
+The cycle adds no catalogs, collectors or emitters. The v0.13 plan had sketched
+more of them for v0.14 to v0.16; they moved to the 1.x minor releases on
+2026-12-25.
 
 ## v0.13 - The shared spine and the correctness debt - SHIPPED
 
@@ -396,6 +443,11 @@ shipped in v0.11.0 carry the ratified disposition above.
   practice-delta pass (next 2026-10-01). Full verdict + adopt-time
   touchpoint list: `docs/releases/plans/v0.11-plan.md` §Wave 1.
   OSCAL-emitting v0.11 work proceeds on 1.2.1.
+  **Update 2026-12-25:** the verdict stands, and Evidentia keeps emitting 1.2.1.
+  OSCAL has since published v1.2.3 (2026-08-07). compliance-trestle 5.2.2, its
+  newest release (2026-12-08), still sets `OSCAL_VERSION` to 1.2.1 and accepts
+  only 1.2.0 and 1.2.1. Reading documents of the newer patch versions is v0.15
+  work ([`v0.15-plan.md`](releases/plans/v0.15-plan.md)).
 - **`evidentia incident emit --format dora-art-17`** (DoraIncident
   Pydantic record + `classify_dora()` per RTS 2024/1772 Art. 8 +
   Art. 9; auto-POA&M creation for 4h/24h/72h/1-month reporting

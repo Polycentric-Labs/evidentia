@@ -37,25 +37,34 @@ from the audit log alone (no Evidentia state required).
 
 ### 1.2 Collector blind-spots disclosure
 
-Each collector ships an explicit `BLIND_SPOTS` list naming
-what it does NOT cover (e.g., AWS Access Analyzer ignores
-custom Trust Policy patterns; Vanta vendor inventory
-defers control-test evidence). The disclosures travel with
-every emitted OSCAL AR so an auditor sees the explicit
-limits of automated coverage inline alongside the findings.
+Most collectors ship an explicit `BLIND_SPOTS` list naming
+what they do NOT cover (e.g., KMS grant chains for AWS
+Access Analyzer, control test results for Vanta). GitHub,
+Entra ID / Microsoft 365, storage retention, enterprise
+retention and incident clocks have no such list. An OSCAL
+AR carries the lists only when a Python caller passes them
+to `gap_report_to_oscal_ar()` as `blind_spots`. The
+`evidentia` command does not do that.
 
 The honesty-by-design posture is a hard requirement for
 3PAO + federal SI use — auditors trust documented gaps more
 than oversold coverage claims.
 
-### 1.3 Read-only collectors
+### 1.3 Collectors read, with one exception
 
-All Evidentia-shipped collectors are read-only. They
-consume credentials (env-driven; never in tool arguments)
-and emit findings; they NEVER mutate the source system.
-The contract is enforced architecturally — the collector
-base class doesn't expose write methods — and verified
-through the per-collector blind-spot disclosures.
+The collectors take credentials from the environment or the
+driver's own credential chain (never from tool arguments),
+read from the source system and emit findings. One test
+writes: the PostgreSQL and MySQL collectors create a
+temporary table to learn whether their login can write.
+v0.14 is planned to make that test opt-in (item V14-12 of
+the [v0.14 plan](releases/plans/v0.14-plan.md)).
+
+The code does not enforce reading only. `BaseSaaSCollector`,
+which the Vanta, Drata, BitSight, SecurityScorecard and
+Google Workspace collectors share, offers GET requests
+only; the other collectors have no common base class. Give
+every collector credentials that can only read.
 
 ## 2. Tamper-evident audit + emit pipeline
 
@@ -168,17 +177,19 @@ execution.
   rendering supply-chain attacks via dependency
   confusion / typosquatting non-viable.
 
-### 3.2 SLSA L3 build provenance
+### 3.2 SLSA build provenance
 
-Every published wheel + container ships SLSA L3 build
-provenance via GitHub Actions OIDC. The provenance
-attestation:
+Every published wheel, source archive and container image has
+signed SLSA build provenance, made in GitHub Actions.
+[GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+SLSA v1.0 Build Level 2 for this kind of attestation. The
+provenance:
 
-- Ties the wheel's SHA-256 to the GitHub commit SHA + the
+- Ties the artifact's SHA-256 to the GitHub commit SHA + the
   workflow run that built it.
-- Surfaces in `pypi-attestations verify pypi` (the
-  canonical PEP 740 verifier) and `gh attestation verify`.
-- Closes the Scorecard "Builds-Reproducible" check.
+- Is checked with `gh attestation verify`. The PEP 740
+  attestation on PyPI is a separate one, which
+  `pypi-attestations verify pypi` checks.
 
 ### 3.3 Container image cosign-signed
 

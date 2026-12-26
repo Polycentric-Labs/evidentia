@@ -121,9 +121,9 @@ Use the GitHub issue templates:
 - **Bug report** — for something that doesn't work as documented
 - **Feature request** — for new functionality or behavior changes
 
-For questions, use GitHub Discussions rather than issues. For
-**security issues, see the section above** — never use the bug
-report template for vulnerabilities.
+For questions, open an issue too; a blank one is fine. For
+**security issues, see the section above**. Never use the bug report
+template for vulnerabilities.
 
 ## License
 

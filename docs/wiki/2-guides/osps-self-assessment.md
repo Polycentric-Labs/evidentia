@@ -3,7 +3,7 @@
 The [OpenSSF Open Source Project Security (OSPS) Baseline](https://baseline.openssf.org/)
 is a tiered set of security expectations for open-source projects. Evidentia
 ships the OSPS Baseline as a measurable framework *and* uses it on itself: the
-repo carries an [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md)
+repo carries an [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md)
 self-attestation, backed by a CI gate that re-validates every claimed-PASS
 evidence link on every push. This guide explains how that pattern works and how
 to fork it for your own project — measuring your repo against the Baseline with

@@ -326,7 +326,7 @@ For Evidentia today the trade-off lands on exact-version because:
    `bump_version.py`, the file rots within days.
 3. **Container image already carries an end-to-end signature.** The
    image is cosign-signed (keyless OIDC) at
-   `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` and carries a SLSA L3 build
+   `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` and carries a SLSA build
    provenance attestation against its `sha256:` digest. Operators
    verifying the image digest are already confirming that the
    `pip install` produced the expected bytes inside this specific

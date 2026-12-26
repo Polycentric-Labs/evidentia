@@ -53,7 +53,7 @@ Example output using only the bundled catalogs:
 ```text
 Evidentia MCP doctor: PASS
   • MCP SDK: importable
-  • Catalog registry: 106 frameworks loaded
+  • Catalog registry: 107 frameworks loaded
   • MCP server: 15 tools registered
 ```
 
@@ -275,7 +275,7 @@ the envelope tool name or timestamp, outer error flag, unrelated metadata, or
 display content when the structured object is signed. Verify a present signature
 with `verify_tool_output` and consume its authenticated payload. The signing wrapper leaves future custom non-object structured results and
 SDK input-request control flow unsigned. The modern SDK path can carry these
-shapes; legacy schema validation rejects them. The fourteen registered tools
+shapes; legacy schema validation rejects them. The fifteen registered tools
 declare object outputs. See the
 [API contract](../6-project/api-stability.md#mcp-tool-contract).
 
@@ -295,16 +295,20 @@ the live codebase and is authoritative for the exact signatures.
 | 6 | `conmon_next_due` | Compute the next-due date for a single CONMON cadence. |
 | 7 | `conmon_check_state` | Read a state-file + report attention-state per cadence. |
 | 8 | `conmon_health` | Return the CONMON health report for a state-file. |
-| 9 | `gap_analyze_sarif` | Run gap analysis + return the report as a SARIF 2.1.0 log. |
-| 10 | `collect_ocsf` | Ingest OCSF JSON from a local file → SecurityFinding list. |
-| 11 | `tprm_vendor_list` | List every vendor in the local TPRM store. |
-| 12 | `poam_list` | List every POA&M in the local store. |
-| 13 | `verify_signed_artifact` | Verify an OSCAL Assessment Result file's signatures + digests. |
-| 14 | `conmon_series` | Read a cadence evidence series from the local evidence store. |
+| 9 | `conmon_series` | Read a cadence evidence series from the local evidence store. |
+| 10 | `gap_analyze_sarif` | Run gap analysis + return the report as a SARIF 2.1.0 log. |
+| 11 | `collect_ocsf` | Ingest OCSF JSON from a local file → SecurityFinding list. |
+| 12 | `tprm_vendor_list` | List every vendor in the local TPRM store. |
+| 13 | `poam_list` | List every POA&M in the local store. |
+| 14 | `verify_signed_artifact` | Verify an OSCAL Assessment Result file's signatures + digests. |
+| 15 | `get_catalog_native` | Return the exact source bundle for the requested catalog generation. Each client needs an [explicit grant](#grant-native-catalog-reads-explicitly). |
 
-The tool surface is **append-only** within a major version: new tools may be
-added, but existing names, parameters, and return shapes are not removed or
-changed incompatibly before the next major release.
+The tool surface is **append-only**: new tools may be added, but until a major
+version existing tools are not renamed or removed, and their input schemas only
+grow. Results are not part of this promise yet, apart from the models that
+section 1 of the contract freezes. The
+[MCP tool contract](../6-project/api-stability.md#mcp-tool-contract) has the
+full text.
 
 ## What's next
 
@@ -330,8 +334,8 @@ changed incompatibly before the next major release.
   command. Check that `command`/`args` are correct for that host and that
   `evidentia` resolves in the host process's environment (use an absolute path if
   unsure), then restart the host.
-- **`--no-stdio` errors out** — that flag is a removed-in-v1.0 backward-compat
-  shim; use `--transport stdio` (the default) instead.
+- **`--no-stdio` errors out**: that flag is left over from v0.8.0. Choose the
+  transport with `--transport` instead; `stdio` is the default.
 - **CIMD client's `conmon_*` calls are rejected** — the registry predates those
   tools; run `evidentia mcp cimd-migrate <registry> --dry-run`, then apply it.
 

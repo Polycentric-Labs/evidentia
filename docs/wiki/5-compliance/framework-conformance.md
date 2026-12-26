@@ -3,9 +3,9 @@
 There are two different "conformance" questions about Evidentia, and
 they are easy to confuse:
 
-1. **Which frameworks does Evidentia ship catalogs for?** — that is the
-   [Catalog inventory](catalog-inventory.md) (96 catalogs Evidentia
-   helps *you* assess against).
+1. **Which frameworks does Evidentia ship catalogs for?** That is the
+   [Catalog inventory](catalog-inventory.md): the catalogs Evidentia
+   helps *you* assess against.
 2. **Which standards does Evidentia itself conform to, as a software
    project?** — that is *this* page.
 
@@ -14,50 +14,43 @@ This page covers the second question. Everything below is a
 Where a claim is independently checkable (a public badge, a CI gate),
 the link is provided so you can verify it yourself.
 
-## OpenSSF OSPS Baseline — self-attested Maturity 2
+## OpenSSF OSPS Baseline: a self-assessment
 
-Evidentia publishes a per-control conformance attestation against the
+Evidentia publishes a per-control self-assessment against the
 **OpenSSF Open Source Project Security Baseline v2026.02.19** at
-[`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md)
-(repo root).
+[`docs/OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md).
 
-**The attested claim is Maturity 2, with partial Maturity 3.** As of the
-2026-05-27 walk:
+On 2026-05-27 the maintainer walked **64 active assessment-requirements**
+across 41 top-level controls (1 requirement, `OSPS-BR-01.02`, is `Retired`
+upstream and excluded). The verdicts were **57 PASS / 7 HONEST_GAP /
+0 FAIL**:
 
-| Maturity | PASS / Total | Conformance |
-|---|---|---|
-| Maturity 1 | 24 / 24 | 100% |
-| Maturity 2 | 39 / 41 | 95% |
-| Maturity 3 | 55 / 62 | 89% |
+| Maturity | PASS / Total |
+|---|---|
+| Maturity 1 | 24 / 24 |
+| Maturity 2 | 39 / 41 |
+| Maturity 3 | 55 / 62 |
 
-The walk covers **64 active assessment-requirements** across 41
-top-level controls (1 requirement, `OSPS-BR-01.02`, is `Retired`
-upstream and excluded). The aggregate verdict is **57 PASS / 7
-HONEST_GAP / 0 FAIL** — **zero FAIL verdicts**; every non-PASS is
-documented as an HONEST_GAP with a concrete resolution path.
+These are the project's own verdicts. No third party has checked them, and
+they have not been entered on the OpenSSF Best Practices site. Two Maturity 2
+requirements are open, so the project does not claim that level.
 
-### The honest gaps (why Maturity 3 is partial)
+### The gaps
 
-Four of the seven gaps are **structurally unreachable for a
-single-maintainer project** — they require ≥2 unassociated contributors
-(two-person review, formal permission-grant review, etc.) and are tied
-to the SOC 2 Type I segregation-of-duties milestone in
-[`v1.0-transition.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/v1.0-transition.md).
-The other three (CI/CD least-privilege audit, VEX emission, an
-`osv-scanner` PR-blocking gate) have scoped resolution paths on the
-v0.10.7 / v0.11.x roadmap. The full gap table is in the conformance
-document itself.
+Two of the seven gaps need a second person: one maintainer cannot review the
+maintainer's own permission grants or pull requests. Each of the other five
+has a resolution path in the gap table of the document itself.
 
-### What makes the claim honest
+### What the CI gate checks
 
 A GitHub Actions gate,
 [`verify-osps-conformance.yml`](https://github.com/Polycentric-Labs/evidentia/blob/main/.github/workflows/verify-osps-conformance.yml),
-re-validates **every claimed-PASS evidence link** in the conformance
-document on every push to `main`, on every pull request, and on a weekly
-cron. Each evidence link is translated to its GitHub REST API endpoint
-and probed for HTTP 200; any 404 fails the workflow. So the attestation
-cannot silently rot as the codebase evolves — a renamed or deleted
-evidence file breaks CI.
+checks **every evidence link behind a PASS** on every push to `main`, on
+every pull request, and on a weekly cron. Each link is translated to its
+GitHub REST API endpoint and probed for HTTP 200; any 404 fails the workflow.
+A renamed or deleted evidence file therefore breaks CI. The gate does not
+judge whether the evidence meets the control. That part is the maintainer's
+reading.
 
 For the full walkthrough of the OSPS Baseline catalogs, crosswalks, and
 the 16 GitHub conformance-check collector helpers, see the
@@ -71,7 +64,7 @@ this self-attestation pattern for your own project, see
 > open-source project to ship a machine-readable per-control OSPS
 > Baseline conformance attestation paired with a re-validating CI gate.
 
-## OpenSSF Best Practices Badge — Silver
+## OpenSSF Best Practices Badge: Silver
 
 Evidentia holds the **OpenSSF Best Practices Badge at the Silver tier**
 (project [#12724](https://www.bestpractices.dev/projects/12724)). The
@@ -79,14 +72,14 @@ badge is rendered live in the
 [README](https://github.com/Polycentric-Labs/evidentia#readme); click it
 to see the per-criterion answers.
 
-**Gold is structurally blocked, and the project says so plainly.** The
-Gold tier requires "at least two unassociated significant contributors"
-and a "bus factor of 2 or more" — both absolute MUSTs at
-[bestpractices.dev](https://www.bestpractices.dev/en/criteria/2) with no
-exception path. Evidentia is a single-maintainer project, so Gold is
-acknowledged as unreachable until the contributor threshold is met; the
-roadmap ties that to the same organizational milestone as the SOC 2
-Type I program rather than promising a date.
+**The project does not hold Gold.** Three
+[Gold criteria](https://www.bestpractices.dev/en/criteria/2) need more than
+one person: a bus factor of two or more, two unassociated significant
+contributors, and a second person who reviews at least half of all proposed
+changes. The project aims to meet the criteria that one maintainer can meet,
+and some of those are still open. Gold is not a condition for v1.0. The
+[badge page](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/openssf-best-practices-badge.md)
+lists every Gold criterion and where it stands.
 
 ## OpenSSF Scorecard
 
@@ -100,42 +93,39 @@ to the current viewer.
 
 ## Supply-chain attestations (per release)
 
-Evidentia's release pipeline produces, on every tagged release, a set of
-positive supply-chain attestations that map cleanly onto procurement
-frameworks:
+Each tagged release publishes supply-chain evidence that anyone can check:
 
-| Attestation | Standard alignment |
+| Evidence | What it is |
 |---|---|
-| **PEP 740** attestations on every wheel + sdist | Sigstore-signed, Rekor-logged |
-| **Sigstore / cosign** SLSA Provenance v1 on the container | SLSA Build L3 |
-| **CycloneDX 1.7 SBOM** attached to each GitHub Release | NIST SP 800-218 PS.3 / SR controls |
-| **OpenSSF Scorecard 6.5+** | Supply-chain hygiene baseline |
+| **PEP 740** attestations on every wheel + sdist | Sigstore-signed, Rekor-logged, served by PyPI |
+| **cosign** signature on the container image | Keyless Sigstore signing. `cosign verify` checks it, with cosign 3.1.6 or newer and `--new-bundle-format=false` |
+| **SLSA build provenance** for the wheels, sdists, SBOM and container image | SLSA v1.0 Build Level 2, the level that [GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations) for its artifact attestations. `gh attestation verify` checks it |
+| **CycloneDX 1.7 SBOM** attached to each GitHub Release | The components of the release |
 
 Consumer-side recipes to verify each of these yourself are in
-[Project → Verification](../6-project/verification.md). Per the project's
-standing posture, Evidentia has **not** mapped these into a vendor
-questionnaire on this public page beyond the alignment column above;
+[Project → Verification](../6-project/verification.md). For a vendor
+questionnaire,
 [`positioning-and-value.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/positioning-and-value.md)
-§10.4 carries the procurement-ready framing.
+§10.4 has a paragraph and the place to check each claim in it.
 
 ## What Evidentia does NOT claim
 
 To keep this page honest:
 
-- **No third-party audit.** The OSPS Baseline conformance is a
-  self-assessment. A SOC 2 Type I examination for the maintaining entity
-  is referenced as *in progress* in `v1.0-transition.md` with no
-  committed delivery date — it is not a current attestation.
+- **No third-party audit.** The OSPS Baseline work is a self-assessment, and
+  there is no SOC 2 report.
+- **No SLSA Build Level 3.** That level needs a build in an isolated, reusable
+  workflow, which the release does not use.
 - **No NIST 800-53 "compliant" claim.** Evidentia ships NIST 800-53
   catalogs and maps its own release pipeline to specific SSDF / 800-53
   controls in its per-release security reviews, but it does not claim a
   formal 800-53 authorization or ATO.
-- **No OpenSSF Gold.** Blocked by the two-contributor MUST (above).
+- **No OpenSSF Gold.** Three criteria need more than one person (above).
 
 ## See also
 
-- [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md)
-  — the full per-control self-attestation (repo root).
+- [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md):
+  the full per-control self-assessment.
 - [OSPS Baseline mapping](osps-baseline-mapping.md) — the catalogs,
   crosswalks, and conformance-check collectors behind the claim.
 - [Guides → OSPS self-assessment](../2-guides/osps-self-assessment.md) —

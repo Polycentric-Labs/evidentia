@@ -9,14 +9,14 @@ Evidence collectors pull raw signals from source systems (AWS API, GitHub API, P
 ```
                                                 ┌──────────────────────────┐
                                                 │ Bundled framework catalog│
-                                                │ (96 catalogs incl. NIST  │
+                                                │ (107 catalogs incl. NIST │
                                                 │ 800-53 Rev5, FedRAMP,    │
                                                 │ OSPS Baseline, etc.)     │
                                                 └────────────┬─────────────┘
                                                              │
 ┌─────────────┐   ┌──────────────────┐   ┌─────────────────┐ │ ┌────────────────────┐   ┌─────────────────┐
 │  Source     │   │ Evidence         │   │  Gap analyzer   │ │ │ Risk-statement     │   │ Output emitter  │
-│  systems    │──▶│ collectors (14)  │──▶│ (compares       │◀┴▶│ generator (AI;     │──▶│ - OSCAL AR/POA&M│
+│  systems    │──▶│ collectors (19)  │──▶│ (compares       │◀┴▶│ generator (AI;     │──▶│ - OSCAL AR/POA&M│
 │  (AWS, GH,  │   │  - github/osps   │   │  evidence to    │   │ optional via       │   │ - SARIF 2.1.0   │
 │  PG, ...)   │   │  - aws,...       │   │  controls)      │   │ LiteLLM provider)  │   │ - OCSF Compl. + │
 └─────────────┘   └────────┬─────────┘   └─────────────────┘   └────────────────────┘   │   Detection     │
@@ -36,7 +36,7 @@ Evidence collectors pull raw signals from source systems (AWS API, GitHub API, P
 |---|---|---|
 | `evidentia` | CLI orchestration | Top-level Click CLI; routes verbs to per-domain modules. Entry-point package on PyPI. |
 | `evidentia-core` | Foundation | `SecurityFinding` + `ControlGap` + `CrosswalkDefinition` Pydantic models; catalog engine; crosswalk engine; OCSF mapping (`evidentia_core.ocsf`); audit event emitter; GPG-detached OSCAL signing (`evidentia_core.oscal.signing`); WORM evidence store. The single import other packages depend on. |
-| `evidentia-collectors` | Adapters | 15 evidence collectors (AWS, GitHub + GitHub OSPS extension, Postgres, MySQL, Oracle, SQLite, MS-SQL, Snowflake, Databricks, Okta, Google Workspace, Vanta, Drata, BitSight, SecurityScorecard). All emit `SecurityFinding` with full `CollectionContext`. The v0.10.0+ `compliance_status` is set explicitly. |
+| `evidentia-collectors` | Adapters | 19 evidence collectors (AWS, GitHub + GitHub OSPS extension, Postgres, MySQL, Oracle, SQLite, MS-SQL, Snowflake, Databricks, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, Vanta, Drata, BitSight, SecurityScorecard). All emit `SecurityFinding` with full `CollectionContext`. The v0.10.0+ `compliance_status` is set explicitly. |
 | `evidentia-ai` | LLM features (opt-in) | Risk-statement generator + control explainer via LiteLLM (Claude / OpenAI / Anthropic / Bedrock / etc.). DFAH (Determinism, Faithfulness, And Harness) calibration applies. |
 | `evidentia-eval` | Evaluation harness | DFAH calibration corpus + benchmark runner. Extracted to its own package v0.10.5 P9 so the air-gap install posture is preserved (lazy-import contract). |
 | `evidentia-api` | REST + frontend | FastAPI REST endpoints + `evidentia-ui` (TS/JS Vite frontend bundled at wheel-assembly time). |
@@ -49,7 +49,7 @@ Evidence collectors pull raw signals from source systems (AWS API, GitHub API, P
 - **New framework catalog**: drop a YAML in `packages/evidentia-core/src/evidentia_core/catalogs/data/<region>/`; run `scripts/catalogs/regenerate_manifest.py`. See [contributing-a-catalog.md](../5-compliance/contributing-a-catalog.md).
 - **New crosswalk**: drop a JSON in `packages/evidentia-core/src/evidentia_core/catalogs/data/mappings/`. Schema is `CrosswalkDefinition` with optional v0.10.6 `provenance`/`verification`/`verification_note` fields for upstream-attested crosswalks.
 - **New collector**: implement the `BaseCollector` interface in `packages/evidentia-collectors/`. Must emit `SecurityFinding` with full `CollectionContext` + (v0.10.0+) explicit `compliance_status`.
-- **New MCP tool**: add to `packages/evidentia-mcp/src/evidentia_mcp/server.py` using the append-only contract (never remove or change signatures of existing tools through v1.0).
+- **New MCP tool**: add to `packages/evidentia-mcp/src/evidentia_mcp/server.py` using the append-only contract: until a major version, existing tools are not removed or renamed, and their input schemas only grow.
 - **New output format**: implement an emitter in `evidentia_core.gap_analyzer` following the SARIF/OCSF/CycloneDX VEX patterns; expose via `--format`.
 
 ## Design invariants

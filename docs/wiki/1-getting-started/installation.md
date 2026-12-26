@@ -168,5 +168,5 @@ unreachable — is documented in [Guides → Air-gapped install](../2-guides/air
   inter-package versions tightly (e.g. `evidentia-core>=0.10.6,<0.11.0`); mixing
   partial upgrades across the package family can produce unsatisfiable
   resolutions. Upgrade the whole family together: `pip install -U evidentia`.
-- **Still stuck?** See the [FAQ](../6-project/faq.md) or open a
-  [discussion](https://github.com/Polycentric-Labs/evidentia/discussions).
+- **Still stuck?** See the [FAQ](../6-project/faq.md) or open an
+  [issue](https://github.com/Polycentric-Labs/evidentia/issues/new/choose).
