@@ -52,6 +52,27 @@ class PathTraversalError(ValueError):
     """
 
 
+_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _resolve(path: Path) -> Path:
+    """Resolve ``path``, also while another writer creates the folders above it.
+
+    On Windows, ``Path.resolve`` looks a missing path up twice. If its parent folder
+    appears in between, the two answers differ, and Python then keeps the extended
+    form, which starts with two backslashes, a question mark and a backslash. That
+    form is never within a root that is written with a plain drive letter. The folder
+    exists by the next call, so asking again settles it. An answer that stays
+    extended is returned as it is, and the caller refuses it.
+    """
+    resolved = path.resolve(strict=False)
+    for _ in range(2):
+        if str(path).startswith(_EXTENDED_PREFIX) or not str(resolved).startswith(_EXTENDED_PREFIX):
+            break
+        resolved = path.resolve(strict=False)
+    return resolved
+
+
 def validate_within(candidate: Path, safe_root: Path) -> Path:
     """Return ``candidate`` resolved if and only if it is within ``safe_root``.
 
@@ -88,8 +109,8 @@ def validate_within(candidate: Path, safe_root: Path) -> Path:
         If the resolved candidate is not equal to or a descendant of
         the resolved safe root.
     """
-    resolved_candidate = candidate.resolve(strict=False)
-    resolved_root = safe_root.resolve(strict=False)
+    resolved_candidate = _resolve(candidate)
+    resolved_root = _resolve(safe_root)
     if not resolved_candidate.is_relative_to(resolved_root):
         raise PathTraversalError("Path resolves outside the permitted directory.")
     return resolved_candidate

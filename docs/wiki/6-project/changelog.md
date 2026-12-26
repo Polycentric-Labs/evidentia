@@ -782,6 +782,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cadences and records that were left out, and the cadence evidence panel names the records
   that could not be read. Both answers had this information, but the page showed only the
   counts and the verdict, which could read as an all-clear.
+- **On Windows, two writers can start a new store at the same moment.** If one of them created
+  the store's folder while the other was checking its own path, the check could refuse that
+  path as outside the store, and the record was not saved. For evidence, the message said that
+  the lineage ID "would escape store root". The check now asks Windows again. A path that
+  really leads outside is refused as before.
 - **Requirements that vary by class were missing text.** `fedramp-frr-2026` dropped the lists
   and notes that upstream records only per class. `IEC-CSO-IIR` and `IEC-CSO-OIR` ended in
   "for each item:" with nothing after it, `SDR-CSX-KMT` lacked its Class B and Class C lists,

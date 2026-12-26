@@ -49,6 +49,55 @@ def test_accepts_nonexistent_descendant(tmp_path: Path) -> None:
     assert resolved == candidate.resolve()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows resolves a path in two steps")
+def test_accepts_a_path_whose_folder_appears_during_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import ntpath
+
+    store = tmp_path / "new" / "store"
+    final_name = ntpath._getfinalpathname
+
+    def while_another_writer_starts(path: str) -> str:
+        try:
+            return final_name(path)
+        except OSError:
+            store.mkdir(parents=True, exist_ok=True)
+            raise
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname", while_another_writer_starts)
+
+    assert str(validate_within(store / "lineage", store)) == str(store / "lineage")
+
+
+def _resolve_to_extended(monkeypatch: pytest.MonkeyPatch, times: int) -> list[Path]:
+    """Let the first ``times`` calls of ``Path.resolve`` answer in the extended form of Windows."""
+    resolve = Path.resolve
+    calls: list[Path] = []
+
+    def extended(self: Path, strict: bool = False) -> Path:
+        answer = resolve(self, strict=strict)
+        calls.append(self)
+        return Path("\\\\?\\" + str(answer)) if len(calls) <= times else answer
+
+    monkeypatch.setattr(Path, "resolve", extended)
+    return calls
+
+
+def test_asks_again_after_an_extended_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = tmp_path.resolve() / "report.json"
+    _resolve_to_extended(monkeypatch, times=1)
+
+    assert validate_within(tmp_path / "report.json", tmp_path) == expected
+
+
+def test_refuses_a_path_whose_answer_stays_extended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    candidate = tmp_path / "report.json"
+    calls = _resolve_to_extended(monkeypatch, times=3)
+
+    with pytest.raises(PathTraversalError):
+        validate_within(candidate, tmp_path)
+    assert calls == [candidate, candidate, candidate, tmp_path]
+
+
 def test_rejects_dotdot_traversal(tmp_path: Path) -> None:
     safe_root = tmp_path / "store"
     safe_root.mkdir()

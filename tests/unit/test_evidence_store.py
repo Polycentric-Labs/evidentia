@@ -773,8 +773,10 @@ class TestAtomicEvidencePublication:
         monkeypatch.setattr(store_module, "_resolve_auto_mirror_backend", mirror_disabled)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(save, artifact) for artifact in (first, second)]
-            outcomes = [future.result(timeout=15) for future in futures]
-        assert sorted(outcomes) == ["saved", "worm"]
+            errors = [future.exception(timeout=15) for future in futures]
+        # A writer that fails early leaves the other one at the barrier, so show both.
+        assert errors == [None, None]
+        assert sorted(future.result() for future in futures) == ["saved", "worm"]
         destination = store_dir / first.effective_lineage_id / "v1.json"
         assert first_published == [destination.read_bytes()]
         assert len(set(temporary_paths)) == 2
