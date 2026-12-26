@@ -17,7 +17,8 @@ OpenSSF-Scorecard-credited "Fuzzing" vehicle; bare atheris-in-CI is not.
 atheris has **no Windows wheel** — the `fuzz_*.py` harnesses do not
 import or run on Windows. They are syntactically valid Python and are
 exercised in CI by ClusterFuzzLite. The Hypothesis tests encode the same
-invariant and run cross-platform under plain pytest.
+invariant and run cross-platform under plain pytest. atheris has no wheel
+for Python 3.15 either, so a local run needs Python 3.14 or earlier.
 
 ## Harnesses → target parse entry points
 

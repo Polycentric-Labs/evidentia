@@ -1076,7 +1076,7 @@ def test_suite_bound_to_selected_run_cannot_be_an_idle_container(checker: Any, p
     reject(checker, policy, snapshot, "Suite is not")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 def test_windows_native_catalog_steps_follow_reviewed_condition(
     checker: Any, policy: Any, snapshot: ROW, version: str
 ) -> None:
@@ -1088,7 +1088,7 @@ def test_windows_native_catalog_steps_follow_reviewed_condition(
 
 
 @pytest.mark.parametrize("platform", ["ubuntu", "macos"])
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 @pytest.mark.parametrize("outcome", ["skipped", "failure", "cancelled", "neutral", None])
 def test_native_catalog_steps_remain_mandatory(
@@ -1098,7 +1098,7 @@ def test_native_catalog_steps_remain_mandatory(
     reject(checker, policy, snapshot, "Mandatory step not successful")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 @pytest.mark.parametrize(
     "status,outcome",
@@ -1118,7 +1118,7 @@ def test_windows_native_catalog_condition_rejects_failed_or_unfinished_steps(
     reject(checker, policy, snapshot, "Step not successful")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 def test_windows_native_catalog_condition_requires_step_evidence(
     checker: Any, policy: Any, snapshot: ROW, version: str, name: str
@@ -1126,6 +1126,17 @@ def test_windows_native_catalog_condition_requires_step_evidence(
     row = job(snapshot, f"pytest (windows-latest, Python {version})")
     row["steps"] = [item for item in row["steps"] if item["name"] != name]
     reject(checker, policy, snapshot, "Missing source workflow step identities")
+
+
+@pytest.mark.parametrize("suffix", ["", ", Python 3.15"])
+def test_the_ssrf_guard_step_stays_mandatory_without_its_policy_row(
+    checker: Any, policy: Any, snapshot: ROW, suffix: str
+) -> None:
+    name = f"pytest no-extras (collector SSRF guard fidelity{suffix})"
+    guard = "SSRF guard holds with zero drivers"
+    next(row for row in policy["workflow_jobs"] if row["context"] == name)["mandatory_steps"].remove(guard)
+    step(snapshot, name, guard)["conclusion"] = "neutral"
+    reject(checker, policy, snapshot, f"Mandatory step not successful: {name} / {guard}")
 
 
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped", "neutral", None])

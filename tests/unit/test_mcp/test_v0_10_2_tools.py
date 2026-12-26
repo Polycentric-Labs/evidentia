@@ -24,11 +24,12 @@ import pytest
 
 pytest.importorskip("py_ocsf_models")
 
+from evidentia_collectors.ocsf import OCSFIngestError
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.models.common import Severity
 from evidentia_core.models.finding import ComplianceStatus
 from evidentia_mcp.server import EvidentiaMCPServer, build_server
-from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult
 
 FIXTURES_GAP = Path(__file__).resolve().parents[2] / "fixtures"
@@ -130,11 +131,18 @@ def test_collect_ocsf_missing_file_raises(server: EvidentiaMCPServer) -> None:
 
 
 def test_collect_ocsf_invalid_json_raises(server: EvidentiaMCPServer, tmp_path: Path) -> None:
-    bad = tmp_path / "broken.json"
+    bad = tmp_path.resolve() / "broken.json"
     bad.write_text("not valid json", encoding="utf-8")
     fn = _tool_fn(server, "collect_ocsf")
-    with _tool_failure(RuntimeError):  # OCSFIngestError is a RuntimeError
+    with pytest.raises(ToolError) as captured:
         fn(input_path=str(bad))
+    assert not isinstance(captured.value, UnexpectedToolError)
+    assert str(captured.value) == (
+        f"Error executing tool collect_ocsf: {bad} is not valid JSON: Expecting value: line 1 column 1 (char 0)"
+    )
+    refusal = captured.value.__cause__
+    assert refusal is not None
+    assert isinstance(refusal.__cause__, OCSFIngestError)
 
 
 # ── tprm_vendor_list ──────────────────────────────────────────────────

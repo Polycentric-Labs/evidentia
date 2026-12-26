@@ -10,9 +10,11 @@ import json
 from pathlib import Path
 
 import pytest
+from evidentia_core._python_support import missing_release
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
 from evidentia_core.models.gap import GapAnalysisReport, GapSeverity
+from evidentia_core.ocsf import OCSFMappingError
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
@@ -144,6 +146,10 @@ def test_export_all_formats(tmp_path, fmt, ext):
     )
 
     out_path = tmp_path / f"report.{ext}"
+    if fmt == "ocsf-detection" and missing_release("py-ocsf-models"):
+        with pytest.raises(OCSFMappingError, match="no release for Python"):
+            export_report(report, out_path, format=fmt)
+        return
     result = export_report(report, out_path, format=fmt)  # type: ignore[arg-type]
     assert result.exists()
     assert result.stat().st_size > 0

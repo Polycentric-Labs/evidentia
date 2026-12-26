@@ -568,3 +568,38 @@ class TestVexVersionExport:
         assert response.json()["detail"]["error"] == "feature_unavailable"
         assert response.json()["detail"]["format"] == format
         assert len(paths) == 1 and not paths[0].exists()
+
+    @pytest.mark.parametrize(
+        ("running", "advice"),
+        [
+            (
+                (3, 14),
+                "synthetic absence. Install the server's [ocsf] extra (pip install 'evidentia-core[ocsf]') "
+                "to enable OCSF export formats.",
+            ),
+            (
+                (3, 15),
+                "py-ocsf-models has no release for Python 3.15 yet. Use Python 3.14 or earlier for this feature.",
+            ),
+        ],
+    )
+    def test_ocsf_refusal_gives_advice_that_works_on_the_running_python(
+        self,
+        api_client: TestClient,
+        synthetic_vex_report: GapAnalysisReport,
+        monkeypatch: pytest.MonkeyPatch,
+        running: tuple[int, int],
+        advice: str,
+    ) -> None:
+        from evidentia_api.routers import gaps as routes
+        from evidentia_core import _python_support
+        from evidentia_core.ocsf.finding_mapping import OCSFMappingError
+
+        monkeypatch.setattr(_python_support, "_RUNNING", running)
+        monkeypatch.setattr(routes, "export_report", Mock(side_effect=OCSFMappingError("synthetic absence")))
+        response = api_client.post(
+            "/api/gap/export",
+            json={"format": "ocsf", "report": synthetic_vex_report.model_dump(mode="json")},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"]["message"] == f"Format 'ocsf' is unavailable: {advice}"

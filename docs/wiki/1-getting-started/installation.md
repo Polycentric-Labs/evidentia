@@ -9,8 +9,9 @@ install failures.
 
 ## Prerequisites
 
-- Python 3.12 or newer (`python --version` to check). Evidentia targets 3.12+
-  and is tested against the current CPython releases.
+- Python 3.12, 3.13, 3.14 or 3.15 (`python --version` to check). The test suite
+  runs on 3.12, 3.14 and 3.15 for every change, and the container image runs on
+  3.13. On 3.15 two extras are still empty: see [Python 3.15](#python-315).
 - A virtual environment is strongly recommended (`python -m venv .venv` then
   activate it) so Evidentia's dependencies do not collide with system packages.
 
@@ -60,6 +61,26 @@ extras on *that* distribution:
 | `xlsx` | `pip install "evidentia-core[xlsx]"` | Excel (`.xlsx`) output/ingest for the TPRM due-diligence questionnaire generator. |
 
 You can combine extras: `pip install "evidentia[gui,mcp]" "evidentia-core[sigstore,ocsf]"`.
+
+### Python 3.15
+
+Evidentia cannot use two libraries on Python 3.15 yet. The extras that need them
+install without an error there, but leave the library out:
+
+| Extra | Library that is left out | What needs Python 3.14 or earlier |
+| --- | --- | --- |
+| `evidentia-core[ocsf]`, `evidentia-collectors[ocsf]` | `py-ocsf-models` | The `ocsf` and `ocsf-detection` formats of `evidentia gap analyze` and `POST /api/gap/export`; `evidentia collect ocsf` and `POST /api/collectors/ocsf/collect`; `evidentia collect convert` and `POST /api/collectors/convert`; the MCP tool `collect_ocsf` |
+| `evidentia-collectors[snowflake]` | `snowflake-connector-python` | `evidentia collect snowflake` and `POST /api/collectors/snowflake/collect` |
+
+`py-ocsf-models` has no release for Python 3.15. Evidentia supports the Snowflake
+driver below version 5, and none of those releases has a wheel for Python 3.15.
+Installing a newer driver yourself does not help: the collector refuses version 5
+and later on every Python version, because from there on the driver bypasses the
+protection against DNS rebinding.
+
+`evidentia-collectors[all]` leaves out the same two and installs every other
+driver. A feature that needs one of them stops with a message that names the
+library.
 
 ## Step 3 — (Alternative) install with uv
 
@@ -156,14 +177,15 @@ unreachable — is documented in [Guides → Air-gapped install](../2-guides/air
   directory is not on your PATH. Re-activate your virtualenv, or run
   `python -m evidentia.cli.main version`.
 - **`ERROR: ... requires a different Python`** — Evidentia needs Python 3.12+.
-  Check `python --version`; create a 3.12 virtualenv if your system Python is
-  older.
+  Check `python --version`; create a virtualenv with a version from the
+  [prerequisites](#prerequisites) if your system Python is older or newer.
 - **`No module named 'sigstore'` when signing** — `--sign-with-sigstore` needs
   the `[sigstore]` extra: `pip install "evidentia-core[sigstore]"`. In
   air-gapped environments use `--sign-with-gpg` instead (Sigstore needs network
   access to Fulcio + Rekor).
 - **`No module named 'py_ocsf_models'` on an OCSF format** — install the
-  `[ocsf]` extra: `pip install "evidentia-core[ocsf]"`.
+  `[ocsf]` extra: `pip install "evidentia-core[ocsf]"`. On Python 3.15 that extra
+  is empty: see [Python 3.15](#python-315).
 - **Resolver conflicts** — install into a clean virtualenv. Evidentia pins
   inter-package versions tightly (e.g. `evidentia-core>=0.10.6,<0.11.0`); mixing
   partial upgrades across the package family can produce unsatisfiable

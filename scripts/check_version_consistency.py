@@ -467,11 +467,11 @@ def check_requires_python_in_sync(bump: Any) -> list[str]:
     """Assert the root + every ``packages/*/pyproject.toml`` declare an
     IDENTICAL ``requires-python`` string.
 
-    The root cap (litellm's ``<3.14`` transitive ceiling) is sufficient for
+    The root cap (it follows litellm's own ceiling) is sufficient for
     uv workspace RESOLUTION alone (uv workspaces take the intersection of all
     members' ``requires-python``), but the 8 member packages still publish
     their own wheel metadata to PyPI — an open-ended member spec would tell a
-    downstream 3.14 consumer "compatible" right up until the litellm wall at
+    consumer on a newer Python "compatible" right up until the litellm wall at
     install-resolve time. Members are capped to match the root for honest
     published metadata (see root ``pyproject.toml`` for the full rationale).
     This check guards that cap against drift: any member whose

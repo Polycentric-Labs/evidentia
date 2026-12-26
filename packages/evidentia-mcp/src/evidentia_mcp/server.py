@@ -922,7 +922,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 unsupported ``class_uid``, or resolves outside the
                 bound ``--allow-root`` directory.
         """
-        from evidentia_collectors.ocsf import collect_ocsf_file
+        from evidentia_collectors.ocsf import OCSFIngestError, collect_ocsf_file
 
         candidate = Path(input_path).expanduser()
         if resolved_allow_root is not None:
@@ -931,7 +931,11 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"OCSF input file not found: {path}")
-        findings = collect_ocsf_file(path)
+        try:
+            findings = collect_ocsf_file(path)
+        except OCSFIngestError as exc:
+            # The SDK would hide the text of an OCSFIngestError from the client.
+            raise ToolError(str(exc)) from exc
         return [f.model_dump(mode="json") for f in findings]
 
     @server.tool()

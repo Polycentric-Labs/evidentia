@@ -77,6 +77,9 @@
 #                                  inventory block)
 #  20. check_workflow_gate_fidelity (reviewed workflow coverage and enforcing steps)
 #  21. check_gitleaks (CI-pinned scanner and full git-history secret rules)
+#  22. check_version_limits (the version limits match their entries in
+#                                  scripts/version_limits.yaml; a passed
+#                                  review date only warns)
 #
 # All checks run before the hook exits, so the operator sees every
 # failure at once.
@@ -442,6 +445,14 @@ fi
 # 21. Run the same version and full-history secret scan as CI.
 if ! run_check "check_gitleaks" \
     run_py "${SCRIPTS_DIR}/check_gitleaks.py"; then
+    # run_check records the failure for the final verdict.
+    :
+fi
+
+# 22. The version limits match their register. Dates are enforced by the release
+#     gate and version-limits-watch.yml, never here.
+if ! run_check "check_version_limits" \
+    run_py "${REPO_ROOT}/scripts/check_version_limits.py"; then
     # run_check records the failure for the final verdict.
     :
 fi

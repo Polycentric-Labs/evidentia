@@ -11,6 +11,7 @@ import typer
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.ocsf import OCSFMappingError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -451,20 +452,25 @@ def analyze(
     vex_options: dict[str, Any] = {}
     if vex_spec_version is not None:
         vex_options["vex_spec_version"] = vex_spec_version
-    out_path = export_report(
-        report,
-        output,
-        format=format,  # type: ignore[arg-type]
-        findings=findings_list,
-        collection_manifests=[run.manifest for run in runs],
-        vendor_inventory=vendor_list,
-        gpg_key_id=sign_with_gpg,
-        sign_with_sigstore=sign_with_sigstore,
-        sigstore_bundle_path=sigstore_bundle,
-        sigstore_identity_token=sigstore_identity_token,
-        key_sign_path=sign_with_key,
-        **vex_options,
-    )
+    try:
+        out_path = export_report(
+            report,
+            output,
+            format=format,  # type: ignore[arg-type]
+            findings=findings_list,
+            collection_manifests=[run.manifest for run in runs],
+            vendor_inventory=vendor_list,
+            gpg_key_id=sign_with_gpg,
+            sign_with_sigstore=sign_with_sigstore,
+            sigstore_bundle_path=sigstore_bundle,
+            sigstore_identity_token=sigstore_identity_token,
+            key_sign_path=sign_with_key,
+            **vex_options,
+        )
+    except OCSFMappingError as exc:
+        # Without escape() Rich takes the name of the extra, [ocsf], for markup and drops it.
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        raise typer.Exit(code=ExitCode.ERROR) from exc
     console.print(f"[green]Report exported:[/green] [bold]{out_path}[/bold] ({format})")
     if sign_with_gpg:
         sig_path = out_path.with_suffix(out_path.suffix + ".asc")

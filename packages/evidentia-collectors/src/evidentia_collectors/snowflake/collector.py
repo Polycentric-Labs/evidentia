@@ -26,8 +26,10 @@ from __future__ import annotations
 import contextlib
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from importlib import metadata
 from typing import Any
 
+from evidentia_core._python_support import missing_release
 from evidentia_core.audit import (
     CollectionContext,
     CollectionManifest,
@@ -119,6 +121,45 @@ class SnowflakeQueryError(SnowflakeCollectorError):
     """A specific SQL query failed (permission denied, missing view,
     malformed). The collector continues with remaining queries; this
     error is recorded in the manifest's ``errors`` list."""
+
+
+# ── Driver ─────────────────────────────────────────────────────────
+
+# The DNS-rebind pin replaces socket.getaddrinfo. The driver resolves its host
+# through that function up to version 4, and in compiled code from version 5 on.
+_PINNABLE_DRIVER_MAJORS = frozenset({"3", "4"})
+
+
+def _import_driver() -> Any:
+    """Import the driver, but only a version that the DNS-rebind pin covers.
+
+    The cap of the [snowflake] extra cannot ensure that. Another requirement
+    can install a newer driver, and on Python 3.15 the extra leaves out the
+    driver and the cap with it.
+    """
+    advice = missing_release("snowflake-connector-python")
+    try:
+        version = metadata.version("snowflake-connector-python")
+        if str(version).partition(".")[0] not in _PINNABLE_DRIVER_MAJORS:
+            raise SnowflakeCollectorError(
+                f"Evidentia cannot use snowflake-connector-python {version}. "
+                "From version 5 on, the driver looks up its host itself, which "
+                "bypasses Evidentia's protection against DNS rebinding. "
+                + (
+                    advice
+                    or "Install a version below 5 via the [snowflake] extra: "
+                    'pip install "evidentia-collectors[snowflake]"'
+                )
+            )
+        import snowflake.connector
+    except ImportError as e:  # PackageNotFoundError is one too
+        raise SnowflakeCollectorError(
+            advice
+            or "snowflake-connector-python is not installed. "
+            "Install via the [snowflake] extra: "
+            'pip install "evidentia-collectors[snowflake]"'
+        ) from e
+    return snowflake.connector
 
 
 # ── BLIND_SPOTS list ───────────────────────────────────────────────
@@ -393,7 +434,8 @@ class SnowflakeCollector:
 
     Raises:
         SnowflakeCollectorError: if `snowflake-connector-python` is
-            not installed (install via the [snowflake] extra).
+            not installed (install via the [snowflake] extra), or if
+            its version is 5 or later.
     """
 
     def __init__(
@@ -485,14 +527,7 @@ class SnowflakeCollector:
             )
         except SSRFBlockedError as e:
             raise SnowflakeAuthError(str(e)) from e
-        try:
-            import snowflake.connector
-        except ImportError as e:
-            raise SnowflakeCollectorError(
-                "snowflake-connector-python is not installed. "
-                "Install via the [snowflake] extra: "
-                'pip install "evidentia-collectors[snowflake]"'
-            ) from e
+        driver = _import_driver()
 
         kwargs: dict[str, Any] = {
             "account": self._account,
@@ -507,14 +542,14 @@ class SnowflakeCollector:
         if self._role is not None:
             kwargs["role"] = self._role
         # F-V1010-S1: pin the validated resolution through the connector's
-        # connect. snowflake-connector-python uses requests/urllib3, which
-        # resolve via socket.getaddrinfo, so the pin holds across the socket
-        # open. The pin is keyed on the SAME derived
+        # connect. The versions that _import_driver admits use
+        # requests/urllib3, which resolve via socket.getaddrinfo, so the pin
+        # holds across the socket open. The pin is keyed on the SAME derived
         # <account>.snowflakecomputing.com host the guard validated. No-op
         # when validated_ips is empty (opt-out).
         try:
             with pin_resolved_host(account_host, validated_ips):
-                self._connection = snowflake.connector.connect(**kwargs)
+                self._connection = driver.connect(**kwargs)
         except Exception as e:
             raise SnowflakeAuthError(f"Could not connect to Snowflake (driver: {type(e).__name__})") from e
         return self._connection

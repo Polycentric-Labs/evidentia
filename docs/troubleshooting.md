@@ -53,10 +53,11 @@ evidentia --version         # ❌ errors
 **Symptom**: any `evidentia ...` invocation fails immediately with a
 Python-version error.
 
-**Why**: Evidentia requires Python ≥ 3.12. The `pyproject.toml` for
-every published wheel pins `requires-python = ">=3.12"`, so `pip
-install` will refuse to install on 3.11 or older — but if you're
-running from source against a wrong-version venv, the error fires at
+**Why**: Evidentia requires Python 3.12 or later. Every published wheel
+declares its range in `requires-python`, so `pip install` refuses 3.11
+and older, and also a Python that is newer than the last supported one
+(see [Prerequisites](wiki/1-getting-started/installation.md#prerequisites)).
+If you run from source against a wrong-version venv, the error fires at
 import time.
 
 **Fix**: install Python 3.12+ and recreate the virtualenv. On

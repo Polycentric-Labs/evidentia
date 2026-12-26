@@ -141,6 +141,32 @@ Evidentia's releases are designed to be independently verifiable end to end:
   `dhi.io/python:3.13` (Docker Hardened Images) runtime carries only that venv as
   nonroot uid 65532 — no shell, package manager, `curl`, or `gpg` binary. Both base
   images are digest-pinned.
+- **Version limits have a review date.** A cap, an exact pin, an override, a
+  security floor or a tool version in a workflow outlives its reason when nobody
+  looks at it again. `scripts/version_limits.yaml` gives each limit a reason, the
+  event that ends it, the role that checks it and a date. On every pull request
+  `scripts/check_version_limits.py` compares that register with the files. It fails
+  when a limit has no entry, when an entry has no limit, when the two name different
+  versions, and when one of several requirements on a library lacks the bound (an
+  extra, for example, whose bound stands only in `all`). It also fails on a version
+  that only the run knows: write it out, or put it in `env`. A setup-uv step or a
+  release download that names no version counts as `latest`, which needs an entry as
+  well. A date never fails a pull request: the script warns from 14 days before it,
+  and once it has passed, the release gate and the weekly `version-limits-watch.yml`
+  fail until someone has looked. Then either the limit goes, together with its entry,
+  or the entry says why it stays and gets a new date.
+- **What that register leaves out.** Actions pinned by commit: Dependabot moves the
+  ones in the workflows, but it does not look into `.github/actions/gap-analysis`.
+  Lock files, and the caret ranges in `package.json`. Files copied into the
+  repository, such as the terminal player of the UI. The Python versions of the CI
+  jobs, and the dev container. An image that a workflow names without a digest, or a
+  Dockerfile with neither digest nor tag. A tool that an install command takes without
+  a version or as `latest`, such as `uvx twine`, and what an action other than
+  setup-uv takes when a step names no version, such as the newest Codecov CLI. A
+  download from anywhere but a GitHub release, and package managers other than pip,
+  pipx, uv, npm and go. A requirement that comes whole from a variable which only
+  the run knows, that a script takes from a loop or a file, or that follows another
+  one with a marker: the check searches scripts with patterns and does not run them.
 - **Release pipelines regenerate, never reuse.** The container's hash-pinned
   closure is regenerated from scratch inside the release run, against the exact
   wheels the run just built — an existing resolution output is never trusted
@@ -560,7 +586,8 @@ metadata, evaluates it with real version-set containment rather than brittle
 string matching, and opens a single tracking issue proposing the lift when the
 ecosystem is ready — while the lift itself stays human-gated behind a real lock
 trial, because an upstream relaxing its own bound is necessary but not
-sufficient when other transitive gates remain. The same audit applies to every
+sufficient when other transitive gates remain. The other limits have a review date
+in `scripts/version_limits.yaml` for the same reason. The same audit applies to every
 ignore/ceiling rule in the dependency-update config: state the exact class it
 is meant to catch, and verify that class against the tool's actual
 classification of the change, not an assumption about what "major" means.

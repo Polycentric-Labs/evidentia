@@ -20,6 +20,7 @@ from datetime import UTC
 from pathlib import Path
 
 import yaml
+from evidentia_core._python_support import missing_release
 from evidentia_core.gap_analyzer import export_report
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer
 from evidentia_core.gap_analyzer.inventory import load_inventory
@@ -382,15 +383,15 @@ def export(payload: GapExportRequest) -> Response:
             # (py-ocsf-models) is not installed on the server. Surface a
             # 400 with install guidance rather than a 500 — this is an
             # operator-config issue, not a server fault.
+            detail = missing_release("py-ocsf-models") or (
+                f"{exc}. Install the server's [ocsf] extra "
+                "(pip install 'evidentia-core[ocsf]') to enable "
+                "OCSF export formats."
+            )
             raise api_error(
                 400,
                 "feature_unavailable",
-                (
-                    f"Format {fmt!r} is unavailable: {exc}. "
-                    "Install the server's [ocsf] extra "
-                    "(pip install 'evidentia-core[ocsf]') to enable "
-                    "OCSF export formats."
-                ),
+                f"Format {fmt!r} is unavailable: {detail}",
                 format=fmt,
             ) from exc
         except ValueError as exc:

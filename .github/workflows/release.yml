@@ -344,8 +344,8 @@ jobs:
       # for everything (--generate-hashes). The evidentia-* hashes are therefore
       # the LOCAL wheel bytes — the container installs the exact wheels this job
       # is about to publish, with no PyPI-propagation dependency. pip-compile runs
-      # inside the literal image base (python:3.13-slim, NOT 3.14 — litellm
-      # requires-python <3.14) for interpreter parity with the --require-hashes
+      # inside the literal image base (python:3.13-slim, the same as the
+      # Dockerfile's builder) for interpreter parity with the --require-hashes
       # install. --find-links is supplied on the Dockerfile install command (NOT
       # emitted here), so requirements.txt carries no machine-specific path.
       - name: Regenerate hash-pinned requirements.txt from LOCAL wheels
@@ -366,9 +366,10 @@ jobs:
           # Keep the committed .in's deliberate urllib3 security floor (the
           # regen would otherwise silently drop it; the osv-scan below is the
           # backstop, the floor is the defense-in-depth minimum).
-          # filelock>=4.3.0: the same security floor as container-build.yml's
-          # regeneration step (four repository-only filelock advisories that
-          # osv-scanner does not report; see that step's comment).
+          # filelock>=4.3.0 is a security floor for the same reason; see the
+          # comment on container-build.yml's regeneration step. Review dates:
+          # entries container-urllib3 and container-filelock in
+          # scripts/version_limits.yaml.
           printf 'evidentia[gui]==%s\nurllib3>=2.7.0\nfilelock>=4.3.0\n' "${VERSION}" > docker/requirements.in
           # A candidate names the packages behind evidentia[gui] as well. Their ranges
           # begin at this candidate and admit the next one, and not every resolver takes

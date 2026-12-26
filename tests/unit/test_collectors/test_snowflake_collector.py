@@ -20,6 +20,7 @@ from evidentia_collectors.snowflake import (
     SnowflakeCollector,
     SnowflakeCollectorError,
 )
+from evidentia_core import _python_support
 from evidentia_core.audit import CollectionContext, CollectionManifest
 from evidentia_core.models.common import Severity
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus
@@ -324,6 +325,7 @@ class TestImportError:
         import socket
         import sys
 
+        monkeypatch.setattr(_python_support, "_RUNNING", (3, 14))
         monkeypatch.setattr(
             socket,
             "getaddrinfo",
@@ -353,6 +355,144 @@ class TestImportError:
                 sys.modules.pop("snowflake.connector", None)
             else:
                 sys.modules["snowflake.connector"] = saved_connector
+
+    def test_python_without_a_driver_release_gets_the_reason(self, monkeypatch: Any) -> None:
+        """Where the extra installs nothing, the error must not send the user back to it."""
+        import socket
+        import sys
+
+        monkeypatch.setattr(_python_support, "_RUNNING", (3, 15))
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
+        )
+        monkeypatch.setitem(sys.modules, "snowflake", None)
+        monkeypatch.setitem(sys.modules, "snowflake.connector", None)
+        with pytest.raises(SnowflakeCollectorError) as exc_info:
+            SnowflakeCollector(account="acme-prod", user="u", password="p")._ensure_connected()
+        assert str(exc_info.value) == (
+            "Evidentia supports snowflake-connector-python below version 5, and none of those releases "
+            "has a wheel for Python 3.15. Use Python 3.14 or earlier for this feature."
+        )
+
+
+# ── TestDriverVersion ──────────────────────────────────────────────
+
+
+class TestDriverVersion:
+    """The DNS-rebind pin does not cover driver 5.x, so the collector must not connect with it.
+
+    The cap in pyproject.toml cannot promise that: another requirement can bring a newer driver, and
+    on Python 3.15 the marker removes the cap together with the requirement.
+    """
+
+    @staticmethod
+    def _install_stub_driver(monkeypatch: Any, version: str | None) -> list[dict[str, Any]]:
+        """Put a stub driver of ``version`` in place and return the calls of its connect()."""
+        import importlib.metadata
+        import socket
+        import sys
+        import types
+
+        calls: list[dict[str, Any]] = []
+
+        def connect(**kwargs: Any) -> _MockConnection:
+            calls.append(kwargs)
+            return _MockConnection(_baseline_responses())
+
+        installed = importlib.metadata.version
+        package = types.ModuleType("snowflake")
+        package.connector = types.ModuleType("snowflake.connector")  # type: ignore[attr-defined]
+        package.connector.connect = connect  # type: ignore[attr-defined]
+        package.connector.__version__ = version  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "snowflake", package)
+        monkeypatch.setitem(sys.modules, "snowflake.connector", package.connector)  # type: ignore[attr-defined]
+        monkeypatch.setattr(
+            importlib.metadata,
+            "version",
+            lambda name: version if name == "snowflake-connector-python" else installed(name),
+        )
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
+        )
+        return calls
+
+    @pytest.mark.parametrize("running", [(3, 14), (3, 15)])
+    @pytest.mark.parametrize("version", ["5.0.0rc5", "5.4.0", "40.1", None])
+    def test_no_other_version_reaches_connect(
+        self, monkeypatch: Any, version: str | None, running: tuple[int, int]
+    ) -> None:
+        monkeypatch.setattr(_python_support, "_RUNNING", running)
+        calls = self._install_stub_driver(monkeypatch, version)
+        with pytest.raises(SnowflakeCollectorError) as exc_info:
+            SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
+        assert calls == []
+        assert f"Evidentia cannot use snowflake-connector-python {version}." in str(exc_info.value)
+
+    def test_the_ssrf_opt_out_does_not_admit_a_newer_driver(self, monkeypatch: Any) -> None:
+        calls = self._install_stub_driver(monkeypatch, "5.4.0")
+        collector = SnowflakeCollector(account="acme-prod", user="u", password="p", block_private_ips=False)
+        with pytest.raises(SnowflakeCollectorError):
+            collector.test_connection()
+        assert calls == []
+
+    def test_a_driver_without_metadata_does_not_connect(self, monkeypatch: Any) -> None:
+        """Its version cannot be read, so nothing shows that the pin covers it."""
+        import importlib.metadata
+
+        def no_metadata(name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError(name)
+
+        calls = self._install_stub_driver(monkeypatch, "4.8.1")
+        monkeypatch.setattr(importlib.metadata, "version", no_metadata)
+        with pytest.raises(SnowflakeCollectorError):
+            SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
+        assert calls == []
+
+    def test_the_advice_fits_the_running_python(self, monkeypatch: Any) -> None:
+        """The extra replaces a newer driver up to Python 3.14 and leaves it in place on 3.15."""
+        self._install_stub_driver(monkeypatch, "5.4.0")
+        advice = {}
+        for running in [(3, 14), (3, 15)]:
+            monkeypatch.setattr(_python_support, "_RUNNING", running)
+            with pytest.raises(SnowflakeCollectorError) as exc_info:
+                SnowflakeCollector(account="acme-prod", user="u", password="p")._ensure_connected()
+            advice[running] = str(exc_info.value)
+        assert advice[3, 14].endswith('pip install "evidentia-collectors[snowflake]"')
+        assert advice[3, 15].endswith(
+            "none of those releases has a wheel for Python 3.15. Use Python 3.14 or earlier for this feature."
+        )
+
+    def test_the_collector_accepts_what_the_extras_admit(self, monkeypatch: Any) -> None:
+        """The check at run time and the cap in pyproject.toml must not drift apart."""
+        import tomllib
+        from pathlib import Path
+
+        from packaging.requirements import Requirement
+
+        manifest = Path(__file__).resolve().parents[3] / "packages/evidentia-collectors/pyproject.toml"
+        extras = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+        bounds = {
+            requirement.specifier
+            for text in extras["snowflake"] + extras["all"]
+            if (requirement := Requirement(text)).name == "snowflake-connector-python"
+        }
+        assert len(bounds) == 1
+        bound = bounds.pop()
+        for version in ["3.10.0", "3.18.0", "4.0.0", "4.8.1", "4.99.0", "5.0.0", "5.4.0", "6.0"]:
+            with monkeypatch.context() as patch:
+                calls = self._install_stub_driver(patch, version)
+                collector = SnowflakeCollector(account="acme-prod", user="u", password="p")
+                if bound.contains(version):
+                    assert collector.test_connection()["account"]
+                    assert len(calls) == 1, version
+                else:
+                    with pytest.raises(SnowflakeCollectorError):
+                        collector.test_connection()
+                    assert calls == [], version
 
 
 # ── TestLoginHistory ───────────────────────────────────────────────

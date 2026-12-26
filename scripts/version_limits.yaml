@@ -1,0 +1,641 @@
+# The version limits of the repository: why each exists, what ends it, which role
+# checks it, and the date by which someone looks at it again.
+#
+# scripts/check_version_limits.py compares this file with the repository. Its
+# docstring says what counts as a limit and what is left out. A pull request
+# fails when a limit has no entry, when an entry has no limit, or when one of
+# several requirements on a library lacks the bound. A date that has passed only
+# prints a warning there; it fails the release gate and the weekly
+# version-limits-watch.yml.
+#
+# When a date comes up, read `ends`. If the reason still holds, write what you
+# found into `why` and pick a new date near the next event. If it does not,
+# remove the limit and its entry in the same change.
+#
+#   id          a short name; comments next to a limit point to it
+#   limits      name: version, written the way the script prints it. "*" accepts
+#               any version, for a limit whose value another check already owns
+#   where       the files that hold the limit (globs work)
+#   why         the reason
+#   ends        what has to happen before the limit can go
+#   checked_by  a role from GOVERNANCE.md, never a person
+#   review_by   the date
+#
+# Entries are in date order.
+
+entries:
+  - id: trestle-commit
+    limits:
+      compliance-trestle: "source https://github.com/oscal-compass/compliance-trestle/archive/43d36ecb8cc2bddeae8ebca136d02316a4b3b1bd.tar.gz"
+    where: [pyproject.toml]
+    why: >-
+      Development environment only: the OSCAL conformance tests load our output
+      through compliance-trestle. Its 5.2.2 release requires orjson, and orjson
+      has three open advisories with no fixed release: GHSA-x24x-6cph-g679 /
+      CVE-2026-120506 (critical), GHSA-8w9h-qcf8-jg86 / CVE-2026-111182 (high)
+      and GHSA-xx49-6mph-j9xm / CVE-2026-111189 (medium). Upstream removed the
+      dependency in this commit (oscal-compass/compliance-trestle#2479, 13
+      commits after the 5.2.2 tag), so the lock builds that commit and orjson
+      leaves the environment.
+    ends: >-
+      The first compliance-trestle release after 5.2.2 that does not require
+      orjson. Delete the source line, raise the floor in the dev group to that
+      release and re-lock.
+    checked_by: Maintainer
+    review_by: 2027-02-15
+
+  - id: ui-js-yaml
+    limits:
+      js-yaml: ^4.3.2
+    where: [packages/evidentia-ui/package.json]
+    why: >-
+      Build time only. openapi-typescript brings in @redocly/openapi-core, and the
+      locked 1.34.15 pins js-yaml to 4.1.1. Five advisories about parsing that
+      takes too much CPU or memory affect that version. The override covers the
+      first four, up to GHSA-2883-xcg3-v3hh (fixed in 4.3.2). The fifth,
+      GHSA-2xrw-5p2q-h55j (high), also affects the locked 4.3.2 and is fixed in
+      4.3.3. osv-scanner does not report it: on 2026-12-25 only the js-yaml
+      repository listed it.
+    ends: >-
+      Nothing is left to wait for, so this can go before the date.
+      @redocly/openapi-core pins js-yaml 4.3.3 since 1.34.25 (2026-12-08), and
+      openapi-typescript 7.13.0 allows that release (^1.34.6). Re-lock it to
+      1.34.25 or later, because 1.34.20 to 1.34.24 pin 4.3.2, then remove the
+      override together with this entry.
+    checked_by: Maintainer
+    review_by: 2027-02-16
+
+  - id: gap-analysis-default
+    limits:
+      evidentia-core: "<0.8"
+    where: [.github/actions/gap-analysis/action.yml]
+    why: >-
+      The composite action installs evidentia-core in the range that its input
+      evidentia-version names. The default, >=0.7,<0.8, has not changed since
+      2026-04-24, so a workflow that does not set the input gets 0.7.16.
+    ends: >-
+      The default follows the current release, here and in the README of the
+      action. The same change has to install the package evidentia, because the
+      action calls the evidentia command and evidentia-core does not contain it.
+      It does not have to wait for the date.
+    checked_by: Maintainer
+    review_by: 2027-02-17
+
+  - id: uv
+    limits:
+      uv: "0.13.17"
+    where: [.github/workflows/*.yml]
+    why: >-
+      Every workflow that builds or tests uses one uv version, so a new resolver
+      cannot change a result between two runs. uv offers only the Python builds
+      that were out when it was released, so an older pin also decides which
+      Python versions the jobs can test.
+    ends: >-
+      Nothing ends it. A pull request of its own moves every workflow, release.yml
+      included, when an advisory affects this version, when the tests need a newer
+      Python, or when the date comes up.
+    checked_by: Release Engineer
+    review_by: 2027-02-19
+
+  - id: ocsf-python-3.15
+    limits:
+      py-ocsf-models: "python <3.15"
+    where:
+      - pyproject.toml
+      - packages/evidentia-core/pyproject.toml
+      - packages/evidentia-collectors/pyproject.toml
+    why: >-
+      py-ocsf-models 0.10.0 declares requires_python <3.15. pip refuses to
+      install it on Python 3.15, and everything else in the same command with it.
+      With the marker the ocsf extra installs nothing there, and the OCSF
+      functions say why. The mapping itself passed its tests with 0.10.0 on
+      Python 3.15.3 (2026-12-25).
+    ends: >-
+      A py-ocsf-models release that allows Python 3.15. The change is on its main
+      branch since 2026-11-30 (prowler-cloud/py-ocsf-models#321). Remove the
+      markers, the line in evidentia_core/_python_support.py and the notes in the
+      documentation.
+    checked_by: Maintainer
+    review_by: 2027-02-26
+
+  - id: typer
+    limits:
+      typer: "<0.27"
+    where: [packages/evidentia/pyproject.toml]
+    why: >-
+      Minor releases of typer 0.x break callers: 0.26 brought its own copy of
+      click, and the CLI tests and the generated wiki reference had to follow. A
+      new minor gets its own review instead of arriving in a grouped update.
+    ends: >-
+      A review of 0.27 and later against the CLI tests and
+      scripts/wiki/sync_reference.py. Drop the typer rule in
+      .github/dependabot.yml in the same change.
+    checked_by: Maintainer
+    review_by: 2027-03-02
+
+  - id: cosign-signing
+    limits:
+      cosign: v2.6.6
+    where: [.github/workflows/release.yml]
+    why: >-
+      The release job signs the container image with the newest patch release of
+      the 2.6 line. cosign 3 writes signatures in a new format by default, and
+      the published command reads the older one.
+    ends: >-
+      The release signs in both formats (item V15-11 of
+      docs/releases/plans/v0.15-plan.md). Until then take each new 2.6 patch
+      release, which does not have to wait for the date.
+    checked_by: Release Engineer
+    review_by: 2027-03-09
+
+  - id: cosign-recipes
+    limits:
+      cosign: v3.1.6
+    where: [.github/workflows/verify-recipes.yml]
+    why: >-
+      The workflow runs the published verification commands with the oldest cosign
+      that they allow. Releases before 3.1.6 can report success for an image that
+      carries an attestation and no signature (GHSA-8984-84r5-8mvx).
+    ends: >-
+      Nothing ends it. When the commands in docs/verification.md ask for a newer
+      cosign, this version moves with them.
+    checked_by: Release Engineer
+    review_by: 2027-03-09
+
+  - id: container-filelock
+    limits:
+      filelock: ">=4.3.0"
+    where:
+      - docker/requirements.in
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+    why: >-
+      A security floor for a package that the container gets through litellm and
+      huggingface-hub. 4.3.0 is the first release with the fixes for
+      GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh and GHSA-gvhc-qmqx-22pq;
+      GHSA-386w-3w6q-9c53 is fixed in 4.2.12. The GitHub advisory database has had
+      all four since 2026-12-04, so osv-scanner reports any older filelock. The
+      floor keeps pip-compile from selecting one when another package holds
+      filelock back, as some litellm releases up to 1.108.2 did (filelock<4.0).
+      Both workflows write docker/requirements.in before they compile it, so the
+      floor stands in three files.
+    ends: >-
+      litellm or huggingface-hub asks for 4.3.0 or later in every release that the
+      container can get; then the line leaves all three files. Until then raise the
+      floor at the review. Three advisories of low severity from 2026-12-10 stand
+      only in filelock's own repository, so osv-scanner does not report them:
+      GHSA-fc9f-wpf7-548x is fixed in 4.3.3, GHSA-wr33-425q-xc9r and
+      GHSA-57mj-2m8m-5rrq in 4.4.2.
+    checked_by: Release Engineer
+    review_by: 2027-03-11
+
+  - id: container-urllib3
+    limits:
+      urllib3: ">=2.7.0"
+    where:
+      - docker/requirements.in
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+    why: >-
+      A security floor for a package that the container gets through botocore,
+      instructor and requests. 2.7.0 fixes GHSA-mf9v-mfxr-j63j and
+      GHSA-qccp-gfcp-xxvc. Both workflows write docker/requirements.in before they
+      compile it, so the floor stands in three files.
+    ends: >-
+      One of the three asks for a fixed urllib3 in every release that the
+      container can get; then the line leaves all three files. instructor 1.18.0
+      asks for 2.8.0, but evidentia-ai still allows older releases of it. Until
+      then raise the floor at the review: 2.8.0 fixes three more advisories from
+      2026-09-30 (GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g and
+      GHSA-vxq7-64xx-v4gw), which osv-scanner reports.
+    checked_by: Release Engineer
+    review_by: 2027-03-11
+
+  - id: trestle-markdown-python-3.15
+    limits:
+      cmarkgfm: 'override >=2025.10.22 ; python_version < "3.15"'
+    where: [pyproject.toml]
+    why: >-
+      Development environment only. compliance-trestle requires cmarkgfm, whose
+      last release (2025.10.22) has no wheel for Python 3.15, so an install there
+      would need a C compiler. trestle uses it only for its markdown files, which
+      our tests do not touch, so the override leaves it out on Python 3.15.
+    ends: A cmarkgfm wheel for Python 3.15, or a compliance-trestle release without cmarkgfm.
+    checked_by: Maintainer
+    review_by: 2027-03-16
+
+  - id: osv-scanner
+    limits:
+      osv-scanner: v2.4.0
+    where:
+      - .github/workflows/container-build.yml
+      - .github/workflows/post-publish-rescan.yml
+      - .github/workflows/release.yml
+      - .github/workflows/test.yml
+      - .github/workflows/verify-recipes.yml
+    why: >-
+      Five workflows download the scanner and check its SHA-256, so the release
+      gate and the pull request job report the same findings. Version and
+      checksum change together, in all five.
+    ends: Nothing. At each review move to a current release in all five workflows.
+    checked_by: Release Engineer
+    review_by: 2027-03-18
+
+  - id: signxml
+    limits:
+      signxml: "==5.2.0"
+    where: [packages/evidentia-collectors/pyproject.toml]
+    why: >-
+      The InCommon metadata verifier replaces a private hook of signxml (_c14n)
+      and refuses every other version, because a release may change that hook
+      without notice.
+    ends: >-
+      signxml offers the hook as public API. Before that, a move needs the
+      upstream diff read, and the pin, the version gate and its tests changed
+      together. The signxml rule in .github/dependabot.yml goes with the pin.
+    checked_by: Maintainer
+    review_by: 2027-03-23
+
+  - id: pre-commit-hooks
+    limits:
+      markdownlint-cli2: v0.14.0
+      mirrors-prettier: v4.0.0-alpha.8
+      pre-commit-hooks: v5.0.0
+      ruff-pre-commit: v0.17.8
+      yamllint: v1.35.1
+    where: [.pre-commit-config.yaml]
+    why: >-
+      The optional commit hooks run each tool at a fixed tag. No bot moves these
+      tags and CI does not run the hooks, so nobody notices a stale one. ruff has
+      to be the version in uv.lock, because the formatter changes its output
+      between releases. mirrors-prettier is archived, and this is its last tag.
+    ends: >-
+      Nothing. At each review move the tags with pre-commit autoupdate, set ruff to
+      the version in uv.lock and run all hooks once.
+    checked_by: Maintainer
+    review_by: 2027-03-25
+
+  - id: botocore
+    limits:
+      botocore: "==1.43.117"
+    where: [packages/evidentia-collectors/pyproject.toml]
+    why: >-
+      The offline S3 signer uses signing helpers of botocore that were reviewed
+      for this version only. The pin equals SUPPORTED_BOTOCORE_VERSION in
+      retention/_aws_signing.py, and the boto3 floor moves with it.
+    ends: >-
+      The signer no longer needs the helpers; then the boto3 and botocore rules in
+      .github/dependabot.yml go too. A review of a newer botocore changes the
+      pin, the constant, the boto3 floor, the lock and the signer tests together.
+    checked_by: Maintainer
+    review_by: 2027-03-30
+
+  - id: openai
+    limits:
+      openai: "<3.0"
+    where: [packages/evidentia-ai/pyproject.toml]
+    why: >-
+      openai 3.x is out, and litellm and instructor both allow it. evidentia-ai
+      imports its chat completion types for the offline mode, and nobody has
+      tested that with 3.x yet.
+    ends: The offline completion tests pass with openai 3.x. Then raise the bound to <4.0.
+    checked_by: Maintainer
+    review_by: 2027-04-06
+
+  - id: uv-newest
+    limits:
+      uv: latest
+    where: [.github/workflows/uv-pilot-watch.yml]
+    why: >-
+      The workflow asks whether the current uv has taken two features out of
+      preview, so it needs the newest release. It does not sync, build or test
+      the workspace.
+    ends: >-
+      The workflow goes when both features are out of preview.
+    checked_by: Release Engineer
+    review_by: 2027-04-08
+
+  - id: snowflake-4
+    limits:
+      snowflake-connector-python: "<5"
+    where: [packages/evidentia-collectors/pyproject.toml]
+    why: >-
+      The 5.x driver runs its networking in a Rust core. The DNS-rebind pin of
+      the collector replaces socket.getaddrinfo (evidentia_core.network_guard),
+      so it would no longer cover the connection.
+    ends: >-
+      A boundary replay shows that the pin, or a replacement, holds for the 5.x
+      transport. In the same change drop the snowflake rule in
+      .github/dependabot.yml and admit the version in snowflake/collector.py and
+      evidentia_core/_python_support.py.
+    checked_by: Maintainer
+    review_by: 2027-04-13
+
+  - id: snowflake-python-3.15
+    limits:
+      snowflake-connector-python: "python <3.15"
+    where: [packages/evidentia-collectors/pyproject.toml]
+    why: >-
+      No 4.x release has a wheel for Python 3.15 (5.2.0 is the first release that
+      does). With the marker the snowflake extra installs nothing there, and the
+      collector says why. The marker removes the cap of entry snowflake-4 along
+      with the driver, so the collector refuses an installed 5.x itself.
+    ends: >-
+      A 4.x release with a wheel for Python 3.15, or the end of entry
+      snowflake-4. Remove the markers, the line in
+      evidentia_core/_python_support.py and the notes in the documentation.
+    checked_by: Maintainer
+    review_by: 2027-04-13
+
+  - id: atheris-python-3.15
+    limits:
+      atheris: "python <3.15"
+    where: [pyproject.toml]
+    why: >-
+      Development environment only, on Linux. atheris 3.1.0 has wheels for Python
+      3.12 to 3.14 and no source archive. The fuzz harnesses run in
+      ClusterFuzzLite, which brings its own Python.
+    ends: An atheris release with a wheel for Python 3.15.
+    checked_by: Maintainer
+    review_by: 2027-04-20
+
+  - id: zizmor
+    limits:
+      zizmor: "1.26.1"
+    where: [.github/workflows/zizmor.yml]
+    why: >-
+      The workflow audit fails on any finding, and new releases add rules. A
+      fixed version keeps a new rule from failing pull requests that did not
+      touch a workflow.
+    ends: Nothing. At each review move to a current release and settle what it finds.
+    checked_by: Release Engineer
+    review_by: 2027-04-22
+
+  - id: node
+    limits:
+      node: "24"
+    where:
+      - .github/workflows/release.yml
+      - .github/workflows/test.yml
+    why: >-
+      The release builds the web UI with the Node major that the pull request job
+      tests. Node 24 gets security fixes until 2028-04-30.
+    ends: >-
+      The UI builds and passes its tests on Node 26, the long-term release since
+      2026-10-28. Change both workflows and .devcontainer/devcontainer.json together.
+    checked_by: Release Engineer
+    review_by: 2027-04-27
+
+  - id: fuzz-image
+    limits:
+      gcr.io/oss-fuzz-base/base-builder-python: "sha256:bb4b09f7376cd0f2188344e8b293428b8d2ee54c81b596fa0ef1cd7f8b29d1a1"
+    where: [.clusterfuzzlite/Dockerfile]
+    why: >-
+      ClusterFuzzLite builds the fuzz harnesses on the OSS-Fuzz image for Python.
+      The digest is unchanged since 2026-06-24. No bot moves it: Dependabot reads
+      only the Dockerfile in the root folder.
+    ends: >-
+      Nothing. At each review take the current digest and let cflite-pr.yml build
+      and run the harnesses once.
+    checked_by: Maintainer
+    review_by: 2027-04-29
+
+  - id: container-python
+    limits:
+      python: 3.13-slim
+      dhi.io/python: "3.13"
+    where:
+      - Dockerfile
+      - docker/Dockerfile.demo
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+    why: >-
+      The container runs on Python 3.13. The runtime base and the builder that
+      compiles docker/requirements.txt must have the same Python version, and an
+      unreviewed base move broke the container in v0.10.12. Dependabot therefore
+      proposes only new digests, never a new tag.
+    ends: >-
+      A planned move to a newer Python, once the hardened base image exists for
+      it. Change every file listed here, docker/requirements.txt and the
+      base-freshness.yml sentinel together.
+    checked_by: Release Engineer
+    review_by: 2027-05-06
+
+  - id: python-ceiling
+    limits:
+      python: "<3.16"
+    where:
+      - pyproject.toml
+      - packages/*/pyproject.toml
+    why: >-
+      litellm, a hard dependency of evidentia-ai, declares requires_python <3.16
+      since 1.109.0. The bound also keeps uv, and Dependabot with it, from
+      resolving for Python versions that nothing here supports. One such fork had
+      no solution (py-ocsf-models against cryptography): every Dependabot run
+      failed and no dependency pull request could be rebased. uv takes the
+      intersection of requires-python over all workspace members, so the root
+      bound governs the workspace, and check_version_consistency.py keeps the
+      packages equal to it. Write a plain comparator, not ~=, which breaks the
+      graph Dependabot builds (dependabot-core#14883).
+    ends: >-
+      litellm allows Python 3.16; python-ceiling-watch.yml opens an issue when it
+      does. Lift the bound only after uv lock and uv sync pass on that Python,
+      and go through the python entries of this register. Python 3.16 has its
+      first beta on 2027-05-04.
+    checked_by: Maintainer
+    review_by: 2027-05-11
+
+  - id: pip-tools
+    limits:
+      pip-tools: "==7.6.1"
+    where:
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+      - scripts/bump_version.py
+    why: >-
+      pip-compile writes the hash-locked docker/requirements.txt, and two runs
+      must write the same file. scripts/check_requirements_drift.py uses the same
+      version (PIP_TOOLS_VERSION), and a test compares all four places.
+    ends: >-
+      Nothing. At each review move the two workflows and the two scripts to a
+      current release together.
+    checked_by: Release Engineer
+    review_by: 2027-05-18
+
+  - id: gitleaks
+    limits:
+      gitleaks: v8.30.1
+    where: [.github/workflows/secret-scan.yml]
+    why: >-
+      The secret scan is a required check and reads the whole history, so its
+      rules must not change between two runs. The pre-push hook
+      (scripts/pre_push/check_gitleaks.py) requires the same version, and
+      docs/pre-push-gate.md names it.
+    ends: >-
+      Nothing. At each review move to a current release: version and checksum in
+      the workflow, and the version in the documentation.
+    checked_by: Release Engineer
+    review_by: 2027-05-25
+
+  - id: cue
+    limits:
+      cue: v0.17.0
+    where: [.github/workflows/verify-osps-conformance.yml]
+    why: >-
+      cue checks .github/security-insights.yml against the vendored OpenSSF
+      schema (v2.2.0) in a required check. The download is verified by SHA-256.
+    ends: >-
+      Nothing. At each review move to a current release, together with the
+      vendored schema if OpenSSF has published a newer one.
+    checked_by: Release Engineer
+    review_by: 2027-05-27
+
+  - id: ocsf-minor
+    limits:
+      py-ocsf-models: "<0.11.0"
+    where:
+      - pyproject.toml
+      - packages/evidentia-core/pyproject.toml
+      - packages/evidentia-collectors/pyproject.toml
+    why: >-
+      py-ocsf-models is before 1.0, so a minor release may change the models that
+      findings are mapped to.
+    ends: >-
+      The OCSF mapping and round-trip tests pass with the next minor release.
+      Then raise the bound by one minor in all three files.
+    checked_by: Maintainer
+    review_by: 2027-06-01
+
+  - id: pypi-attestations
+    limits:
+      pypi-attestations: "==0.0.29"
+    where: [.github/workflows/verify-recipes.yml]
+    why: >-
+      The weekly run of the published verification recipes checks all eight
+      wheels with it. It is before 1.0 and has changed its output before.
+    ends: Nothing. At each review move to a current release and run the workflow once.
+    checked_by: Release Engineer
+    review_by: 2027-06-03
+
+  - id: httpcore
+    limits:
+      httpcore: "==1.0.9"
+    where: [packages/evidentia-collectors/pyproject.toml]
+    why: >-
+      The registry and release-cadence collectors put their own network backend
+      under httpcore, so that each connection goes only to an address they have
+      checked. A different transport needs a boundary replay first
+      (docs/designs/enterprise-retention-collector-design.md).
+    ends: >-
+      Nothing. A newer release needs its diff read, the replay, and the pin and
+      tests changed together. 1.0.9 is the newest release so far.
+    checked_by: Maintainer
+    review_by: 2027-06-08
+
+  - id: dependabot-rules
+    limits:
+      boto3: ignore major minor patch
+      botocore: ignore major minor patch
+      dhi.io/python: ignore major minor
+      httpcore: ignore major minor patch
+      mcp: ignore major
+      python: ignore major minor
+      signxml: ignore major minor patch
+      snowflake-connector-python: ignore major
+      typer: ignore >=0.27
+    where: [.github/dependabot.yml]
+    why: >-
+      Each rule keeps Dependabot from proposing a version that another entry holds
+      back: botocore (boto3 as well), container-python, httpcore, next-major (mcp),
+      signxml, snowflake-4 and typer. Without the rules such a proposal blocked its
+      whole group, ended the update job with an error or broke the container.
+    ends: >-
+      A rule goes in the same change as the limit it belongs to. At the review
+      check that each rule still has one.
+    checked_by: Release Engineer
+    review_by: 2027-06-10
+
+  - id: next-major
+    limits:
+      click: "<9.0"
+      compliance-trestle: "<6.0"
+      httpx: "<1.0"
+      litellm: "<2.0"
+      mcp: "<3.0"
+      pydantic: "<3.0"
+    where:
+      - pyproject.toml
+      - packages/evidentia/pyproject.toml
+      - packages/evidentia-ai/pyproject.toml
+      - packages/evidentia-core/pyproject.toml
+      - packages/evidentia-mcp/pyproject.toml
+    why: >-
+      Each bound is the next major release, which none of these libraries has
+      published. A major release gets a review of its own instead of arriving in
+      a re-lock or a grouped update. For mcp that review covers the protocol, the
+      scopes, signing and the transport.
+    ends: The library publishes that major release and its review passes. Then raise its bound.
+    checked_by: Maintainer
+    review_by: 2027-06-15
+
+  - id: osps-pyyaml
+    limits:
+      pyyaml: "==6.0.3"
+    where: [.github/workflows/requirements/verify-osps-conformance.txt]
+    why: >-
+      pip installs it with --require-hashes in a workflow that has no lock file,
+      so the file names one version and its hashes. Dependabot does not read it.
+    ends: >-
+      Nothing. At each review move to a current release with the command in the
+      head of the file.
+    checked_by: Release Engineer
+    review_by: 2027-06-17
+
+  - id: demo-pyyaml
+    limits:
+      pyyaml: "==6.0.2"
+    where: [docker/demo/requirements.txt]
+    why: >-
+      The demo image adds pyyaml to the signed release with --require-hashes, so
+      the file names one version and its hashes. Dependabot does not read it.
+    ends: >-
+      Nothing. At each review move to a current release with the command in the
+      head of the file.
+    checked_by: Release Engineer
+    review_by: 2027-06-22
+
+  - id: joserfc
+    limits:
+      joserfc: "constraint >=1.7.6"
+    where: [pyproject.toml]
+    why: >-
+      A security floor for a package the lock does not contain at the moment. It
+      came in through moto[all]; the dev group now asks for moto[s3,sts], so
+      nothing resolves it. The line stays because a constraint adds no package
+      and never reaches the metadata of a published wheel, while a test that
+      mocks another AWS service could bring joserfc back. A re-lock that would
+      then select an older release fails. 1.7.6 is the newest fix across the
+      published advisories: GHSA-wphv-vfrh-23q5 / CVE-2026-48990 (fixed in
+      1.6.7), GHSA-gg9x-qcx2-xmrh (1.6.8), GHSA-jpxq-7h8p-2q76 (1.7.5) and
+      GHSA-9pg5-8c7x-5hfx (1.7.6). moto 5.2.7 still asks only for joserfc>=0.9.0
+      (checked 2026-12-25).
+    ends: moto raises its own floor to 1.7.6 or later.
+    checked_by: Maintainer
+    review_by: 2027-06-25
+
+  - id: own-packages
+    limits:
+      evidentia: "*"
+      evidentia-*: "*"
+    where:
+      - packages/*/pyproject.toml
+      - docker/requirements.in
+    why: >-
+      The eight packages are released together, so each asks its siblings for the
+      same minor version, and the container installs one exact release.
+      scripts/bump_version.py rewrites these lines and
+      check_version_consistency.py checks them, so this entry does not repeat the
+      value.
+    ends: The packages get separate release cycles.
+    checked_by: Release Engineer
+    review_by: 2027-06-30

@@ -117,6 +117,10 @@ For every release (patch / minor / major):
 - [ ] Regenerate and review the npm lock in an isolated checkout. Reuse qualified
       dependencies only within their recorded scope.
 - [ ] Run `scripts/check_version_consistency.py`.
+- [ ] Run `scripts/check_version_limits.py --enforce-dates`. The tag-time `gate` job
+      runs the same command and stops the release when a review date in
+      `scripts/version_limits.yaml` has passed. Read its warnings too: a date up to 14
+      days away can pass before the tag.
 - [ ] **At Pydantic major-version upgrades** (v0.9.5 F-V94-S11 INFO):
       audit the AI-gov idempotency body-hash. The hash is computed
       via `hashlib.sha256(json.dumps(model.model_dump(mode="json"),

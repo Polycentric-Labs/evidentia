@@ -505,7 +505,7 @@ def check_steps(
                 errors.append("Missing source workflow step identities: " + job["name"])
     skipped: set[str] = set()
     if run["path"] == TEST and job["name"].startswith("pytest ("):
-        match = re.fullmatch(r"pytest \((ubuntu|macos|windows)-latest, Python 3\.(12|14)\)", job["name"])
+        match = re.fullmatch(r"pytest \((ubuntu|macos|windows)-latest, Python 3\.(12|14|15)\)", job["name"])
         if not match:
             errors.append("Unreviewed pytest matrix: " + job["name"])
         elif match[1] == "ubuntu":
@@ -518,7 +518,7 @@ def check_steps(
             skipped |= NATIVE_CATALOG_STEPS
         if not {LINUX, NONLINUX, CODECOV} <= by_name.keys():
             errors.append("Missing pytest branch evidence: " + job["name"])
-    if run["path"] == TEST and job["name"] == "pytest no-extras (collector SSRF guard fidelity)":
+    if run["path"] == TEST and job["name"].startswith("pytest no-extras ("):
         required.add("SSRF guard holds with zero drivers")
     if run["path"] == CONTAINER and job["name"] == "Build + smoke test":
         relevance = "Determine whether container-relevant paths changed"

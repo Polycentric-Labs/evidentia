@@ -6,8 +6,8 @@ readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# Ceiling tracks the workspace root cap (litellm <3.14) — see root pyproject.toml for the full rationale + removal trigger; kept in sync by check_version_consistency.py.
-requires-python = ">=3.12,<3.15"
+# The upper bound equals the one in the root pyproject.toml, where a comment gives the reason and the removal trigger. check_version_consistency.py keeps them equal.
+requires-python = ">=3.12,<3.16"
 keywords = ["grc", "compliance", "evidence-collection", "aws", "databricks", "github", "okta", "google-workspace", "snowflake", "sql", "tprm", "vendor-risk", "vanta", "drata", "bitsight", "securityscorecard"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: System :: Systems Administration",
     "Typing :: Typed",
 ]
@@ -76,12 +77,16 @@ databricks = ["databricks-sdk>=0.30"]
 # collector's DNS-rebind pin (a patched socket.getaddrinfo in
 # evidentia_core.network_guard) would no longer cover the connection. A
 # transport change needs a boundary replay before this cap moves.
-snowflake = ["snowflake-connector-python>=3.10,<5"]
+# The marker: no release below 5 has a wheel for Python 3.15. There the extra is
+# empty, and the collector says why (evidentia_core._python_support holds the same
+# version). The marker also removes the cap, so the collector checks the version of
+# the installed driver itself (_PINNABLE_DRIVER_MAJORS in snowflake/collector.py).
+snowflake = ["snowflake-connector-python>=3.10,<5 ; python_version < '3.15'"]
 # v0.10.1: OCSF JSON ingestion (Prowler, AWS Security Hub). Wraps
 # evidentia_core.ocsf (which lazy-imports py-ocsf-models). Mirrored
 # under [ocsf] so `pip install 'evidentia-collectors[ocsf]'` Just Works
 # — same operator-facing pattern as [aws] / [github] / etc.
-ocsf = ["py-ocsf-models>=0.9.0,<0.11.0"]
+ocsf = ["py-ocsf-models>=0.9.0,<0.11.0 ; python_version < '3.15'"]
 # v0.13 V13-05: Nessus v2 XML scan-export ingestion. defusedxml closes XXE /
 # entity-expansion attacks from an untrusted scan export — mirrors the [ocsf]
 # extra's operator-facing pattern (`pip install 'evidentia-collectors[scan]'`).
@@ -96,8 +101,8 @@ all = [
     "pyodbc>=5.0",
     "oracledb>=4.0.2",
     "databricks-sdk>=0.30",
-    "snowflake-connector-python>=3.10,<5",
-    "py-ocsf-models>=0.9.0,<0.11.0",
+    "snowflake-connector-python>=3.10,<5 ; python_version < '3.15'",
+    "py-ocsf-models>=0.9.0,<0.11.0 ; python_version < '3.15'",
     "defusedxml>=0.7.1",
     "signxml==5.2.0",
 ]

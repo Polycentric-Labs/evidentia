@@ -16,9 +16,12 @@ reason (driver-not-installed or connection-refused), and that's the point.
 
 from __future__ import annotations
 
+import sys
+import types
 from typing import Any
 
 import pytest
+from evidentia_core._python_support import missing_release
 
 # A literal IP host avoids DNS entirely, so these tests never touch the
 # network for the refusal path. 169.254.169.254 is the canonical
@@ -391,6 +394,15 @@ class TestSnowflakeSSRF:
         to raise a sentinel so no real socket opens — reaching it proves
         the guard was bypassed, and the wrapped error is NOT the SSRF
         refusal."""
+        if missing_release("snowflake-connector-python"):
+            # The guard is ours and must hold on every Python version, so empty
+            # modules stand in for a driver that cannot be installed on this one.
+            package = types.ModuleType("snowflake")
+            package.connector = types.ModuleType("snowflake.connector")
+            package.connector.connect = None
+            monkeypatch.setitem(sys.modules, "snowflake", package)
+            monkeypatch.setitem(sys.modules, "snowflake.connector", package.connector)
+            monkeypatch.setattr("importlib.metadata.version", lambda _name: "4.8.1")
         import snowflake.connector
         from evidentia_collectors.snowflake import (
             SnowflakeAuthError,

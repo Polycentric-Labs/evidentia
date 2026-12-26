@@ -27,9 +27,9 @@ Scopes
   ``wiki_reference_drift`` + ``wiki_api_docs_drift``). This is the set the
   pre-push hook and the push/PR ``consistency.yml`` enforce on every change.
 * ``full`` — ``consistency`` PLUS the heavyweight gates
-  (``pytest`` + ``mypy`` + ``ruff`` + ``ruff_format`` + ``osv`` + ``parity``). This is
-  the set the tag-time ``gate`` job runs before any artifact is
-  published.
+  (``pytest`` + ``mypy`` + ``ruff`` + ``ruff_format`` + ``osv`` + ``parity``)
+  and ``version_limit_dates``. This is the set the tag-time ``gate`` job runs
+  before any artifact is published.
 
 ``full`` is a strict superset of ``consistency`` by construction (it is
 the consistency tuple extended with the heavy checks), so a tag that
@@ -179,6 +179,12 @@ _CONSISTENCY_CHECKS: tuple[Check, ...] = (
         "workflow_gate_fidelity",
         ("python", "scripts/check_workflow_gate_fidelity.py"),
     ),
+    # The version limits match their entries in scripts/version_limits.yaml. A
+    # review date only warns here.
+    Check(
+        "version_limits",
+        ("python", "scripts/check_version_limits.py"),
+    ),
 )
 
 # The heavyweight gates, appended to the consistency tuple to form
@@ -195,6 +201,9 @@ _FULL_ONLY_CHECKS: tuple[Check, ...] = (
     # too heavy for the pre-push consistency scope, and parity.yml
     # already gives per-push early signal.
     Check("parity", ("python", "scripts/check_parity.py")),
+    # Full-only because a date that passes overnight must not stop an unrelated
+    # pull request. version-limits-watch.yml runs the same command every week.
+    Check("version_limit_dates", ("python", "scripts/check_version_limits.py", "--enforce-dates")),
 )
 
 # scope name -> ordered checks. ``full`` is ``consistency`` + the heavy

@@ -70,6 +70,34 @@ jobs:
       - name: SSRF guard holds with zero drivers
         run: uv run --locked pytest tests/unit/test_collectors/test_collector_ssrf_guard.py::TestSQLCollectorsSSRF tests/unit/test_collectors/registries/test_base_imports.py -q
 
+  # The same guard on Python 3.15. It is a job of its own because a matrix would
+  # rename the check above, which main requires. It also shows that a base install
+  # works on 3.15 without the libraries that have no release for it.
+  no-extras-smoke-315:
+    name: pytest no-extras (collector SSRF guard fidelity, Python 3.15)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.17"
+
+      - name: Set up Python
+        run: uv python install 3.15
+
+      - name: Sync workspace WITHOUT optional extras
+        env:
+          EVIDENTIA_SKIP_FRONTEND_BUILD: "1"
+        run: uv sync --locked --all-packages
+
+      - name: SSRF guard holds with zero drivers
+        run: uv run --locked pytest tests/unit/test_collectors/test_collector_ssrf_guard.py::TestSQLCollectorsSSRF tests/unit/test_collectors/registries/test_base_imports.py -q
+
   test:
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
@@ -77,10 +105,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # Both the 3.12 and the 3.14 legs are required checks on main: the 3.14
-        # legs were promoted in the ruleset on 2026-09-06 after three green
-        # main runs (v0.13, V13-22 follow-through).
-        python-version: ["3.12", "3.14"]
+        # The ruleset on main decides which checks a merge needs. It lists the
+        # 3.12 and the 3.14 legs; the 3.14 legs joined it on 2026-09-06 after
+        # three green main runs. The 3.15 legs run on every pull request too,
+        # but do not block a merge until the maintainer adds them there (and to
+        # `baseline` in .github/verification-policy.json).
+        python-version: ["3.12", "3.14", "3.15"]
 
     steps:
       - name: Checkout
@@ -114,6 +144,8 @@ jobs:
         # so the extras MUST be installed or those tests error with
         # ModuleNotFoundError. Matches the mypy job's --all-extras closure
         # (the CI-vs-local gate-fidelity gap that surfaced at v0.10.10).
+        # Python 3.15 has no release of the snowflake 4.x driver or of
+        # py-ocsf-models yet, so the extras leave those two out there.
         env:
           EVIDENTIA_SKIP_FRONTEND_BUILD: "1"
         run: uv sync --locked --all-extras --all-packages

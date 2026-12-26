@@ -116,7 +116,7 @@ def filesystem_facts(directory):
 
 def coverage_tracer_names(active, version):
     require(active is not None and not active.config.branch, "Normal statement coverage is required")
-    require(version in {(3, 12), (3, 14)}, "Unsupported coverage interpreter")
+    require(version in {(3, 12), (3, 14), (3, 15)}, "Unsupported coverage interpreter")
     tracers = [type(tracer).__name__ for tracer in active._collector.tracers]
     expected = "CTracer" if version == (3, 12) else "SysMonitor"
     require(tracers and all(name == expected for name in tracers), "Coverage tracer changed")

@@ -63,7 +63,7 @@ def witness():
     return module
 
 
-@pytest.mark.parametrize("version,name", [((3, 12), "CTracer"), ((3, 14), "SysMonitor")])
+@pytest.mark.parametrize("version,name", [((3, 12), "CTracer"), ((3, 14), "SysMonitor"), ((3, 15), "SysMonitor")])
 def test_native_coverage_accepts_only_the_required_tracer_type(version, name):
     guard = witness().coverage_tracer_names
     tracer = type(name, (), {})
@@ -75,6 +75,9 @@ def test_native_coverage_accepts_only_the_required_tracer_type(version, name):
         active._collector.tracers = invalid
         with pytest.raises(RuntimeError, match="Coverage tracer changed"):
             guard(active, version)
+    active._collector.tracers = [tracer()]
+    with pytest.raises(RuntimeError, match="Unsupported coverage interpreter"):
+        guard(active, (3, 16))
     active.config.branch = True
     with pytest.raises(RuntimeError, match="Normal statement coverage"):
         guard(active, version)
