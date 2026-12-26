@@ -32,11 +32,12 @@ def _patterns() -> list[str]:
 
 
 def _replace_command(root: Path, name: str, body: str) -> None:
-    """Put a stand-in for one command in front of the PATH that _run uses."""
-    command = root / "bin" / name
-    command.parent.mkdir(exist_ok=True)
-    command.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8", newline="\n")
-    command.chmod(0o755)
+    """Let the script call a function where it would call one command.
+
+    A file at the front of the PATH is not enough. The bin/bash.exe of Git for Windows
+    puts the folders of Git before it, and the script then runs the real command.
+    """
+    (root / "commands.sh").write_text(f"{name}() {{\n{body}\n}}\n", encoding="utf-8", newline="\n")
 
 
 def _run(root: Path, paths: tuple[str, ...], *, script: Path = _SCRIPT, label: str = "scan") -> int:
@@ -64,7 +65,8 @@ def _run(root: Path, paths: tuple[str, ...], *, script: Path = _SCRIPT, label: s
             "UV_PYTHON": sys.executable,
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PATH": f"{root / 'bin'}{os.pathsep}{environment['PATH']}",
+            # Bash reads this file before the script. Without a replaced command there is none.
+            "BASH_ENV": (root / "commands.sh").as_posix(),
         }
     )
     process = subprocess.run(
@@ -135,7 +137,7 @@ def test_a_file_that_cannot_be_scanned_blocks_the_commit(tmp_path: Path) -> None
     """grep exits 1 for no match and higher when it fails. An overloaded machine once made that pass as clean."""
     (tmp_path / "public.txt").write_text(_patterns()[0] + "\n", encoding="utf-8")
     _replace_command(tmp_path, "grep", "exit 2")
-    assert _run(tmp_path, ("public.txt",)) != 0
+    assert _run(tmp_path, ("public.txt",)) == 2
     assert b"public.txt" in (tmp_path / "scan.stderr").read_bytes()
 
 
