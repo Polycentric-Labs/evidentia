@@ -265,7 +265,7 @@ the cadence it satisfies through `metadata.cadence_slug` (the same
 convention `KsiPersistenceCycle.cadence_slug` uses for KSI evidence).
 `conmon series <slug>` reads every artifact whose `metadata.cadence_slug`
 equals `slug` and whose `collected_at` falls inside the window
-(`evidentia_core.evidence_store.iter_artifacts`), then asserts the
+(`evidentia_core.conmon.evidence.read_series_evidence`), then asserts the
 series (`evidentia_core.conmon.series.assert_series`).
 
 **Verdict vocabulary.** The assertion reports exactly one of:
@@ -349,14 +349,18 @@ holds, not what was performed.
     "window_end": "2026-07-20T23:59:59.999999Z",
     "tolerance_days": 2,
     "observations": [
-      {"collected_at": "2026-06-01T09:00:00Z", "lineage_id": "ef2450dd-...", "version": 1, "source_system": "nessus"}
+      {"collected_at": "2026-06-01T09:00:00Z", "lineage_id": "ef2450dd-...", "version": 1, "source_system": "nessus", "newer_version_unreadable": false}
     ],
     "gaps": [
       {"after": "2026-06-15T09:00:00Z", "before": "2026-06-29T09:00:00Z", "days": 14, "allowed_days": 9, "boundary": false}
     ],
-    "verdict": "gapped"
+    "verdict": "gapped",
+    "excluded_observations": 0,
+    "unreadable_files": []
   },
-  "description": "Cadence evidence for pci-dss-11-6-1-weekly: 5 observations between 2026-06-01 and 2026-07-20. 2 gaps; the widest is 14 days after 2026-06-15 against an allowed 9. Verdict: gapped. A gap-free dated series is evidence of cadence and nothing more; the counts are what the evidence store holds, not what was performed."
+  "description": "Cadence evidence for pci-dss-11-6-1-weekly: 5 observations between 2026-06-01 and 2026-07-20. 2 gaps; the widest is 14 days after 2026-06-15 against an allowed 9. Verdict: gapped. A gap-free dated series is evidence of cadence and nothing more; the counts are what the evidence store holds, not what was performed.",
+  "unreadable_records": 0,
+  "unreadable_files": []
 }
 ```
 
@@ -365,17 +369,22 @@ platform user-data directory. `--since`/`--until` default to a
 `--lookback-days`-wide window ending today (default 365 days, the
 twelve months HITECH §13412 asks for); when only one bound is given,
 the other is filled from that same default window. The exit code follows
-the verdict: 0 for `continuous`, 3 for `gapped`, 4 for `insufficient`. An
+the verdict: 0 for `continuous`, 3 for `gapped`, 4 for `insufficient`.
+`continuous` exits 4 as well when a record that may belong to the series
+[could not be read](#evidence-that-the-checks-cannot-use). An
 unknown cadence slug, a malformed date and a window with `--until` before
 `--since` exit 2.
 `--emit-findings <path>` writes a JSON array holding the
-`SecurityFinding` a `gapped` or `insufficient` verdict produces (an
-empty array for `continuous`), ready for the same exporters (OCSF,
-SARIF, gap-report embedding) every other Evidentia finding uses.
+`SecurityFinding` a `gapped` or `insufficient` verdict produces, ready for
+the same exporters (OCSF, SARIF, gap-report embedding) every other Evidentia
+finding uses. The array is empty for `continuous`, unless a record could not
+be read. Then it holds a finding that says so, with the severity (low) and
+the compliance status (unknown) of an `insufficient` series.
 
 REST parity: `POST /api/conmon/series` takes the same slug/window/
 tolerance fields in its JSON body and returns
-`{"series": ..., "description": ...}`; the server resolves its own
+`{"series": ..., "description": ..., "unreadable_records": ...,
+"unreadable_files": ...}`; the server resolves its own
 evidence store from `EVIDENTIA_EVIDENCE_STORE_DIR` (the request never
 carries a filesystem path). MCP parity: the `conmon_series` tool
 returns the identical shape.
@@ -423,8 +432,29 @@ both API endpoints:
   of a record matters here. An unreadable record gives 4 even if the state file has
   a date for its cadence, because its content is unknown.
 
-The text output stops after 20 file names. Evidence is dated in UTC, so without
-`--today` everything up to the current day in UTC counts.
+Evidence is dated in UTC, so without `--today` everything up to the current day
+in UTC counts.
+
+`conmon series`, its API endpoint and its MCP tool have `unreadable_files` and
+`unreadable_records` as well. The verdict stays what the readable records show. A
+gap still exits 3, but a `continuous` series with an unreadable record exits 4,
+because the missing record may be a correction that takes an observation back.
+These records count for the series of a cadence:
+
+- one with an older version that is linked to the cadence, even if that version
+  cannot be read either. If it can, and its date is in the window, it stays in the
+  series. The table marks it with `*`, and in JSON its `newer_version_unreadable` is
+  true.
+- one whose file still names the cadence, for example because a later release only
+  added a field.
+- one that does not say where it belongs: the file is damaged, and no older version
+  names a cadence.
+
+Other records do not count: those that name only other cadences, and intact files
+that name none. The window makes no difference, because the date in a file that
+cannot be read proves nothing.
+
+The text output of all three commands stops after 20 file names.
 
 ## The daemon
 

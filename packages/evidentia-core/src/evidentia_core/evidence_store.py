@@ -63,7 +63,7 @@ import os
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -604,18 +604,21 @@ class EvidenceLineage:
     unreadable_head: str | None = None
     """``<lineage_id>/v<N>.json`` of the current version, when that file does not load."""
 
+    unreadable_versions: list[str] = field(default_factory=list)
+    """``<lineage_id>/v<N>.json`` of every version that does not load, ascending."""
+
 
 def read_lineage(
     lineage_id: str,
     evidence_store_dir: Path | None = None,
 ) -> EvidenceLineage:
-    """Read a lineage chain, and say when its current version does not load.
+    """Read a lineage chain, and say which of its versions do not load.
 
     A file that does not load is logged and left out of ``versions``, so an
-    older version can end up last. ``unreadable_head`` then names the file
-    that is really the current version. A damaged version that a newer one
-    replaced is only logged. If the lineage directory cannot be listed,
-    ``unreadable_head`` is ``<lineage_id>/``.
+    older version can end up last. ``unreadable_versions`` names every such
+    file, and ``unreadable_head`` the current version if it is one of them.
+    If the lineage directory cannot be listed, ``unreadable_head`` is
+    ``<lineage_id>/`` and no version is named.
 
     Args:
         lineage_id: The lineage identifier (UUID string).
@@ -637,6 +640,7 @@ def read_lineage(
         logger.warning("Skipping evidence lineage %s, which cannot be listed: %s", lineage_dir, exc)
         return EvidenceLineage(versions=[], unreadable_head=f"{canonical_lineage}/")
     versions: list[EvidenceArtifact] = []
+    unreadable_versions: list[str] = []
     unreadable_head: str | None = None
     for path in sorted(paths, key=lambda path: (_version_number(path), path.name)):
         try:
@@ -644,10 +648,15 @@ def read_lineage(
         except Exception as exc:
             logger.warning("Skipping malformed evidence record %s: %s", path, exc)
             unreadable_head = f"{canonical_lineage}/{path.name}"
+            unreadable_versions.append(unreadable_head)
         else:
             unreadable_head = None
     versions.sort(key=lambda a: a.version)
-    return EvidenceLineage(versions=versions, unreadable_head=unreadable_head)
+    return EvidenceLineage(
+        versions=versions,
+        unreadable_head=unreadable_head,
+        unreadable_versions=unreadable_versions,
+    )
 
 
 def list_lineage(
@@ -746,6 +755,9 @@ def iter_artifacts(
     are read as UTC), ``source_system`` equality, and equality on every
     ``metadata`` key given. Results come in lineage-id then version order, not
     time order; callers that need a series sort on ``collected_at``.
+
+    A record that does not load is left out with a logger warning. Use
+    :func:`read_lineage` where the caller has to know about it.
     """
     store_root = get_evidence_store_dir(evidence_store_dir)
     lower = _as_utc(since)

@@ -29,9 +29,10 @@ starting point.
   baseline bundled in v0.2.1 (not the v0.1.x 16-control sample).
 - **`soc2-tsc`** — the Tier-C placeholder stub; demonstrates the
   copyright-aware warning and the `catalog import` override flow.
-- **`eu-gdpr`** — the 30-obligation privacy catalog; demonstrates that
-  `gap analyze` runs against obligation-type catalogs too (not just
-  control-type).
+
+`eu-gdpr` is not in the list, although the GDPR applies to this company. It is
+an obligation catalog, and `gap analyze` compares controls only. Its 30
+obligations are in the file that `evidentia catalog where eu-gdpr` names.
 
 ## Quick start — every v0.3.0 feature
 
@@ -39,7 +40,7 @@ starting point.
 
 ```bash
 cd examples/meridian-fintech-v2
-evidentia doctor                  # 82 frameworks registered
+evidentia doctor                  # installed packages, registered frameworks
 evidentia catalog list --tier A | head -20
 ```
 
@@ -54,7 +55,7 @@ evidentia gap analyze \
   --format json
 ```
 
-Also exported in the four other formats for comparison:
+Three of the other export formats, for comparison:
 
 ```bash
 evidentia gap analyze --inventory my-controls.yaml --output report.md      --format markdown
@@ -95,7 +96,7 @@ evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --format github
 
-# CI gate: exits 3 because the PR opens AU-12 and regresses AC-17 / CP-10
+# CI gate: exits 3 because the PR opens AC-17 and makes CP-10 more severe
 evidentia gap diff \
   --base snapshots/baseline.json --head snapshots/pr-branch.json \
   --fail-on-regression
@@ -136,18 +137,21 @@ evidentia catalog remove soc2-tsc --yes
 
 Every `gap analyze` run writes a canonical snapshot to the user-dir
 store. Then you can generate a risk statement for a single gap without
-re-running analysis or re-specifying `--gaps`:
+re-running analysis or re-specifying `--gaps`. The command looks in the
+newest snapshot. After section 6 that is the report on the licensed SOC 2
+copy, so take the `id` of a gap from `report-soc2-licensed.json`:
 
 ```bash
-# After running gap analyze above, pick a gap ID from the console output:
 evidentia risk generate \
   --context system-context.yaml \
-  --gap-id GAP-0001
+  --gap-id "<id of the gap>"
 ```
 
-If `$ANTHROPIC_API_KEY` / `$OPENAI_API_KEY` / etc. isn't set, the
-pre-flight check emits a clear pointer rather than a cryptic LiteLLM
-auth error. Uses the `llm.model` from `evidentia.yaml` by default.
+For a gap of an older report, name that report too, for example with
+`--gaps snapshots/baseline.json`.
+
+Uses the `llm.model` from `evidentia.yaml` by default, so the API key of
+its provider has to be set, here `$OPENAI_API_KEY`.
 
 ### 8. Plain-English control explanations
 
@@ -180,9 +184,9 @@ classification:
 
 | Control | Base state | PR state | Diff classification |
 |---------|-----------|----------|---------------------|
-| `AC-17` | implemented | partially_implemented | **severity_increased** (regression) |
+| `AC-17` | implemented | partially_implemented | **opened** (regression) |
 | `CP-10` | partially_implemented | not_implemented | **severity_increased** (regression) |
-| `AU-12` | (absent) | not_implemented | **opened** (new gap) |
+| `AU-12` | (absent) | not_implemented | **unchanged** (an absent control is a gap already) |
 | `AU-2` | planned | implemented | **closed** |
 | `AU-6` | not_implemented | partially_implemented | **severity_decreased** |
 | `SI-2` | partially_implemented | implemented | **closed** |

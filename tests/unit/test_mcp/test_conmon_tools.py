@@ -56,8 +56,8 @@ def _save_artifact(
     collected: datetime,
     slug: str = "pci-dss-11-6-1-weekly",
     source: str = "nessus",
-) -> None:
-    """Save one evidence artifact linked to ``slug`` at ``collected``."""
+) -> Path:
+    """Save one evidence artifact linked to ``slug`` at ``collected`` and return its file."""
     artifact = EvidenceArtifact.model_validate(
         {
             "title": f"scan {collected.date().isoformat()}",
@@ -69,7 +69,7 @@ def _save_artifact(
             "metadata": {"cadence_slug": slug},
         }
     )
-    save_evidence(artifact, evidence_store_dir=store)
+    return save_evidence(artifact, evidence_store_dir=store)
 
 
 # ── conmon_list_cadences ───────────────────────────────────────────
@@ -311,6 +311,26 @@ class TestSeries:
         )
         assert result["series"]["verdict"] == "gapped"
         assert len(result["series"]["gaps"]) == 1
+
+    @pytest.mark.parametrize("damaged", [False, True])
+    def test_evidence_that_could_not_be_read_is_named(self, tmp_path: Path, damaged: bool) -> None:
+        store = tmp_path / "store"
+        start = datetime(2026, 6, 1, 9, tzinfo=UTC)
+        records = [_save_artifact(store, start + timedelta(days=offset)) for offset in (0, 3, 7, 14)]
+        if damaged:
+            records[1].write_text("{", encoding="utf-8")
+        result = _invoke_tool(
+            build_server(),
+            "conmon_series",
+            slug="pci-dss-11-6-1-weekly",
+            evidence_store_dir=str(store),
+            since="2026-06-01",
+            until="2026-06-15",
+        )
+        assert result["series"]["verdict"] == "continuous"
+        assert result["unreadable_records"] == int(damaged)
+        assert result["unreadable_files"] == ([f"{records[1].parent.name}/v1.json"] if damaged else [])
+        assert ("could not be read" in result["description"]) is damaged
 
     def test_default_window_used_when_dates_omitted(self, tmp_path: Path) -> None:
         """No store contents + no explicit dates -> a valid (insufficient) result."""

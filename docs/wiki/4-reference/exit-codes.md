@@ -44,7 +44,8 @@ means that the command never exits with that code.
 | `eval stub-smoke` | The determinism rate reaches the threshold. | The rate is below the threshold, or a replay gave a different output. | | |
 | `eval risk-determinism` | Every check that was asked for passed. | The determinism rate is below the threshold, a replay gave a different output, or a claim is not supported by its source clauses. | `--check-faithfulness` could not score a claim for every gap. | The report has no gaps, or there was one sample per gap and nothing else to check. |
 | `conmon check`, `conmon health` | Nothing is overdue. A cycle that is due soon still counts as on time. | A cycle is overdue. | Something was not checked: a cadence that Evidentia does not know, a record in the evidence store that cannot be read, or a cadence whose [stored evidence does not count](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/conmon-runbook.md#evidence-that-the-checks-cannot-use). | No cycle is tracked. |
-| `conmon series`, `conmon release-series` | The series is continuous. | The series has a gap. | There are too few observations to tell. | |
+| `conmon series` | The series is continuous. | The series has a gap. | There are too few observations to tell, or the series is continuous but a record that may belong to it [could not be read](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/conmon-runbook.md#evidence-that-the-checks-cannot-use). | |
+| `conmon release-series` | The series is continuous. | The series has a gap. | There are too few observations to tell. | |
 | `conmon watch` | The daemon was stopped. It reports an overdue cycle as an alert and keeps running. | | | |
 | `poam calendar` | No milestone is overdue. One that is due soon still counts as on time. | A milestone is overdue. | A record in the store could not be read. | The store holds no milestone. |
 | `doctor --check-air-gap` | No row says `REVIEW CONFIG`. | At least one row does. | | |
@@ -167,6 +168,10 @@ several commands exited 0 whatever they found.
 | `gap diff --fail-on-regression` | A regression | 1 | 3 |
 | `gap diff --fail-on-regression` | A head report that leaves out a framework of the base report | 0 | 4 |
 | `gap diff` | A report that does not exist | 2 | 1 |
+| `gap analyze` | A framework whose catalog has no controls in force, or only blank framework names | 0 | 1 |
+| `gap analyze` | An inventory whose `controls` is empty but not a list, such as `{}` | 0 | 1 |
+| `gap analyze` | An OSCAL component definition or a CISO Assistant export with `{}` or an empty text where a list belongs | 0 | 1 |
+| `gap analyze` | A CSV inventory with a line that ends before the control ID, such as a total | 1 | 0 |
 | `oscal verify` | A failed check | 1 | 3 |
 | `oscal verify` | Nothing to check, or every check skipped | 0 | 5 |
 | `oscal verify` | Embedded evidence that cannot be read or was taken out | 0 | 3 |
@@ -192,6 +197,7 @@ several commands exited 0 whatever they found.
 | `conmon check`, `conmon health`, `poam calendar` | Nothing to check | 0 | 5 |
 | `conmon series`, `conmon release-series` | A gap in the series | 0 | 3 |
 | `conmon series`, `conmon release-series` | Too few observations | 0 | 4 |
+| `conmon series` | No gap, but a record that may belong to the series cannot be read | 0 | 4 |
 | `conmon watch` | Alerts without `--alert-dedup-file` | 1 | 2 |
 | `doctor --check-air-gap` | A row to review | 0 | 3 |
 | `mcp doctor` | A missing tool, or no framework | 1 | 3 |

@@ -6,8 +6,6 @@
 #   - Full NIST 800-53 Rev 5 Moderate (287 controls) instead of the 16-control
 #     sample
 #   - SOC 2 TSC stub with a user-imported "licensed copy" demo
-#   - EU GDPR obligation catalog (privacy law applicability for EU customers)
-#   - MITRE ATT&CK Enterprise reference for threat-coverage framing
 #
 # Precedence for every key below: CLI flag > EVIDENTIA_* env var >
 # this file > built-in default.
@@ -18,10 +16,11 @@ system_name: "Meridian Customer Banking Platform"
 # Default framework set for `evidentia gap analyze` when --frameworks
 # is omitted. CLI --frameworks replaces this list entirely (doesn't union).
 # Warning fires if >5 frameworks are listed.
+# Control catalogs only. The GDPR applies to this company too, but eu-gdpr
+# holds obligations, and a gap analysis compares controls.
 frameworks:
   - nist-800-53-rev5-moderate
   - soc2-tsc
-  - eu-gdpr
 
 # LLM defaults for `evidentia risk generate` and `evidentia explain`.
 # $EVIDENTIA_LLM_MODEL / $EVIDENTIA_LLM_TEMPERATURE override this.

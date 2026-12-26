@@ -243,6 +243,54 @@ class TestGapAnalyze:
                 frameworks=["nist-800-53-rev5-moderate"],
             )
 
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    @pytest.mark.parametrize(
+        ("frameworks", "message"),
+        [
+            (
+                ["soc2-tsc", "eu-gdpr"],
+                "Framework 'eu-gdpr' is an obligation catalog. A gap analysis compares controls only, so leave this "
+                "framework out and choose one whose category is 'control'.",
+            ),
+            (["nope"], "Unknown framework 'nope'. Available: "),
+            ([], "Name at least one framework."),
+        ],
+        ids=["obligation catalog", "unknown", "none"],
+    )
+    def test_a_framework_that_cannot_be_used_is_explained_to_the_client(
+        self, tiny_inventory: Path, tool: str, frameworks: list[str], message: str
+    ) -> None:
+        # The SDK passes on the text of a ToolError only. Any other exception
+        # reaches the client as "Error executing tool".
+        with pytest.raises(ToolError) as caught:
+            _invoke_tool(build_server(), tool, inventory_path=str(tiny_inventory), frameworks=frameworks)
+        assert not isinstance(caught.value, UnexpectedToolError)
+        assert str(caught.value).startswith(f"Error executing tool {tool}: {message}")
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    def test_a_catalog_of_the_wrong_shape_is_explained_to_the_client(
+        self, tiny_inventory: Path, tmp_path: Path, tool: str
+    ) -> None:
+        folder = tmp_path / "catalogs"
+        entry = "{id: mine, name: Mine, version: '1', tier: D, category: control, path: mine.json}"
+        (folder / "frameworks.yaml").write_text(f"version: 1\nframeworks:\n- {entry}\n", encoding="utf-8")
+        (folder / "mine.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(ToolError) as caught:
+            _invoke_tool(build_server(), tool, inventory_path=str(tiny_inventory), frameworks=["mine"])
+        assert not isinstance(caught.value, UnexpectedToolError)
+        assert str(caught.value).startswith(f"Error executing tool {tool}: Framework 'mine' cannot be loaded: ")
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    def test_a_bug_in_the_analysis_is_not_shown_to_the_client(
+        self, tiny_inventory: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+    ) -> None:
+        def broken(*args: object) -> float:
+            raise ValueError("a bug")
+
+        monkeypatch.setattr(GapAnalyzer, "_compute_priority", broken)
+        with _tool_failure(ValueError, match=r"^a bug$"):
+            _invoke_tool(build_server(), tool, inventory_path=str(tiny_inventory), frameworks=["soc2-tsc"])
+
 
 class TestGapDiff:
     def test_diff_two_reports_returns_dict(self, tiny_report_paths: tuple[Path, Path]) -> None:

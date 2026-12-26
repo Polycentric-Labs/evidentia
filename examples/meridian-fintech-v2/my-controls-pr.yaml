@@ -8,10 +8,10 @@
 #   • AU-6 moves from not_implemented → partially_implemented  (closed: severity down)
 #   • SI-4 moves from not_implemented → partially_implemented  (closed: severity down)
 #   • AU-2 moves from planned → implemented                    (closed)
-#   • AC-17 moves from implemented → partially_implemented     (regression: opened / sev up)
+#   • AC-17 moves from implemented → partially_implemented     (regression: opened)
 #   • CP-10 moves from partially_implemented → not_implemented (sev up)
 #   • SR-3 moves from partially_implemented → implemented      (closed)
-#   • NEW control added: AU-12 not_implemented                 (opened as a new gap)
+#   • NEW control added: AU-12 not_implemented                 (unchanged: absent, it was a gap already)
 #   • SI-2 moves from partially → implemented                  (closed)
 #
 # Everything else unchanged — demonstrates that unchanged controls

@@ -63,7 +63,7 @@ Honored keys (schema: `evidentia_core.config.EvidentiaConfig`, `packages/evident
 | `llm.model` | `str \| None` | no | `None` | Default LLM model name for `risk generate` (e.g. `claude-sonnet-4-6`). Overridden by `--model` or `$EVIDENTIA_LLM_MODEL`. |
 | `llm.temperature` | `float \| None` | no | `None` | Default LLM temperature for `risk generate` (`0.0`–`2.0`). Overridden by `$EVIDENTIA_LLM_TEMPERATURE`. |
 
-The `llm` block is the nested model `LLMConfig` (`config.py:48`). Both `EvidentiaConfig` and `LLMConfig` set `extra="allow"`, so the field defaults above apply when a key is absent. Note the generated file writes `llm.model: "gpt-4o"` and `llm.temperature: 0.1` — these come from the `init` starter template (`generate_evidentia_yaml`'s `llm_model` / `llm_temperature` defaults), not from the model defaults, which are both `None`.
+The `llm` block is the nested model `LLMConfig` (`config.py:49`). Both `EvidentiaConfig` and `LLMConfig` set `extra="allow"`, so the field defaults above apply when a key is absent. Note the generated file writes `llm.model: "gpt-4o"` and `llm.temperature: 0.1` — these come from the `init` starter template (`generate_evidentia_yaml`'s `llm_model` / `llm_temperature` defaults), not from the model defaults, which are both `None`.
 
 ## `system-context.yaml`
 
@@ -223,7 +223,7 @@ Each entry under `controls` is a `ControlImplementation` (`control.py:28`):
 
 ## How `gap analyze` consumes these
 
-`evidentia gap analyze --inventory my-controls.yaml` loads the inventory through `evidentia_core.gap_analyzer.load_inventory` (`packages/evidentia-core/src/evidentia_core/gap_analyzer/inventory.py:89`), which dispatches on the file extension:
+`evidentia gap analyze --inventory my-controls.yaml` loads the inventory through `evidentia_core.gap_analyzer.load_inventory` (`packages/evidentia-core/src/evidentia_core/gap_analyzer/inventory.py:90`), which dispatches on the file extension:
 
 | Extension | Format | Notes |
 | --- | --- | --- |

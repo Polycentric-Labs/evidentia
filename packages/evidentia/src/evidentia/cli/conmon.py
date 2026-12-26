@@ -71,17 +71,17 @@ from evidentia_core.conmon import (
     migrate_deprecated_slugs,
     next_due,
     read_cadence_evidence,
+    read_series_evidence,
     resolve_secret,
     run_daemon,
     series_to_finding,
     series_verdicts,
 )
 from evidentia_core.conmon.series import (
-    CADENCE_SLUG_METADATA_KEY,
     DEFAULT_LOOKBACK_DAYS,
     SeriesVerdict,
 )
-from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
+from evidentia_core.evidence_store import get_evidence_store_dir
 from evidentia_core.exit_codes import ExitCode, most_important
 from evidentia_core.network_guard import OfflineViolationError
 from evidentia_core.release_cadence._limits import _start_invocation
@@ -1608,16 +1608,18 @@ def conmon_series(
         "--emit-findings",
         help=(
             "Write a JSON array to this path holding the SecurityFinding "
-            "a gapped or insufficient series produces "
-            "(evidentia_core.conmon.series.series_to_finding), or an "
-            "empty array for a continuous series."
+            "of a series that is gapped, insufficient, or continuous without "
+            "all of its evidence, because a record could not be read "
+            "(evidentia_core.conmon.series.series_to_finding). The array is "
+            "empty for every other continuous series."
         ),
     ),
 ) -> None:
     """Assert the cadence evidence series for SLUG over a window.
 
     Reads artifacts linked to SLUG via ``metadata.cadence_slug`` from the
-    evidence store (:func:`evidentia_core.evidence_store.iter_artifacts`)
+    evidence store
+    (:func:`evidentia_core.conmon.evidence.read_series_evidence`)
     inside the resolved window, then asserts the dated series
     (:func:`evidentia_core.conmon.series.assert_series`). The verdict is
     one of ``continuous``, ``gapped``, ``insufficient``, or ``unknown``.
@@ -1627,7 +1629,9 @@ def conmon_series(
     performed.
 
     Exits 0 for ``continuous``, 3 for ``gapped`` and 4 for
-    ``insufficient``. An unknown cadence slug, a malformed date and an
+    ``insufficient``. ``continuous`` exits 4 as well when a stored record
+    that may belong to the cadence could not be read; the output names
+    each such record. An unknown cadence slug, a malformed date and an
     invalid window (``--until`` before ``--since``) exit 2.
     """
     cadence = get_cadence(slug)
@@ -1652,19 +1656,16 @@ def conmon_series(
     window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
     window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
-    store = get_evidence_store_dir(evidence_store)
-    artifacts = iter_artifacts(
-        store,
-        since=window_start,
-        until=window_end,
-        metadata={CADENCE_SLUG_METADATA_KEY: slug},
+    evidence = read_series_evidence(
+        get_evidence_store_dir(evidence_store), slug, window_start=window_start, window_end=window_end
     )
     series = assert_series(
         slug,
-        artifacts,
+        evidence.artifacts,
         window_start=window_start,
         window_end=window_end,
         tolerance_days=tolerance_days,
+        unreadable_files=evidence.unreadable_files,
     )
 
     if emit_findings is not None:
@@ -1672,7 +1673,12 @@ def conmon_series(
         payload = [finding.model_dump(mode="json")] if finding is not None else []
         emit_findings.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
-    exit_code = _SERIES_EXIT_CODES[SeriesVerdict(series.verdict)]
+    exit_code = most_important(
+        [
+            _SERIES_EXIT_CODES[SeriesVerdict(series.verdict)],
+            ExitCode.INCOMPLETE if series.unreadable_files else ExitCode.OK,
+        ]
+    )
 
     if output_json:
         typer.echo(
@@ -1680,18 +1686,18 @@ def conmon_series(
                 {
                     "series": series.model_dump(mode="json"),
                     "description": series.describe(),
+                    "unreadable_records": len(series.unreadable_files),
+                    "unreadable_files": series.unreadable_files,
                 },
                 indent=2,
             )
         )
         raise typer.Exit(code=exit_code)
 
-    verdict_style = {
-        "continuous": "green",
-        "gapped": "red",
-        "insufficient": "yellow",
-        "unknown": "red",
-    }.get(series.verdict, "white")
+    _warn_about_unused_evidence(left_out=[], unreadable=series.unreadable_files)
+
+    # Green is for an all-clear, which a continuous series without all of its evidence is not.
+    verdict_style = {ExitCode.OK: "green", ExitCode.GATE_FAILED: "red"}.get(exit_code, "yellow")
     console.print(
         f"[bold]{series.slug}[/bold]  window "
         f"{series.window_start.date().isoformat()} .. "
@@ -1709,9 +1715,11 @@ def conmon_series(
             obs_table.add_row(
                 obs.collected_at.isoformat(),
                 obs.lineage_id,
-                str(obs.version),
+                f"{obs.version}{'*' if obs.newer_version_unreadable else ''}",
                 obs.source_system,
             )
+        if any(obs.newer_version_unreadable for obs in series.observations):
+            obs_table.caption = "* not the current version, which could not be read"
         console.print(obs_table)
     else:
         console.print("[dim]No observations in the window.[/dim]")

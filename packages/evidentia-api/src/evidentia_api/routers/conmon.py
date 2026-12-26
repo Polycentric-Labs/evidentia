@@ -65,14 +65,14 @@ from evidentia_core.conmon import (
     mark_completed,
     next_due,
     read_cadence_evidence,
+    read_series_evidence,
     series_verdicts,
 )
 from evidentia_core.conmon.daemon import (
     read_daemon_history,
     read_daemon_status,
 )
-from evidentia_core.conmon.series import CADENCE_SLUG_METADATA_KEY
-from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
+from evidentia_core.evidence_store import get_evidence_store_dir
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
@@ -390,6 +390,14 @@ class SeriesRequest(BaseModel):
 class SeriesResponse(BaseModel):
     series: CadenceSeries
     description: str
+    unreadable_records: int = Field(
+        default=0,
+        description="How many stored evidence records that may belong to the cadence could not be read.",
+    )
+    unreadable_files: list[str] = Field(
+        default_factory=list,
+        description="The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.",
+    )
 
 
 @router.post(
@@ -413,7 +421,9 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
     matches ``slug`` inside the resolved window, then asserts the dated
     series (:func:`evidentia_core.conmon.series.assert_series`). A
-    gap-free series is evidence of cadence and nothing more.
+    gap-free series is evidence of cadence and nothing more, and
+    ``continuous`` is an all-clear only when ``unreadable_files`` is
+    empty as well.
     """
     cadence = get_cadence(body.slug)
     if cadence is None:
@@ -439,21 +449,23 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
     window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
-    store = get_evidence_store_dir()
-    artifacts = iter_artifacts(
-        store,
-        since=window_start,
-        until=window_end,
-        metadata={CADENCE_SLUG_METADATA_KEY: body.slug},
+    evidence = read_series_evidence(
+        get_evidence_store_dir(), body.slug, window_start=window_start, window_end=window_end
     )
     series = assert_series(
         body.slug,
-        artifacts,
+        evidence.artifacts,
         window_start=window_start,
         window_end=window_end,
         tolerance_days=body.tolerance_days,
+        unreadable_files=evidence.unreadable_files,
     )
-    return SeriesResponse(series=series, description=series.describe())
+    return SeriesResponse(
+        series=series,
+        description=series.describe(),
+        unreadable_records=len(series.unreadable_files),
+        unreadable_files=series.unreadable_files,
+    )
 
 
 # ── health (v0.9.3 P1.3) ──────────────────────────────────────────

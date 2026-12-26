@@ -9,8 +9,7 @@ committee dashboards.
 
 The base inventory + framework configuration is reused from
 `examples/meridian-fintech-v2/` (48 controls × NIST 800-53 Moderate
-+ SOC 2 + GDPR). Only the cloud-DW + BI-publish steps are new in
-v0.7.8.
++ SOC 2). Only the cloud-DW + BI-publish steps are new in v0.7.8.
 
 > **Read this first**: [`docs/cloud-dw-collectors.md`](../../docs/cloud-dw-collectors.md)
 > + [`docs/bi-integrations.md`](../../docs/bi-integrations.md). They
@@ -29,8 +28,8 @@ Oracle to **Snowflake**, and their data-science team uses
 **Databricks** for model development. The compliance team needs:
 
 1. Read-only evidence collection from both cloud DWs.
-2. Gap analysis against the existing FFIEC + NIST + SOC 2 + GDPR
-   inventory (no inventory rewrite required).
+2. Gap analysis of the existing inventory against NIST 800-53 Moderate +
+   SOC 2 (no inventory rewrite required).
 3. Risk-officer dashboards in Tableau (the CISO + audit-committee
    tool) AND Power BI (the engineering-leadership tool) — same data,
    two platforms, no manual export.

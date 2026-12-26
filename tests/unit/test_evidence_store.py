@@ -305,7 +305,7 @@ class TestListLineage:
 
 
 class TestReadLineage:
-    """``read_lineage`` says when the current version does not load."""
+    """``read_lineage`` names the versions that do not load, and says when the current one is among them."""
 
     @staticmethod
     def _chain(store_dir: Path, length: int) -> tuple[str, Path]:
@@ -320,11 +320,11 @@ class TestReadLineage:
         lineage_id, _ = self._chain(store_dir, 3)
         lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
         assert [a.version for a in lineage.versions] == [1, 2, 3]
-        assert lineage.unreadable_head is None
+        assert (lineage.unreadable_versions, lineage.unreadable_head) == ([], None)
 
     def test_an_unknown_lineage_is_empty(self, store_dir: Path) -> None:
         lineage = read_lineage(str(uuid4()), evidence_store_dir=store_dir)
-        assert (lineage.versions, lineage.unreadable_head) == ([], None)
+        assert (lineage.versions, lineage.unreadable_versions, lineage.unreadable_head) == ([], [], None)
 
     def test_a_malformed_id_is_refused(self, store_dir: Path) -> None:
         with pytest.raises(InvalidEvidenceIdError):
@@ -345,6 +345,7 @@ class TestReadLineage:
             (folder / f"v{version}.json").write_text("{", encoding="utf-8")
         lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
         assert [a.version for a in lineage.versions] == [n for n in range(1, 11) if n not in damaged]
+        assert lineage.unreadable_versions == [f"{lineage_id}/v{n}.json" for n in sorted(damaged)]
         assert lineage.unreadable_head == (f"{lineage_id}/{head}" if head else None)
 
     def test_a_directory_that_cannot_be_listed(self, store_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,7 +359,8 @@ class TestReadLineage:
 
         monkeypatch.setattr(Path, "iterdir", refuse)
         lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
-        assert (lineage.versions, lineage.unreadable_head) == ([], f"{lineage_id}/")
+        assert (lineage.versions, lineage.unreadable_versions) == ([], [])
+        assert lineage.unreadable_head == f"{lineage_id}/"
 
     def test_list_lineage_still_skips_and_logs(self, store_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
         lineage_id, folder = self._chain(store_dir, 2)

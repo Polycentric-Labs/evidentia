@@ -32,7 +32,7 @@ from evidentia_core.oscal.sigstore import (
     SigstoreVerifyError,
     SigstoreVerifyResult,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _BOX = re.compile(f"[{chr(0x2500)}-{chr(0x257F)}]")
@@ -185,9 +185,9 @@ def _save_scan(store: Path, slug: str, collected: datetime, **metadata: Any) -> 
     return save_evidence(artifact, evidence_store_dir=store)
 
 
-def _add_unknown_field(record: Path) -> None:
+def _add_unknown_field(record: Path, **changes: Any) -> None:
     content = json.loads(record.read_text(encoding="utf-8"))
-    record.write_text(json.dumps({**content, "field_of_a_later_release": 1}), encoding="utf-8")
+    record.write_text(json.dumps({**content, "field_of_a_later_release": 1, **changes}), encoding="utf-8")
 
 
 def _name_in_store(record: Path) -> str:
@@ -422,11 +422,118 @@ class TestConmonSeries:
         verdict: str,
         expected: int,
     ) -> None:
-        store = self._store(tmp_path, days)
-        window = ["--since", "2026-06-01", "--until", "2026-06-22"]
-        result = runner.invoke(app, ["conmon", "series", WEEKLY, "--evidence-store", store, *window, *output])
+        result = self._run(runner, self._store(tmp_path, days), *output)
         assert verdict in result.output
         assert result.exit_code == expected, result.output
+
+    @staticmethod
+    def _run(runner: CliRunner, store: str, *extra: str) -> Result:
+        window = ["--since", "2026-06-01", "--until", "2026-06-22"]
+        return runner.invoke(app, ["conmon", "series", WEEKLY, "--evidence-store", store, *window, *extra])
+
+    @staticmethod
+    def _save_unreadable(store: str, kind: str, slug: str = WEEKLY) -> str:
+        """Add a scan of 8 June whose current version cannot be read, and return its name."""
+        from evidentia_core.evidence_store import load_evidence_version, save_evidence
+
+        folder = Path(store)
+        record = _save_scan(folder, slug, datetime(2026, 6, 8, 9, tzinfo=UTC))
+        if kind.startswith("correction"):
+            first = load_evidence_version(record.parent.name, 1, folder)
+            assert first is not None
+            record = save_evidence(first.new_version(description="corrected"), evidence_store_dir=folder)
+        if kind.endswith("damaged"):
+            record.write_text("{", encoding="utf-8")
+        else:
+            _add_unknown_field(record)
+        return _name_in_store(record)
+
+    @pytest.mark.parametrize("kind", ["damaged", "later-release", "correction-damaged", "correction-later-release"])
+    @pytest.mark.parametrize(
+        ("days", "verdict", "expected"),
+        [
+            pytest.param((0, 7, 14, 21), "continuous", 4, id="continuous"),
+            pytest.param((0, 21), "gapped", 3, id="gapped"),
+            pytest.param((), "insufficient", 4, id="insufficient"),
+        ],
+    )
+    def test_evidence_that_cannot_be_read_is_not_an_all_clear(
+        self, runner: CliRunner, tmp_path: Path, days: tuple[int, ...], verdict: str, expected: int, kind: str
+    ) -> None:
+        store = self._store(tmp_path, days)
+        name = self._save_unreadable(store, kind)
+        table = self._run(runner, store)
+        assert f"verdict: {verdict}" in _plain(table.output)
+        assert "1 evidence record(s) could not be read" in _plain(table.output)
+        assert name in _plain(table.output)
+        assert table.exit_code == expected, table.output
+        structured = self._run(runner, store, "--json")
+        payload = json.loads(structured.stdout)
+        assert payload["series"]["verdict"] == verdict
+        assert payload["unreadable_records"] == 1
+        assert payload["unreadable_files"] == [name]
+        assert "could not be read" in payload["description"]
+        assert structured.exit_code == expected
+
+    def test_an_older_version_that_counts_is_not_taken_for_the_current_one(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        store = self._store(tmp_path, (0, 14, 21))
+        name = self._save_unreadable(store, "correction-later-release")
+        table = self._run(runner, store)
+        assert "verdict: continuous" in _plain(table.output)
+        assert _plain(table.output).count("1*") == 1
+        assert "* not the current version" in _plain(table.output)
+        payload = json.loads(self._run(runner, store, "--json").stdout)
+        assert payload["series"]["verdict"] == "continuous"
+        outdated = [o for o in payload["series"]["observations"] if o["newer_version_unreadable"]]
+        assert [(f"{o['lineage_id']}/v{o['version'] + 1}.json", o["collected_at"][:10]) for o in outdated] == [
+            (name, "2026-06-08")
+        ]
+        assert len(payload["series"]["observations"]) == 4
+        assert "older version" in payload["description"]
+
+    def test_an_unreadable_record_of_another_cadence_does_not_matter(self, runner: CliRunner, tmp_path: Path) -> None:
+        store = self._store(tmp_path, (0, 7, 14, 21))
+        self._save_unreadable(store, "correction-damaged", slug=MONTHLY)
+        self._save_unreadable(store, "later-release", slug=MONTHLY)
+        result = self._run(runner, store, "--json")
+        payload = json.loads(result.stdout)
+        assert (payload["unreadable_records"], payload["unreadable_files"]) == (0, [])
+        assert result.exit_code == 0
+
+    def test_a_record_that_left_the_cadence_counts_if_no_version_loads(self, runner: CliRunner, tmp_path: Path) -> None:
+        store = self._store(tmp_path, (0, 7, 14, 21))
+        name = self._save_unreadable(store, "correction-later-release")
+        _add_unknown_field(Path(store, name).with_name("v1.json"))
+        _add_unknown_field(Path(store, name), metadata={"cadence_slug": MONTHLY})
+        result = self._run(runner, store, "--json")
+        payload = json.loads(result.stdout)
+        assert payload["series"]["verdict"] == "continuous"
+        assert (payload["unreadable_records"], payload["unreadable_files"]) == (1, [name])
+        assert result.exit_code == 4
+
+    def test_a_damaged_record_of_another_cadence_does_not_matter_if_no_version_loads(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        store = self._store(tmp_path, (0, 7, 14, 21))
+        name = self._save_unreadable(store, "correction-damaged", slug=MONTHLY)
+        _add_unknown_field(Path(store, name).with_name("v1.json"))
+        result = self._run(runner, store, "--json")
+        payload = json.loads(result.stdout)
+        assert (payload["unreadable_records"], payload["unreadable_files"]) == (0, [])
+        assert result.exit_code == 0
+
+    def test_a_long_list_of_unreadable_records_is_cut_in_the_text_only(self, runner: CliRunner, tmp_path: Path) -> None:
+        store = self._store(tmp_path, (0, 7, 14, 21))
+        names = sorted(self._save_unreadable(store, "damaged") for _ in range(22))
+        text = _plain(self._run(runner, store).output)
+        assert "22 evidence record(s) could not be read" in text
+        assert [name in text for name in names] == [True] * 20 + [False] * 2
+        assert "and 2 more" in text
+        payload = json.loads(self._run(runner, store, "--json").stdout)
+        assert payload["unreadable_files"] == names
+        assert payload["unreadable_records"] == 22
 
     @pytest.mark.parametrize("flag", ["--since", "--until"])
     def test_a_malformed_date_is_a_usage_error(self, runner: CliRunner, tmp_path: Path, flag: str) -> None:

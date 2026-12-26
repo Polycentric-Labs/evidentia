@@ -16,7 +16,7 @@ Budget: ~10 minutes (most of which is reading output).
 
 ```bash
 pip install evidentia==0.3.0        # or later
-evidentia doctor                    # should report 82 frameworks
+evidentia doctor                    # installed packages, registered frameworks
 ```
 
 For the `explain` and `risk generate` steps you'll also need an LLM
@@ -30,8 +30,8 @@ API key in env (one of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
 
 **What it proves**: core gap analysis + PR-level compliance diff +
 user-catalog shadow + config-driven defaults, against a 48-control
-fintech inventory covering 3 frameworks (`nist-800-53-rev5-moderate`,
-`soc2-tsc`, `eu-gdpr`).
+fintech inventory covering 2 frameworks (`nist-800-53-rev5-moderate`,
+`soc2-tsc`).
 
 ```bash
 cd examples/meridian-fintech-v2
@@ -53,8 +53,8 @@ evidentia gap diff \
   --head snapshots/pr-branch.json
 
 # Expect: +1 opened, -3 closed, +1 severity_increased, -2 severity_decreased.
-# The "opened" gap is AU-12 (net-new control). The regression is AC-17
-# (Cloudflare Access config drift) + CP-10 (DR test failed).
+# The "opened" gap is AC-17 (Cloudflare Access config drift). The one
+# whose severity increased is CP-10 (DR test failed).
 
 # 4. PR-comment-ready Markdown
 evidentia gap diff \
@@ -93,8 +93,8 @@ evidentia explain cache where               # shows cache dir
 # evidentia explain cache clear --yes       # if you want to wipe
 
 # 10. Risk statement on a single gap (from persistent gap store)
-# Look at the "priority_score" field in snapshots/baseline.json — pick
-# a gap ID, then:
+# The newest snapshot in the store is the report of step 7. Look at the
+# "priority_score" field in report-csv.json, pick a gap ID, then:
 # evidentia risk generate \
 #   --context system-context.yaml \
 #   --gap-id <GAP-UUID>
@@ -104,9 +104,8 @@ evidentia explain cache where               # shows cache dir
 
 ## Scenario 2 — Acme Healthtech (HIPAA-covered entity)
 
-**What it proves**: multi-HIPAA-rule cross-framework efficiency,
-dotted-section control-ID normalization, obligation-catalog-aware gap
-analysis.
+**What it proves**: multi-HIPAA-rule cross-framework efficiency and
+dotted-section control-ID normalization.
 
 ```bash
 cd examples/acme-healthtech
@@ -159,7 +158,6 @@ evidentia explain control CMMC.L2-3.3.5 --framework cmmc-2-l2
 | HIPAA family (Security+Privacy+Breach) |       |        ✓        |               |
 | CMMC 2.0 L2                      |             |                 |       ✓       |
 | NIST 800-171 Rev 2 parallel      |             |                 |       ✓       |
-| GDPR obligation catalog          |      ✓      |                 |               |
 | NIST-pub vs NIST-OSCAL ID conventions |   ✓   |                 |               |
 | HIPAA dotted-section IDs         |             |        ✓        |               |
 | CMMC prefixed IDs                |             |                 |       ✓       |

@@ -19,8 +19,8 @@ def _save_artifact(
     collected: datetime,
     slug: str = "pci-dss-11-6-1-weekly",
     source: str = "nessus",
-) -> None:
-    """Save one evidence artifact linked to ``slug`` at ``collected``."""
+) -> Path:
+    """Save one evidence artifact linked to ``slug`` at ``collected`` and return its file."""
     from evidentia_core.evidence_store import save_evidence
     from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 
@@ -35,7 +35,7 @@ def _save_artifact(
             "metadata": {"cadence_slug": slug},
         }
     )
-    save_evidence(artifact, evidence_store_dir=store)
+    return save_evidence(artifact, evidence_store_dir=store)
 
 
 def _normalize(output: str) -> str:
@@ -733,7 +733,8 @@ class TestConmonSeries:
         )
         assert result.exit_code == 0, result.output
         body = json.loads(result.output)
-        assert set(body.keys()) == {"series", "description"}
+        assert set(body.keys()) == {"series", "description", "unreadable_records", "unreadable_files"}
+        assert (body["unreadable_records"], body["unreadable_files"]) == (0, [])
         assert body["series"]["slug"] == "pci-dss-11-6-1-weekly"
         assert body["series"]["verdict"] == "continuous"
         assert body["series"]["gaps"] == []
@@ -821,6 +822,41 @@ class TestConmonSeries:
         )
         assert result.exit_code == 0, result.output
         assert json.loads(findings_path.read_text(encoding="utf-8")) == []
+
+    def test_emit_findings_is_not_empty_when_evidence_could_not_be_read(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        store = tmp_path / "evidence"
+        start = datetime(2026, 6, 1, 9, tzinfo=UTC)
+        for i in range(3):
+            _save_artifact(store, start + timedelta(days=7 * i))
+        damaged = _save_artifact(store, start + timedelta(days=3))
+        damaged.write_text("{", encoding="utf-8")
+        findings_path = tmp_path / "findings.json"
+
+        result = runner.invoke(
+            app,
+            [
+                "conmon",
+                "series",
+                "pci-dss-11-6-1-weekly",
+                "--evidence-store",
+                str(store),
+                "--since",
+                "2026-06-01",
+                "--until",
+                "2026-06-15",
+                "--emit-findings",
+                str(findings_path),
+            ],
+        )
+        assert result.exit_code == 4, result.output
+        (finding,) = json.loads(findings_path.read_text(encoding="utf-8"))
+        assert finding["compliance_status"] == "unknown"
+        assert finding["severity"] == "low"
+        assert finding["source_finding_id"] == "pci-dss-11-6-1-weekly:2026-06-01:2026-06-15"
+        assert "could not be read" in finding["title"]
+        assert f"{damaged.parent.name}/v1.json" in finding["description"]
 
     def test_unknown_slug_exits_2(self, runner: CliRunner, tmp_path: Path) -> None:
         (tmp_path / "evidence").mkdir()

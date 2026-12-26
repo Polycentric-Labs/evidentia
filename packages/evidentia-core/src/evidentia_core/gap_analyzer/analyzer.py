@@ -20,6 +20,9 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 
+import yaml
+
+from evidentia_core.catalogs.loader import load_any_catalog, resolve_framework_id_alias
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.gap_analyzer.normalizer import find_best_match
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog
@@ -35,6 +38,8 @@ from evidentia_core.models.gap import (
     GapSeverity,
     ImplementationEffort,
 )
+from evidentia_core.models.open_corpora import NativeSourceError
+from evidentia_core.schema_version import NewerFormatError
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +116,64 @@ def _effort_weight(value: str | ImplementationEffort) -> float:
     return 2.0
 
 
+# What a catalog file that is missing, damaged or of the wrong shape raises.
+_CATALOG_ERRORS = (OSError, ValueError, KeyError, TypeError, yaml.YAMLError)
+
+
+class UnusableFrameworkError(ValueError):
+    """A framework that a gap analysis cannot use.
+
+    It is unknown, its catalog cannot be read, or the catalog has no controls
+    to compare. The message is written for whoever chose the framework, on the
+    command line or through an API, so it names no Python function and no path.
+
+    ``category`` is the kind of the catalog when that is the reason:
+    ``obligation``, ``technique`` or ``vulnerability``.
+    """
+
+    def __init__(self, framework_id: str, message: str, *, category: str | None = None) -> None:
+        super().__init__(message)
+        self.framework_id = framework_id
+        self.category = category
+
+
+def _unusable(framework_id: str, error: Exception) -> UnusableFrameworkError:
+    """Put a catalog that did not load as a control catalog into words."""
+    # Only the file itself tells its kind: an imported catalog is registered as
+    # "control" whatever it holds. A native catalog that says more than
+    # "invalid" has already given the reason.
+    if not isinstance(error, NativeSourceError) or error.code == "native_source_invalid":
+        # Outside the try: an ID that is not text is a mistake of the caller,
+        # not of the catalog file.
+        canonical_id = resolve_framework_id_alias(framework_id)
+        try:
+            catalog = load_any_catalog(canonical_id)
+        except _CATALOG_ERRORS as exc:
+            error = exc
+        else:
+            category = getattr(catalog, "category", "control")
+            if category != "control":
+                article = "an" if category == "obligation" else "a"
+                return UnusableFrameworkError(
+                    framework_id,
+                    f"Framework {framework_id!r} is {article} {category} catalog. A gap analysis compares controls "
+                    "only, so leave this framework out and choose one whose category is 'control'.",
+                    category=category,
+                )
+    # The text of an OSError carries the path, that of a KeyError is only the
+    # name of the field, and that of a TypeError is about Python.
+    if isinstance(error, OSError):
+        reason = "its catalog file cannot be read"
+    elif isinstance(error, (KeyError, TypeError)):
+        problem = f"{error} is missing" if isinstance(error, KeyError) else "a value in it has the wrong type"
+        reason = f"its catalog file does not have the shape of a catalog, because {problem}"
+    else:
+        reason = str(error)
+    if not reason.startswith("Unknown framework "):
+        reason = f"Framework {framework_id!r} cannot be loaded: {reason}"
+    return UnusableFrameworkError(framework_id, reason)
+
+
 class GapAnalyzer:
     """The core gap analysis engine.
 
@@ -133,7 +196,11 @@ class GapAnalyzer:
         show_efficiency: bool = True,
         min_efficiency_frameworks: int = 3,
     ) -> GapAnalysisReport:
-        """Run gap analysis against specified frameworks."""
+        """Run gap analysis against specified frameworks.
+
+        Raises :class:`UnusableFrameworkError` for a framework that is unknown,
+        cannot be read, or has no controls to compare.
+        """
         # %r (repr) escapes control characters in user-controlled values
         # — closes CodeQL py/log-injection alerts #78 + #79 (CWE-117)
         # per v0.7.8 P0.5 S2. inventory.organization is user-supplied
@@ -146,7 +213,7 @@ class GapAnalyzer:
         )
 
         # Step 1: Load catalogs
-        catalogs = {fw: self.registry.get_catalog(fw) for fw in frameworks}
+        catalogs = {fw: self._catalog_to_compare(fw) for fw in frameworks}
 
         # v0.2.1: warn on placeholder (Tier-C stub) catalogs. Gap analysis
         # against these produces structurally-valid output but the control
@@ -230,6 +297,24 @@ class GapAnalyzer:
             len(efficiency),
         )
         return report
+
+    def _catalog_to_compare(self, framework_id: str) -> ControlCatalog:
+        """Load the controls of one framework, or say why there are none to compare."""
+        try:
+            catalog = self.registry.get_catalog(framework_id)
+        except NewerFormatError:
+            raise
+        except _CATALOG_ERRORS as exc:
+            raise _unusable(framework_id, exc) from exc
+        # Without a control in force nothing is required, and that would read
+        # as full coverage.
+        if all(control.withdrawn for control in catalog.controls):
+            raise UnusableFrameworkError(
+                framework_id,
+                f"Framework {framework_id!r} has no controls to compare. "
+                "Import its catalog again, or leave this framework out.",
+            )
+        return catalog
 
     def _build_required_set(self, catalogs: dict[str, ControlCatalog]) -> dict[str, list[tuple[str, CatalogControl]]]:
         """Build the set of required controls across all frameworks.

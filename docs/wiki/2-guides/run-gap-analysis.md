@@ -31,6 +31,11 @@ IDs you care about (for example `nist-800-53-rev5-moderate`, `soc2-tsc`). You ca
 analyze against several at once — Evidentia will also surface cross-framework
 efficiency opportunities (one control that closes gaps in 3+ frameworks).
 
+A gap analysis compares controls, so every framework has to be a catalog of the
+category `control`. `evidentia catalog list --category=control` lists them. The
+command refuses the others, which hold obligations (`eu-gdpr`), techniques
+(`mitre-attack-enterprise`) or vulnerabilities (`cisa-kev`).
+
 To inspect a single framework before committing:
 
 ```bash

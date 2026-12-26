@@ -44,9 +44,10 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from evidentia_core.catalogs.registry import FrameworkRegistry
-from evidentia_core.gap_analyzer.analyzer import GapAnalyzer
+from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
+from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
 from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
@@ -115,6 +116,20 @@ def _native_tool_refusal(error: BaseException) -> str | None:
         return NativeSourceError(code).code
     except ValueError:
         return None
+
+
+def _analyze_gaps(inventory: ControlInventory, frameworks: list[str], *, show_efficiency: bool) -> GapAnalysisReport:
+    """Run the analysis behind both gap tools.
+
+    The SDK passes on the text of a ``ToolError`` only, so a framework that
+    cannot be used has to become one for the client to learn the reason.
+    """
+    if not frameworks:
+        raise ToolError("Name at least one framework. Against none, every inventory has full coverage.")
+    try:
+        return GapAnalyzer().analyze(inventory=inventory, frameworks=frameworks, show_efficiency=show_efficiency)
+    except UnusableFrameworkError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 class EvidentiaMCPServer(MCPServer[Any]):
@@ -429,6 +444,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 fetch remote inventories.
             frameworks: List of catalog IDs to assess against
                 (e.g., ``["nist-800-53-rev5-moderate", "soc2-tsc"]``).
+                Only catalogs of the category ``control`` can be
+                analyzed; ``list_frameworks`` shows the category.
             show_efficiency: Whether to include cross-framework
                 efficiency metrics in the report. Default True.
 
@@ -440,11 +457,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
 
         Raises:
             FileNotFoundError: inventory_path does not exist.
-            ValueError: a framework id is not recognised by the
-                bundled catalog registry. Or — when the server
-                was started with ``--allow-root`` — the inventory
-                path resolves outside the bound directory
-                (``PathTraversalError``, a ``ValueError`` subclass).
+            ToolError: a framework cannot be used: it is unknown, or
+                its catalog is damaged or has no controls to compare.
+                The message names the framework and the reason.
+            ValueError: the server was started with ``--allow-root``
+                and the inventory path resolves outside the bound
+                directory (``PathTraversalError``, a ``ValueError``
+                subclass).
         """
         # v0.8.2 F-V81-S1: when --allow-root is set, gate the
         # input path against it via validate_within. When unset
@@ -457,13 +476,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"Inventory file not found: {path}")
-        inventory = load_inventory(path)
-        analyzer = GapAnalyzer()
-        report = analyzer.analyze(
-            inventory=inventory,
-            frameworks=frameworks,
-            show_efficiency=show_efficiency,
-        )
+        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
         return report.model_dump(mode="json")
 
     @server.tool()
@@ -756,7 +769,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 (default) uses the cadence-appropriate default.
 
         Returns:
-            ``{"series": <CadenceSeries as a dict>, "description": <str>}``.
+            ``{"series": <CadenceSeries as a dict>, "description": <str>,
+            "unreadable_records": <int>, "unreadable_files": [<str>, ...]}``.
+            The last two count and name the stored records, as
+            ``<lineage_id>/v<N>.json``, that may belong to the cadence and
+            could not be read. A ``continuous`` verdict is an all-clear
+            only when there are none.
 
         Raises:
             ValueError: ``slug`` is not a registered cadence, ``since``/
@@ -769,16 +787,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         from datetime import datetime as _datetime
         from datetime import time as _time
 
-        from evidentia_core.conmon import get_cadence
+        from evidentia_core.conmon import get_cadence, read_series_evidence
         from evidentia_core.conmon.series import (
-            CADENCE_SLUG_METADATA_KEY,
             assert_series,
             default_window,
         )
-        from evidentia_core.evidence_store import (
-            get_evidence_store_dir,
-            iter_artifacts,
-        )
+        from evidentia_core.evidence_store import get_evidence_store_dir
 
         cadence = get_cadence(slug)
         if cadence is None:
@@ -814,22 +828,20 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             store = None
         resolved_store = get_evidence_store_dir(store)
 
-        artifacts = iter_artifacts(
-            resolved_store,
-            since=window_start,
-            until=window_end,
-            metadata={CADENCE_SLUG_METADATA_KEY: slug},
-        )
+        evidence = read_series_evidence(resolved_store, slug, window_start=window_start, window_end=window_end)
         series = assert_series(
             slug,
-            artifacts,
+            evidence.artifacts,
             window_start=window_start,
             window_end=window_end,
             tolerance_days=tolerance_days,
+            unreadable_files=evidence.unreadable_files,
         )
         return {
             "series": series.model_dump(mode="json"),
             "description": series.describe(),
+            "unreadable_records": len(series.unreadable_files),
+            "unreadable_files": series.unreadable_files,
         }
 
     # v0.10.2 Phase 1 — MCP tool surface expansion. These four
@@ -857,7 +869,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         Args:
             inventory_path: Filesystem path to a control inventory
                 file (JSON / YAML / CSV — the loader auto-detects).
-            frameworks: List of catalog IDs to assess against.
+            frameworks: List of catalog IDs to assess against. Only
+                catalogs of the category ``control`` can be analyzed.
             show_efficiency: Whether to compute cross-framework
                 efficiency metrics (consumed by the underlying gap
                 analyzer; not rendered in the SARIF output).
@@ -870,8 +883,10 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
 
         Raises:
             FileNotFoundError: ``inventory_path`` does not exist.
-            ValueError: framework id is not recognised (or the path
-                resolves outside the bound ``--allow-root``).
+            ToolError: a framework cannot be used, for the reasons
+                that ``gap_analyze`` lists.
+            ValueError: the path resolves outside the bound
+                ``--allow-root``.
         """
         from evidentia_core.gap_analyzer.sarif import gap_report_to_sarif
 
@@ -882,12 +897,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"Inventory file not found: {path}")
-        inventory = load_inventory(path)
-        report = GapAnalyzer().analyze(
-            inventory=inventory,
-            frameworks=frameworks,
-            show_efficiency=show_efficiency,
-        )
+        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
         return gap_report_to_sarif(report)
 
     @server.tool()

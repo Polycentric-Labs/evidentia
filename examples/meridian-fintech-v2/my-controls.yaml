@@ -3,7 +3,7 @@
 # =============================================================================
 # Fictional B2C consumer fintech SaaS: savings/debit/bill-pay for ~1.2M US
 # customers plus ~80K EU customers (triggering GDPR applicability).
-# Target frameworks: nist-800-53-rev5-moderate, soc2-tsc, eu-gdpr.
+# Target frameworks: nist-800-53-rev5-moderate, soc2-tsc.
 #
 # Intentional design choices for demo coverage:
 #   • Mixed NIST-pub and NIST-OSCAL ID conventions (AC-2(1) vs ac-2.1) to
@@ -13,7 +13,7 @@
 #     response) to demonstrate prioritization — these tend to surface as
 #     CRITICAL / HIGH when missing
 #   • Cross-framework payoff: many NIST controls (AC-2, AC-3, IA-2, AU-2,
-#     SC-7, SC-13, SC-28) simultaneously satisfy SOC 2 and GDPR requirements
+#     SC-7, SC-13, SC-28) simultaneously satisfy SOC 2 requirements
 # =============================================================================
 
 organization: "Meridian Financial"

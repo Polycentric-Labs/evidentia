@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -207,6 +208,115 @@ class TestFinding:
         finding = series_to_finding(series)
         assert finding is not None
         assert finding.compliance_status == ComplianceStatus.UNKNOWN
+
+
+def _three_weeks(artifacts: list[EvidenceArtifact], *unreadable: str) -> CadenceSeries:
+    """The series of ``artifacts`` over three weeks, next to records that could not be read."""
+    return assert_series(
+        WEEKLY,
+        artifacts,
+        window_start=START,
+        window_end=START + timedelta(days=21),
+        unreadable_files=unreadable,
+    )
+
+
+class TestUnreadableEvidence:
+    """The series says what it had to do without, and keeps its verdict."""
+
+    LOST = "00000000-0000-4000-8000-000000000001/v1.json"
+    SHAPES = (
+        pytest.param(4, 7, SeriesVerdict.CONTINUOUS, id="continuous"),
+        pytest.param(2, 21, SeriesVerdict.GAPPED, id="gapped"),
+        pytest.param(1, 7, SeriesVerdict.INSUFFICIENT, id="insufficient"),
+    )
+
+    @pytest.mark.parametrize(("count", "step_days", "verdict"), SHAPES)
+    def test_the_verdict_stays_and_the_text_says_what_is_missing(
+        self, count: int, step_days: int, verdict: SeriesVerdict
+    ) -> None:
+        artifacts = _weekly_series(START, count, step_days)
+        complete, series = _three_weeks(artifacts), _three_weeks(artifacts, self.LOST)
+        assert series.verdict == complete.verdict == verdict
+        assert (series.observations, series.gaps) == (complete.observations, complete.gaps)
+        assert (complete.unreadable_files, series.unreadable_files) == ([], [self.LOST])
+        assert "could not be read" not in complete.describe()
+        text = series.describe()
+        assert f"Verdict: {verdict.value}." in text
+        assert "1 stored record that may belong to this cadence could not be read" in text
+        assert "older version" not in text
+        assert "complian" not in text.lower()
+
+    def test_the_text_counts_the_records(self) -> None:
+        series = _three_weeks(_weekly_series(START, 4), self.LOST, "00000000-0000-4000-8000-000000000002/")
+        assert "2 stored records that may belong to this cadence could not be read" in series.describe()
+
+    @pytest.mark.parametrize("written", [str, str.upper, "{{{}}}".format], ids=["lower", "upper", "braces"])
+    def test_an_observation_with_an_unreadable_successor_is_marked(self, written: Callable[[str], str]) -> None:
+        """The store files every spelling of a UUID under one name."""
+        artifacts = _weekly_series(START, 4)
+        folders = [artifact.id for artifact in artifacts]
+        for artifact in artifacts:
+            artifact.id = written(artifact.id)
+        series = _three_weeks(artifacts, f"{folders[1]}/v2.json", f"{folders[2]}/v2.json")
+        assert [o.newer_version_unreadable for o in series.observations] == [False, True, True, False]
+        assert (
+            "2 observations come from older versions of such records, not from the current ones." in series.describe()
+        )
+
+    def test_an_identifier_that_is_no_uuid_is_an_ordinary_observation(self) -> None:
+        artifacts = _weekly_series(START, 4)
+        artifacts[0].id = "not-a-uuid"
+        series = _three_weeks(artifacts, f"{artifacts[1].id}/v2.json")
+        assert [o.newer_version_unreadable for o in series.observations] == [False, True, False, False]
+        assert "1 observation comes from an older version of such a record, not from the current one." in (
+            series.describe()
+        )
+
+    def test_a_continuous_series_without_all_its_evidence_becomes_a_finding(self) -> None:
+        artifacts = _weekly_series(START, 4)
+        assert series_to_finding(_three_weeks(artifacts)) is None
+        finding = series_to_finding(_three_weeks(artifacts, self.LOST))
+        short = series_to_finding(_three_weeks(artifacts[:1]))
+        assert finding is not None and short is not None
+        assert finding.title == f"Cadence evidence could not be read ({WEEKLY})"
+        assert self.LOST in finding.description
+        assert "complian" not in finding.description.lower()
+        assert (finding.severity, finding.compliance_status) == (short.severity, ComplianceStatus.UNKNOWN)
+        assert finding.raw_data["series"]["unreadable_files"] == [self.LOST]
+        # One id for each cadence and window, so that a later run replaces the finding.
+        assert finding.id == short.id
+
+    @pytest.mark.parametrize(("count", "step_days", "verdict"), SHAPES[1:])
+    def test_the_other_findings_name_the_files_too(self, count: int, step_days: int, verdict: SeriesVerdict) -> None:
+        artifacts = _weekly_series(START, count, step_days)
+        plain = series_to_finding(_three_weeks(artifacts))
+        finding = series_to_finding(_three_weeks(artifacts, self.LOST))
+        assert plain is not None and finding is not None
+        assert (finding.id, finding.title, finding.severity, finding.compliance_status) == (
+            plain.id,
+            plain.title,
+            plain.severity,
+            plain.compliance_status,
+        )
+        assert finding.raw_data["series"]["verdict"] == verdict.value
+        assert self.LOST in finding.description
+        assert self.LOST not in plain.description
+
+    def test_a_finding_names_twenty_files_and_carries_all(self) -> None:
+        lost = [f"00000000-0000-4000-8000-0000000000{number}/v1.json" for number in range(10, 32)]
+        finding = series_to_finding(_three_weeks(_weekly_series(START, 4), *lost))
+        assert finding is not None
+        assert [name in finding.description for name in lost] == [True] * 20 + [False] * 2
+        assert "and 2 more" in finding.description
+        assert finding.raw_data["series"]["unreadable_files"] == lost
+
+    def test_an_unknown_cadence_carries_the_files_as_well(self) -> None:
+        series = assert_series(
+            "no-such-cadence", [], window_start=START, window_end=START, unreadable_files=[self.LOST]
+        )
+        assert (series.verdict, series.unreadable_files) == (SeriesVerdict.UNKNOWN.value, [self.LOST])
+        assert series_to_finding(series) is None
 
 
 class TestDefaultWindow:

@@ -666,7 +666,7 @@ Assert the cadence evidence series for SLUG over a window.
 | `--lookback-days` | Look-back window in days, used to fill any bound --since / --until don't supply. Default 365. |
 | `--tolerance-days` | Grace period (days) added to the cadence's interval before a spacing counts as a gap. Omit for the cadence-appropriate default (evidentia_core.conmon.series.default_tolerance_days). |
 | `--json` | Emit machine-readable JSON instead of rich tables. |
-| `--emit-findings` | Write a JSON array to this path holding the SecurityFinding a gapped or insufficient series produces (evidentia_core.conmon.series.series_to_finding), or an empty array for a continuous series. |
+| `--emit-findings` | Write a JSON array to this path holding the SecurityFinding of a series that is gapped, insufficient, or continuous without all of its evidence, because a record could not be read (evidentia_core.conmon.series.series_to_finding). The array is empty for every other continuous series. |
 
 ### `evidentia conmon watch`
 

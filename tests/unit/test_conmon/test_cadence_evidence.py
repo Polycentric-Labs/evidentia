@@ -1,14 +1,20 @@
-"""``read_cadence_evidence``: dates from the evidence store, and what it had to leave out."""
+"""What the evidence store says about a cadence, and what could not be read or used."""
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from evidentia_core.conmon import CADENCE_SLUG_METADATA_KEY, read_cadence_evidence
+from evidentia_core.conmon import (
+    CADENCE_SLUG_METADATA_KEY,
+    SeriesEvidence,
+    read_cadence_evidence,
+    read_series_evidence,
+)
 from evidentia_core.evidence_store import load_evidence_version, save_evidence
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 
@@ -133,3 +139,175 @@ def test_the_default_day_is_today_in_utc(store: Path) -> None:
     evidence = read_cadence_evidence(store, {})
     assert evidence.anchors == {WEEKLY: now.date()}
     assert evidence.left_out_slugs == [MONTHLY]
+
+
+# read_series_evidence
+
+DAMAGED = "{"
+WITHOUT_A_LINK: dict[str, Any] = {}
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A version that does not load.
+
+    ``shows`` is the metadata that its JSON still shows, or the text of a file
+    without intact JSON.
+    """
+
+    shows: object
+
+
+def _lineage(store: Path, *older: dict[str, Any] | Unreadable, head: object) -> str:
+    """Save a lineage whose current version cannot be read, and return the name of that file.
+
+    ``older`` holds the metadata of each version that loads, and an
+    ``Unreadable`` for each one that does not. ``head`` is what the current
+    version shows.
+    """
+    versions = [*older, Unreadable(head)]
+    metadata = [{} if isinstance(version, Unreadable) else version for version in versions]
+    records = [_save(store, **metadata[0])]
+    current = load_evidence_version(records[0].parent.name, 1, store)
+    assert current is not None
+    for changed in metadata[1:]:
+        current = current.new_version(metadata=changed)
+        records.append(save_evidence(current, evidence_store_dir=store))
+    for record, version in zip(records, versions, strict=True):
+        if not isinstance(version, Unreadable):
+            continue
+        if isinstance(version.shows, dict):
+            _rewrite(record, metadata=version.shows, field_of_a_later_release=1)
+        else:
+            record.write_text(str(version.shows), encoding="utf-8")
+    return f"{records[-1].parent.name}/{records[-1].name}"
+
+
+def _read_june(store: Path, slug: str = WEEKLY) -> SeriesEvidence:
+    return read_series_evidence(store, slug, window_start=START, window_end=START + timedelta(days=29))
+
+
+def test_a_series_reads_its_own_cadence_inside_the_window(store: Path) -> None:
+    for days in (-1, 0, 7, 29, 30):
+        _save(store, START + timedelta(days=days), cadence_slug=WEEKLY)
+    _save(store, cadence_slug=MONTHLY)
+    _save(store)
+    evidence = _read_june(store)
+    dates = sorted(artifact.collected_at for artifact in evidence.artifacts)
+    assert dates == [START + timedelta(days=days) for days in (0, 7, 29)]
+    assert evidence.unreadable_files == []
+
+
+def test_a_series_reads_a_window_without_a_time_zone_as_utc(store: Path) -> None:
+    _save(store, cadence_slug=WEEKLY)
+    day = START.replace(tzinfo=None)
+    assert len(read_series_evidence(store, WEEKLY, window_start=day, window_end=day).artifacts) == 1
+
+
+def test_a_series_from_a_missing_store_has_no_evidence(store: Path) -> None:
+    assert _read_june(store) == SeriesEvidence(artifacts=[], unreadable_files=[])
+
+
+@pytest.mark.parametrize(
+    ("older", "head"),
+    [
+        pytest.param([{"cadence_slug": WEEKLY}], DAMAGED, id="older-version-is-linked"),
+        pytest.param([{"cadence_slug": WEEKLY}], {"cadence_slug": MONTHLY}, id="older-version-is-linked-head-is-not"),
+        pytest.param([{"cadence_slug": WEEKLY}, {"cadence_slug": MONTHLY}], DAMAGED, id="one-older-version-is-linked"),
+        pytest.param([], {"cadence_slug": WEEKLY}, id="intact-json-names-it"),
+        pytest.param([{"cadence_slug": MONTHLY}], {"cadence_slug": WEEKLY}, id="only-the-intact-json-names-it"),
+        pytest.param([], DAMAGED, id="damaged-file"),
+        pytest.param([], "{}", id="json-without-metadata"),
+        pytest.param([], {"cadence_slug": [WEEKLY, MONTHLY]}, id="link-of-another-kind"),
+        pytest.param([WITHOUT_A_LINK], DAMAGED, id="older-version-names-no-cadence"),
+        pytest.param(
+            [Unreadable({"cadence_slug": WEEKLY})], {"cadence_slug": MONTHLY}, id="moved-away-both-unreadable"
+        ),
+        pytest.param([Unreadable({"cadence_slug": WEEKLY})], WITHOUT_A_LINK, id="link-removed-both-unreadable"),
+        pytest.param(
+            [{"cadence_slug": MONTHLY}, Unreadable({"cadence_slug": WEEKLY})], DAMAGED, id="only-the-second-names-it"
+        ),
+        pytest.param(
+            [WITHOUT_A_LINK, Unreadable({"cadence_slug": WEEKLY})],
+            {"cadence_slug": MONTHLY},
+            id="only-the-second-names-it-head-names-another",
+        ),
+        pytest.param(
+            [WITHOUT_A_LINK, Unreadable({"cadence_slug": WEEKLY})],
+            WITHOUT_A_LINK,
+            id="only-the-second-names-it-head-names-none",
+        ),
+        pytest.param([Unreadable(DAMAGED)], DAMAGED, id="every-version-is-damaged"),
+        pytest.param([Unreadable(WITHOUT_A_LINK)], DAMAGED, id="unreadable-older-version-names-no-cadence"),
+    ],
+)
+def test_an_unreadable_record_that_may_belong_to_the_cadence_is_named(
+    store: Path, older: list[dict[str, Any] | Unreadable], head: object
+) -> None:
+    name = _lineage(store, *older, head=head)
+    assert _read_june(store).unreadable_files == [name]
+
+
+@pytest.mark.parametrize(
+    ("older", "head"),
+    [
+        pytest.param([], {"cadence_slug": MONTHLY}, id="intact-json-names-another"),
+        pytest.param([{"cadence_slug": MONTHLY}], {"cadence_slug": MONTHLY}, id="everything-names-another"),
+        pytest.param([{"cadence_slug": MONTHLY}], DAMAGED, id="older-version-names-another"),
+        pytest.param([], WITHOUT_A_LINK, id="intact-json-names-none"),
+        pytest.param([], {"cadence_slug": None}, id="intact-json-has-an-empty-link"),
+        pytest.param([{"cadence_slug": MONTHLY}], WITHOUT_A_LINK, id="intact-json-names-none-any-more"),
+        pytest.param([Unreadable({"cadence_slug": MONTHLY})], DAMAGED, id="unreadable-older-version-names-another"),
+        pytest.param(
+            [WITHOUT_A_LINK, Unreadable({"cadence_slug": MONTHLY})], DAMAGED, id="only-the-second-names-another"
+        ),
+        pytest.param([Unreadable(DAMAGED)], {"cadence_slug": MONTHLY}, id="damaged-older-version-head-names-another"),
+        pytest.param([Unreadable(DAMAGED)], WITHOUT_A_LINK, id="damaged-older-version-head-names-none"),
+        pytest.param([{"cadence_slug": MONTHLY}, Unreadable(DAMAGED)], DAMAGED, id="the-last-two-are-damaged"),
+    ],
+)
+def test_an_unreadable_record_that_belongs_elsewhere_is_not_named(
+    store: Path, older: list[dict[str, Any] | Unreadable], head: object
+) -> None:
+    _lineage(store, *older, head=head)
+    assert _read_june(store).unreadable_files == []
+
+
+def test_a_lineage_that_cannot_be_listed_may_belong_to_every_cadence(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lineage = _save(store, cadence_slug=MONTHLY).parent
+    iterdir = Path.iterdir
+
+    def refuse(self: Path) -> Any:
+        if self.name == lineage.name:
+            raise PermissionError(13, "Permission denied")
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    assert _read_june(store).unreadable_files == [f"{lineage.name}/"]
+
+
+def test_the_older_version_stays_an_observation_of_the_series(store: Path) -> None:
+    name = _lineage(store, {"cadence_slug": WEEKLY}, head=DAMAGED)
+    evidence = _read_june(store)
+    assert [artifact.version for artifact in evidence.artifacts] == [1]
+    assert evidence.unreadable_files == [name]
+
+
+def test_an_unreadable_record_counts_whatever_its_date_is(store: Path) -> None:
+    """The date in a file that does not load is not taken on trust."""
+    record = _save(store, START - timedelta(days=300), cadence_slug=WEEKLY)
+    name = _rewrite(record, field_of_a_later_release=1)
+    assert _read_june(store).unreadable_files == [name]
+
+
+def test_a_damaged_version_that_was_replaced_does_not_matter(store: Path) -> None:
+    lineage = _save(store, cadence_slug=WEEKLY).parent
+    first = load_evidence_version(lineage.name, 1, store)
+    assert first is not None
+    save_evidence(first.new_version(), evidence_store_dir=store)
+    (lineage / "v1.json").write_text(DAMAGED, encoding="utf-8")
+    evidence = _read_june(store)
+    assert [artifact.version for artifact in evidence.artifacts] == [2]
+    assert evidence.unreadable_files == []

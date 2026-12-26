@@ -12,9 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import typer
+import yaml
+from evidentia_core.config import EvidentiaConfig, find_config_file, load_config
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import Role
 from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -186,6 +189,25 @@ app.command(name="init", help="Initialize a new Evidentia project.")(init_cmd.in
 console = Console()
 
 
+def _load_config_or_exit(path: Path | None) -> EvidentiaConfig:
+    """Read evidentia.yaml, or say what is wrong with it and exit 1."""
+    path = path or find_config_file()
+    try:
+        return load_config(path)
+    except NewerFormatError:
+        raise
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        reason = str(exc)
+        if isinstance(exc, ValidationError):
+            # Without the values: ${VAR} has been replaced by then, maybe with a secret.
+            reason = "\n".join(
+                f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+                for error in exc.errors(include_input=False, include_url=False)
+            )
+        typer.echo(f"Error: cannot read the configuration file {path}\n{reason}", err=True)
+        raise typer.Exit(code=ExitCode.ERROR) from exc
+
+
 @app.callback()
 def _global_options(
     ctx: typer.Context,
@@ -273,20 +295,17 @@ def _global_options(
     # subcommand via ctx.obj. Subcommands consult it through
     # `evidentia_core.config.get_default()` with the precedence rule
     # CLI flag > env var > yaml > built-in default.
-    from pathlib import Path
-
-    from evidentia_core.config import EvidentiaConfig, load_config
-
-    explicit_path = Path(config.name) if config is not None else None
+    config_refused = False
     try:
-        cfg = load_config(explicit_path)
+        cfg = _load_config_or_exit(Path(config.name) if config is not None else None)
     except NewerFormatError as refusal:
-        # These commands do not use the file, and they help to sort out an old installation.
+        # These commands can do without the file, and they help to sort out an old installation.
         if ctx.invoked_subcommand not in ("version", "doctor", "init"):
             raise
         typer.echo(f"Warning: {refusal}", err=True)
         cfg = EvidentiaConfig()
-    ctx.obj = {"config": cfg, "offline": offline, "json_logs": json_logs}
+        config_refused = True
+    ctx.obj = {"config": cfg, "config_refused": config_refused, "offline": offline, "json_logs": json_logs}
     if cfg.source_path is not None:
         logging.getLogger("evidentia.config").debug("Loaded config from %s", cfg.source_path)
 

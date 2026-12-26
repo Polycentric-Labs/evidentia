@@ -286,7 +286,7 @@ Errors preserve publication observations, including a committed change followed 
 - **The per-framework id / tier / license table**:
   [Reference → Catalogs](../4-reference/catalogs.md).
 - **Put a catalog to work**: [Run a gap analysis](run-gap-analysis.md) measures
-  your posture against any registered framework.
+  your posture against any registered catalog of the category `control`.
 - **Explain a control in plain English**:
   [Explaining a control](explain-controls.md).
 

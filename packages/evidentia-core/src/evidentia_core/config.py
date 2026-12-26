@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -100,11 +101,11 @@ class EvidentiaConfig(BaseModel):
 
     @field_validator("frameworks", mode="before")
     @classmethod
-    def _coerce_frameworks(cls, v: Any) -> list[str]:
-        """Accept the v0.2.0 legacy shape ``frameworks: {default: [...]}``.
+    def _coerce_frameworks(cls, v: Any) -> Any:
+        """Accept plain text, and the v0.2.0 legacy shape ``frameworks: {default: [...]}``.
 
-        Emits a deprecation warning so users know to flatten to top-level
-        ``frameworks: [...]`` in v0.3.0+.
+        The legacy shape emits a deprecation warning so users know to flatten
+        to top-level ``frameworks: [...]`` in v0.3.0+.
         """
         if isinstance(v, dict) and "default" in v:
             import warnings
@@ -116,10 +117,14 @@ class EvidentiaConfig(BaseModel):
                 DeprecationWarning,
                 stacklevel=2,
             )
-            return list(v.get("default", []))
+            v = v["default"]
         if v is None:
             return []
-        return list(v)
+        if isinstance(v, str):
+            # As with --frameworks. list() would take the name apart into letters.
+            return v.split(",")
+        # Pydantic refuses the rest, a number for example, in words.
+        return list(v) if isinstance(v, Iterable) else v
 
     @model_validator(mode="after")
     def _warn_on_large_framework_set(self) -> EvidentiaConfig:

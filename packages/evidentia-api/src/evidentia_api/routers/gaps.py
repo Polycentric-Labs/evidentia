@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 from evidentia_core._python_support import missing_release
 from evidentia_core.gap_analyzer import export_report
-from evidentia_core.gap_analyzer.analyzer import GapAnalyzer
+from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
 from evidentia_core.gap_store import (
@@ -173,7 +173,10 @@ def _materialize_inventory_content(content: str, inventory_format: str) -> Path:
     responses=error_responses(
         {
             403: "Write permission denied (``error: rbac_denied``).",
-            400: ("Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``)."),
+            400: (
+                "Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``), or a "
+                "framework that is unknown or has no controls to compare (``error: invalid_field``)."
+            ),
         }
     ),
 )
@@ -240,10 +243,8 @@ async def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
 
         try:
             report = GapAnalyzer().analyze(inventory, payload.frameworks)
-        except NewerFormatError:
-            raise
-        except ValueError as e:
-            # An unknown framework id surfaced as a 500 (v0.13.0 review).
+        except UnusableFrameworkError as e:
+            # Only this: any other ValueError is a bug, not a wrong request.
             raise api_error(400, "invalid_field", str(e), field="frameworks") from e
         save_report(report)
         return report

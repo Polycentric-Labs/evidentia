@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
+import yaml
 from evidentia_core.exit_codes import ExitCode
-from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
+from evidentia_core.gap_analyzer import GapAnalyzer, UnusableFrameworkError, export_report, load_inventory
+from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.ocsf import OCSFMappingError
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -92,6 +96,18 @@ def _read_run_record(path: Path) -> CollectionManifest:
 def _stop(problem: str) -> NoReturn:
     console.print(f"[red]Error:[/red] {printable(problem, console)}", emoji=False)
     raise typer.Exit(code=ExitCode.ERROR)
+
+
+def _load_inventory_or_exit(path: Path) -> ControlInventory:
+    """Read the inventory, or say why that is not possible and exit 1."""
+    try:
+        return load_inventory(path)
+    except NewerFormatError:
+        raise
+    except (OSError, ValueError, yaml.YAMLError, csv.Error) as exc:
+        console.print(f"[red]Error: cannot read the inventory {escape(str(path))}[/red]")
+        console.print(escape(str(exc)))
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
 
 @app.command("analyze")
@@ -297,8 +313,11 @@ def analyze(
     cfg_obj = ctx.obj.get("config") if ctx.obj else None
     cfg: EvidentiaConfig = cfg_obj if cfg_obj is not None else EvidentiaConfig()
 
-    resolved_frameworks = get_default(cfg, frameworks, "frameworks", builtin_default=None)
-    if not resolved_frameworks:
+    resolved_frameworks = get_default(cfg, frameworks, "frameworks", builtin_default=[])
+    if isinstance(resolved_frameworks, str):
+        resolved_frameworks = resolved_frameworks.split(",")
+    framework_list = [f.strip() for f in resolved_frameworks if isinstance(f, str) and f.strip()]
+    if not framework_list:
         console.print(
             "[red]Error: no frameworks specified.[/red] "
             "Pass --frameworks on the command line or add a `frameworks: [...]` "
@@ -306,13 +325,8 @@ def analyze(
         )
         raise typer.Exit(code=1)
 
-    if isinstance(resolved_frameworks, str):
-        framework_list = [f.strip() for f in resolved_frameworks.split(",") if f.strip()]
-    else:
-        framework_list = [f.strip() for f in resolved_frameworks if isinstance(f, str) and f.strip()]
-
     console.print(f"[cyan]Loading inventory from[/cyan] [bold]{inventory}[/bold]...")
-    inv = load_inventory(inventory)
+    inv = _load_inventory_or_exit(inventory)
 
     # v0.2.1: apply organization/system_name overrides via model_copy.
     # Precedence: CLI flag > yaml > inventory file > hardcoded default.
@@ -331,14 +345,24 @@ def analyze(
         header += f" / [bold]{inv.system_name}[/bold]"
     console.print(f"[green]Loaded[/green] {len(inv.controls)} controls for {header}")
 
-    console.print(f"[cyan]Analyzing against[/cyan] {', '.join(framework_list)}...")
+    console.print(f"[cyan]Analyzing against[/cyan] {escape(', '.join(framework_list))}...")
     analyzer = GapAnalyzer()
-    report = analyzer.analyze(
-        inventory=inv,
-        frameworks=framework_list,
-        show_efficiency=show_efficiency_opportunities,
-        min_efficiency_frameworks=min_efficiency_frameworks,
-    )
+    try:
+        report = analyzer.analyze(
+            inventory=inv,
+            frameworks=framework_list,
+            show_efficiency=show_efficiency_opportunities,
+            min_efficiency_frameworks=min_efficiency_frameworks,
+        )
+    except UnusableFrameworkError as exc:
+        console.print(f"[red]Error: {escape(str(exc))}[/red]")
+        if not frameworks:
+            console.print(f"It is named under `frameworks:` in {escape(str(cfg.source_path))}.")
+        help_text = "`evidentia catalog list --category control` lists the frameworks that work here."
+        if exc.category is not None:
+            help_text += f" `evidentia catalog where {exc.framework_id}` shows the file with the entries of this one."
+        console.print(escape(help_text))
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Print summary
     table = Table(title="Gap Analysis Summary")
@@ -513,6 +537,8 @@ def _load_report_or_exit(path: Path) -> GapAnalysisReport:
     try:
         return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
+        if newer_format_refusal(exc):
+            raise
         console.print(f"[red]Error: cannot read the gap report {escape(str(path))}[/red]")
         console.print(escape(str(exc)))
         raise typer.Exit(code=ExitCode.ERROR) from exc

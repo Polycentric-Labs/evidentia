@@ -481,6 +481,42 @@ class TestSeriesEndpoint:
         assert resp.status_code == 200, resp.text
         assert resp.json()["series"]["verdict"] == "insufficient"
 
+    def test_evidence_that_could_not_be_read_is_named(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, timedelta
+
+        from evidentia_core.evidence_store import load_evidence_version, save_evidence
+
+        store = tmp_path / "evidence"
+        monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
+        start = datetime(2026, 6, 1, 9, tzinfo=UTC)
+        records = [_save_evidence_artifact(store, start + timedelta(days=7 * i)) for i in range(4)]
+        request = {"slug": "pci-dss-11-6-1-weekly", "since": "2026-06-01", "until": "2026-06-22"}
+
+        before = api_client.post("/api/conmon/series", json=request).json()
+        assert (before["unreadable_records"], before["unreadable_files"]) == (0, [])
+        assert "could not be read" not in before["description"]
+
+        # The correction of one scan is damaged, so the scan itself counts in its place.
+        lineage = records[1].parent
+        first = load_evidence_version(lineage.name, 1, store)
+        assert first is not None
+        correction = save_evidence(first.new_version(description="corrected"), evidence_store_dir=store)
+        correction.write_text("{", encoding="utf-8")
+        resp = api_client.post("/api/conmon/series", json=request)
+        assert resp.status_code == 200, resp.text
+        after = resp.json()
+        assert (after["unreadable_records"], after["unreadable_files"]) == (1, [f"{lineage.name}/v2.json"])
+        assert after["series"]["verdict"] == before["series"]["verdict"] == "continuous"
+        assert after["series"]["gaps"] == []
+        outdated = [o["lineage_id"] for o in after["series"]["observations"] if o["newer_version_unreadable"]]
+        assert outdated == [lineage.name]
+        assert "could not be read" in after["description"]
+
     def test_lookback_days_out_of_range_returns_422(
         self,
         api_client: TestClient,

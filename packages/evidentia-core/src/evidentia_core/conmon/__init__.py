@@ -87,7 +87,12 @@ from evidentia_core.conmon.daemon import (
     run_daemon,
     save_state_file,
 )
-from evidentia_core.conmon.evidence import CadenceEvidence, read_cadence_evidence
+from evidentia_core.conmon.evidence import (
+    CadenceEvidence,
+    SeriesEvidence,
+    read_cadence_evidence,
+    read_series_evidence,
+)
 from evidentia_core.conmon.health import (
     FrameworkHealth,
     HealthReport,
@@ -134,6 +139,7 @@ __all__ = [
     "FrameworkHealth",
     "HealthReport",
     "PollResult",
+    "SeriesEvidence",
     "SeriesGap",
     "SeriesObservation",
     "SeriesVerdict",
@@ -156,6 +162,7 @@ __all__ = [
     "next_due",
     "poll_once",
     "read_cadence_evidence",
+    "read_series_evidence",
     "register_cadence",
     "resolve_secret",
     "resolve_slug_alias",
