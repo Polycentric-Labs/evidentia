@@ -52,6 +52,7 @@ from evidentia_core.models.open_corpora import (
     native_operation,
 )
 from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
+from evidentia_core.security.paths import PathTraversalError, validate_within
 
 logger = logging.getLogger(__name__)
 
@@ -1653,27 +1654,15 @@ def resolve_catalog_path(
     user_entry = find_user_entry(user_manifest, framework_id)
     if user_entry is not None:
         user_dir = get_user_catalog_dir(user_dir_override)
-        path = user_dir / user_entry.path
-        # Defense-in-depth path containment (CWE-22): a user-manifest path must
-        # resolve INSIDE the user catalog dir. The API import endpoint only ever
-        # writes a validated ``{framework_id}.json`` (no separators, no ``..``),
-        # but a hand-edited manifest could carry an escaping path — assert
-        # containment so a traversal can never reach the file loader.
-        #
-        # Resolve ONCE and RETURN the resolved, containment-checked path (not the
-        # raw join). Returning the value the ``is_relative_to`` guard actually
-        # checked is what lets CodeQL's built-in ``py/path-injection`` barrier
-        # recognize the guard — previously the check ran on ``path.resolve()``
-        # but the *unchecked* ``path`` was returned, so the loader's
-        # ``read_text`` was flagged (alert #164). The returned value is the
-        # containment-checked path; CodeQL's py/path-injection does not
-        # recognize the guard (it ignores the MaD barrier model), so the
-        # finding is a dismissed false positive.
-        resolved = path.resolve()
-        if not resolved.is_relative_to(user_dir.resolve()):
+        # The API writes only ``{framework_id}.json``, but the manifest can be edited by
+        # hand, so its path has to stay within the folder (CWE-22). The loader gets the
+        # path that was checked, not the one from the manifest.
+        try:
+            resolved = validate_within(user_dir / user_entry.path, user_dir)
+        except PathTraversalError as exc:
             raise ValueError(
                 f"User catalog path for {framework_id!r} escapes the user catalog directory; refusing to load."
-            )
+            ) from exc
         # %r (repr) escapes control chars in user-controlled framework_id
         # + path — closes CodeQL py/log-injection alert #81 (CWE-117)
         # per v0.7.8 P0.5 S2. framework_id comes from CLI/API arg;

@@ -107,9 +107,7 @@ def test_user_entry_shadows_bundled(tmp_path) -> None:
         user_dir_override=tmp_path,
     )
     assert source == "user"
-    # resolve_catalog_path returns the RESOLVED, containment-checked path
-    # (the value its is_relative_to guard checked) so CodeQL's path-injection
-    # barrier recognizes the guard; compare against the resolved fixture path.
+    # The answer is the path that was checked, and that one is resolved.
     assert path == fake_json.resolve()
 
 
