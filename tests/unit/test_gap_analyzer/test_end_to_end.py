@@ -7,12 +7,14 @@ the persistent fixture inventory files in tests/fixtures/.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
 from evidentia_core._python_support import missing_release
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
+from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport, GapSeverity
 from evidentia_core.ocsf import OCSFMappingError
 
@@ -74,6 +76,15 @@ def test_gap_analysis_runs_end_to_end():
     assert report.total_gaps < report.total_controls_required
     # Should have detected at least some efficiency opportunities with 2-fw threshold
     assert len(report.efficiency_opportunities) >= 0
+
+
+def test_a_name_with_line_breaks_stays_on_its_line_in_the_log(caplog):
+    """Otherwise an inventory or a request could write log lines of its own (CWE-117)."""
+    inventory = ControlInventory(organization="Acme\r\nINFO forged", controls=[])
+    with caplog.at_level(logging.INFO, logger="evidentia_core.gap_analyzer.analyzer"), pytest.raises(ValueError):
+        GapAnalyzer().analyze(inventory, ["soc2-tsc", "none\nINFO forged"])
+    (line,) = [record.getMessage() for record in caplog.records if "Starting gap analysis" in record.msg]
+    assert line == (r"Starting gap analysis for 'Acme\r\nINFO forged': 0 controls vs ['soc2-tsc', 'none\nINFO forged']")
 
 
 def test_gaps_are_sorted_by_priority():
