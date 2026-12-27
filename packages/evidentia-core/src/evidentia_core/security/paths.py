@@ -75,8 +75,8 @@ def _resolve(path: Path) -> str:
     return resolved
 
 
-def _leads_elsewhere(path: str, root: str) -> bool:
-    """Tell whether opening ``path``, whose text is below ``root``, could end somewhere else.
+def _leads_elsewhere(path: str, inside: str) -> bool:
+    """Tell whether opening ``path``, whose text starts with ``inside``, could end somewhere else.
 
     ``os.path.realpath`` gives up without a word at a link that leads back to itself
     (Python 3.12) and at a step that is longer than the system allows. The rest of the
@@ -86,12 +86,14 @@ def _leads_elsewhere(path: str, root: str) -> bool:
     """
     if _resolve(Path(path)) != path:
         return True
-    step = root
-    for name in Path(path).relative_to(root).parts:
-        # os.path.join(step, name) would drop everything before a name like "d:notes" on Windows.
-        step = os.path.join(step, "") + name
+    # The steps stay plain text. On Windows, os.path.join drops everything before a name like
+    # "d:notes", and with Python 3.12 Path.relative_to does the same.
+    step = inside
+    for name in path.removeprefix(inside).split(os.sep):
+        step += name
         if os.path.islink(step):
             return True
+        step += os.sep
     return False
 
 
@@ -142,13 +144,14 @@ def validate_within(candidate: Path, safe_root: Path) -> Path:
     root = _resolve(safe_root)
     if os.path.normcase(resolved) == os.path.normcase(root):
         return Path(root)
-    # It ends with a separator, because "store-old" is not within "store".
-    inside = os.path.join(root, "")
+    # It ends with a separator, because "store-old" is not within "store". os.path.join(root, "")
+    # would leave the separator out after the name of a Windows share.
+    inside = root if root.endswith(os.sep) else root + os.sep
     # Windows ignores case, so the root counts in any spelling. The path takes over the one of the root.
     if os.path.normcase(resolved[: len(inside)]) == os.path.normcase(inside):
         resolved = inside + resolved[len(inside) :]
     if not resolved.startswith(inside):
         raise PathTraversalError("Path resolves outside the permitted directory.")
-    if _leads_elsewhere(resolved, root):
+    if _leads_elsewhere(resolved, inside):
         raise PathTraversalError("Path resolves outside the permitted directory.")
     return Path(resolved)

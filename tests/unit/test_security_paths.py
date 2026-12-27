@@ -215,6 +215,9 @@ def test_rejects_half_of_a_surrogate_pair(tmp_path: Path) -> None:
 def test_looks_for_links_below_the_root_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``os.path.join`` drops everything before a name like ``d:notes``."""
     root = os.path.realpath(tmp_path)
+    (tmp_path / "a").mkdir()
+    # Python 3.12 refuses the path if it is missing. This writes a second stream of the file "d".
+    Path(f"{root}/a/d:notes").write_text("", encoding="utf-8")
     asked: list[str] = []
 
     def islink(path: str) -> bool:
@@ -232,6 +235,18 @@ def test_looks_for_links_below_the_root_only(tmp_path: Path, monkeypatch: pytest
 def test_rejects_a_neighbor_with_a_similar_name(tmp_path: Path, name: str) -> None:
     with pytest.raises(PathTraversalError):
         validate_within(tmp_path / name, tmp_path / "store")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has shares")
+def test_rejects_a_share_with_a_similar_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows gives the name of a share that it can reach without a separator at the end."""
+    share = Path(r"\\server\evidence")
+    monkeypatch.setattr(os.path, "realpath", lambda path: str(path).rstrip(os.sep))
+    monkeypatch.setattr(os.path, "islink", lambda path: False)
+
+    assert validate_within(share / "report.json", share) == share / "report.json"
+    with pytest.raises(PathTraversalError):
+        validate_within(Path(r"\\server\evidence-old\report.json"), share)
 
 
 def test_the_top_folder_contains_the_whole_drive(tmp_path: Path) -> None:
