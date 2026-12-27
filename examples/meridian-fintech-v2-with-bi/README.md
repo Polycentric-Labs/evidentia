@@ -9,8 +9,7 @@ committee dashboards.
 
 The base inventory + framework configuration is reused from
 `examples/meridian-fintech-v2/` (48 controls × NIST 800-53 Moderate
-+ SOC 2 + GDPR). Only the cloud-DW + BI-publish steps are new in
-v0.7.8.
++ SOC 2). Only the cloud-DW + BI-publish steps are new in v0.7.8.
 
 > **Read this first**: [`docs/cloud-dw-collectors.md`](../../docs/cloud-dw-collectors.md)
 > + [`docs/bi-integrations.md`](../../docs/bi-integrations.md). They
@@ -29,8 +28,8 @@ Oracle to **Snowflake**, and their data-science team uses
 **Databricks** for model development. The compliance team needs:
 
 1. Read-only evidence collection from both cloud DWs.
-2. Gap analysis against the existing FFIEC + NIST + SOC 2 + GDPR
-   inventory (no inventory rewrite required).
+2. Gap analysis of the existing inventory against NIST 800-53 Moderate +
+   SOC 2 (no inventory rewrite required).
 3. Risk-officer dashboards in Tableau (the CISO + audit-committee
    tool) AND Power BI (the engineering-leadership tool) — same data,
    two platforms, no manual export.
@@ -294,10 +293,9 @@ overwrites in place (Tableau) or full-refreshes (Power BI default).
 ## Troubleshooting
 
 - **Snowflake `account_usage` views return empty** — the audit
-  principal lacks `MONITOR USAGE` on the account, OR it's been
-  fewer than 45 minutes since the data was generated (account_usage
-  has up to 45-minute latency for most views, up to 3 hours for
-  LOGIN_HISTORY).
+  principal lacks `MONITOR USAGE` on the account, OR the data is less
+  than 2 hours old (the views the collector reads can lag the account
+  by that much).
 - **Databricks PAT-inventory only shows the audit principal's own
   PATs** — the principal lacks `token_management` permission. Either
   grant it (recommended) or accept the partial coverage as a

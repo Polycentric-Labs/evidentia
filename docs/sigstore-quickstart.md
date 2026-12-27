@@ -131,10 +131,21 @@ provider; the bundle lands at `ar.oscal.json.sigstore.json`.
 evidentia oscal verify ar.oscal.json
 ```
 
-Verifies the SHA-256 digests of every embedded evidence resource AND
-opportunistically validates any GPG `.asc` or Sigstore
-`.sigstore.json` bundle found alongside the AR. Exits 0 if
-verification succeeds; 1 otherwise.
+Checks the SHA-256 digest of every embedded evidence resource, and any
+GPG `.asc`, Sigstore `.sigstore.json` or DSSE `.dsse.json` file beside
+the AR. The exit code tells you how it went:
+
+| Code | Meaning |
+|---|---|
+| 0 | At least one check ran, and all of them passed |
+| 1 | The file could not be read, or a check could not run |
+| 3 | A digest or a signature did not pass |
+| 5 | There was nothing to check, or every check was skipped |
+
+[Exit codes](exit-codes.md) has the full table.
+
+An AR whose bundle was removed still passes here if its digests match.
+Use the strict form when every AR has to be signed.
 
 ### Strict verification (production audit pipelines)
 
@@ -147,8 +158,9 @@ evidentia oscal verify ar.oscal.json \
 
 `--require-signature` fails verification if no detached signature is
 present (defense against an attacker stripping the `.sigstore.json`
-file). `--expected-identity` + `--expected-issuer` enforce that the
-signer was the specific workflow you trust — without them, the
+file). A signature that was only skipped does not count either.
+`--expected-identity` + `--expected-issuer` enforce that the
+signer was the specific workflow you trust. Without them, the
 Sigstore verifier accepts ANY validly-signed bundle from ANY OIDC
 issuer (the `UnsafeNoOp` policy), and emits a structured warning
 (`evidentia.oscal.verify_signature_unsafe_noop`) so SIEM operators
@@ -189,11 +201,16 @@ evidentia gap analyze \
 #   Use --sign-with-gpg <key-id> instead. See docs/air-gapped.md.
 ```
 
-Verification can still run air-gapped if the bundle was produced
-elsewhere — Sigstore's verification is offline-friendly when the
-bundle includes the Rekor inclusion proof (which it does by
-default). Pass `--no-check-sigstore` to skip Sigstore verification
-entirely if your environment forbids the imports.
+Evidentia does not check a Sigstore bundle in `--offline` mode either,
+because the verifier fetches its trust root from the network. `evidentia
+--offline oscal verify` lists the bundle under "Skipped checks" and
+checks the rest of the document. If the bundle was the only thing to
+check, the command exits 5. With `--require-signature` a bundle that was
+only skipped is a failure, exit code 3.
+
+For documents that have to be verified without a network, sign with GPG
+or with a key (`--sign-with-key`). Pass `--no-check-sigstore` to leave
+the bundle out on a connected machine; it is listed the same way.
 
 ---
 
@@ -277,9 +294,10 @@ gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
 ```
 
 This validates the build provenance predicate (workflow run id,
-commit SHA, builder identity) for the image digest — the same SLSA
-L3 path the wheels use, just keyed on the OCI digest instead of the
-wheel filename.
+commit SHA, builder identity) for the image digest. The wheels use the
+same path, just keyed on the wheel file instead of the OCI digest.
+[GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+SLSA v1.0 Build Level 2 for these attestations.
 
 ### Pinning by digest for production deployment
 
@@ -292,6 +310,9 @@ docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z
 #   image: ghcr.io/polycentric-labs/evidentia@sha256:abc123...
 ```
 
+The installation page has
+[a Deployment](wiki/1-getting-started/installation.md#kubernetes) to put it in.
+
 Both `cosign verify` and `gh attestation verify` accept a digest
 reference (`@sha256:...`) and verify it identically — the signature
 binding is digest-based, not tag-based.
@@ -303,7 +324,7 @@ binding is digest-based, not tag-based.
 - [`docs/air-gapped.md`](air-gapped.md) — the GPG path for environments
   that cannot reach Fulcio / Rekor
 - [`docs/release-checklist.md`](release-checklist.md) Step 9 — the
-  release-time verifier checklist (PEP 740 + SLSA L3 + container
+  release-time verifier checklist (PEP 740 + SLSA provenance + container
   paths covered as of v0.7.5)
 - [`docs/enterprise-grade.md`](enterprise-grade.md) BLOCKER B1 / B6 /
   H4 — the enterprise-grade quality bar Sigstore signing closes;

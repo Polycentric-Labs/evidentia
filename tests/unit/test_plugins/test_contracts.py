@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 from evidentia_core.plugins import (
@@ -32,7 +33,8 @@ from evidentia_core.plugins.marketplace import (
     LocalDirectoryMarketplaceProvider,
 )
 from evidentia_core.plugins.storage import FilesystemStorageBackend
-from pydantic import BaseModel
+from evidentia_core.schema_version import NewerFormatError
+from pydantic import BaseModel, ConfigDict, Field, RootModel, computed_field
 
 # ── ABC abstractness ──────────────────────────────────────────────
 
@@ -94,7 +96,18 @@ class TestLocalTokenAuthProvider:
 
         result = provider.authenticate(authorization_header="Basic dXNlcjpwYXNz")
         assert result.authenticated is False
-        assert result.reason is not None and "Bearer" in result.reason
+        assert result.reason == "unsupported auth scheme; expected Bearer"
+
+    def test_the_reason_quotes_no_token_that_came_without_a_scheme(self, tmp_path: Path) -> None:
+        """The first word of the header is then the start of the token, not a scheme."""
+        token_file = tmp_path / "token.txt"
+        token_file.write_text("first second")
+        provider = LocalTokenAuthProvider(token_file=token_file)
+
+        assert provider.authenticate(authorization_header="Bearer first second").authenticated is True
+        result = provider.authenticate(authorization_header="first second")
+        assert result.authenticated is False
+        assert result.reason == "unsupported auth scheme; expected Bearer"
 
     def test_rejects_invalid_token(self, tmp_path: Path) -> None:
         token_file = tmp_path / "token.txt"
@@ -104,6 +117,17 @@ class TestLocalTokenAuthProvider:
         result = provider.authenticate(authorization_header="Bearer wrong-token")
         assert result.authenticated is False
         assert result.reason is not None and "invalid" in result.reason.lower()
+
+    @pytest.mark.parametrize("credential", ["expected-tok\u00e9n", "\u00ff", "\u4ee4\u724c"])
+    def test_rejects_a_credential_outside_ascii(self, tmp_path: Path, credential: str) -> None:
+        """``hmac.compare_digest`` raises TypeError for such a string, and the caller picks the string."""
+        token_file = tmp_path / "token.txt"
+        token_file.write_text("expected-token")
+        provider = LocalTokenAuthProvider(token_file=token_file)
+
+        result = provider.authenticate(authorization_header=f"Bearer {credential}")
+        assert result.authenticated is False
+        assert result.reason == "invalid bearer token"
 
     def test_missing_token_file_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
@@ -162,6 +186,78 @@ class TestLocalTokenAuthProvider:
 class _SampleRecord(BaseModel):
     name: str
     value: int
+
+
+# Record types with a schema_version of their own.
+class _NamedVersion(BaseModel):
+    schema_version: str = "acme/v3"
+    name: str = ""
+
+
+class _NumberedVersion(BaseModel):
+    schema_version: int = 2
+    name: str = ""
+
+
+class _AliasedVersion(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    version: int = Field(alias="schema_version")
+
+
+class _OneOfTwoTypes(RootModel[_NamedVersion | _NumberedVersion]):
+    pass
+
+
+class _OnlyNamedVersion(BaseModel):
+    schema_version: Literal["acme/v3"] = "acme/v3"
+
+
+class _OnlyNumberedVersion(BaseModel):
+    schema_version: Literal[3] = 3
+
+
+class _OnlyShortVersion(BaseModel):
+    schema_version: Literal["2"] = "2"
+
+
+class _OnlyDottedVersion(BaseModel):
+    schema_version: Literal["1.9.0"] = "1.9.0"
+
+
+class _OnlyDatedVersion(BaseModel):
+    schema_version: Literal["2026-12-01"] = "2026-12-01"
+
+
+class _OnlyDecimalVersion(BaseModel):
+    schema_version: float = Field(default=1.5, ge=1.5, le=1.5)
+
+
+class _ComputedVersion(BaseModel):
+    """Writes a version, but does not take one from a file."""
+
+    @computed_field
+    def schema_version(self) -> int:
+        return 3
+
+
+class _WriteOnly(_ComputedVersion):
+    """Refuses the field that it writes itself."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# Record types that take a schema_version for one of many unknown fields.
+class _OpenRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class _AnyDocument(RootModel[dict[str, Any]]):
+    pass
+
+
+def _backend(record: BaseModel, folder: Path) -> FilesystemStorageBackend[Any]:
+    return FilesystemStorageBackend(base_dir=folder, record_type=type(record))
 
 
 class TestFilesystemStorageBackend:
@@ -247,6 +343,125 @@ class TestFilesystemStorageBackend:
         )
         with pytest.raises(ValueError):
             backend.load("corrupt")
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (_NamedVersion(name="one"), _NamedVersion(name="two")),
+            (_NamedVersion(schema_version="acme5"), _NamedVersion(schema_version="acme")),
+            (_NamedVersion(schema_version="5"), _NamedVersion(schema_version="4" * 5000)),
+            (_NumberedVersion(name="one"), _NumberedVersion(name="two")),
+            (_NumberedVersion(schema_version=5), _NumberedVersion(schema_version=4)),
+            (_AliasedVersion(schema_version=5), _AliasedVersion(schema_version=4)),
+            (_OneOfTwoTypes(_NumberedVersion(schema_version=5)), _OneOfTwoTypes(_NumberedVersion(schema_version=4))),
+            (_OpenRecord(schema_version=2, name="one"), _OpenRecord(schema_version=2, name="two")),
+            (_OnlyNumberedVersion(), _OnlyNumberedVersion()),
+        ],
+        ids=[
+            "name",
+            "no number",
+            "long number",
+            "number",
+            "lower number",
+            "lower number in a field with an alias",
+            "lower number in a root model",
+            "unknown fields kept",
+            "one number",
+        ],
+    )
+    def test_a_record_with_a_version_of_its_own_can_be_saved_again(
+        self, first: BaseModel, second: BaseModel, tmp_path: Path
+    ) -> None:
+        backend = _backend(first, tmp_path)
+        backend.save(record_id="rec1", record=first)
+        backend.save(record_id="rec1", record=second)
+        assert backend.load("rec1") == second
+
+    @pytest.mark.parametrize(
+        ("record", "stored"),
+        [
+            (_OnlyNamedVersion(), "acme/v2"),
+            (_OnlyNumberedVersion(), 2),
+            (_OnlyDottedVersion(), "1.8.5"),
+            (_OnlyDatedVersion(), "2025-12-31"),
+            (_OnlyDecimalVersion(), 1.0),
+            (_WriteOnly(), 3),
+            # Older, with more parts than the version that the type knows.
+            (_OnlyShortVersion(), "1.10"),
+            (_OnlyDottedVersion(), "1.8.0.1"),
+            # The same version, written in another way.
+            (_OnlyShortVersion(), "2.0"),
+            (_OnlyShortVersion(), 2),
+            (_OnlyDottedVersion(), "1.9"),
+            (_OnlyNumberedVersion(), "3.0"),
+        ],
+    )
+    def test_a_record_replaces_a_file_that_its_type_cannot_read(
+        self, record: BaseModel, stored: float | str, tmp_path: Path
+    ) -> None:
+        """Only a later version is kept, not an older one or the same."""
+        backend = _backend(record, tmp_path)
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({"schema_version": stored}), encoding="utf-8")
+        with pytest.raises(ValueError):
+            backend.load("rec1")
+        backend.save(record_id="rec1", record=record)
+        assert json.loads(path.read_text(encoding="utf-8")) == record.model_dump()
+
+    @pytest.mark.parametrize(
+        ("record", "later"),
+        [
+            (_OnlyNamedVersion(), "acme/v4"),
+            (_OnlyNumberedVersion(), 4),
+            (_OnlyDottedVersion(), "1.10.0"),
+            (_OnlyDottedVersion(), "2.0.0"),
+            (_OnlyDatedVersion(), "2027-01-01"),
+            (_OnlyDecimalVersion(), 2.0),
+            # More or fewer parts than the version that the type knows.
+            (_OnlyShortVersion(), "2.1"),
+            (_OnlyShortVersion(), "2.0.1"),
+            (_OnlyDottedVersion(), "1.10"),
+            (_OnlyDottedVersion(), "2"),
+            (_OnlyNamedVersion(), "acme/v3.1"),
+            # A number instead of a text, or the other way around.
+            (_OnlyShortVersion(), 3),
+            (_OnlyNumberedVersion(), "3.1"),
+            (_OnlyNumberedVersion(), 3.1),
+            (_OnlyDecimalVersion(), 2),
+            # The type reads the file, but it does not know the version.
+            (_ComputedVersion(), 4),
+            (_OpenRecord(schema_version=3), 4),
+            (_AnyDocument({"schema_version": 3}), 4),
+        ],
+    )
+    def test_a_record_does_not_replace_a_later_version_of_its_type(
+        self, record: BaseModel, later: float | str, tmp_path: Path
+    ) -> None:
+        """The type may come from another package, so the error does not advise to upgrade Evidentia."""
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({"schema_version": later}), encoding="utf-8")
+        before = path.read_bytes()
+        known = record.model_dump()["schema_version"]
+        with pytest.raises(NewerFormatError, match=rf"{later}.*new record has .*{known}.*left as it is") as refusal:
+            _backend(record, tmp_path).save(record_id="rec1", record=record)
+        assert "Evidentia" not in refusal.value.public
+        assert path.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "record",
+        [_SampleRecord(name="foo", value=42), _OpenRecord(name="foo"), _AnyDocument({"name": "foo"})],
+        ids=["unknown fields dropped", "unknown fields kept", "any document"],
+    )
+    def test_a_record_without_a_version_does_not_replace_a_later_one(self, record: BaseModel, tmp_path: Path) -> None:
+        """Each of these types reads the later file, but none of them knows the version."""
+        backend = _backend(record, tmp_path)
+        path = tmp_path / "rec1.json"
+        path.write_text(json.dumps({**record.model_dump(), "schema_version": 2}), encoding="utf-8")
+        before = path.read_bytes()
+        backend.load("rec1")
+        with pytest.raises(NewerFormatError, match=r"schema_version 2.*Upgrade Evidentia.*left as it is"):
+            backend.save(record_id="rec1", record=record)
+        assert path.read_bytes() == before
 
     def test_name_returns_filesystem(self, tmp_path: Path) -> None:
         backend = FilesystemStorageBackend[_SampleRecord](

@@ -163,7 +163,8 @@ evidentia conmon check \
 ```
 
 **Expected**: 1 OVERDUE cadence, 1 DUE_SOON cadence, 5 CURRENT
-cadences against the mixed-state fixture.
+cadences against the mixed-state fixture. Because one cadence is
+overdue, the command exits with code 3.
 
 Federal-SI persona note: NIST 800-53 **CA-7** is the policy
 umbrella ("the Continuous Monitoring strategy document exists and
@@ -211,7 +212,8 @@ evidentia conmon health \
 
 **Expected JSON shape**: per-framework attention-bucket counts +
 overall health score. With the fixture, expect ~`0.857` overall
-(6 of 7 not-overdue / 7 total).
+(6 of 7 not-overdue / 7 total) and exit code 3, for the same overdue
+cadence.
 
 Federal-SI persona note: the `overall_health_score: 0.857` is an
 **internal operator dashboard metric** suitable for a SIEM /

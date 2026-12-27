@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture(autouse=True)
@@ -25,26 +26,23 @@ def _isolated_vendor_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
 
 @pytest.fixture
 def tprm_readonly_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A TPRM TestClient under a restrictive read-only RBAC policy.
+    """A TPRM client under a restrictive read-only RBAC policy.
 
-    Mirrors ``gov_readonly_client`` in ``test_governance_router``: a local
+    Mirrors ``gov_readonly_client`` in ``test_governance_router``: an
     app holding ONLY the tprm router, with a deny-by-default policy whose
-    ``default_role`` is ``reader``. An anonymous request (identity None)
+    ``default_role`` is ``reader``. A local request (identity None)
     resolves to that role, so reads pass while ``require_role("write")``
-    gates deny — proving the ingest gate actually bites (it is inert under
-    the permissive DEFAULT_POLICY the other tests run with).
+    gates deny, proving the ingest gate actually bites (the other tests
+    run as an editor or an admin).
     """
     from evidentia_api.routers import tprm as tprm_router
     from evidentia_core.rbac import RBACPolicy, Role
-    from fastapi import FastAPI
 
     store = tmp_path / "vendor-store"
     monkeypatch.setenv("EVIDENTIA_VENDOR_STORE_DIR", str(store))
 
-    app = FastAPI()
-    app.include_router(tprm_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(tprm_router.router, policy=policy)) as client:
         yield client
 
 
@@ -238,21 +236,21 @@ class TestReplaceVendor:
 
 
 class TestDeleteVendor:
-    def test_known_id_returns_204(self, api_client: TestClient) -> None:
-        post = api_client.post("/api/tprm/vendors", json=_make_payload())
+    def test_known_id_returns_204(self, admin_client: TestClient) -> None:
+        post = admin_client.post("/api/tprm/vendors", json=_make_payload())
         vid = post.json()["id"]
-        r = api_client.delete(f"/api/tprm/vendors/{vid}")
+        r = admin_client.delete(f"/api/tprm/vendors/{vid}")
         assert r.status_code == 204
         # Verify gone
-        get_r = api_client.get(f"/api/tprm/vendors/{vid}")
+        get_r = admin_client.get(f"/api/tprm/vendors/{vid}")
         assert get_r.status_code == 404
 
-    def test_unknown_id_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/tprm/vendors/00000000-0000-0000-0000-000000000000")
+    def test_unknown_id_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/tprm/vendors/00000000-0000-0000-0000-000000000000")
         assert r.status_code == 404
 
-    def test_malformed_id_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/tprm/vendors/not-a-uuid")
+    def test_malformed_id_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/tprm/vendors/not-a-uuid")
         assert r.status_code == 404
 
 

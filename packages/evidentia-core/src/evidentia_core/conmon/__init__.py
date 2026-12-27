@@ -72,6 +72,7 @@ from evidentia_core.conmon.calendar import (
     migrate_deprecated_slugs,
     next_due,
     register_cadence,
+    resolve_slug_alias,
 )
 from evidentia_core.conmon.daemon import (
     DEFAULT_POLL_INTERVAL_SECONDS,
@@ -85,6 +86,12 @@ from evidentia_core.conmon.daemon import (
     poll_once,
     run_daemon,
     save_state_file,
+)
+from evidentia_core.conmon.evidence import (
+    CadenceEvidence,
+    SeriesEvidence,
+    read_cadence_evidence,
+    read_series_evidence,
 )
 from evidentia_core.conmon.health import (
     FrameworkHealth,
@@ -121,6 +128,7 @@ __all__ = [
     "MIN_POLL_INTERVAL_SECONDS",
     "AlertChannel",
     "AlertDeduper",
+    "CadenceEvidence",
     "CadenceFrequency",
     "CadenceSeries",
     "ConmonCadence",
@@ -131,6 +139,7 @@ __all__ = [
     "FrameworkHealth",
     "HealthReport",
     "PollResult",
+    "SeriesEvidence",
     "SeriesGap",
     "SeriesObservation",
     "SeriesVerdict",
@@ -152,8 +161,11 @@ __all__ = [
     "migrate_deprecated_slugs",
     "next_due",
     "poll_once",
+    "read_cadence_evidence",
+    "read_series_evidence",
     "register_cadence",
     "resolve_secret",
+    "resolve_slug_alias",
     "run_daemon",
     "save_state_file",
     "series_to_finding",

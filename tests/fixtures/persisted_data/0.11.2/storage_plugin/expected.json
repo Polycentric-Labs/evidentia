@@ -1,0 +1,65 @@
+{
+ "Short_Record": {
+  "contract_end_date": null,
+  "contract_start_date": "2026-01-01",
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "criticality_tier": "critical",
+  "evidence_refs": [],
+  "evidentia_version": "0.11.2",
+  "fourth_parties": [],
+  "id": "c8865bf8-8bab-4554-8344-689291088c30",
+  "last_due_diligence_review": null,
+  "name": "Example Vendor 1",
+  "next_review_due": null,
+  "notes": null,
+  "region": null,
+  "regulatory_classification": [],
+  "relationship_owner": "owner@example.com",
+  "residual_risk_score": 0,
+  "type": "saas",
+  "updated_at": "2026-08-17T12:00:05.123456Z"
+ },
+ "full-record": {
+  "contract_end_date": "2027-12-31",
+  "contract_start_date": "2026-01-01",
+  "created_at": "2026-08-17T12:00:02.123456Z",
+  "criticality_tier": "critical",
+  "evidence_refs": [
+   {
+    "artifact_id": "example-artifact",
+    "collected_at": "2026-08-17T12:00:01.123456Z",
+    "file_path": "reports/example.pdf",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sigstore_bundle_path": "reports/example.pdf.sigstore.json",
+    "title": "Example report"
+   }
+  ],
+  "evidentia_version": "0.11.2",
+  "fourth_parties": [
+   {
+    "disclosed_at": "2026-02-01",
+    "name": "Example Subprocessor",
+    "relationship": "Hosting",
+    "type": "cloud_provider"
+   }
+  ],
+  "id": "d04e4d7b-5894-4bb1-ae46-be59c9dd6362",
+  "last_due_diligence_review": "2026-06-01",
+  "name": "Example Vendor 1",
+  "next_review_due": "2027-06-01",
+  "notes": "Prüfung abgeschlossen, 確認済み.",
+  "region": "Example region",
+  "regulatory_classification": [
+   "custody",
+   "clearing",
+   "model",
+   "data_processor",
+   "critical_third_party"
+  ],
+  "relationship_owner": "owner@example.com",
+  "residual_risk_score": 12,
+  "type": "saas",
+  "updated_at": "2026-08-17T12:00:03.123456Z"
+ }
+}

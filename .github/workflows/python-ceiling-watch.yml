@@ -1,14 +1,14 @@
-# Self-lift watcher for the workspace's `requires-python<3.15` cap. The
-# workspace's true Python ceiling is <3.15 because litellm (evidentia-ai dep)
-# declares requires_python "<3.15,>=3.10"; the root pyproject.toml is capped
-# to >=3.12,<3.15 to keep Dependabot resolvable. This sentinel WATCHES litellm's
-# published requires_python on PyPI and NUDGES (opens/updates a single
-# tracking issue) once it relaxes past the target Python — the signal that
-# the cap can be lifted. Detect-and-nudge only: it never edits pyproject.toml
-# or uv.lock. Its own liveness is covered by the G10 dead-trigger detector +
-# the sentinel-liveness guard (base-freshness.yml's workflow-liveness job /
-# post-publish-rescan.yml's sentinel-liveness job) — both declared triggers
-# below (schedule + workflow_dispatch) are live, so no dead-trigger nudge.
+# Self-lift watcher for the upper bound of the workspace's `requires-python`. The
+# bound follows litellm, an evidentia-ai dependency that declares an upper bound of
+# its own; the root pyproject.toml explains why the workspace repeats it. This
+# sentinel WATCHES litellm's published requires_python on PyPI and NUDGES
+# (opens/updates a single tracking issue) once it allows the first Python version
+# that our bound excludes. The script reads our bound from pyproject.toml, so a lift
+# needs no edit here. Detect-and-nudge only: it never edits pyproject.toml or
+# uv.lock. Its own liveness is covered by the G10 dead-trigger detector + the
+# sentinel-liveness guard (base-freshness.yml's workflow-liveness job /
+# post-publish-rescan.yml's sentinel-liveness job): both declared triggers below
+# (schedule + workflow_dispatch) are live, so no dead-trigger nudge.
 name: python ceiling watch
 
 on:
@@ -63,10 +63,10 @@ jobs:
             echo "No ceiling findings — nothing to do."
             exit 0
           fi
-          TITLE="litellm relaxed its Python ceiling past 3.15 - lift the requires-python cap"
+          TITLE="litellm allows the next Python version: lift the requires-python cap"
           BODY=$(printf '%s\n\n%s\n' \
             "$(cat ceiling-findings.md)" \
-            "Action: bump root pyproject.toml's requires-python cap and re-run uv lock (scripts/bump_version.py does not touch this — it's a manual pyproject.toml edit). This is a scheduled sentinel — not a gate.")
+            "Action: raise requires-python in the root pyproject.toml and in packages/*/pyproject.toml, re-run uv lock and follow the REMOVAL TRIGGER comment in the root file (scripts/bump_version.py does not touch this). This is a scheduled sentinel, not a gate.")
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --search "in:title \"$TITLE\"" --json number -q '.[0].number' || echo "")
           if [ -n "$existing" ]; then

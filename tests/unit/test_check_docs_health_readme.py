@@ -4,8 +4,8 @@
   * ``readme_header_titlecase``        — every README ##/### header is Title
     Case (stop-words lowercase except first; acronyms + "Evidentia"
     preserved).
-  * ``readme_recent_releases_current`` — the README "Recent Releases" block
-    has exactly 3 entries and the newest == the current project version.
+  * ``readme_recent_releases_current``: the README "Recent Releases" block
+    is the list that the changelog gives, and it starts with the latest release.
 
 The Title-Case detector (``_titlecase_violations``) is a pure function and
 is exercised directly. The two ``check_*`` entry points read ``README.md``
@@ -150,6 +150,20 @@ class TestCheckReadmeRecentReleasesCurrentRealReadme:
             if f.check == "readme_recent_releases_current" and f.severity == cdh.Severity.FAIL
         ]
         assert fails == [], [f.message for f in fails]
+
+    def test_an_entry_for_a_candidate_fails(self, cdh: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        header = "## Recent Releases\n\n"
+        assert readme.count(header) == 1
+        planted = readme.replace(header, f"{header}**v1.99.0rc1 (2099-01-01)**. A candidate.\n\n")
+        (tmp_path / "README.md").write_text(planted, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        result = cdh.CheckResult()
+        cdh.check_readme_recent_releases_current(result)
+        assert [(f.check, f.severity) for f in result.findings] == [
+            ("readme_recent_releases_current", cdh.Severity.FAIL)
+        ]
+        assert "python scripts/gen_readme_releases.py" in result.findings[0].message
 
 
 class TestPublicVendorHostPolicy:

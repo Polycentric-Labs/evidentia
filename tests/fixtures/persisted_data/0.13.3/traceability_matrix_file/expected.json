@@ -1,0 +1,43 @@
+{
+ "catalog_href": "catalogs/example-baseline.json",
+ "crosswalk_source": "Example crosswalk",
+ "framework_id": "example-baseline",
+ "mappings": [
+  {
+   "control_id": "EX-1",
+   "coverage": "partial",
+   "mapping_id": "example-1",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "relationship": "partially-mitigates",
+   "threat_framework": "mitre-attack",
+   "threat_id": "T1078",
+   "threat_name": "Valid Accounts"
+  },
+  {
+   "control_id": "EX-2",
+   "coverage": "compensating",
+   "relationship": "detects",
+   "threat_framework": "cwe",
+   "threat_id": "CWE-287"
+  },
+  {
+   "control_id": "EX-3",
+   "threat_framework": "capec",
+   "threat_id": "CAPEC-600"
+  },
+  {
+   "control_id": "EX-4",
+   "coverage": "full",
+   "relationship": "mitigates",
+   "threat_framework": "capec",
+   "threat_id": "CAPEC-600"
+  },
+  {
+   "control_id": "EX-5",
+   "relationship": "compensating",
+   "threat_framework": "capec",
+   "threat_id": "CAPEC-600"
+  }
+ ],
+ "title": "Example matrix"
+}

@@ -23,7 +23,7 @@ Design constraints (per v0.9.3 plan P1.1):
   so it remains testable.
 
 State file format (YAML, matching the existing v0.9.0 P3
-``evidentia conmon check --last-completed-file`` schema):
+``evidentia conmon check --state-file`` schema):
 
     nist-800-53-rev5-ca7: 2026-04-01
     fedramp-conmon-poam: 2026-04-15
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -50,9 +51,12 @@ from evidentia_core.conmon.calendar import (
     migrate_deprecated_slugs,
     next_due,
 )
+from evidentia_core.schema_version import NewerFormatError, without_format_number
 from evidentia_core.security.atomic_write import atomic_write_text
 
 _log = get_logger("evidentia_core.conmon.daemon")
+# For a refused file, which no audit event action describes.
+_file_log = logging.getLogger(__name__)
 
 MIN_POLL_INTERVAL_SECONDS = 60
 """Hard floor on poll interval. Daemons polling more aggressively
@@ -249,6 +253,7 @@ def read_daemon_history(history_file: Path, *, limit: int | None = None) -> list
     if limit is not None and limit > 0 and len(lines) > limit:
         lines = lines[-limit:]
     out: list[dict[str, Any]] = []
+    newer: NewerFormatError | None = None
     for line in lines:
         line = line.strip()
         if not line:
@@ -257,8 +262,14 @@ def read_daemon_history(history_file: Path, *, limit: int | None = None) -> list
             parsed = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(parsed, dict):
-            out.append(parsed)
+        if not isinstance(parsed, dict):
+            continue
+        try:
+            out.append(without_format_number(parsed, f"A line of {history_file}"))
+        except NewerFormatError as refusal:
+            newer = refusal
+    if newer is not None:
+        _file_log.warning("Skipping history lines: %s", newer)
     return out
 
 
@@ -269,7 +280,9 @@ def read_daemon_status(status_file: Path) -> dict[str, Any] | None:
     exist (daemon hasn't started, or operator hasn't configured
     ``--status-file``). Returns ``None`` also on parse failure
     (file is mid-write or corrupted) so the REST endpoint surfaces
-    a graceful "no status available" instead of a 500.
+    a graceful "no status available" instead of a 500. Raises
+    :class:`~evidentia_core.schema_version.NewerFormatError` for a
+    file of a later version.
     """
     if not status_file.is_file():
         return None
@@ -279,7 +292,7 @@ def read_daemon_status(status_file: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(raw, dict):
         return None
-    return raw
+    return without_format_number(raw, str(status_file))
 
 
 @dataclass
@@ -341,14 +354,14 @@ def load_state_file(
 
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml_mod.YAMLError as exc:
+    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
         raise ValueError(f"could not parse {path}: {exc}") from exc
 
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must be a YAML mapping of slug -> ISO-8601 date; got {type(raw).__name__}")
 
     out: dict[str, date] = {}
-    for slug, value in raw.items():
+    for slug, value in without_format_number(raw, str(path)).items():
         if not isinstance(slug, str):
             raise ValueError(f"cadence keys must be strings; got {slug!r}")
         if isinstance(value, datetime):

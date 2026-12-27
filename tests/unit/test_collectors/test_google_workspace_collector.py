@@ -7,6 +7,7 @@ required.
 
 from __future__ import annotations
 
+import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -195,14 +196,15 @@ def _baseline_reports_pages() -> list[httpx.Response]:
 
 def _active_users(n: int, enrolled: int) -> list[dict[str, Any]]:
     """n active (not suspended/archived) users; the first `enrolled` of
-    them carry isEnrolledIn2Sv and isEnforcedIn2Sv True."""
+    them carry isEnrolledIn2Sv and isEnforcedIn2Sv True. The first one is
+    the super admin that every account has."""
     return [
         {
             "id": f"u{i:03d}",
             "primaryEmail": f"user{i}@example.com",
             "suspended": False,
             "archived": False,
-            "isAdmin": False,
+            "isAdmin": i == 0,
             "isDelegatedAdmin": False,
             "isEnrolledIn2Sv": i < enrolled,
             "isEnforcedIn2Sv": i < enrolled,
@@ -555,8 +557,9 @@ def test_two_sv_enrollment_no_active_users_yields_unknown() -> None:
     f = _finding(findings, "2sv-enrollment")
     assert f.raw_data["enrollment_rate"] is None
     assert f.raw_data["active_users"] == 0
-    assert f.severity == Severity.INFORMATIONAL
-    assert f.status == FindingStatus.RESOLVED
+    assert "not determined" in f.title
+    assert f.severity == Severity.MEDIUM
+    assert f.status == FindingStatus.ACTIVE
     assert f.compliance_status == ComplianceStatus.UNKNOWN
 
 
@@ -591,7 +594,8 @@ def test_login_activity_finding_absent_when_window_zero() -> None:
     collector = _make_collector(transport, login_window_days=0)
     findings, manifest = collector.collect_v2()
     assert not [f for f in findings if (f.source_finding_id or "").startswith("login-activity:")]
-    assert manifest.empty_categories == ["login_events"]
+    assert manifest.empty_categories == []
+    assert manifest.warnings == ["login events were not read because login_window_days is 0"]
     assert not [r for r in captured if r.url.path == _REPORTS_LOGIN_PATH]
 
 
@@ -764,10 +768,17 @@ def test_control_mappings_carry_authored_relationship() -> None:
     assert inv.control_mappings[0].framework == "nist-800-53-rev5"
 
 
-def test_user_agent_header_set() -> None:
+def test_user_agent_header_set(monkeypatch: pytest.MonkeyPatch) -> None:
     """The collector identifies itself in the UA header (mirrors the
-    Okta collector's equivalent test, avoiding DNS via a real public
-    hostname that never gets an actual request sent to it)."""
+    Okta collector's equivalent test)."""
+    # Resolve the host locally; this test only inspects headers.
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443))
+        ],
+    )
     collector = GoogleWorkspaceCollector(api_token="t")
     client = collector._ensure_client()
     ua = client.headers.get("User-Agent")

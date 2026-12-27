@@ -1,0 +1,32 @@
+# Evidentia project configuration.
+#
+# v0.2.1: this file is read by every `evidentia` command (was
+# decorative in v0.1.x/v0.2.0). Precedence for every setting:
+#   CLI flag > EVIDENTIA_* env var > this file > built-in default
+#
+# Supported keys as of v0.4.0 — everything else is accepted (for legacy
+# compatibility) but ignored.
+
+# Organization and system identity — overrides inventory-file values.
+# Pairs with `gap analyze --organization` / `--system-name`.
+organization: "Example Corp"
+# system_name: "Your System Name"
+
+# Default framework set for `gap analyze` when --frameworks is omitted.
+# Populate with the canonical compliance scope for this project. CLI
+# `--frameworks` replaces this list entirely (it does not union).
+# Warning fires if this list has more than 5 frameworks.
+frameworks:
+  - soc2-tsc
+  - nist-800-53-rev5-low
+
+# LLM defaults for `risk generate`. Flag and
+# EVIDENTIA_LLM_MODEL / EVIDENTIA_LLM_TEMPERATURE env vars win.
+llm:
+  model: "gpt-4o"
+  temperature: 0.1
+
+# ${ENV_VAR} interpolation is supported in any string value, e.g.:
+#   organization: "${ORG_NAME}"
+# so secrets and per-env settings can be hydrated from .env without
+# committing them.

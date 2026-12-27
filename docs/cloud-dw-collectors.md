@@ -73,13 +73,9 @@ The collector is read-only. The audit principal needs:
 
 - **Workspace API**:
   - `can_use` on the workspace (any user has this)
-  - `token_management` permission (or workspace admin) for
-    full PAT-inventory coverage; falls back to "current user
-    only" if missing
-- **Account API** (only if collecting cross-workspace evidence):
-  - `account admin` role — required only for cluster-policy
-    + network-config evidence at account scope; deferred to a
-    future release per the BLIND_SPOT below
+  - `token_management` permission (or workspace admin) for the
+    PAT inventory. Without it Databricks refuses the call, and the
+    run is incomplete
 
 ### Evidence sources (v0.7.8 P0.1)
 
@@ -125,8 +121,46 @@ with DatabricksCollector(
 ) as collector:
     findings, manifest = collector.collect_v2()
 
-print(f"Collected {len(findings)} findings; manifest is_complete={manifest.is_complete}")
+if not manifest.is_complete:
+    print(f"Incomplete: {manifest.incomplete_reason}")
 ```
+
+### What makes a run incomplete
+
+| What happened | In the findings | In the manifest |
+|---|---|---|
+| Databricks refused or broke off one of the four lists | Nothing from that list | An error that names it, and no entry for it in `coverage_counts` |
+| A cluster reports no runtime version | The inventory entry only, no "outdated" finding | An error with the number of clusters |
+| A service principal does not say whether it is active | The inventory entry reads `active=unknown` | An error with the number of service principals |
+| A token has an expiry but no creation time | The inventory entry only, because the lifetime is not known | An error with the number of tokens |
+| A secret scope reports no backend type that the SDK knows | The inventory entry only | An error with the number of scopes |
+
+Audit logs, table lineage and network policies are never read. Every
+manifest names them in `warnings`, and they do not count as empty.
+
+### Which cluster runtimes count as outdated
+
+A cluster on a Databricks Runtime release without vendor support gets the
+finding "runtime is outdated" (SI-2, medium). The collector carries two
+lists from the Databricks documentation, as they stood in December 2026:
+
+- The [supported releases](https://docs.databricks.com/aws/en/release-notes/runtime/)
+  and the last day of their support: 14.3 (February 1, 2027), 15.4 (August
+  19, 2027), 16.4 (May 9, 2028), 17.3 (October 22, 2028), 18 LTS (June 10,
+  2029) and 19, which has no last day yet. The clusters API takes 18 LTS
+  under two names, `18.x` and `18.3.x`.
+- The [releases whose support has ended](https://docs.databricks.com/aws/en/release-notes/runtime/eos):
+  15.0 to 15.3, 16.0 to 16.3, 17.0 to 17.2, 18.0 to 18.2 and everything
+  before 14.3.
+
+A release on neither list, such as 17.4 or one newer than 19, is not
+called outdated. The cluster gets the finding "runtime not determined"
+(unknown, low), and a warning in the manifest names it. The same goes for a
+runtime name without a release, which the clusters of managed pipelines have
+(`dlt:17.3.1-delta-pipelines`).
+
+To add supported runtimes, list their names, or how the names start, in
+`DATABRICKS_EXTRA_LTS_RUNTIMES`, for example `20.x,17.2.x-photon`.
 
 ### BLIND_SPOTS
 
@@ -136,13 +170,14 @@ Assessment Results back-matter):
 
 | ID | Title |
 |---|---|
-| `EVIDENTIA-DATABRICKS-ACCOUNT-VS-WORKSPACE` | Account-API evidence requires separate auth path |
-| `EVIDENTIA-DATABRICKS-UC-SYSTEM-TABLES` | Unity Catalog `system.access.*` requires SQL Warehouse |
-| `EVIDENTIA-DATABRICKS-PAT-MGMT-PERMISSION` | PAT inventory falls back to "current user" without `token_management` |
+| `EVIDENTIA-DATABRICKS-ACCOUNT-API-VS-WORKSPACE` | Account-API evidence requires separate auth path |
+| `EVIDENTIA-DATABRICKS-UC-SYSTEM-TABLES-PERMISSION` | Unity Catalog `system.access.*` requires SQL Warehouse |
+| `EVIDENTIA-DATABRICKS-PAT-MANAGEMENT-PERMISSION` | No PAT inventory without `token_management` |
+| `EVIDENTIA-DATABRICKS-CLUSTER-TERMINATED-30-DAYS` | Databricks leaves out clusters terminated more than 30 days ago |
 | `EVIDENTIA-DATABRICKS-CLUSTER-INIT-SCRIPT-CONTENT` | Init script *path* inventoried; content is not collected |
 | `EVIDENTIA-DATABRICKS-NOTEBOOK-CONTENT` | Notebook content is not collected |
-| `EVIDENTIA-DATABRICKS-DLT-INTERNALS` | Delta Live Tables internals not surfaced |
-| `EVIDENTIA-DATABRICKS-CLOUD-IAM` | Cloud-provider IAM is out of scope |
+| `EVIDENTIA-DATABRICKS-DELTA-LIVE-TABLES-INTERNAL` | Delta Live Tables internals not surfaced |
+| `EVIDENTIA-DATABRICKS-CLOUD-PROVIDER-IAM` | Cloud-provider IAM is out of scope |
 
 Read each in full via `python -c
 "from evidentia_collectors.databricks import BLIND_SPOTS;
@@ -158,8 +193,18 @@ import json; print(json.dumps(BLIND_SPOTS, indent=2))"`.
 pip install "evidentia-collectors[snowflake]"
 ```
 
-This pulls in `snowflake-connector-python>=3.10`, the official
-driver. Pure Python — no native dependencies.
+This pulls in `snowflake-connector-python>=3.10,<5`, the official
+driver. It contains compiled code, so without a compiler pip needs a
+wheel that matches your platform and Python version. Version 4.x has
+none for Python 3.15: there the extra installs nothing and the
+collector stops with a message that says so. Use Python 3.14 or
+earlier.
+
+The collector refuses version 5 and later of the driver on every
+Python version, also when another package has installed it. From
+version 5 on, the driver looks up the Snowflake host itself, so the
+connection could go to an address that Evidentia has not checked (DNS
+rebinding).
 
 ### Auth modes
 
@@ -204,12 +249,11 @@ CREATE USER EVIDENTIA_AUDIT_RO
 GRANT ROLE EVIDENTIA_AUDIT_RO TO USER EVIDENTIA_AUDIT_RO;
 ```
 
-For per-database masking + row-access policy inventory, also grant
-`USAGE` on each database whose policies should be inventoried:
-
-```sql
-GRANT USAGE ON DATABASE <db_name> TO ROLE EVIDENTIA_AUDIT_RO;
-```
+The policy inventory needs no grant per database: the masking and
+row-access policies of every database are read from the account-wide
+`SNOWFLAKE.ACCOUNT_USAGE` views. Snowflake lists masking policies and
+network policies only to a role that holds a privilege on them. The
+others stay out of the list without an error.
 
 ### Evidence sources (v0.7.8 P0.2)
 
@@ -219,7 +263,7 @@ GRANT USAGE ON DATABASE <db_name> TO ROLE EVIDENTIA_AUDIT_RO;
 | USERS inventory + MFA enforcement | AC-2, AC-2(3), IA-2(1), IA-2(2) | DONE |
 | GRANTS_TO_USERS inventory + privileged-role grants | AC-3, AC-6, AC-6(7) | DONE |
 | Network policies (account-level + per-policy inventory) | SC-7, SC-7(5) | DONE |
-| Masking + row-access policies (per database) | AC-3, AC-3(7), SC-28 | DONE |
+| Masking + row-access policies (all databases) | AC-3, AC-3(7), SC-28 | DONE |
 | Operator-attested key-rotation status | SC-12 | DONE |
 | ACCESS_HISTORY (data lineage) | SI-7, SR 11-7 | DEFERRED — large rowcount; pagination + sampling design needed |
 | Failed-login spike detection (24h sliding window) | AC-7, IR-4 | DEFERRED — alert-rule heuristic, separate from inventory |
@@ -286,19 +330,35 @@ with SnowflakeCollector(
     login_history_window_days=90,
 ) as collector:
     findings, manifest = collector.collect_v2()
+
+if not manifest.is_complete:
+    print(f"Incomplete: {manifest.incomplete_reason}")
 ```
+
+### What makes a run incomplete
+
+| What happened | In the findings | In the manifest |
+|---|---|---|
+| `HAS_PASSWORD`, `HAS_MFA`, `HAS_RSA_PUBLIC_KEY` or `DISABLED` is NULL for a user | The value reads "unknown". If the MFA or disabled state depends on it, an UNKNOWN finding (`mfa-not-determined:USER`, `user-disabled-not-determined:USER`) says so | An error with the number of users |
+| The login history holds more events than `login_history_max_rows` (10,000 by default) | The newest events only, and each user's count says that | `truncated`, with `login_history_max_rows` in `truncated_by` |
+| A policy query or the account's `NETWORK_POLICY` parameter could not be read | An UNKNOWN finding instead of "none configured" | An error that names the query |
+| A network policy is in effect, but the role can list none | An UNKNOWN finding for the inventory | An error that names the policy |
+
+Service users (`TYPE` is `SERVICE` or `SERVICE_AGENT`) cannot have a
+password or enroll in MFA, and Snowflake leaves those columns NULL for
+them. They read "not applicable" and do not make the run incomplete.
 
 ### BLIND_SPOTS
 
 | ID | Title |
 |---|---|
-| `EVIDENTIA-SNOWFLAKE-ACCOUNT-USAGE-LATENCY` | `account_usage` views have up to 3-hour latency |
+| `EVIDENTIA-SNOWFLAKE-ACCOUNT-USAGE-LATENCY` | `account_usage` views lag the account by up to 2 hours |
 | `EVIDENTIA-SNOWFLAKE-PRIVATE-PREVIEW-FEATURES` | Private-preview features not surfaced |
 | `EVIDENTIA-SNOWFLAKE-CROSS-ACCOUNT-REPLICATION` | Cross-account replication targets not enumerated |
-| `EVIDENTIA-SNOWFLAKE-INFORMATION-SCHEMA-PER-DB` | INFORMATION_SCHEMA views are per-database; missing principal grants silently exclude data |
+| `EVIDENTIA-SNOWFLAKE-POLICY-VISIBILITY` | Policies are listed only where the role may see them |
 | `EVIDENTIA-SNOWFLAKE-PASSWORD-AUTH-DEPRECATION` | Password authentication is being deprecated |
 | `EVIDENTIA-SNOWFLAKE-ENCRYPTION-PLATFORM-MANAGED` | Account-level encryption keys are platform-managed; cadence is operator-attested |
-| `EVIDENTIA-SNOWFLAKE-LEGACY-ACCOUNT-LOGIN-HISTORY` | LOGIN_HISTORY scope window depends on edition |
+| `EVIDENTIA-SNOWFLAKE-LEGACY-ACCOUNT-LOGIN-HISTORY` | LOGIN_HISTORY reaches back one year |
 
 ---
 
@@ -353,6 +413,7 @@ combined OSCAL Assessment Results document:
 import os
 from evidentia_collectors.databricks import DatabricksCollector
 from evidentia_collectors.snowflake import SnowflakeCollector
+from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
 
 all_findings = []
 all_manifests = []
@@ -373,9 +434,23 @@ with SnowflakeCollector(
     all_findings.extend(f)
     all_manifests.append(m)
 
-# Both manifests can be embedded in the OSCAL AR back-matter so
-# auditors can verify per-platform completeness independently.
+report = GapAnalyzer().analyze(
+    load_inventory("my-controls.yaml"),
+    ["nist-800-53-rev5-moderate"],
+)
+export_report(
+    report,
+    "assessment-results.json",
+    format="oscal-ar",
+    findings=all_findings,
+    collection_manifests=all_manifests,
+)
 ```
+
+The document embeds both manifests next to the findings and says for each
+platform whether its run was complete. If one was not, the whole result reads
+`incomplete` and names the run and the reason. See
+[Whether the evidence is complete](wiki/2-guides/run-gap-analysis.md#whether-the-evidence-is-complete).
 
 ---
 

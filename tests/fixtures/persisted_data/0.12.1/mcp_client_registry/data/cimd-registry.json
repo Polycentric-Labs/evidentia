@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "clients": {
+    "example-client": {
+      "client_id": "example-client",
+      "client_name": "Example Client",
+      "scope": "list_frameworks get_control",
+      "redirect_uris": [
+        "https://example.com/callback"
+      ],
+      "policy_uri": "https://example.com/policy",
+      "tos_uri": "https://example.com/terms"
+    },
+    "example-denied": {
+      "client_id": "example-denied",
+      "client_name": "Example without grants"
+    }
+  }
+}

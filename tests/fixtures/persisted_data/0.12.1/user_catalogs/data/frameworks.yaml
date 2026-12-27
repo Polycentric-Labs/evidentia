@@ -1,0 +1,57 @@
+version: 1
+frameworks:
+- id: example-baseline
+  name: Example Baseline
+  version: '1.0'
+  tier: B
+  category: control
+  path: example-baseline.json
+  license: Example terms
+  license_required: false
+  placeholder: false
+  refresh: manual
+- id: occ-sr-26-2
+  name: Example copy of a bundled framework
+  version: '2.0'
+  tier: C
+  category: control
+  path: occ-sr-26-2.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+- id: example-techniques
+  name: Example catalog
+  version: '1.0'
+  tier: A
+  category: control
+  path: example-techniques.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+- id: example-vulnerabilities
+  name: Example catalog
+  version: '1.0'
+  tier: B
+  category: control
+  path: example-vulnerabilities.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+- id: example-obligations
+  name: Example catalog
+  version: '1.0'
+  tier: C
+  category: control
+  path: example-obligations.json
+  license_required: false
+  placeholder: true
+  refresh: manual
+- id: example-oscal
+  name: example-oscal
+  version: unknown
+  tier: D
+  category: control
+  path: example-oscal.json
+  license_required: false
+  placeholder: false
+  refresh: manual

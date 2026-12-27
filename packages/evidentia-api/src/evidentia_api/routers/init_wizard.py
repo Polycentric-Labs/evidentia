@@ -135,9 +135,7 @@ async def init_commit(
     closed set — there is no client-controlled path, so the write cannot be
     steered elsewhere (no traversal). Existing files are SKIPPED unless
     ``overwrite`` is true (mirrors the CLI's ``--force``), so the wizard cannot
-    silently clobber an existing project. This is a local-store mutation under
-    the same host-owner trust model as ``evidentia init`` — the security-posture
-    banner surfaces when the API is unauthenticated.
+    silently clobber an existing project. The caller needs the ``write`` action.
     """
     files, _ = _generate(payload)
 

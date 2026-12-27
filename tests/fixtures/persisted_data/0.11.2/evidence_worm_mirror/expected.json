@@ -1,0 +1,196 @@
+{
+ "cd4904c4-d094-4fd5-9591-3fee861bb0de_v2": {
+  "artifact": {
+   "collected_at": "2026-08-17T12:00:01.123456Z",
+   "collected_by": "collector@example.com",
+   "content": {
+    "text": "Second collection"
+   },
+   "content_format": "example-json",
+   "content_hash": "4bf2f300004791f1b678c29ed49fd8473e1ca7cbc6ad0e14fc7fb41c9fe78afe",
+   "control_mappings": [
+    {
+     "control_id": "EX-1",
+     "control_title": "Example control 1",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "equivalent-to"
+    },
+    {
+     "control_id": "EX-2",
+     "control_title": "Example control 2",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "equal-to"
+    },
+    {
+     "control_id": "EX-3",
+     "control_title": "Example control 3",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "subset-of"
+    },
+    {
+     "control_id": "EX-4",
+     "control_title": "Example control 4",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "superset-of"
+    },
+    {
+     "control_id": "EX-5",
+     "control_title": "Example control 5",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "intersects-with"
+    },
+    {
+     "control_id": "EX-6",
+     "control_title": "Example control 6",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "related-to"
+    }
+   ],
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "evidence_type": "log",
+   "expires_at": "2027-07-01T08:00:00Z",
+   "file_path": null,
+   "file_size_bytes": 120,
+   "id": "f80235e4-20c2-4140-8529-806ec6e452e5",
+   "lineage_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+   "metadata": {
+    "nested": {
+     "depth": 2
+    },
+    "ticket": "EXAMPLE-1"
+   },
+   "missing_elements": [
+    "Signature"
+   ],
+   "predecessor_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+   "source_system": "example-system",
+   "sufficiency": "partial",
+   "sufficiency_rationale": "Covers the whole quarter.",
+   "tags": [
+    "example",
+    "second"
+   ],
+   "title": "Example evidence 2",
+   "validated_at": "2026-07-01T08:00:00Z",
+   "validated_by": "validator@example.com",
+   "validator_confidence": 0.875,
+   "version": 2
+  },
+  "retention": {
+   "classification": "finra-3110",
+   "created_at": "2026-08-17T12:00:01.123456Z",
+   "evidentia_version": "0.11.2",
+   "id": "52184f9c-c47a-4d81-96ca-b3a6c3b9f7c7",
+   "legal_hold": true,
+   "lifecycle_stage": "preserved",
+   "lock_until": "2033-08-17",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "policy_name": "Example policy",
+   "record_pointer": "example-archive/record-1",
+   "retention_period_days": 730,
+   "updated_at": "2026-08-17T12:00:02.123456Z"
+  }
+ },
+ "cd4904c4-d094-4fd5-9591-3fee861bb0de_v3": {
+  "artifact": {
+   "collected_at": "2026-08-17T12:00:01.123456Z",
+   "collected_by": "collector@example.com",
+   "content": "Dritte Fassung.\nZweite Zeile.\n",
+   "content_format": "text",
+   "content_hash": "90a23d2c0081c6715660d06967a7691b7fcbf8867ecc8e8f45d2deae30badd89",
+   "control_mappings": [
+    {
+     "control_id": "EX-1",
+     "control_title": "Example control 1",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "equivalent-to"
+    },
+    {
+     "control_id": "EX-2",
+     "control_title": "Example control 2",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "equal-to"
+    },
+    {
+     "control_id": "EX-3",
+     "control_title": "Example control 3",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "subset-of"
+    },
+    {
+     "control_id": "EX-4",
+     "control_title": "Example control 4",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "superset-of"
+    },
+    {
+     "control_id": "EX-5",
+     "control_title": "Example control 5",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "intersects-with"
+    },
+    {
+     "control_id": "EX-6",
+     "control_title": "Example control 6",
+     "framework": "example-baseline",
+     "justification": "Prüfung abgeschlossen, 確認済み.",
+     "relationship": "related-to"
+    }
+   ],
+   "description": "Prüfung abgeschlossen, 確認済み.",
+   "evidence_type": "log",
+   "expires_at": "2027-07-01T08:00:00Z",
+   "file_path": null,
+   "file_size_bytes": 120,
+   "id": "99b2ef6e-fbef-4d0f-9ea0-acf63bee0c16",
+   "lineage_id": "cd4904c4-d094-4fd5-9591-3fee861bb0de",
+   "metadata": {
+    "nested": {
+     "depth": 2
+    },
+    "ticket": "EXAMPLE-1"
+   },
+   "missing_elements": [
+    "Signature"
+   ],
+   "predecessor_id": "f80235e4-20c2-4140-8529-806ec6e452e5",
+   "source_system": "example-system",
+   "sufficiency": "partial",
+   "sufficiency_rationale": "Covers the whole quarter.",
+   "tags": [
+    "example",
+    "second"
+   ],
+   "title": "Example evidence 2",
+   "validated_at": "2026-07-01T08:00:00Z",
+   "validated_by": "validator@example.com",
+   "validator_confidence": 0.875,
+   "version": 3
+  },
+  "retention": {
+   "classification": "sec-17a-4",
+   "created_at": "2026-08-17T12:00:03.123456Z",
+   "evidentia_version": "0.11.2",
+   "id": "176047da-ab81-44bd-8447-bdc697a3870c",
+   "legal_hold": false,
+   "lifecycle_stage": "active",
+   "lock_until": "2027-08-17",
+   "notes": null,
+   "policy_name": null,
+   "record_pointer": null,
+   "retention_period_days": 365,
+   "updated_at": "2026-08-17T12:00:04.123456Z"
+  }
+ }
+}

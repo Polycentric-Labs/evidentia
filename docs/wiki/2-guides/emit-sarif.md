@@ -91,8 +91,7 @@ grouped by control, with the severity levels described above.
 
 SARIF upload records findings but does not, by itself, fail a job. If you want a
 hard gate, pair it with `evidentia gap diff --fail-on-regression`, which exits
-non-zero when a PR opens new gaps or increases severities relative to a base
-report:
+3 when a PR opens new gaps or increases severities relative to a base report:
 
 **Bash / Linux / macOS**
 

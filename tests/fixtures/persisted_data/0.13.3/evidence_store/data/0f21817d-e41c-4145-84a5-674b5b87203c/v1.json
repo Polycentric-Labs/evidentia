@@ -1,0 +1,29 @@
+{
+  "id": "0f21817d-e41c-4145-84a5-674b5b87203c",
+  "title": "Example evidence 3",
+  "description": null,
+  "evidence_type": "screenshot",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:05.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 2
+  },
+  "content_hash": null,
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "insufficient",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {},
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

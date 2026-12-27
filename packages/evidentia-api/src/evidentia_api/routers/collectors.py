@@ -2,13 +2,21 @@
 
 All endpoints are POST-only — running a collector has non-trivial
 side-effects (AWS API calls, GitHub rate limits) so a GET shouldn't
-trigger them. Response is a list of :class:`SecurityFinding` objects.
+trigger them. Response is a list of :class:`SecurityFinding` objects,
+with headers that say whether the run was complete (see
+:mod:`evidentia_api._collect_response`).
 
 Credentials:
 - AWS: boto3's standard chain (env, ~/.aws/credentials, instance profile)
 - GitHub: $GITHUB_TOKEN environment variable on the server
 
 No credential values ever flow through request/response bodies.
+
+The routes are plain functions, because FastAPI runs those in a thread and a
+slow source system then does not hold up other requests. Each route checks the
+address of its source and connects to it in that one thread. They must stay
+together: :mod:`evidentia_core.network_guard` pins a checked address for the
+current thread only.
 """
 
 from __future__ import annotations
@@ -16,6 +24,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import reprlib
 from datetime import datetime
 from typing import Any
 
@@ -23,13 +33,21 @@ from evidentia_core.audit import CollectionManifest
 from evidentia_core.conmon.calendar import get_cadence
 from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 from evidentia_core.models.finding import SecurityFinding
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from evidentia_api._collect_response import CollectAnswer, CollectBody, collect_responses
 from evidentia_api._credential_env import prefix_of, resolve_credential_env_name
-from evidentia_api.errors import ErrorEnvelope, api_error, error_responses
+from evidentia_api.errors import (
+    AUTHENTICATION_REQUIRED_401,
+    ErrorEnvelope,
+    api_error,
+    error_responses,
+    newer_request_data,
+)
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.routers import enterprise_retention, incident_clock, registry, storage_retention
 
@@ -80,22 +98,7 @@ if _ENTRA_M365_AVAILABLE:
                     500: "Collection could not produce a valid result.",
                 }
             ),
-            401: {
-                "description": "API authentication required.",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["detail", "reason", "provider"],
-                            "properties": {
-                                "detail": {"type": "string"},
-                                "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                                "provider": {"type": "string"},
-                            },
-                        }
-                    }
-                },
-            },
+            401: AUTHENTICATION_REQUIRED_401,
         },
         openapi_extra={
             "requestBody": {
@@ -134,6 +137,8 @@ if _ENTRA_M365_AVAILABLE:
             raise api_error(403, "auth_not_configured", "Graph collection requires configured API authentication.")
         try:
             return await run_in_threadpool(_collect_entra_m365, validated)
+        except NewerFormatError:
+            raise newer_request_data("The DLP export", field="dlp_content") from None
         except EntraM365InputError as error:
             raise api_error(400, error.code, "The supplied collection input is invalid.") from None
         except Exception:
@@ -166,12 +171,35 @@ def _block_private_ips(body: dict[str, Any]) -> bool:
     return body.get("block_private_ips", True) is not False
 
 
+def _limit(
+    body: dict[str, Any], field: str, *, low: int = 1, high: int | None = 100_000, error: str = "invalid_field"
+) -> int | None:
+    """Read an optional limit from the body. None means that the caller set none."""
+    raw = body.get(field)
+    if raw is None:
+        return None
+    # Shortened, because repr() gives up on a value that is nested deeply enough.
+    got = reprlib.repr(raw)
+    try:
+        # int() makes 1 of true and of 1.9, a limit that nobody asked for.
+        if isinstance(raw, bool) or (isinstance(raw, float) and not raw.is_integer()):
+            raise ValueError
+        limit = int(raw)
+    except (TypeError, ValueError) as e:
+        raise api_error(400, error, f"{field} must be int; got {got}", field=field) from e
+    if limit < low or (high is not None and limit > high):
+        allowed = f"at least {low}" if high is None else f"in [{low}, {high}]"
+        raise api_error(400, error, f"{field} must be {allowed}; got {got}", field=field)
+    return limit
+
+
 @router.post(
     "/collectors/aws/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
+            400: "Invalid ``max_findings`` body field (``error: invalid_field``).",
             403: "Read permission denied (``error: rbac_denied``).",
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
@@ -182,7 +210,7 @@ def _block_private_ips(body: dict[str, Any]) -> bool:
         }
     ),
 )
-async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFinding]:
+def aws_collect(answer: CollectAnswer, payload: dict[str, Any] | None = None) -> CollectBody:
     """Run the AWS collector (Config + Security Hub).
 
     Request body (optional):
@@ -191,6 +219,8 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
     - ``profile``: optional AWS profile name
     - ``include_config``: bool (default True)
     - ``include_security_hub``: bool (default True)
+    - ``max_findings``: read at most this many Security Hub findings
+      (default 1000). If there are more, the run is incomplete.
     """
     try:
         from evidentia_collectors.aws import AwsCollector, AwsCollectorError
@@ -206,6 +236,7 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
     profile = body.get("profile") if isinstance(body.get("profile"), str) else None
     include_config = bool(body.get("include_config", True))
     include_security_hub = bool(body.get("include_security_hub", True))
+    max_findings = _limit(body, "max_findings") or 1000
 
     try:
         collector = AwsCollector(region=region, profile=profile)
@@ -214,22 +245,23 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
         raise api_error(503, "upstream_error", str(e)) from e
 
     try:
-        findings = collector.collect_all(
+        findings, manifest = collector.collect_all_v2(
             include_config=include_config,
             include_security_hub=include_security_hub,
+            max_findings=max_findings,
         )
     except Exception as e:
         logger.exception("AWS collector failed")
         raise api_error(500, "collector_failed", f"AWS collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/github/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing or malformed ``repo`` body field (``error: missing_field``)."),
@@ -239,7 +271,7 @@ async def aws_collect(payload: dict[str, Any] | None = None) -> list[SecurityFin
         }
     ),
 )
-async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the GitHub collector.
 
     Request body (required):
@@ -254,6 +286,7 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             GitHubCollector,
             GitHubCollectorError,
         )
+        from evidentia_collectors.github.client import REPOSITORY_NAME
     except ImportError as e:
         raise api_error(
             503,
@@ -262,14 +295,14 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         ) from e
 
     repo = str(payload.get("repo") or "").strip()
-    if "/" not in repo:
+    owner, _, repo_name = repo.partition("/")
+    if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo_name):
         raise api_error(
             400,
             "missing_field",
             "Request body must include 'repo' in 'owner/repo' format.",
             field="repo",
         )
-    owner, repo_name = repo.split("/", 1)
     token = os.environ.get("GITHUB_TOKEN")
     base_url = payload.get("base_url") if isinstance(payload.get("base_url"), str) else None
 
@@ -281,23 +314,27 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             base_url=base_url,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except GitHubCollectorError as e:
         raise api_error(404, "not_found", str(e), resource="github_repo") from e
     except GitHubApiError as e:
         raise api_error(502, "upstream_error", str(e)) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/okta/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``org_url`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``org_url`` or invalid ``inactive_threshold_days`` / "
+                "``max_users`` / ``max_mfa_users`` body field "
+                "(``error: missing_field`` / ``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector import failed, ``OKTA_API_TOKEN`` unset, "
@@ -308,7 +345,7 @@ async def github_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the Okta collector (v0.7.7 C1).
 
     Request body (required):
@@ -319,6 +356,9 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
 
     - ``inactive_threshold_days``: int, default 90
     - ``max_users``: int, default 10000
+    - ``max_mfa_users``: check the MFA factors of at most this many
+      active users, which takes one request each (default: all of
+      them). If there are more, the run is incomplete.
 
     Credentials are sourced from the server's ``$OKTA_API_TOKEN``
     env var. The token MUST be read-only; the request body never
@@ -344,8 +384,10 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             "Request body must include 'org_url'.",
             field="org_url",
         )
-    inactive_threshold_days = int(payload.get("inactive_threshold_days") or 90)
-    max_users = int(payload.get("max_users") or 10_000)
+    inactive_threshold_days = _limit(payload, "inactive_threshold_days") or 90
+    # No upper end, as in the CLI: a larger org needs a larger number.
+    max_users = _limit(payload, "max_users", high=None) or 10_000
+    max_mfa_users = _limit(payload, "max_mfa_users")
 
     api_token = os.environ.get("OKTA_API_TOKEN")
     if api_token is None:
@@ -362,23 +404,24 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             api_token=api_token,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
+            max_mfa_users=max_mfa_users,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except OktaCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("Okta collector failed")
         raise api_error(500, "collector_failed", f"Okta collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/google-workspace/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
@@ -398,9 +441,10 @@ async def okta_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def google_workspace_collect(
+def google_workspace_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Google Workspace collector (v0.13 batch 7).
 
     Request body (optional):
@@ -408,11 +452,11 @@ async def google_workspace_collect(
     - ``customer``: Directory API customer id (default ``my_customer``).
     - ``base_url``: override the Admin SDK base URL (default
       ``https://admin.googleapis.com``).
-    - ``inactive_threshold_days``: int, default 90.
-    - ``max_users``: int, default 10000.
-    - ``login_window_days``: int, default 30; 0 skips the Reports API
-      entirely (no login-activity finding).
-    - ``max_login_events``: int, default 10000.
+    - ``inactive_threshold_days``: int from 1 to 100000, default 90.
+    - ``max_users``: int from 1 to 100000, default 10000.
+    - ``login_window_days``: int from 0 to 180, default 30; 0 skips the
+      Reports API entirely (no login-activity finding).
+    - ``max_login_events``: int from 1 to 100000, default 10000.
     - ``token_env``: name of the env var holding a pre-minted Google
       Workspace OAuth 2.0 access token (default
       ``GOOGLE_WORKSPACE_ACCESS_TOKEN``). The API server reads this env
@@ -459,89 +503,12 @@ async def google_workspace_collect(
             field="customer",
         )
 
-    raw_inactive_threshold_days = body.get("inactive_threshold_days")
-    if raw_inactive_threshold_days is None:
-        inactive_threshold_days = 90
-    else:
-        try:
-            inactive_threshold_days = int(raw_inactive_threshold_days)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"inactive_threshold_days must be int; got {raw_inactive_threshold_days!r}",
-                field="inactive_threshold_days",
-            ) from e
-        if inactive_threshold_days < 1:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"inactive_threshold_days must be >= 1; got {inactive_threshold_days}",
-                field="inactive_threshold_days",
-            )
-
-    raw_max_users = body.get("max_users")
-    if raw_max_users is None:
-        max_users = 10_000
-    else:
-        try:
-            max_users = int(raw_max_users)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_users must be int; got {raw_max_users!r}",
-                field="max_users",
-            ) from e
-        if max_users < 1 or max_users > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_users must be in [1, 100000]; got {max_users}",
-                field="max_users",
-            )
-
-    raw_login_window_days = body.get("login_window_days")
-    if raw_login_window_days is None:
+    inactive_threshold_days = _limit(body, "inactive_threshold_days") or 90
+    max_users = _limit(body, "max_users") or 10_000
+    login_window_days = _limit(body, "login_window_days", low=0, high=180)
+    if login_window_days is None:
         login_window_days = 30
-    else:
-        try:
-            login_window_days = int(raw_login_window_days)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"login_window_days must be int; got {raw_login_window_days!r}",
-                field="login_window_days",
-            ) from e
-        if login_window_days < 0 or login_window_days > 180:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"login_window_days must be in [0, 180]; got {login_window_days}",
-                field="login_window_days",
-            )
-
-    raw_max_login_events = body.get("max_login_events")
-    if raw_max_login_events is None:
-        max_login_events = 10_000
-    else:
-        try:
-            max_login_events = int(raw_max_login_events)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_login_events must be int; got {raw_max_login_events!r}",
-                field="max_login_events",
-            ) from e
-        if max_login_events < 1 or max_login_events > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_login_events must be in [1, 100000]; got {max_login_events}",
-                field="max_login_events",
-            )
+    max_login_events = _limit(body, "max_login_events") or 10_000
 
     token_env = resolve_credential_env_name(
         body, "token_env", "GOOGLE_WORKSPACE_ACCESS_TOKEN", allowed_prefixes=("GOOGLE_WORKSPACE_",)
@@ -571,7 +538,7 @@ async def google_workspace_collect(
             max_login_events=max_login_events,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except GoogleWorkspaceCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -582,14 +549,14 @@ async def google_workspace_collect(
             f"Google Workspace collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/postgres/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -603,7 +570,7 @@ async def google_workspace_collect(
         }
     ),
 )
-async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the PostgreSQL collector (v0.7.7 P0.1).
 
     Request body (required):
@@ -660,7 +627,7 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except PostgresCollectorError as e:
         # Constructor / auth / connection / TLS failure — 503 because
         # the API surface is up but the upstream DB isn't reachable
@@ -670,14 +637,14 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         logger.exception("Postgres collector failed")
         raise api_error(500, "collector_failed", f"Postgres collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/mysql/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -691,7 +658,7 @@ async def postgres_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the MySQL / MariaDB collector (v0.7.7 P0.2).
 
     Request body (required):
@@ -742,21 +709,21 @@ async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except MySQLCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("MySQL collector failed")
         raise api_error(500, "collector_failed", f"MySQL collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/mssql/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -770,7 +737,7 @@ async def mysql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the MS SQL Server collector (v0.7.7 P0.4).
 
     Request body (required):
@@ -826,21 +793,21 @@ async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except MSSQLCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("MSSQL collector failed")
         raise api_error(500, "collector_failed", f"MSSQL collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/oracle/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
@@ -854,7 +821,7 @@ async def mssql_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the Oracle Database collector (v0.7.7 P0.5).
 
     Request body (required):
@@ -905,21 +872,21 @@ async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             password=password,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except OracleCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("Oracle collector failed")
         raise api_error(500, "collector_failed", f"Oracle collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/sql/sqlite/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``database_path`` body field (``error: missing_field``)."),
@@ -932,7 +899,7 @@ async def oracle_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     """Run the SQLite collector (v0.7.7 P0.3).
 
     Request body (required):
@@ -980,21 +947,21 @@ async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             database_path=database_path,
             safe_root=safe_root,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SQLiteCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
         logger.exception("SQLite collector failed")
         raise api_error(500, "collector_failed", f"SQLite collector failed: {e}") from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/databricks/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Missing ``workspace_url`` body field (``error: missing_field``)."),
@@ -1007,9 +974,10 @@ async def sqlite_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
         }
     ),
 )
-async def databricks_collect(
+def databricks_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any],
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Databricks collector (v0.7.8 P0.1).
 
     Request body (required):
@@ -1060,7 +1028,7 @@ async def databricks_collect(
             host=workspace_url,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DatabricksCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1071,19 +1039,21 @@ async def databricks_collect(
             f"Databricks collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/snowflake/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
-                "Missing ``account`` / ``user`` body field or "
-                "password env var unset (``error: missing_field`` / "
+                "Missing ``account`` / ``user`` body field, invalid "
+                "``login_history_window_days`` / ``login_history_max_rows``, "
+                "or password env var unset "
+                "(``error: missing_field`` / ``error: invalid_field`` / "
                 "``error: credentials_missing``)."
             ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
@@ -1095,9 +1065,10 @@ async def databricks_collect(
         }
     ),
 )
-async def snowflake_collect(
+def snowflake_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any],
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Snowflake collector (v0.7.8 P0.2).
 
     Request body (required):
@@ -1118,6 +1089,9 @@ async def snowflake_collect(
     - ``role``: optional role name.
     - ``login_history_window_days``: how many days back to scan in
       LOGIN_HISTORY (default 90).
+    - ``login_history_max_rows``: read at most this many LOGIN_HISTORY
+      rows, newest first (default 10000). If there are more, the run
+      is incomplete.
 
     Auth modes (per the snowflake-connector-python driver):
 
@@ -1186,7 +1160,8 @@ async def snowflake_collect(
 
     warehouse = payload.get("warehouse")
     role = payload.get("role")
-    login_history_window_days = int(payload.get("login_history_window_days") or 90)
+    login_history_window_days = _limit(payload, "login_history_window_days") or 90
+    login_history_max_rows = _limit(payload, "login_history_max_rows") or 10_000
 
     try:
         with SnowflakeCollector(
@@ -1197,9 +1172,10 @@ async def snowflake_collect(
             warehouse=str(warehouse) if warehouse else None,
             role=str(role) if role else None,
             login_history_window_days=login_history_window_days,
+            login_history_max_rows=login_history_max_rows,
             block_private_ips=_block_private_ips(payload),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SnowflakeCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1210,14 +1186,14 @@ async def snowflake_collect(
             f"Snowflake collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/vanta/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
@@ -1231,9 +1207,10 @@ async def snowflake_collect(
         }
     ),
 )
-async def vanta_collect(
+def vanta_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Vanta vendor-inventory collector (v0.7.9 P0.4 first slice).
 
     Request body (optional):
@@ -1284,30 +1261,7 @@ async def vanta_collect(
 
     body = payload or {}
     base_url = str(body.get("base_url") or "https://api.vanta.com").strip() or "https://api.vanta.com"
-    # v0.7.11 P3 closure of v0.7.9 L-1: explicit type+range
-    # validation rather than silent `or 2000` coercion. Treats
-    # missing/None as default; rejects 0 / negative / >100k with
-    # a clear 400, matching CLI's `min=1, max=100_000` Typer gate.
-    raw_max_vendors = body.get("max_vendors")
-    if raw_max_vendors is None:
-        max_vendors = 2000
-    else:
-        try:
-            max_vendors = int(raw_max_vendors)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_vendors must be int; got {raw_max_vendors!r}",
-                field="max_vendors",
-            ) from e
-        if max_vendors < 1 or max_vendors > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                (f"max_vendors must be in [1, 100000]; got {max_vendors}"),
-                field="max_vendors",
-            )
+    max_vendors = _limit(body, "max_vendors") or 2000
     token_env = resolve_credential_env_name(body, "token_env", "VANTA_API_TOKEN", allowed_prefixes=("VANTA_",))
     api_token = os.environ.get(token_env)
     if not api_token:
@@ -1330,7 +1284,7 @@ async def vanta_collect(
             max_vendors=max_vendors,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except VantaCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1341,14 +1295,14 @@ async def vanta_collect(
             f"Vanta collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/drata/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
@@ -1362,9 +1316,10 @@ async def vanta_collect(
         }
     ),
 )
-async def drata_collect(
+def drata_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the Drata vendor-inventory collector (v0.7.9 P0.4 second slice).
 
     Request body (optional):
@@ -1413,30 +1368,7 @@ async def drata_collect(
 
     body = payload or {}
     base_url = str(body.get("base_url") or "https://public-api.drata.com").strip() or "https://public-api.drata.com"
-    # v0.7.11 P3 closure of v0.7.9 L-1: explicit type+range
-    # validation rather than silent `or 2000` coercion. Treats
-    # missing/None as default; rejects 0 / negative / >100k with
-    # a clear 400, matching CLI's `min=1, max=100_000` Typer gate.
-    raw_max_vendors = body.get("max_vendors")
-    if raw_max_vendors is None:
-        max_vendors = 2000
-    else:
-        try:
-            max_vendors = int(raw_max_vendors)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_vendors must be int; got {raw_max_vendors!r}",
-                field="max_vendors",
-            ) from e
-        if max_vendors < 1 or max_vendors > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                (f"max_vendors must be in [1, 100000]; got {max_vendors}"),
-                field="max_vendors",
-            )
+    max_vendors = _limit(body, "max_vendors") or 2000
     token_env = resolve_credential_env_name(body, "token_env", "DRATA_API_TOKEN", allowed_prefixes=("DRATA_",))
     api_token = os.environ.get(token_env)
     if not api_token:
@@ -1459,7 +1391,7 @@ async def drata_collect(
             max_vendors=max_vendors,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DrataCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1470,14 +1402,14 @@ async def drata_collect(
             f"Drata collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/bitsight/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: ("Invalid ``max_companies`` / ``rating_threshold`` body field (``error: invalid_field``)."),
@@ -1491,9 +1423,10 @@ async def drata_collect(
         }
     ),
 )
-async def bitsight_collect(
+def bitsight_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the BitSight portfolio collector (v0.7.9 P0.4 third slice).
 
     Request body (optional):
@@ -1530,36 +1463,8 @@ async def bitsight_collect(
 
     body = payload or {}
     base_url = str(body.get("base_url") or "https://api.bitsighttech.com").strip() or "https://api.bitsighttech.com"
-    # v0.7.11 P3 closure of v0.7.9 L-1: see `max_vendors`
-    # comment above; identical pattern.
-    raw_max_companies = body.get("max_companies")
-    if raw_max_companies is None:
-        max_companies = 2000
-    else:
-        try:
-            max_companies = int(raw_max_companies)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_companies must be int; got {raw_max_companies!r}",
-                field="max_companies",
-            ) from e
-        if max_companies < 1 or max_companies > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                (f"max_companies must be in [1, 100000]; got {max_companies}"),
-                field="max_companies",
-            )
-    rating_threshold = int(body.get("rating_threshold") or 700)
-    if not 250 <= rating_threshold <= 900:
-        raise api_error(
-            400,
-            "invalid_field",
-            ("rating_threshold must be in BitSight's 250-900 range."),
-            field="rating_threshold",
-        )
+    max_companies = _limit(body, "max_companies") or 2000
+    rating_threshold = _limit(body, "rating_threshold", low=250, high=900) or 700
     token_env = resolve_credential_env_name(body, "token_env", "BITSIGHT_API_TOKEN", allowed_prefixes=("BITSIGHT_",))
     api_token = os.environ.get(token_env)
     if not api_token:
@@ -1578,7 +1483,7 @@ async def bitsight_collect(
             low_rating_threshold=rating_threshold,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except BitSightCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1589,14 +1494,14 @@ async def bitsight_collect(
             f"BitSight collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 @router.post(
     "/collectors/securityscorecard/collect",
     dependencies=[require_role("read")],
-    response_model=list[SecurityFinding],
-    responses=error_responses(
+    response_model=CollectBody,
+    responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
             400: (
@@ -1615,9 +1520,10 @@ async def bitsight_collect(
         }
     ),
 )
-async def securityscorecard_collect(
+def securityscorecard_collect(
+    answer: CollectAnswer,
     payload: dict[str, Any] | None = None,
-) -> list[SecurityFinding]:
+) -> CollectBody:
     """Run the SecurityScorecard portfolio collector
     (v0.7.9 P0.4 fourth slice).
 
@@ -1683,36 +1589,10 @@ async def securityscorecard_collect(
     base_url = (
         str(body.get("base_url") or "https://api.securityscorecard.io").strip() or "https://api.securityscorecard.io"
     )
-    # v0.7.11 P3 closure of v0.7.9 L-1: see `max_vendors`
-    # comment above; identical pattern.
-    raw_max_companies = body.get("max_companies")
-    if raw_max_companies is None:
-        max_companies = 2000
-    else:
-        try:
-            max_companies = int(raw_max_companies)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_field",
-                f"max_companies must be int; got {raw_max_companies!r}",
-                field="max_companies",
-            ) from e
-        if max_companies < 1 or max_companies > 100_000:
-            raise api_error(
-                400,
-                "invalid_field",
-                (f"max_companies must be in [1, 100000]; got {max_companies}"),
-                field="max_companies",
-            )
-    score_threshold = int(body.get("score_threshold") or 70)
-    if not 0 <= score_threshold <= 100:
-        raise api_error(
-            400,
-            "invalid_field",
-            "score_threshold must be in SSC's 0-100 range.",
-            field="score_threshold",
-        )
+    max_companies = _limit(body, "max_companies") or 2000
+    score_threshold = _limit(body, "score_threshold", low=0, high=100)
+    if score_threshold is None:
+        score_threshold = 70
     token_env = resolve_credential_env_name(
         body, "token_env", "SECURITYSCORECARD_API_TOKEN", allowed_prefixes=("SECURITYSCORECARD_",)
     )
@@ -1734,7 +1614,7 @@ async def securityscorecard_collect(
             low_score_threshold=score_threshold,
             block_private_ips=_block_private_ips(body),
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SecurityScorecardCollectorError as e:
         raise api_error(503, "upstream_error", str(e)) from e
     except Exception as e:
@@ -1745,7 +1625,7 @@ async def securityscorecard_collect(
             f"SecurityScorecard collector failed: {e}",
         ) from e
 
-    return findings
+    return answer(findings, manifest)
 
 
 # v0.10.12 ─────────────────────────────────────────────────────────────────
@@ -1767,7 +1647,7 @@ async def securityscorecard_collect(
         }
     ),
 )
-async def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
+def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
     """Ingest OCSF Compliance / Detection Finding JSON (v0.10.12).
 
     Mirrors the ``evidentia collect ocsf`` CLI verb. Two mutually-
@@ -1844,6 +1724,9 @@ async def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             findings = collect_ocsf_url(url, block_private_ips=_block_private_ips(payload))
     except OCSFIngestError as e:
         raise api_error(400, "invalid_body", str(e)) from e
+    except RecursionError as e:
+        # Python stops writing nested JSON at a lower depth than reading it.
+        raise api_error(400, "invalid_body", "The OCSF JSON is nested too deeply.") from e
 
     return findings
 
@@ -1874,14 +1757,14 @@ class NessusCollectResponse(BaseModel):
             400: (
                 "Missing/non-string ``content``, malformed XML, a refused "
                 "entity construct, wrong root element, oversized content "
-                "(over 50 MB), or an unknown ``cadence_slug`` "
-                "(``error: invalid_body``)."
+                "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
+                "``plugin_output_max_chars`` (``error: invalid_body``)."
             ),
             503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
         }
     ),
 )
-async def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
+def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
     """Ingest a Nessus v2 XML scan export (v0.13 V13-05).
 
     Mirrors the ``evidentia collect nessus`` CLI verb. Request body:
@@ -1895,7 +1778,7 @@ async def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
       scan-report ``EvidenceArtifact`` to the server's own configured
       evidence store
       (:func:`evidentia_core.evidence_store.get_evidence_store_dir`).
-    - ``plugin_output_max_chars`` (optional): int, default 4000.
+    - ``plugin_output_max_chars`` (optional): int, 0 or more, default 4000.
 
     NO credentials: file/text ingest only, mirroring the OCSF inline-
     ``content`` mode's trust posture. Third-party XML is parsed with
@@ -1940,26 +1823,9 @@ async def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
             field="cadence_slug",
         )
 
-    raw_max_chars = payload.get("plugin_output_max_chars")
-    if raw_max_chars is None:
+    plugin_output_max_chars = _limit(payload, "plugin_output_max_chars", low=0, high=None, error="invalid_body")
+    if plugin_output_max_chars is None:
         plugin_output_max_chars = 4000
-    else:
-        try:
-            plugin_output_max_chars = int(raw_max_chars)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_body",
-                f"plugin_output_max_chars must be int; got {raw_max_chars!r}",
-                field="plugin_output_max_chars",
-            ) from e
-        if plugin_output_max_chars < 0:
-            raise api_error(
-                400,
-                "invalid_body",
-                "plugin_output_max_chars must be >= 0.",
-                field="plugin_output_max_chars",
-            )
 
     save_evidence_flag = payload.get("save_evidence", True) is not False
 
@@ -2015,14 +1881,14 @@ class GreenboneCollectResponse(BaseModel):
             400: (
                 "Missing/non-string ``content``, malformed XML, a refused "
                 "entity construct, wrong root element, oversized content "
-                "(over 50 MB), or an unknown ``cadence_slug`` "
-                "(``error: invalid_body``)."
+                "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
+                "``description_max_chars`` (``error: invalid_body``)."
             ),
             503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
         }
     ),
 )
-async def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse:
+def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse:
     """Ingest a Greenbone GMP report XML export (v0.13 V13-05).
 
     Mirrors the ``evidentia collect greenbone`` CLI verb. Request body:
@@ -2037,7 +1903,7 @@ async def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse
       scan-report ``EvidenceArtifact`` to the server's own configured
       evidence store
       (:func:`evidentia_core.evidence_store.get_evidence_store_dir`).
-    - ``description_max_chars`` (optional): int, default 4000.
+    - ``description_max_chars`` (optional): int, 0 or more, default 4000.
 
     NO credentials: file/text ingest only, mirroring the OCSF inline-
     ``content`` mode's trust posture. Third-party XML is parsed with
@@ -2082,26 +1948,9 @@ async def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse
             field="cadence_slug",
         )
 
-    raw_max_chars = payload.get("description_max_chars")
-    if raw_max_chars is None:
+    description_max_chars = _limit(payload, "description_max_chars", low=0, high=None, error="invalid_body")
+    if description_max_chars is None:
         description_max_chars = 4000
-    else:
-        try:
-            description_max_chars = int(raw_max_chars)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise api_error(
-                400,
-                "invalid_body",
-                f"description_max_chars must be int; got {raw_max_chars!r}",
-                field="description_max_chars",
-            ) from e
-        if description_max_chars < 0:
-            raise api_error(
-                400,
-                "invalid_body",
-                "description_max_chars must be >= 0.",
-                field="description_max_chars",
-            )
 
     save_evidence_flag = payload.get("save_evidence", True) is not False
 
@@ -2148,7 +1997,7 @@ async def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse
         }
     ),
 )
-async def collect_convert(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def collect_convert(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Convert a findings document between formats (v0.10.12).
 
     Mirrors the ``evidentia collect convert`` CLI verb — LOCAL ONLY, no
@@ -2222,8 +2071,21 @@ def _status_modules_importable(*module_names: str) -> bool:
     return True
 
 
+def _snowflake_installed() -> bool:
+    """Ask the collector, which also refuses a driver that its DNS-rebind pin does not cover."""
+    if not _status_modules_importable("evidentia_collectors.snowflake"):
+        return False
+    from evidentia_collectors.snowflake.collector import SnowflakeCollectorError, _import_driver
+
+    try:
+        _import_driver()
+    except SnowflakeCollectorError:
+        return False
+    return True
+
+
 @router.get("/collectors/status")
-async def collectors_status() -> dict[str, Any]:
+def collectors_status() -> dict[str, Any]:
     """Report which collectors are installed + which credentials are set.
 
     Never returns token values — only ``configured: bool`` + the env var
@@ -2232,7 +2094,7 @@ async def collectors_status() -> dict[str, Any]:
     from evidentia_api.routers import release_cadence
 
     # These legacy status flags mean importable, not proven genuine feature absence.
-    aws_installed = _status_modules_importable("evidentia_collectors.aws")
+    aws_installed = _status_modules_importable("evidentia_collectors.aws", "boto3")
     github_installed = _status_modules_importable("evidentia_collectors.github")
     okta_installed = _status_modules_importable("evidentia_collectors.okta")
     google_workspace_installed = _status_modules_importable("evidentia_collectors.google_workspace")
@@ -2242,7 +2104,7 @@ async def collectors_status() -> dict[str, Any]:
     mssql_installed = _status_modules_importable("evidentia_collectors.sql.mssql", "pyodbc")
     oracle_installed = _status_modules_importable("evidentia_collectors.sql.oracle", "oracledb")
     databricks_installed = _status_modules_importable("evidentia_collectors.databricks", "databricks.sdk")
-    snowflake_installed = _status_modules_importable("evidentia_collectors.snowflake", "snowflake.connector")
+    snowflake_installed = _snowflake_installed()
     vanta_installed = _status_modules_importable("evidentia_collectors.vanta")
     drata_installed = _status_modules_importable("evidentia_collectors.drata")
     bitsight_installed = _status_modules_importable("evidentia_collectors.bitsight")

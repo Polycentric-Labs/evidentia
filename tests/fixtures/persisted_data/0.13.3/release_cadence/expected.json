@@ -1,0 +1,194 @@
+{
+ "records": {
+  "0d377667-b927-56de-8082-8e16fa019efa": {
+   "collected_at": "2000-01-04T00:00:00.123456Z",
+   "collected_by": "github-public-releases-2026-03-10",
+   "content": {
+    "api_version": "2026-03-10",
+    "event_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+    "event_key": {
+     "canonical_owner": "example",
+     "canonical_repository": "synthetic",
+     "identity_version": "evidentia.release-publication.v1",
+     "release_id": 101,
+     "source_host": "api.github.com"
+    },
+    "event_key_sha256": "36468894872317e8b9f2911d63ece483be4e733b425a6276432f926a2ef11f41",
+    "first_observation": {
+     "channel": "all_published",
+     "page_number": 1,
+     "page_ordinal": 1,
+     "poll_id": "00000000-0000-4000-8000-000000000002",
+     "record_index": 0,
+     "request_sha256": "25f5e0a63bc512d087dc14b299493eab15bb30e53d7b70ddc95ee78e9c6b3ba7",
+     "requested_owner": "Example",
+     "requested_repository": "Synthetic",
+     "response_decoded_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "response_raw_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "retrieved_at": "2000-01-04T00:00:00.123456Z",
+     "traversal_completed_at": "2000-01-04T00:00:00.123457Z"
+    },
+    "observation_id": "0d377667-b927-56de-8082-8e16fa019efa",
+    "parent_publication": {
+     "artifact_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+     "content_sha256": "df17293d0523a847cd9500ea57d8bd85c765c892ccc5762bd9e10be75ad02e76",
+     "event_key_sha256": "36468894872317e8b9f2911d63ece483be4e733b425a6276432f926a2ef11f41",
+     "selected_facts_sha256": "d466e0c62b55d9fe0b742fe9b52c326dee744595b5818f1a80749b37c0a7df84"
+    },
+    "publication_time": {
+     "classification": "normalized",
+     "normalized_utc": "2000-01-01T00:00:00.000000Z",
+     "source_literal": "2000-01-01T00:00:00Z"
+    },
+    "record_kind": "release_source_observation",
+    "schema_version": "release-source-observation-content-v1",
+    "selected_facts": {
+     "created_at": "1999-12-31T12:00:00Z",
+     "draft": false,
+     "html_url": "https://github.com/Example/Synthetic/releases/tag/synthetic-v1",
+     "id": 101,
+     "immutable": false,
+     "name": "Synthetic é",
+     "node_id": "SYNTHETIC_RELEASE_101",
+     "prerelease": false,
+     "published_at": "2000-01-01T00:00:00Z",
+     "tag_name": "synthetic-v1",
+     "target_commitish": "synthetic-main",
+     "updated_at": null,
+     "url": "https://api.github.com/repos/Example/Synthetic/releases/101"
+    },
+    "selected_facts_sha256": "4c4fa7f64827edd30ebfe392b7c5885425c6a89a3f1e5d63cf0dae1f3dbb9808",
+    "source_profile": "github-public-releases-2026-03-10"
+   },
+   "content_format": "json",
+   "content_hash": "b41a24a01f4e1ceca1317c80a3b71360d910ff95013d502f8e74654efd930853",
+   "control_mappings": [],
+   "description": "Recorded selected source facts for an existing upstream publication. The observation clock is retrieval time.",
+   "evidence_type": "repository_metadata",
+   "expires_at": null,
+   "file_path": null,
+   "file_size_bytes": null,
+   "id": "0d377667-b927-56de-8082-8e16fa019efa",
+   "lineage_id": "0d377667-b927-56de-8082-8e16fa019efa",
+   "metadata": {
+    "api_version": "2026-03-10",
+    "canonical_owner": "example",
+    "canonical_repository": "synthetic",
+    "clock_kind": "retrieval",
+    "event_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+    "evidentia_domain": "release-cadence",
+    "record_kind": "release_source_observation",
+    "release_id": 101,
+    "schema_version": "release-evidence-metadata-v1",
+    "selected_facts_sha256": "4c4fa7f64827edd30ebfe392b7c5885425c6a89a3f1e5d63cf0dae1f3dbb9808",
+    "source_host": "api.github.com",
+    "source_profile": "github-public-releases-2026-03-10"
+   },
+   "missing_elements": [],
+   "predecessor_id": null,
+   "source_system": "github-release-cadence",
+   "sufficiency": "unknown",
+   "sufficiency_rationale": null,
+   "tags": [
+    "upstream-release",
+    "source-observation"
+   ],
+   "title": "GitHub release source observation",
+   "validated_at": null,
+   "validated_by": null,
+   "validator_confidence": null,
+   "version": 1
+  },
+  "6c57538c-991b-5d55-8e7d-90a4a05d185a": {
+   "collected_at": "2000-01-01T00:00:00Z",
+   "collected_by": "github-public-releases-2026-03-10",
+   "content": {
+    "api_version": "2026-03-10",
+    "event_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+    "event_key": {
+     "canonical_owner": "example",
+     "canonical_repository": "synthetic",
+     "identity_version": "evidentia.release-publication.v1",
+     "release_id": 101,
+     "source_host": "api.github.com"
+    },
+    "event_key_sha256": "36468894872317e8b9f2911d63ece483be4e733b425a6276432f926a2ef11f41",
+    "first_observation": {
+     "channel": "all_published",
+     "page_number": 1,
+     "page_ordinal": 1,
+     "poll_id": "00000000-0000-4000-8000-000000000001",
+     "record_index": 0,
+     "request_sha256": "25f5e0a63bc512d087dc14b299493eab15bb30e53d7b70ddc95ee78e9c6b3ba7",
+     "requested_owner": "Example",
+     "requested_repository": "Synthetic",
+     "response_decoded_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "response_raw_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "retrieved_at": "2000-01-03T00:00:00.000000Z",
+     "traversal_completed_at": "2000-01-03T00:00:00.000100Z"
+    },
+    "publication_time": {
+     "classification": "normalized",
+     "normalized_utc": "2000-01-01T00:00:00.000000Z",
+     "source_literal": "2000-01-01T00:00:00Z"
+    },
+    "record_kind": "release_publication",
+    "schema_version": "release-publication-content-v1",
+    "selected_facts": {
+     "created_at": "1999-12-31T12:00:00Z",
+     "draft": false,
+     "html_url": "https://github.com/Example/Synthetic/releases/tag/synthetic-v1",
+     "id": 101,
+     "name": null,
+     "node_id": "SYNTHETIC_RELEASE_101",
+     "prerelease": false,
+     "published_at": "2000-01-01T00:00:00Z",
+     "tag_name": "synthetic-v1",
+     "target_commitish": "synthetic-main",
+     "url": "https://api.github.com/repos/Example/Synthetic/releases/101"
+    },
+    "selected_facts_sha256": "d466e0c62b55d9fe0b742fe9b52c326dee744595b5818f1a80749b37c0a7df84",
+    "source_profile": "github-public-releases-2026-03-10"
+   },
+   "content_format": "json",
+   "content_hash": "df17293d0523a847cd9500ea57d8bd85c765c892ccc5762bd9e10be75ad02e76",
+   "control_mappings": [],
+   "description": "Recorded upstream release publication. This does not show patch installation or remediation.",
+   "evidence_type": "repository_metadata",
+   "expires_at": null,
+   "file_path": null,
+   "file_size_bytes": null,
+   "id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+   "lineage_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+   "metadata": {
+    "api_version": "2026-03-10",
+    "canonical_owner": "example",
+    "canonical_repository": "synthetic",
+    "clock_kind": "source_publication",
+    "event_id": "6c57538c-991b-5d55-8e7d-90a4a05d185a",
+    "evidentia_domain": "release-cadence",
+    "record_kind": "release_publication",
+    "release_id": 101,
+    "schema_version": "release-evidence-metadata-v1",
+    "selected_facts_sha256": "d466e0c62b55d9fe0b742fe9b52c326dee744595b5818f1a80749b37c0a7df84",
+    "source_host": "api.github.com",
+    "source_profile": "github-public-releases-2026-03-10"
+   },
+   "missing_elements": [],
+   "predecessor_id": null,
+   "source_system": "github-release-cadence",
+   "sufficiency": "unknown",
+   "sufficiency_rationale": null,
+   "tags": [
+    "upstream-release",
+    "publication"
+   ],
+   "title": "GitHub release publication",
+   "validated_at": null,
+   "validated_by": null,
+   "validator_confidence": null,
+   "version": 1
+  }
+ },
+ "status": "complete"
+}

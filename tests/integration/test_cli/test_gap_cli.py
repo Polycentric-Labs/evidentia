@@ -11,11 +11,13 @@ artifact — not just the library serializer (covered by
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from evidentia_core import _python_support
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from typer.testing import CliRunner
 
@@ -71,6 +73,48 @@ def test_gap_analyze_sarif_format(runner: CliRunner, tmp_path: Path) -> None:
         assert res["ruleId"]
         assert res["level"] in {"error", "warning", "note", "none"}
         assert res["partialFingerprints"]
+
+
+@pytest.mark.parametrize("format", ["ocsf", "ocsf-detection"])
+@pytest.mark.parametrize(
+    ("running", "message"),
+    [
+        ((3, 14), "pip install 'evidentia-core[ocsf]'."),
+        ((3, 15), "py-ocsf-models has no release for Python 3.15 yet. Use Python 3.14 or earlier for this feature."),
+    ],
+)
+def test_gap_analyze_without_the_ocsf_library_prints_the_reason(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    format: str,
+    running: tuple[int, int],
+    message: str,
+) -> None:
+    """A missing library is not a crash: the command ends with the reason instead of a traceback."""
+    monkeypatch.setattr(_python_support, "_RUNNING", running)
+    monkeypatch.setitem(sys.modules, "py_ocsf_models.events.findings.activity_id", None)
+    out = tmp_path / "gaps.json"
+    result = runner.invoke(
+        app,
+        [
+            "gap",
+            "analyze",
+            "--inventory",
+            str(FIXTURES / "sample-inventory.yaml"),
+            "--frameworks",
+            "nist-800-53-mod",
+            "--output",
+            str(out),
+            "--format",
+            format,
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert message in " ".join(result.output.split())
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("version", [None, "1.6", "1.7"])

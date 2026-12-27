@@ -21,6 +21,12 @@ Every project-version literal in the repo is in exactly one of three classes:
   (CHANGELOG entries, dated `security-review-vX.md` references, "added in vX"
   source comments, per-version plan docs, third-party dependency pins, …).
 
+Each `tracked` and `anchor` entry also says in its `follows` field which version it has to match.
+`current_build` is the version in `packages/evidentia-core/pyproject.toml`. `latest_final` is the
+newest final release block in `CHANGELOG.md`. The two differ only while a release candidate is
+out: a candidate moves the build, and the lines that a reader installs from wait for the final
+release. A new line for readers takes `latest_final`.
+
 ## The classification process — run the 3× check before any version-literal change
 
 `check_version_consistency.py`'s **never-skip** gate hard-fails on any
@@ -52,6 +58,7 @@ three classes. When that fires (or when a new literal is introduced):
 | 2026-05-29 | `docs/wiki/6-project/versioning.md` patch-range → **reword** | "`0.10.1` through `0.10.7`" was a two-literal range a force-set would mangle; dropped the explicit end-version so the prose carries no live literal (the historical `0.10.0` feature-surface origin stays). |
 | 2026-05-29 | **"all" live-in-frozen literals → anchored** (15 anchors / 26 lines) | Allen's call: *guarantee* that no copy-paste wiki/demo example or supported-version claim can silently go stale. The exactly-one-literal anchor guard makes a sloppy marker hard-fail rather than corrupt a neighbour. |
 | 2026-05-29 | **Air-gapped docker block → tarball reworded + anchored** (WS1-D closure) | The 3rd-pass audit found the `docker save`/`load` block stuck one release behind because its tarball filename + image tag put two live literals on one line (the guard correctly refused it). Reworded the tarball to a version-agnostic `evidentia.tar` so each line is single-literal, then anchored the `docker pull` + `save` container tags — closing the last live-drift surface. |
+| 2026-12-25 | Versions are `X.Y.Z` or `X.Y.ZrcN`, and every `tracked` and `anchor` entry says which version it **follows** | `X.Y.ZrcN` is the form that PyPI, pip and uv use, so the tag, the wheels and the changelog heading carry the same string. A candidate must not become the version that readers are told to install, so the lines for readers follow the latest final release. The grammar is in `scripts/release_version.py`; a unit test fails when a new copy of the pattern appears. |
 
 ## False-positive-staleness register — LOOKS stale, is CORRECT, do NOT bump
 

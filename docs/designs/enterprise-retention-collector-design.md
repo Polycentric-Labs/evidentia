@@ -168,11 +168,12 @@ Status reports installation only and does not enumerate profiles or inspect cred
 The CLI checks read permission before input access, requires the profile's separate local
 grant, and reserves output before collection. Both entry points validate the complete output
 against the original selection and publish canonical bytes. Complete exits 0, partial or
-unavailable evidence exits 1, invalid input exits 2, and role/profile denial exits 77. API
-complete/partial/unavailable results use HTTP 200. Input, media, limit, authentication,
-authorization and optional-feature denials retain their documented fixed error responses.
-Only exact absence of the package or feature counts as optional absence; broken internal
-or transitive imports remain installation failures.
+unavailable evidence exits 4 (0 with `--allow-incomplete`), an operational failure exits 1,
+invalid input exits 2, and role/profile denial exits 77. API complete/partial/unavailable
+results use HTTP 200. Input, media, limit, authentication, authorization and optional-feature
+denials retain their documented fixed error responses. Only exact absence of the package or
+feature counts as optional absence; broken internal or transitive imports remain installation
+failures.
 
 The console checks current API authentication, validates nonsecret selections and bounded file
 imports, and retains every selected resource and unique source read. It previews ten observations

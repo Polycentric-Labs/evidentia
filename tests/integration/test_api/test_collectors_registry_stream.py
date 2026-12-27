@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from evidentia_api.errors import authentication_required
 from evidentia_api.routers import registry
 from evidentia_collectors.registries import RegistryLookupRequest, RegistryLookupResult
 from evidentia_collectors.registries._contracts import result_bytes
@@ -177,6 +178,9 @@ def test_openapi_matches_full_request_and_authentication_contract() -> None:
         validate.validate(request)
         for extra in ({**request, "extra": 1}, {**request, "target": {}}, {**request, "scope_label": False}):
             assert not validate.is_valid(extra)
-    auth = operation["responses"]["401"]["content"]["application/json"]["schema"]
-    Draft202012Validator(auth).validate({"detail": "Unauthorized", "reason": None, "provider": "synthetic-provider"})
+    refusal = operation["responses"]["401"]["content"]["application/json"]["schema"]
+    documented = Draft202012Validator({**refusal, "components": document["components"]})
+    documented.validate(authentication_required())
+    documented.validate(authentication_required(reason=None, provider="synthetic-provider"))
+    assert not documented.is_valid({"detail": "Unauthorized", "reason": None, "provider": "synthetic-provider"})
     assert set(operation["responses"]) == {"200", "401", "403", "422", "500", "503"}

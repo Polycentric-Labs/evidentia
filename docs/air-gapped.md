@@ -27,7 +27,7 @@ Enable the process-wide offline setting with the CLI root flag, for example `evi
 | Catalog loader | `check_url(url)` on any URL-based fetch | Loopback / RFC-1918 only (v0.4.0 loads only from bundled + user-dir catalogs; URL-based `catalog import` is a future feature that will already be guarded) |
 | LLM extensions | Offline request validation | Per-call routing and callback extensions are refused; LiteLLM provider dispatch, model discovery and shared client caches are bypassed |
 | Gap store | n/a | On-disk under `platformdirs.user_data_dir` — local filesystem only |
-| Web UI bind | CLI warning | `evidentia serve` binds to `127.0.0.1` by default; `--host 0.0.0.0` emits a security warning but is permitted |
+| Web UI bind | CLI warning, then a 401 per request | `evidentia serve` binds to `127.0.0.1` by default. `--host 0.0.0.0` is permitted with a warning, and an API request from another machine needs the token |
 
 Allowed hosts in offline mode:
 
@@ -63,7 +63,9 @@ evidentia --offline risk generate --gap-id GAP-0001 \
   --context system-context.yaml
 ```
 
-Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. Its prefix/base checks do not cover all completion routing options. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+
+The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. The row also asks for a review when a later version of Evidentia wrote `evidentia.yaml` and `EVIDENTIA_LLM_MODEL` is not set, because the model in that file is not known. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
 
 ## Local inference server configuration
 
@@ -85,7 +87,7 @@ export OPENAI_API_BASE=http://127.0.0.1:8000/v1
 
 For Ollama, the global `litellm.api_base` takes priority over a per-call `api_base` or `base_url`, then `OLLAMA_API_BASE`, then localhost. A global base that conflicts with an explicit base is refused. For OpenAI-compatible routes, the per-call base takes priority over the global base, then `OPENAI_API_BASE` or `OPENAI_BASE_URL`; the vLLM prefixes use `HOSTED_VLLM_API_BASE` instead. Conflicting per-call bases are always refused.
 
-`EVIDENTIA_LLM_API_BASE` is read by diagnostic/status code. It does not configure completions. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
+`EVIDENTIA_LLM_API_BASE` has no effect. Completions, the doctor report and the provider status in the web UI read the variables above. If the local server requires authentication, supply an explicit API key or the selected provider's `OLLAMA_API_KEY` or `OPENAI_API_KEY`. Keep credentials in your existing secret-management system.
 
 Offline calls support text messages, function schemas, structured output through Instructor, and sync or async streaming. Unknown completion options, aliases, per-call fallbacks, custom clients/callbacks and multimodal message content are refused. The dedicated transport ignores environment proxy settings and refuses redirects. It does not enter LiteLLM provider dispatch or consult its model-discovery, tokenizer-download or shared-client paths. Online routing is unchanged.
 
@@ -105,24 +107,65 @@ evidentia --offline serve
 # Configure a supported local server before using LLM-backed features.
 ```
 
-For multi-user network deployments (a shared CMMC assessor's browser station, for example), bind to `0.0.0.0` and front with an authenticated reverse proxy:
+Started like this, the server answers programs on its own machine and nobody else.
+
+### Several people behind nginx
+
+For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token.
+
+```bash
+# As the account that runs Evidentia
+(umask 077 && openssl rand -base64 32 > ~/evidentia-token)
+evidentia --offline serve --no-browser --security-headers --auth-token-file ~/evidentia-token
+```
 
 ```nginx
 server {
   listen 443 ssl;
   server_name evidentia.internal;
+  ssl_certificate     /etc/nginx/tls/evidentia.crt;
+  ssl_certificate_key /etc/nginx/tls/evidentia.key;
 
-  # SSO / LDAP / whatever
-  auth_request /auth;
+  # Who may come in
+  auth_basic           "Evidentia";
+  auth_basic_user_file /etc/nginx/evidentia.htpasswd;
+
+  proxy_set_header Host            $host;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  # This file holds one line: proxy_set_header Authorization "Bearer <token>";
+  include /etc/nginx/evidentia-token.conf;
+
+  # A gap report can be larger than the 1 MB that nginx accepts by default.
+  client_max_body_size 16m;
 
   location / {
     proxy_pass http://127.0.0.1:8000;
-    proxy_set_header Host $host;
+  }
+
+  location /api/ {
+    # Another site must not use the API through a signed-in browser.
+    if ($http_sec_fetch_site = "cross-site") { return 403; }
+    proxy_pass http://127.0.0.1:8000;
   }
 }
 ```
 
-**Network deployment:** API authentication is optional and the default API is anonymous. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` or `--auth-token-file` before exposing it, configure a deny-by-default RBAC policy for multiple users, and use an authenticated TLS reverse proxy where appropriate. See [Web console security](wiki/3-concepts/web-console-security.md) for the current defaults and controls.
+Let only root read `evidentia-token.conf`. nginx reads it when it starts or reloads. The configuration was tested with nginx 1.28.3 and 1.31.11.
+
+To Evidentia, everybody who comes through the proxy is one caller, `local-operator`, and that caller is an admin until you write a [policy file](wiki/3-concepts/rbac-and-multi-tenancy.md). A policy can give it a smaller role, but it cannot tell the people apart. With the login above, the access log of nginx names the user of each request.
+
+With an SSO, put its `auth_request` configuration where the two `auth_basic` lines are, and watch two things:
+
+- Define the location that `auth_request` names. Without it nginx asks Evidentia instead. The console answers any path with a page, nginx takes the 200 for a yes, and everybody is in.
+- Give that location at least one `proxy_set_header` line of its own. A location without any inherits the ones above and passes the token on to the SSO.
+
+### A proxy that adds no token
+
+Without a token, Evidentia refuses a request that it can recognize as proxied: one with a forwarding header, with a `Host` that is not a loopback name, or in HTTP/1.0. Do not rely on that. A bare `proxy_pass http://127.0.0.1:8000;` sends `Host: 127.0.0.1:8000` and no forwarding header, and since version 1.29.7 nginx speaks HTTP/1.1 to the server behind it. Its requests then look like those of a local program, so everybody who can reach the proxy has the loopback role, `editor` by default. A proxy that passes on the client's `Host` and a plain TCP forwarder have the same gap, because the client can write `localhost` there.
+
+Configure the token on such a server, or start it with `--loopback-role deny`, which closes the API to local programs as well. If you use a policy file, its `default_role` takes the place of the loopback role, so leave it at `deny`.
+
+[Web console security](wiki/3-concepts/web-console-security.md) lists the defaults and controls of the server.
 
 ## Verification checklist for auditors
 

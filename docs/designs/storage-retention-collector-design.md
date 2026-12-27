@@ -259,10 +259,11 @@ replacement. An editor may replace the request file after it was read, but the o
 still binds the result and the current request path cannot become the output. These checks do not claim
 protection from a hostile filesystem change between the final check and replacement.
 
-The CLI exits 0 for complete evidence, 1 for partial/unavailable evidence or collection/output failure,
-2 for invalid input and 77 for role denial. Partial and unavailable results retain all requested
-resources and diagnostics in the JSON output. Missing S3 support is distinguished from a broken
-transitive import using the originally selected provider, even if a collector mutates its input.
+The CLI exits 0 for complete evidence, 4 for partial/unavailable evidence (0 with
+`--allow-incomplete`), 1 for collection/output failure, 2 for invalid input and 77 for role denial.
+Partial and unavailable results retain all requested resources and diagnostics in the JSON output.
+Missing S3 support is distinguished from a broken transitive import using the originally selected
+provider, even if a collector mutates its input.
 
 `POST /api/collectors/retention/collect` requires configured API authentication and read RBAC before
 reading the request body. It accepts JSON within the actual streamed 65536-byte ceiling; a Content-Length

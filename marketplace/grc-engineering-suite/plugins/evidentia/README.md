@@ -3,7 +3,7 @@
 > Open-source plugin for the [GRC Engineering Club's Claude Code
 > marketplace](https://github.com/GRCEngClub/claude-grc-engineering).
 > Wraps [Evidentia](https://github.com/Polycentric-Labs/evidentia)'s
-> 13 MCP tools so AI clients (Claude Desktop, Claude Code) can drive
+> 15 MCP tools so AI clients (Claude Desktop, Claude Code) can drive
 > gap analysis, SARIF CI-gate output, OCSF ingestion, TPRM, and
 > POA&M end-to-end without leaving the chat.
 
@@ -65,7 +65,7 @@ MIT; the per-plugin license is what governs the plugin code.)
 This plugin tracks the Evidentia release line: each plugin release
 pairs with the same-numbered `evidentia-mcp` release, and the
 plugin's `.claude-plugin/plugin.json` version mirrors the
-`evidentia-mcp` version it targets. The 13 MCP tool names
+`evidentia-mcp` version it targets. The 15 MCP tool names
 are frozen per [Evidentia's `api-stability.md` §MCP tool
 contract](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md),
 so plugin commands stay compatible with future Evidentia minor

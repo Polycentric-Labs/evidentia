@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from evidentia_core.gap_analyzer import GapAnalyzer
 from fastapi.testclient import TestClient
 
 
@@ -70,6 +71,60 @@ class TestGapAnalyzeErrors:
         )
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["field"] == "frameworks"
+
+    @pytest.mark.parametrize(
+        ("framework", "kind"),
+        [
+            ("eu-gdpr", "an obligation catalog"),
+            ("mitre-attack-enterprise", "a technique catalog"),
+            ("cisa-kev", "a vulnerability catalog"),
+        ],
+    )
+    def test_a_catalog_that_holds_no_controls_is_400_in_words_for_a_client(
+        self, api_client: TestClient, framework: str, kind: str
+    ) -> None:
+        body = {"frameworks": ["soc2-tsc", framework], "inventory_content": "controls: []"}
+        r = api_client.post("/api/gap/analyze", json=body)
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"] == {
+            "error": "invalid_field",
+            "field": "frameworks",
+            "message": (
+                f"Framework '{framework}' is {kind}. A gap analysis compares controls only, so leave this framework "
+                "out and choose one whose category is 'control'."
+            ),
+        }
+        assert api_client.get("/api/gap/reports").json()["total"] == 0
+
+    @pytest.mark.parametrize(
+        "content", [None, '{"framework_id": "mine", ', "{}"], ids=["missing", "damaged", "wrong shape"]
+    )
+    def test_an_imported_catalog_that_cannot_be_read_is_400_without_its_path(
+        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+    ) -> None:
+        folder = tmp_path / "catalogs"
+        folder.mkdir()
+        entry = "{id: mine, name: Mine, version: '1', tier: D, category: control, path: mine.json}"
+        (folder / "frameworks.yaml").write_text(f"version: 1\nframeworks:\n- {entry}\n", encoding="utf-8")
+        if content is not None:
+            (folder / "mine.json").write_text(content, encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(folder))
+        r = api_client.post("/api/gap/analyze", json={"frameworks": ["mine"], "inventory_content": "controls: []"})
+        assert r.status_code == 400, r.text
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["field"]) == ("invalid_field", "frameworks")
+        assert detail["message"].startswith("Framework 'mine' cannot be loaded: ")
+        assert "mine.json" not in r.text and tmp_path.name not in r.text
+
+    def test_a_bug_in_the_analysis_is_not_blamed_on_the_request(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken(*args: object) -> float:
+            raise ValueError("a bug")
+
+        monkeypatch.setattr(GapAnalyzer, "_compute_priority", broken)
+        with pytest.raises(ValueError, match=r"^a bug$"):
+            api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": "controls: []"})
 
     def test_unpaired_surrogate_is_400(self, api_client: TestClient) -> None:
         # The JSON escape decodes to a lone surrogate that no UTF-8 writer accepts;

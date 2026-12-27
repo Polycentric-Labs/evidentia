@@ -29,7 +29,7 @@ def test_yaml_timestamp_in_state_file_is_accepted(runner: CliRunner, tmp_path: P
     state_file = tmp_path / "state.yaml"
     state_file.write_text("pci-dss-11-6-1-weekly: 2026-10-01 09:00:00\n", encoding="utf-8")
     result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-10-02", "--json"])
-    assert result.exit_code in (0, 1), result.output
+    assert result.exit_code == 0, result.output
     assert "Traceback" not in result.output
     assert "pci-dss-11-6-1-weekly" in result.output
 

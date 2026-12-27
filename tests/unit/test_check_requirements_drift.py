@@ -189,11 +189,13 @@ def test_a_failed_refresh_leaves_the_committed_file_alone(drift, docker_dir, mon
     assert (docker_dir / "requirements.txt").read_text(encoding="utf-8") == "anyio==1\n"
 
 
-def test_refresh_uses_the_pip_tools_release_that_ci_uses(drift):
+@pytest.mark.parametrize(
+    "file", [".github/workflows/container-build.yml", ".github/workflows/release.yml", "scripts/bump_version.py"]
+)
+def test_refresh_uses_the_pip_tools_release_of_every_other_place(drift, file):
     """Two pip-tools releases can format or resolve the same input differently."""
-    workflow = (REPO_ROOT / ".github" / "workflows" / "container-build.yml").read_text(encoding="utf-8")
-    in_ci = set(re.findall(r"pip install -q pip-tools==([0-9.]+)", workflow))
-    assert in_ci == {drift.PIP_TOOLS_VERSION}
+    text = (REPO_ROOT / file).read_text(encoding="utf-8")
+    assert set(re.findall(r"pip install -q pip-tools==([0-9.]+)", text)) == {drift.PIP_TOOLS_VERSION}
 
 
 def test_the_weekly_rescan_fails_on_an_advisory_in_the_committed_pins():

@@ -25,7 +25,7 @@ then shows the read-only equivalent in the web console.
   the href is what downstream tools resolve.
 - **A traceability matrix input file** (JSON or YAML) describing your mappings.
   You author this by hand or generate it from your threat-modeling notes — see
-  [Step 1](#step-1-author-the-matrix-input).
+  [Step 1](#author-the-matrix-input).
 - **(Optional) signing material.** A GPG key id for an air-gap detached signature,
   or the `[sigstore]` extra plus network + an OIDC credential for a keyless
   Sigstore signature. See [Sign and verify evidence](sign-and-verify-evidence.md)
@@ -55,6 +55,8 @@ Each mapping carries:
 - **`threat_name`** — optional human-readable name. A given threat id must use one
   consistent name across the matrix, or emit fails fast.
 - **`notes`** — optional operator rationale.
+
+<a name="author-the-matrix-input"></a>
 
 ## Step 1 — Author the matrix input
 
@@ -106,6 +108,8 @@ deterministically), so the output is stable for diffing and CI.
 If the matrix parses but has no mappings, emit refuses with *"The matrix has no
 mappings — nothing to emit."* and exits non-zero.
 
+<a name="sign-the-profile"></a>
+
 ## Step 3 — (Optional) sign the profile
 
 Signing is the same path the rest of Evidentia's OSCAL signing uses. Pass a GPG
@@ -151,14 +155,16 @@ defense-in-depth.
 
 The emitted profile verifies through the same `evidentia oscal verify` path as
 any signed OSCAL document. `--require-signature` fails if no detached signature
-is found next to the file; either a GPG `.asc` *or* a Sigstore bundle satisfies
-the requirement:
+is found next to the file. A GPG `.asc`, a Sigstore bundle or a DSSE envelope
+(with `--verify-key`) satisfies the requirement:
 
 ```bash
 evidentia oscal verify traceability-profile.json --require-signature
 ```
 
-It exits `0` on success and `1` otherwise, so it drops straight into a CI gate.
+It exits `0` when everything it checked is valid, `3` when the signature is
+missing or a check failed, and `1` when it could not do the check, so it drops
+straight into a CI gate.
 For an air-gap-only check (no Sigstore/Rekor contact) add `--no-check-sigstore`;
 for machine-readable output add `--json`. See
 [Sign and verify evidence](sign-and-verify-evidence.md) for the full verification
@@ -197,7 +203,7 @@ design and is deliberately not exposed over HTTP.
 4. **Sign it from the CLI.** Nothing is persisted server-side, so to produce a
    *signed* artifact, copy the matrix into an input file and run
    `evidentia traceability emit … --sign-with-gpg/--sign-with-sigstore` as in
-   [Step 3](#step-3-optional-sign-the-profile).
+   [Step 3](#sign-the-profile).
 
 ## What's next
 

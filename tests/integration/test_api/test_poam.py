@@ -183,17 +183,17 @@ class TestReplacePoam:
 
 
 class TestDeletePoam:
-    def test_delete_returns_204(self, api_client: TestClient) -> None:
+    def test_delete_returns_204(self, admin_client: TestClient) -> None:
         gap = _make_gap()
         save_poam(gap)
-        r = api_client.delete(f"/api/poam/items/{gap.id}")
+        r = admin_client.delete(f"/api/poam/items/{gap.id}")
         assert r.status_code == 204
         # Verify gone
-        r2 = api_client.get(f"/api/poam/items/{gap.id}")
+        r2 = admin_client.get(f"/api/poam/items/{gap.id}")
         assert r2.status_code == 404
 
-    def test_delete_unknown_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/poam/items/00000000-0000-0000-0000-000000000000")
+    def test_delete_unknown_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/poam/items/00000000-0000-0000-0000-000000000000")
         assert r.status_code == 404
 
 

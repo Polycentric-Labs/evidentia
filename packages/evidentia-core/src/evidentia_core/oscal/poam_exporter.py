@@ -83,8 +83,9 @@ from evidentia_core.models.gap import (
 )
 from evidentia_core.oscal._version import OSCAL_SCHEMA_VERSION
 from evidentia_core.oscal.digest import digest_bytes, format_digest
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
 
-EVIDENTIA_OSCAL_NS = "https://evidentia.dev/oscal"
+EVIDENTIA_OSCAL_NS = OSCAL_PROPERTY_NS.emitted
 
 
 # ── public surface ─────────────────────────────────────────────────

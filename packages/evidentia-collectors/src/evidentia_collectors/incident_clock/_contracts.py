@@ -12,7 +12,7 @@ from types import UnionType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, Union, cast, get_args, get_origin
 from uuid import NAMESPACE_URL, uuid5
 
-from evidentia_core.audit.provenance import CollectionContext, CollectionManifest, CoverageCount
+from evidentia_core.audit.provenance import CollectionContext, CoverageCount
 from evidentia_core.models.common import NON_BLANK_PATTERN, ControlMapping, Severity
 from evidentia_core.models.finding import ComplianceStatus, FindingStatus, SecurityFinding
 from pydantic import (
@@ -26,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from .._run_record import ClosedManifest
 from ._clock import Provider, elapsed_seconds, parse_instant
 from ._parsing import (
     PROJECTION_BYTE_LIMIT,
@@ -1110,7 +1111,7 @@ def _error_values(value: object) -> list[str]:
     return list(value)
 
 
-class IncidentClockManifest(_PublicationModel, CollectionManifest):
+class IncidentClockManifest(_PublicationModel, ClosedManifest):
     model_config = _PUBLIC_CONFIG
     run_id: RunId
     collector_id: Literal["incident-clock"]

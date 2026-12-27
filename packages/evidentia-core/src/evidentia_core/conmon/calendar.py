@@ -336,13 +336,31 @@ _REGISTRY: dict[str, ConmonCadence] = {c.slug: c for c in BUNDLED_CADENCES}
 DEPRECATED_SLUG_ALIASES: dict[str, str] = {
     # v0.13 designator correction: the OCC bulletin is 2026-13 (no "a"
     # suffix), so the bundled model-risk cadence slug was renamed. Old
-    # operator state files keep working through this read-time alias.
-    # See docs/deprecation-calendar.md (target removal v1.0.0).
+    # operator state files keep working through this read-time alias, until
+    # the release that docs/deprecation-calendar.md gives for its removal.
     "occ-2026-13a-model-risk": "occ-2026-13-model-risk",
 }
 """Deprecated cadence slugs, old form -> canonical. Consulted by every
-state-file reader so a state file written before a rename keeps satisfying
-the renamed cadence."""
+reader of a file that names a cadence, so a file written before a rename
+keeps satisfying the renamed cadence."""
+
+
+def resolve_slug_alias(slug: str) -> str:
+    """Translate a deprecated cadence slug to its canonical form.
+
+    Emits a :class:`DeprecationWarning` when a deprecated slug is used;
+    slugs with no alias entry pass through untouched.
+    """
+    canonical = DEPRECATED_SLUG_ALIASES.get(slug)
+    if canonical is None:
+        return slug
+    warnings.warn(
+        f"CONMON cadence slug {slug!r} is deprecated; use {canonical!r} "
+        "(docs/deprecation-calendar.md gives the release that removes it)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return canonical
 
 
 def migrate_deprecated_slugs[V](state: dict[str, V]) -> dict[str, V]:
@@ -358,8 +376,7 @@ def migrate_deprecated_slugs[V](state: dict[str, V]) -> dict[str, V]:
             continue
         warnings.warn(
             f"conmon state key {old!r} is deprecated; rename it to {new!r} "
-            "(see docs/deprecation-calendar.md - scheduled for removal in "
-            "v1.0.0)",
+            "(docs/deprecation-calendar.md gives the release that removes it)",
             DeprecationWarning,
             stacklevel=2,
         )

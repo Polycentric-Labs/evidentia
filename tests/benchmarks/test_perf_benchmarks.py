@@ -31,6 +31,7 @@ for _env in (
 
 from evidentia_core.catalogs.loader import load_catalog  # noqa: E402
 from evidentia_core.gap_analyzer import GapAnalyzer, load_inventory  # noqa: E402
+from loopback import loopback_client  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
 _INVENTORY = _REPO / "examples" / "meridian-fintech" / "my-controls.yaml"
@@ -67,16 +68,15 @@ def test_bench_report_serialization(benchmark) -> None:
 def test_bench_api_health(benchmark) -> None:
     """FastAPI request overhead on the trivial health endpoint."""
     from evidentia_api.app import create_app
-    from fastapi.testclient import TestClient
 
-    client = TestClient(create_app(offline=True))
-    benchmark(lambda: client.get("/api/health"))
+    client = loopback_client(create_app(offline=True))
+    assert benchmark(lambda: client.get("/api/health")).status_code == 200
 
 
 def test_bench_api_gap_reports(benchmark) -> None:
     """Gap-report listing endpoint (isolated empty store -> handler path only)."""
     from evidentia_api.app import create_app
-    from fastapi.testclient import TestClient
 
-    client = TestClient(create_app(offline=True))
-    benchmark(lambda: client.get("/api/gap/reports"))
+    client = loopback_client(create_app(offline=True))
+    # A refused request is fast too, so the status belongs to the measurement.
+    assert benchmark(lambda: client.get("/api/gap/reports")).status_code == 200

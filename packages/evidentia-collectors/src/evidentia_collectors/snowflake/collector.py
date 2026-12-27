@@ -24,9 +24,12 @@ Mirrors the v0.7.0 enterprise-grade collector pattern:
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from importlib import metadata
 from typing import Any
 
+from evidentia_core._python_support import missing_release
 from evidentia_core.audit import (
     CollectionContext,
     CollectionManifest,
@@ -37,6 +40,7 @@ from evidentia_core.audit import (
     new_run_id,
 )
 from evidentia_core.models.common import (
+    ControlMapping,
     Severity,
     current_version,
     utc_now,
@@ -47,6 +51,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.snowflake.mapping import (
     GRANT_ACCOUNTADMIN_MAPPINGS,
     GRANT_INVENTORY_MAPPINGS,
@@ -55,6 +60,7 @@ from evidentia_collectors.snowflake.mapping import (
     LOGIN_INVENTORY_MAPPINGS,
     MASKING_POLICY_INVENTORY_MAPPINGS,
     MFA_DISABLED_MAPPINGS,
+    MFA_NOT_DETERMINED_MAPPINGS,
     NETWORK_POLICY_INVENTORY_MAPPINGS,
     NETWORK_POLICY_NONE_ASSIGNED_MAPPINGS,
     ROW_ACCESS_POLICY_INVENTORY_MAPPINGS,
@@ -117,22 +123,59 @@ class SnowflakeQueryError(SnowflakeCollectorError):
     error is recorded in the manifest's ``errors`` list."""
 
 
+# ── Driver ─────────────────────────────────────────────────────────
+
+# The DNS-rebind pin replaces socket.getaddrinfo. The driver resolves its host
+# through that function up to version 4, and in compiled code from version 5 on.
+_PINNABLE_DRIVER_MAJORS = frozenset({"3", "4"})
+
+
+def _import_driver() -> Any:
+    """Import the driver, but only a version that the DNS-rebind pin covers.
+
+    The cap of the [snowflake] extra cannot ensure that. Another requirement
+    can install a newer driver, and on Python 3.15 the extra leaves out the
+    driver and the cap with it.
+    """
+    advice = missing_release("snowflake-connector-python")
+    try:
+        version = metadata.version("snowflake-connector-python")
+        if str(version).partition(".")[0] not in _PINNABLE_DRIVER_MAJORS:
+            raise SnowflakeCollectorError(
+                f"Evidentia cannot use snowflake-connector-python {version}. "
+                "From version 5 on, the driver looks up its host itself, which "
+                "bypasses Evidentia's protection against DNS rebinding. "
+                + (
+                    advice
+                    or "Install a version below 5 via the [snowflake] extra: "
+                    'pip install "evidentia-collectors[snowflake]"'
+                )
+            )
+        import snowflake.connector
+    except ImportError as e:  # PackageNotFoundError is one too
+        raise SnowflakeCollectorError(
+            advice
+            or "snowflake-connector-python is not installed. "
+            "Install via the [snowflake] extra: "
+            'pip install "evidentia-collectors[snowflake]"'
+        ) from e
+    return snowflake.connector
+
+
 # ── BLIND_SPOTS list ───────────────────────────────────────────────
 
 
 BLIND_SPOTS: list[dict[str, str]] = [
     {
         "id": "EVIDENTIA-SNOWFLAKE-ACCOUNT-USAGE-LATENCY",
-        "title": "account_usage views have up to 3-hour latency",
+        "title": "account_usage views lag the account by up to 2 hours",
         "description": (
-            "Snowflake's `account_usage` shared database (the source "
-            "of LOGIN_HISTORY, USERS, GRANTS_TO_USERS, "
-            "GRANTS_TO_ROLES, ACCESS_HISTORY, etc.) has a documented "
-            "data-freshness window of up to 45 minutes for most "
-            "views and up to 3 hours for LOGIN_HISTORY + "
-            "ACCESS_HISTORY. The collector observes recent-but-not-"
-            "real-time evidence. For incident-response scenarios "
-            "requiring real-time data, supplement with "
+            "Snowflake's `account_usage` views run behind the account "
+            "itself. The ones read here (LOGIN_HISTORY, USERS, "
+            "GRANTS_TO_USERS, MASKING_POLICIES, ROW_ACCESS_POLICIES) "
+            "can be up to 2 hours late, so a change made shortly "
+            "before the run may be missing. For incident-response "
+            "scenarios requiring real-time data, supplement with "
             "INFORMATION_SCHEMA equivalents (real-time but limited "
             "to last 7 days)."
         ),
@@ -162,17 +205,15 @@ BLIND_SPOTS: list[dict[str, str]] = [
         ),
     },
     {
-        "id": "EVIDENTIA-SNOWFLAKE-INFORMATION-SCHEMA-PER-DB",
-        "title": "INFORMATION_SCHEMA views are per-database",
+        "id": "EVIDENTIA-SNOWFLAKE-POLICY-VISIBILITY",
+        "title": "Policies are listed only where the role may see them",
         "description": (
-            "INFORMATION_SCHEMA.MASKING_POLICIES, "
-            "INFORMATION_SCHEMA.ROW_ACCESS_POLICIES, and "
-            "INFORMATION_SCHEMA.NETWORK_POLICIES are per-database "
-            "views (only the current database's policies are "
-            "listed). The collector iterates over every database "
-            "the principal has USAGE on; databases the principal "
-            "cannot see are SILENTLY EXCLUDED. For complete coverage "
-            "the audit principal must have USAGE on every database."
+            "Snowflake lists masking policies and network policies only "
+            "to a role that holds a privilege on them. It leaves the "
+            "others out without an error, so an empty list does not "
+            "prove that there are none. The run record carries a warning "
+            "when such a list comes back empty, and an error when a "
+            "network policy is in effect that the role cannot list."
         ),
     },
     {
@@ -203,14 +244,14 @@ BLIND_SPOTS: list[dict[str, str]] = [
     },
     {
         "id": "EVIDENTIA-SNOWFLAKE-LEGACY-ACCOUNT-LOGIN-HISTORY",
-        "title": "LOGIN_HISTORY scope window depends on edition",
+        "title": "LOGIN_HISTORY reaches back one year",
         "description": (
-            "LOGIN_HISTORY retains 365 days for Enterprise+ accounts, "
-            "but Standard edition retains a shorter window. The "
-            "collector defaults to the last 90 days (industry "
-            "standard); operators on Standard edition with shorter "
-            "retention may see truncated coverage relative to the "
-            "default window."
+            "Snowflake keeps login events for one year, so a longer "
+            "window returns nothing older, and LAST_SUCCESS_LOGIN is "
+            "empty for a user whose last sign-in is older than that. The "
+            "collector reads the last 90 days by default and at most "
+            "`login_history_max_rows` events (10,000), newest first. A "
+            "run that hits that limit is marked truncated."
         ),
     },
 ]
@@ -232,6 +273,14 @@ _LOGIN_HISTORY_DEFAULT_WINDOW_DAYS = 90
 # Operators can shrink the window or raise the cap via the constructor
 # argument when their environment warrants it. Closes F-V08-CR-H1.
 _LOGIN_HISTORY_DEFAULT_MAX_ROWS = 10000
+
+# "Data retained for 1 year":
+# https://docs.snowflake.com/en/sql-reference/account-usage/login_history
+_LOGIN_HISTORY_RETENTION_DAYS = 365
+
+# The most rows SHOW NETWORK POLICIES returns:
+# https://docs.snowflake.com/en/sql-reference/sql/show-network-policies
+_SHOW_MAX_ROWS = 10_000
 
 
 # Roles that should be inventoried with extra scrutiny — these carry
@@ -255,7 +304,7 @@ _TRUE_TEXT = frozenset({"true", "t", "yes", "y", "on", "1"})
 _FALSE_TEXT = frozenset({"false", "f", "no", "n", "off", "0"})
 
 
-def _read_flag(value: Any, *, column: str, null_as: bool | None = None) -> bool:
+def _read_flag(value: Any, *, column: str) -> bool:
     """Read one yes/no column value as the connector returns it.
 
     Not every flag column is BOOLEAN in Snowflake. LOGIN_HISTORY's
@@ -277,12 +326,7 @@ def _read_flag(value: Any, *, column: str, null_as: bool | None = None) -> bool:
     collector withholds that evidence and says why instead. The message
     carries the value's type, never the value, in keeping with the
     class-name-only errors the sub-checks raise.
-
-    ``null_as`` is the one exception: a caller that already had a
-    defined reading for NULL passes it here, and only NULL gets it.
     """
-    if value is None and null_as is not None:
-        return null_as
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -297,14 +341,67 @@ def _read_flag(value: Any, *, column: str, null_as: bool | None = None) -> bool:
     )
 
 
+# The flag columns of USERS, in the order the query selects them.
+_USER_FLAGS = ("DISABLED", "HAS_MFA", "HAS_PASSWORD", "HAS_RSA_PUBLIC_KEY")
+
+# Users of these types "cannot log in using a password" and "cannot enroll in
+# MFA": https://docs.snowflake.com/en/user-guide/admin-user-management
+_TYPES_WITHOUT_PASSWORD = frozenset({"SERVICE", "SERVICE_AGENT"})
+
+
+def _user_state(row: Any) -> dict[str, str]:
+    """Read the flags of one USERS row as True, False, unknown or not applicable.
+
+    Snowflake documents one meaning for NULL: a column that does not apply to
+    a service user (https://docs.snowflake.com/en/sql-reference/account-usage/users).
+    For everyone else it leaves NULL unexplained, so here it is unknown.
+    """
+    no_password = str(row[11]).upper() in _TYPES_WITHOUT_PASSWORD
+    state: dict[str, str] = {}
+    for column, value in zip(_USER_FLAGS, row[4:8], strict=True):
+        if value is not None:
+            state[column] = str(_read_flag(value, column=f"USERS.{column}"))
+        elif no_password and column in {"HAS_MFA", "HAS_PASSWORD"}:
+            state[column] = "not applicable"
+        else:
+            state[column] = "unknown"
+    return state
+
+
+def _not_determined(
+    subject: str,
+    description: str,
+    *,
+    finding_id: str,
+    resource_type: str,
+    resource_id: str,
+    context: CollectionContext,
+    control_mappings: list[ControlMapping],
+) -> SecurityFinding:
+    """A control nobody can judge, because the evidence for it was not read."""
+    return SecurityFinding(
+        title=f"{subject} not determined",
+        description=description,
+        severity=Severity.LOW,
+        status=FindingStatus.ACTIVE,
+        compliance_status=ComplianceStatus.UNKNOWN,
+        source_system="snowflake",
+        source_finding_id=finding_id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        collection_context=context,
+        control_mappings=control_mappings,
+    )
+
+
 # ── Collector ──────────────────────────────────────────────────────
 
 
 class SnowflakeCollector:
     """Snowflake evidence collector.
 
-    Connects to a Snowflake account, queries `account_usage` +
-    `INFORMATION_SCHEMA` views, and emits SecurityFinding objects
+    Connects to a Snowflake account, reads its `account_usage` views
+    and network policy settings, and emits SecurityFinding objects
     mapped to NIST 800-53 controls.
 
     Args:
@@ -332,11 +429,13 @@ class SnowflakeCollector:
             routinely exceeds the cap and per-row finding emission is
             still desired. The cap is enforced at the SQL layer
             (``LIMIT``), not in Python, so it bounds memory + report
-            size predictably. Closes F-V08-CR-H1.
+            size predictably. Closes F-V08-CR-H1. A run that hits the
+            cap keeps the newest events and is marked truncated.
 
     Raises:
         SnowflakeCollectorError: if `snowflake-connector-python` is
-            not installed (install via the [snowflake] extra).
+            not installed (install via the [snowflake] extra), or if
+            its version is 5 or later.
     """
 
     def __init__(
@@ -370,6 +469,7 @@ class SnowflakeCollector:
         self._cached_account_id: str | None = None
         self._cached_role: str | None = None
         self._cached_version: str | None = None
+        self._record = RunRecord()
 
     # ── Lifecycle ───────────────────────────────────────────────────
 
@@ -427,14 +527,7 @@ class SnowflakeCollector:
             )
         except SSRFBlockedError as e:
             raise SnowflakeAuthError(str(e)) from e
-        try:
-            import snowflake.connector
-        except ImportError as e:
-            raise SnowflakeCollectorError(
-                "snowflake-connector-python is not installed. "
-                "Install via the [snowflake] extra: "
-                'pip install "evidentia-collectors[snowflake]"'
-            ) from e
+        driver = _import_driver()
 
         kwargs: dict[str, Any] = {
             "account": self._account,
@@ -449,14 +542,14 @@ class SnowflakeCollector:
         if self._role is not None:
             kwargs["role"] = self._role
         # F-V1010-S1: pin the validated resolution through the connector's
-        # connect. snowflake-connector-python uses requests/urllib3, which
-        # resolve via socket.getaddrinfo, so the pin holds across the socket
-        # open. The pin is keyed on the SAME derived
+        # connect. The versions that _import_driver admits use
+        # requests/urllib3, which resolve via socket.getaddrinfo, so the pin
+        # holds across the socket open. The pin is keyed on the SAME derived
         # <account>.snowflakecomputing.com host the guard validated. No-op
         # when validated_ips is empty (opt-out).
         try:
             with pin_resolved_host(account_host, validated_ips):
-                self._connection = snowflake.connector.connect(**kwargs)
+                self._connection = driver.connect(**kwargs)
         except Exception as e:
             raise SnowflakeAuthError(f"Could not connect to Snowflake (driver: {type(e).__name__})") from e
         return self._connection
@@ -503,6 +596,7 @@ class SnowflakeCollector:
                 "user": self._user,
                 "role": role,
                 "login_history_window_days": (self._login_history_window_days),
+                "login_history_max_rows": self._login_history_max_rows,
             },
         )
 
@@ -524,9 +618,15 @@ class SnowflakeCollector:
         scanned = 0
         try:
             window_start = datetime.now(UTC) - timedelta(days=self._login_history_window_days)
-            # Defensive LIMIT — closes F-V08-CR-H1. The cap is enforced
+            if self._login_history_window_days > _LOGIN_HISTORY_RETENTION_DAYS:
+                self._record.warn(
+                    f"login_history: Snowflake keeps login events for one year, so the window of "
+                    f"{self._login_history_window_days} days reaches back no further than that"
+                )
+            # Defensive LIMIT (closes F-V08-CR-H1). The cap is enforced
             # at the SQL layer (not via Python truncation) so it bounds
-            # both query memory + the SecurityFinding emission count.
+            # both query memory + the SecurityFinding emission count. One
+            # row more than the cap tells "exactly the cap" from "cut".
             cur.execute(
                 """
                 SELECT
@@ -545,10 +645,19 @@ class SnowflakeCollector:
                 ORDER BY EVENT_TIMESTAMP DESC
                 LIMIT %s
                 """,
-                (window_start, self._login_history_max_rows),
+                (window_start, self._login_history_max_rows + 1),
             )
             rows = cur.fetchall()
+            is_cut = self._record.reached(
+                "login_history_max_rows", self._login_history_max_rows, len(rows), more=False, what="login_history"
+            )
+            rows = rows[: self._login_history_max_rows]
             scanned = len(rows)
+            cut_note = (
+                f"Only the newest {scanned} login events of the account were read, so there may be more. "
+                if is_cut
+                else ""
+            )
             successful_by_user: dict[str, int] = {}
             failures_by_user: dict[str, list[Any]] = {}
             for row in rows:
@@ -572,7 +681,7 @@ class SnowflakeCollector:
                             f"{failures} failed login(s) for user "
                             f"{user_name} over the last "
                             f"{self._login_history_window_days} "
-                            f"days. AU-2 evidence captured; AC-7 "
+                            f"days. {cut_note}AU-2 evidence captured; AC-7 "
                             f"enforcement gating is operator-driven."
                         ),
                         severity=Severity.INFORMATIONAL,
@@ -671,6 +780,8 @@ class SnowflakeCollector:
         (ACTIVE + MEDIUM), one disabled-account finding per user with
         DISABLED = TRUE (ACTIVE + LOW), and one never-logged-in
         finding per user with no LAST_SUCCESS_LOGIN (ACTIVE + LOW).
+        Where Snowflake leaves the MFA or disabled state open, an
+        UNKNOWN finding takes the place of the one about that state.
         """
         conn = self._ensure_connected()
         cur = conn.cursor()
@@ -690,22 +801,22 @@ class SnowflakeCollector:
                     HAS_RSA_PUBLIC_KEY,
                     DEFAULT_ROLE,
                     LAST_SUCCESS_LOGIN,
-                    PASSWORD_LAST_SET_TIME
+                    PASSWORD_LAST_SET_TIME,
+                    TYPE
                 FROM SNOWFLAKE.ACCOUNT_USAGE.USERS
                 WHERE DELETED_ON IS NULL
                 """,
             )
             rows = cur.fetchall()
             scanned = len(rows)
+            unknown: Counter[str] = Counter()
             for row in rows:
                 user_name = str(row[0]) if row[0] else "unknown"
                 # DISABLED is VARIANT, so it arrives as the text "true" /
                 # "false"; the HAS_* columns are BOOLEAN. All four are
-                # read by value. NULL keeps its earlier reading (False).
-                disabled = _read_flag(row[4], column="USERS.DISABLED", null_as=False)
-                has_mfa = _read_flag(row[5], column="USERS.HAS_MFA", null_as=False)
-                has_password = _read_flag(row[6], column="USERS.HAS_PASSWORD", null_as=False)
-                has_rsa = _read_flag(row[7], column="USERS.HAS_RSA_PUBLIC_KEY", null_as=False)
+                # read by value.
+                state = _user_state(row)
+                unknown.update(column for column, value in state.items() if value == "unknown")
                 default_role = str(row[8]) if row[8] else None
                 last_login = row[9]
 
@@ -717,10 +828,10 @@ class SnowflakeCollector:
                             f"User {user_name} present in "
                             f"account_usage.USERS. "
                             f"Default role: {default_role or 'none'}. "
-                            f"MFA enabled: {has_mfa}. "
-                            f"Password set: {has_password}. "
-                            f"RSA public key set: {has_rsa}. "
-                            f"Disabled: {disabled}. "
+                            f"MFA enabled: {state['HAS_MFA']}. "
+                            f"Password set: {state['HAS_PASSWORD']}. "
+                            f"RSA public key set: {state['HAS_RSA_PUBLIC_KEY']}. "
+                            f"Disabled: {state['DISABLED']}. "
                             f"AC-2 inventory evidence."
                         ),
                         severity=Severity.INFORMATIONAL,
@@ -742,7 +853,7 @@ class SnowflakeCollector:
                 # for users with password auth. Key-pair auth bypasses
                 # the IA-2(1) MFA requirement when the key is
                 # adequately protected.
-                if has_password and not has_mfa:
+                if state["HAS_PASSWORD"] == "True" and state["HAS_MFA"] == "False":
                     findings.append(
                         SecurityFinding(
                             title=(f"Snowflake user {user_name} has no MFA enrolled"),
@@ -773,11 +884,26 @@ class SnowflakeCollector:
                             control_mappings=MFA_DISABLED_MAPPINGS,
                         )
                     )
+                elif state["HAS_PASSWORD"] in {"True", "unknown"} and state["HAS_MFA"] != "True":
+                    findings.append(
+                        _not_determined(
+                            f"MFA of Snowflake user {user_name}",
+                            f"account_usage.USERS does not say whether user {user_name} can sign in with "
+                            f"a password alone. Password set: {state['HAS_PASSWORD']}. "
+                            f"MFA enabled: {state['HAS_MFA']}. "
+                            f"Check the user in Snowflake before relying on IA-2(1) or IA-2(2).",
+                            finding_id=f"mfa-not-determined:{user_name}",
+                            resource_type="snowflake-user",
+                            resource_id=user_name,
+                            context=context,
+                            control_mappings=MFA_NOT_DETERMINED_MAPPINGS,
+                        )
+                    )
 
                 # Disabled account finding (informational reminder
                 # to confirm the disable was authorized + grants
                 # cleaned up).
-                if disabled:
+                if state["DISABLED"] == "True":
                     findings.append(
                         SecurityFinding(
                             title=(f"Snowflake user {user_name} is disabled"),
@@ -810,16 +936,33 @@ class SnowflakeCollector:
                             control_mappings=USER_DISABLED_MAPPINGS,
                         )
                     )
+                elif state["DISABLED"] == "unknown":
+                    findings.append(
+                        _not_determined(
+                            f"Disabled state of Snowflake user {user_name}",
+                            f"account_usage.USERS does not say whether user {user_name} is disabled. "
+                            f"Check the user in Snowflake before relying on AC-2(3).",
+                            finding_id=f"user-disabled-not-determined:{user_name}",
+                            resource_type="snowflake-user",
+                            resource_id=user_name,
+                            context=context,
+                            control_mappings=USER_INVENTORY_MAPPINGS,
+                        )
+                    )
 
-                # Never-logged-in finding (only for non-disabled users).
-                if last_login is None and not disabled:
+                # Never-logged-in finding, unless the user is known to be
+                # disabled.
+                if last_login is None and state["DISABLED"] != "True":
                     findings.append(
                         SecurityFinding(
-                            title=(f"Snowflake user {user_name} has never logged in"),
+                            title=(f"Snowflake user {user_name} has no recorded successful login"),
                             description=(
                                 f"User {user_name} has no recorded "
                                 f"successful login in "
                                 f"account_usage.USERS.LAST_SUCCESS_LOGIN. "
+                                f"Snowflake keeps that date for one "
+                                f"year, so the last sign-in was longer "
+                                f"ago or never happened. "
                                 f"May indicate an unused account "
                                 f"that should be either documented "
                                 f"as a service-only account "
@@ -841,6 +984,12 @@ class SnowflakeCollector:
                             collection_context=context,
                             control_mappings=(USER_NEVER_LOGGED_IN_MAPPINGS),
                         )
+                    )
+            for column in _USER_FLAGS:
+                if unknown[column]:
+                    self._record.error(
+                        f"users: USERS.{column} is NULL for {unknown[column]} of {scanned} users, "
+                        f"so the value is unknown"
                     )
         except Exception as e:
             _log.warning(
@@ -972,306 +1121,269 @@ class SnowflakeCollector:
             collected=len(findings),
         )
 
-    def _network_policy_findings(self, context: CollectionContext) -> tuple[list[SecurityFinding], CoverageCount]:
-        """Network-policy inventory at the account level.
+    def _read_rows(self, conn: Any, check: str, what: str, statement: str) -> list[Any] | None:
+        """Run one statement of a sub-check that has several.
 
-        Uses SHOW NETWORK POLICIES (account-level). Emits one
-        inventory finding per policy and a single ACTIVE finding
-        if no account-level policy is in effect (SC-7 baseline gap).
+        A failure costs only the evidence this statement would have given. It
+        is recorded in the run and returned as None, never as an empty list.
         """
-        conn = self._ensure_connected()
-        cur = conn.cursor()
-        findings: list[SecurityFinding] = []
-        scanned = 0
         try:
-            cur.execute("SHOW NETWORK POLICIES")
-            rows = cur.fetchall()
-            scanned = len(rows)
-
-            # Inventory finding per policy.
-            for row in rows:
-                # SHOW NETWORK POLICIES columns: created_on, name,
-                # comment, entries_in_allowed_ip_list,
-                # entries_in_blocked_ip_list, owner.
-                policy_name = str(row[1]) if len(row) > 1 and row[1] else "unknown"
-                allowed_count = int(row[3]) if len(row) > 3 and row[3] is not None else 0
-                blocked_count = int(row[4]) if len(row) > 4 and row[4] is not None else 0
-                findings.append(
-                    SecurityFinding(
-                        title=(f"Snowflake network policy {policy_name} inventoried"),
-                        description=(
-                            f"Network policy {policy_name} present "
-                            f"in account. "
-                            f"Allowed IPs: {allowed_count}. "
-                            f"Blocked IPs: {blocked_count}. "
-                            f"SC-7 boundary-protection evidence."
-                        ),
-                        severity=Severity.INFORMATIONAL,
-                        status=FindingStatus.RESOLVED,
-                        # v0.10.0: network-policy inventory is
-                        # informational evidence (SC-7), not a
-                        # pass/fail check.
-                        compliance_status=ComplianceStatus.UNKNOWN,
-                        source_system="snowflake",
-                        source_finding_id=(f"network-policy-inventory:{policy_name}"),
-                        resource_type="snowflake-network-policy",
-                        resource_id=policy_name,
-                        collection_context=context,
-                        control_mappings=(NETWORK_POLICY_INVENTORY_MAPPINGS),
-                    )
-                )
-
-            # Probe whether an account-level policy is set.
-            try:
-                cur.execute("SHOW PARAMETERS LIKE 'NETWORK_POLICY' IN ACCOUNT")
-                param_rows = cur.fetchall()
-                account_policy: str | None = None
-                for prow in param_rows:
-                    # SHOW PARAMETERS columns: key, value, default,
-                    # level, description, type.
-                    if len(prow) > 1 and prow[0] and str(prow[0]).upper() == "NETWORK_POLICY":
-                        val = str(prow[1]) if prow[1] else ""
-                        account_policy = val if val else None
-                        break
-
-                if not account_policy:
-                    findings.append(
-                        SecurityFinding(
-                            title=("No account-level Snowflake network policy in effect"),
-                            description=(
-                                "The Snowflake account has no "
-                                "NETWORK_POLICY parameter set. "
-                                "Authentication attempts can "
-                                "originate from any IP that can "
-                                "reach Snowflake's public "
-                                "endpoints. For FedRAMP + "
-                                "financial-services environments, "
-                                "an account-level policy is the "
-                                "baseline expectation. Remediation: "
-                                "`ALTER ACCOUNT SET NETWORK_POLICY "
-                                "= '<policy_name>'`."
-                            ),
-                            severity=Severity.MEDIUM,
-                            status=FindingStatus.ACTIVE,
-                            # v0.10.0: no account-level network policy
-                            # fails the SC-7 boundary-protection
-                            # baseline.
-                            compliance_status=ComplianceStatus.FAIL,
-                            source_system="snowflake",
-                            source_finding_id=("network-policy-none-assigned"),
-                            resource_type="snowflake-account",
-                            resource_id=(self._cached_account_id or self._account),
-                            collection_context=context,
-                            control_mappings=(NETWORK_POLICY_NONE_ASSIGNED_MAPPINGS),
-                        )
-                    )
-            except Exception as e:
-                # Permission-related — record + continue.
-                _log.info(
-                    action=EventAction.COLLECT_STARTED,
-                    outcome=EventOutcome.UNKNOWN,
-                    message=(f"snowflake account-level network policy probe skipped: {e!r}"),
-                    error={"type": type(e).__name__, "message": str(e)},
-                )
+            with conn.cursor() as cur:
+                cur.execute(statement)
+                return list(cur.fetchall())
         except Exception as e:
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message=f"snowflake network policy query failed: {e!r}",
+                message=f"snowflake {what} failed: {e!r}",
                 error={"type": type(e).__name__, "message": str(e)},
             )
-            raise SnowflakeQueryError(f"SHOW NETWORK POLICIES failed: {type(e).__name__}") from e
-        finally:
-            cur.close()
+            self._record.error(f"{check}: {what} failed: {type(e).__name__}")
+            return None
 
-        return findings, CoverageCount(
-            resource_type="snowflake-network-policy",
-            scanned=scanned,
-            matched_filter=scanned,
+    def _account_network_policy(self, conn: Any) -> str | None:
+        """Name of the account-level network policy, empty for none, None if unknown."""
+        parameter = "account parameter NETWORK_POLICY"
+        rows = self._read_rows(conn, "network_policies", parameter, "SHOW PARAMETERS LIKE 'NETWORK_POLICY' IN ACCOUNT")
+        if rows is None:
+            return None
+        for row in rows:
+            # SHOW PARAMETERS columns: key, value, default, level,
+            # description, type.
+            if len(row) > 1 and row[0] and str(row[0]).upper() == "NETWORK_POLICY":
+                return str(row[1] or "")
+        # An unset parameter is listed with an empty value, so a missing
+        # row is no answer.
+        self._record.error(f"network_policies: {parameter} returned no row")
+        return None
+
+    def _network_policy_findings(self, context: CollectionContext) -> tuple[list[SecurityFinding], list[CoverageCount]]:
+        """Network-policy inventory at the account level.
+
+        Emits one inventory finding per policy the role can list and a
+        single ACTIVE finding if no account-level policy is in effect
+        (SC-7 baseline gap). The two reads do not depend on each other.
+        Whichever fails is reported as not determined.
+        """
+        conn = self._ensure_connected()
+        findings: list[SecurityFinding] = []
+        account_id = self._cached_account_id or self._account
+        rows = self._read_rows(conn, "network_policies", "SHOW NETWORK POLICIES", "SHOW NETWORK POLICIES")
+        account_policy = self._account_network_policy(conn)
+
+        if rows is not None and len(rows) >= _SHOW_MAX_ROWS:
+            self._record.truncated(
+                "show_network_policies_max_rows",
+                f"network_policies: SHOW NETWORK POLICIES returned show_network_policies_max_rows={_SHOW_MAX_ROWS} "
+                f"rows, the most Snowflake lists, so there may be more",
+            )
+        if rows == []:
+            if account_policy:
+                self._record.error(f"network_policies: {account_policy} is in effect, but the role can list no policy")
+                rows = None
+            else:
+                self._record.warn(
+                    "network_policies: the role can list no network policy. Snowflake leaves out those the "
+                    "role holds no privilege on, so there may be some."
+                )
+
+        for row in rows or []:
+            # SHOW NETWORK POLICIES columns: created_on, name, comment,
+            # entries_in_allowed_ip_list, entries_in_blocked_ip_list, and
+            # the two counts of network rules.
+            policy_name = str(row[1]) if len(row) > 1 and row[1] else "unknown"
+            allowed_count = int(row[3]) if len(row) > 3 and row[3] is not None else 0
+            blocked_count = int(row[4]) if len(row) > 4 and row[4] is not None else 0
+            findings.append(
+                SecurityFinding(
+                    title=(f"Snowflake network policy {policy_name} inventoried"),
+                    description=(
+                        f"Network policy {policy_name} present "
+                        f"in account. "
+                        f"Allowed IPs: {allowed_count}. "
+                        f"Blocked IPs: {blocked_count}. "
+                        f"SC-7 boundary-protection evidence."
+                    ),
+                    severity=Severity.INFORMATIONAL,
+                    status=FindingStatus.RESOLVED,
+                    # v0.10.0: network-policy inventory is
+                    # informational evidence (SC-7), not a
+                    # pass/fail check.
+                    compliance_status=ComplianceStatus.UNKNOWN,
+                    source_system="snowflake",
+                    source_finding_id=(f"network-policy-inventory:{policy_name}"),
+                    resource_type="snowflake-network-policy",
+                    resource_id=policy_name,
+                    collection_context=context,
+                    control_mappings=(NETWORK_POLICY_INVENTORY_MAPPINGS),
+                )
+            )
+        if rows is None:
+            findings.append(
+                _not_determined(
+                    "Snowflake network policy inventory",
+                    "The network policies of the account could not be listed, so this run says nothing about "
+                    "how many there are or what they allow.",
+                    finding_id="network-policy-inventory-not-determined",
+                    resource_type="snowflake-account",
+                    resource_id=account_id,
+                    context=context,
+                    control_mappings=NETWORK_POLICY_INVENTORY_MAPPINGS,
+                )
+            )
+
+        if account_policy is None:
+            findings.append(
+                _not_determined(
+                    "Account-level Snowflake network policy",
+                    "The NETWORK_POLICY parameter of the account could not be read, so this run does not say "
+                    "whether a network policy is in effect at the account level.",
+                    finding_id="network-policy-not-determined",
+                    resource_type="snowflake-account",
+                    resource_id=account_id,
+                    context=context,
+                    control_mappings=NETWORK_POLICY_INVENTORY_MAPPINGS,
+                )
+            )
+        elif not account_policy:
+            findings.append(
+                SecurityFinding(
+                    title=("No account-level Snowflake network policy in effect"),
+                    description=(
+                        "The Snowflake account has no "
+                        "NETWORK_POLICY parameter set. "
+                        "Authentication attempts can "
+                        "originate from any IP that can "
+                        "reach Snowflake's public "
+                        "endpoints. For FedRAMP + "
+                        "financial-services environments, "
+                        "an account-level policy is the "
+                        "baseline expectation. Remediation: "
+                        "`ALTER ACCOUNT SET NETWORK_POLICY "
+                        "= '<policy_name>'`."
+                    ),
+                    severity=Severity.MEDIUM,
+                    status=FindingStatus.ACTIVE,
+                    # v0.10.0: no account-level network policy
+                    # fails the SC-7 boundary-protection
+                    # baseline.
+                    compliance_status=ComplianceStatus.FAIL,
+                    source_system="snowflake",
+                    source_finding_id=("network-policy-none-assigned"),
+                    resource_type="snowflake-account",
+                    resource_id=account_id,
+                    collection_context=context,
+                    control_mappings=(NETWORK_POLICY_NONE_ASSIGNED_MAPPINGS),
+                )
+            )
+
+        if rows is None:
+            return findings, []
+        return findings, [
+            CoverageCount(
+                resource_type="snowflake-network-policy",
+                scanned=len(rows),
+                matched_filter=len(rows),
+                collected=len(rows),
+            )
+        ]
+
+    def _policies_of_kind(
+        self,
+        context: CollectionContext,
+        conn: Any,
+        kind: str,
+        view: str,
+        *,
+        evidence_note: str,
+        control_mappings: list[ControlMapping],
+    ) -> tuple[list[SecurityFinding], list[CoverageCount]]:
+        """Inventory one kind of policy from its account-wide view."""
+        slug = kind.lower().replace(" ", "-")
+        rows = self._read_rows(
+            conn,
+            "policies",
+            f"{view} query",
+            f"SELECT POLICY_CATALOG, POLICY_SCHEMA, POLICY_NAME "
+            f"FROM SNOWFLAKE.ACCOUNT_USAGE.{view} WHERE DELETED IS NULL",
+        )
+        if rows is None:
+            undetermined = _not_determined(
+                f"Snowflake {kind.lower()} inventory",
+                f"SNOWFLAKE.ACCOUNT_USAGE.{view} could not be read, so this run does not say whether the "
+                f"account has any {kind.lower()}.",
+                finding_id=f"{slug}-not-determined",
+                resource_type="snowflake-account",
+                resource_id=self._cached_account_id or self._account,
+                context=context,
+                control_mappings=control_mappings,
+            )
+            return [undetermined], []
+
+        findings: list[SecurityFinding] = []
+        for row in rows:
+            db, schema, policy = (str(part) if part else "unknown" for part in row[:3])
+            fqn = f"{db}.{schema}.{policy}"
+            findings.append(
+                SecurityFinding(
+                    title=f"{kind} {fqn} inventoried",
+                    description=f"{kind} {fqn} present in database {db}. {evidence_note}",
+                    severity=Severity.INFORMATIONAL,
+                    status=FindingStatus.RESOLVED,
+                    # v0.10.0: a policy inventory is informational
+                    # evidence, not a pass/fail check.
+                    compliance_status=ComplianceStatus.UNKNOWN,
+                    source_system="snowflake",
+                    source_finding_id=f"{slug}:{fqn}",
+                    resource_type=f"snowflake-{slug}",
+                    resource_id=fqn,
+                    collection_context=context,
+                    control_mappings=control_mappings,
+                )
+            )
+        count = CoverageCount(
+            resource_type=f"snowflake-{slug}",
+            scanned=len(rows),
+            matched_filter=len(rows),
             collected=len(findings),
         )
-
-    @staticmethod
-    def _quote_snowflake_identifier(name: str) -> str:
-        """Quote + escape an identifier for Snowflake SQL.
-
-        Snowflake's documented escape: a literal ``"`` inside a quoted
-        identifier is doubled (``"my""db"`` → identifier ``my"db``).
-        Snowflake's published convention disallows ``"`` in identifier
-        names, but operator-controlled inputs (custom database names
-        in third-party-managed Snowflake accounts, role-impersonation
-        scenarios) make the defensive escape worth the one-line cost.
-        Closes v0.7.8 deferred F-V08-CR-MEDIUM Snowflake quoted-
-        identifier hardening.
-        """
-        return '"' + name.replace('"', '""') + '"'
+        return findings, [count]
 
     def _policy_inventory_findings(
         self, context: CollectionContext
     ) -> tuple[list[SecurityFinding], list[CoverageCount]]:
         """Masking + row-access policy inventory across all DBs.
 
-        Iterates over every database the principal can see (per
-        SHOW DATABASES) and queries each database's
-        INFORMATION_SCHEMA for masking + row-access policies.
-
-        v0.7.9 (closes v0.7.8 F-V08-CR-MEDIUM count-separation):
-        returns TWO CoverageCount entries — one per evidence source
-        (snowflake-masking-policy / snowflake-row-access-policy) —
-        so manifests reflect distinct coverage rather than mixing
-        the two source counts under a single bucket.
+        Reads the two account-wide `account_usage` views: Snowflake has
+        no such views in INFORMATION_SCHEMA. Each view is read on its
+        own and has its own CoverageCount, so a refused one neither
+        hides the other nor passes for an empty inventory.
         """
         conn = self._ensure_connected()
-        findings: list[SecurityFinding] = []
-        masking_scanned = 0
-        masking_collected = 0
-        row_access_scanned = 0
-        row_access_collected = 0
-        try:
-            # F-V08-CR-H2 — open a dedicated cursor for SHOW DATABASES,
-            # then open fresh per-db cursors for the inner per-database
-            # queries below. Reusing one cursor across N database queries
-            # was leaving cursor state poisoned on most drivers if any
-            # per-DB query failed (e.g., permission denied), causing the
-            # subsequent DB's query to silently break.
-            with conn.cursor() as outer_cur:
-                outer_cur.execute("SHOW DATABASES")
-                db_rows = outer_cur.fetchall()
-            db_names: list[str] = []
-            for row in db_rows:
-                # SHOW DATABASES columns: created_on, name, ...
-                if len(row) > 1 and row[1]:
-                    db_names.append(str(row[1]))
-
-            for db in db_names:
-                quoted_db = self._quote_snowflake_identifier(db)
-                # Masking policies.
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"SELECT POLICY_NAME, POLICY_SCHEMA, "
-                            f"POLICY_OWNER FROM "
-                            f"{quoted_db}.INFORMATION_SCHEMA."
-                            f"MASKING_POLICIES"
-                        )
-                        pol_rows = cur.fetchall()
-                    masking_scanned += len(pol_rows)
-                    for prow in pol_rows:
-                        policy_name = str(prow[0]) if prow[0] else "unknown"
-                        policy_schema = str(prow[1]) if prow[1] else "unknown"
-                        fqn = f"{db}.{policy_schema}.{policy_name}"
-                        findings.append(
-                            SecurityFinding(
-                                title=(f"Masking policy {fqn} inventoried"),
-                                description=(
-                                    f"Masking policy {fqn} present "
-                                    f"in database {db}. AC-3 + "
-                                    f"SC-28 evidence; operator "
-                                    f"confirms policy logic matches "
-                                    f"the data-classification regime."
-                                ),
-                                severity=Severity.INFORMATIONAL,
-                                status=FindingStatus.RESOLVED,
-                                # v0.10.0: masking-policy inventory is
-                                # informational evidence (AC-3/SC-28),
-                                # not a pass/fail check.
-                                compliance_status=ComplianceStatus.UNKNOWN,
-                                source_system="snowflake",
-                                source_finding_id=(f"masking-policy:{fqn}"),
-                                resource_type=("snowflake-masking-policy"),
-                                resource_id=fqn,
-                                collection_context=context,
-                                control_mappings=(MASKING_POLICY_INVENTORY_MAPPINGS),
-                            )
-                        )
-                        masking_collected += 1
-                except Exception as e:
-                    _log.info(
-                        action=EventAction.COLLECT_STARTED,
-                        outcome=EventOutcome.UNKNOWN,
-                        message=(f"snowflake masking policy query for db {db!r} failed (likely permission): {e!r}"),
-                        error={
-                            "type": type(e).__name__,
-                            "message": str(e),
-                        },
-                    )
-
-                # Row-access policies — fresh cursor per-DB (F-V08-CR-H2).
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"SELECT POLICY_NAME, POLICY_SCHEMA, "
-                            f"POLICY_OWNER FROM "
-                            f"{quoted_db}.INFORMATION_SCHEMA."
-                            f"ROW_ACCESS_POLICIES"
-                        )
-                        pol_rows = cur.fetchall()
-                    row_access_scanned += len(pol_rows)
-                    for prow in pol_rows:
-                        policy_name = str(prow[0]) if prow[0] else "unknown"
-                        policy_schema = str(prow[1]) if prow[1] else "unknown"
-                        fqn = f"{db}.{policy_schema}.{policy_name}"
-                        findings.append(
-                            SecurityFinding(
-                                title=(f"Row-access policy {fqn} inventoried"),
-                                description=(
-                                    f"Row-access policy {fqn} "
-                                    f"present in database {db}. "
-                                    f"AC-3 + AC-3(7) RBAC "
-                                    f"enforcement evidence; "
-                                    f"operator reviews policy "
-                                    f"logic + role bindings."
-                                ),
-                                severity=Severity.INFORMATIONAL,
-                                status=FindingStatus.RESOLVED,
-                                # v0.10.0: row-access-policy inventory
-                                # is informational evidence (AC-3 +
-                                # AC-3(7)), not a pass/fail check.
-                                compliance_status=ComplianceStatus.UNKNOWN,
-                                source_system="snowflake",
-                                source_finding_id=(f"row-access-policy:{fqn}"),
-                                resource_type=("snowflake-row-access-policy"),
-                                resource_id=fqn,
-                                collection_context=context,
-                                control_mappings=(ROW_ACCESS_POLICY_INVENTORY_MAPPINGS),
-                            )
-                        )
-                        row_access_collected += 1
-                except Exception as e:
-                    _log.info(
-                        action=EventAction.COLLECT_STARTED,
-                        outcome=EventOutcome.UNKNOWN,
-                        message=(f"snowflake row-access policy query for db {db!r} failed (likely permission): {e!r}"),
-                        error={
-                            "type": type(e).__name__,
-                            "message": str(e),
-                        },
-                    )
-        except Exception as e:
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=f"snowflake policy inventory query failed: {e!r}",
-                error={"type": type(e).__name__, "message": str(e)},
+        masking, masking_counts = self._policies_of_kind(
+            context,
+            conn,
+            "Masking policy",
+            "MASKING_POLICIES",
+            evidence_note=(
+                "AC-3 + SC-28 evidence; operator confirms policy logic matches the data-classification regime."
+            ),
+            control_mappings=MASKING_POLICY_INVENTORY_MAPPINGS,
+        )
+        if masking_counts and not masking:
+            self._record.warn(
+                "policies: the role can list no masking policy. Snowflake leaves out those the role holds no "
+                "privilege on, so there may be some."
             )
-            raise SnowflakeQueryError(f"Policy inventory query failed: {type(e).__name__}") from e
-        # Cursors are context-managed (F-V08-CR-H2); no top-level
-        # finally cur.close() needed.
-
-        return findings, [
-            CoverageCount(
-                resource_type="snowflake-masking-policy",
-                scanned=masking_scanned,
-                matched_filter=masking_scanned,
-                collected=masking_collected,
-            ),
-            CoverageCount(
-                resource_type="snowflake-row-access-policy",
-                scanned=row_access_scanned,
-                matched_filter=row_access_scanned,
-                collected=row_access_collected,
-            ),
-        ]
+        row_access, row_access_counts = self._policies_of_kind(
+            context,
+            conn,
+            "Row-access policy",
+            "ROW_ACCESS_POLICIES",
+            evidence_note=("AC-3 + AC-3(7) RBAC enforcement evidence; operator reviews policy logic + role bindings."),
+            control_mappings=ROW_ACCESS_POLICY_INVENTORY_MAPPINGS,
+        )
+        return masking + row_access, masking_counts + row_access_counts
 
     def _key_rotation_findings(self, context: CollectionContext) -> tuple[list[SecurityFinding], CoverageCount]:
         """Operator-attested key-rotation status (single inventory finding).
@@ -1334,100 +1446,65 @@ class SnowflakeCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         """Run all sub-checks and return (findings, manifest).
 
-        Manifest captures coverage counts per sub-check, errors
-        encountered (per-sub-check, non-fatal), and overall
-        completeness. is_complete=False if ANY sub-check raised
-        SnowflakeQueryError.
+        The manifest holds the coverage count of every source that was
+        read and what this run could not read. A failed sub-check does
+        not stop the others; it makes the run incomplete. A failed login
+        ends every sub-check that needs one.
         """
+        self._record = record = RunRecord()
         run_id = new_run_id()
         started = utc_now()
-        context = self._build_context(run_id)
-        # Account is now cached if test_connection was called; if not,
-        # call it once so manifest's source_system_ids is populated.
-        if self._cached_account_id is None:
-            with contextlib.suppress(SnowflakeCollectorError):
+        # One login for each run. The same password would fail again in every
+        # sub-check, and five failed logins in a row lock the user:
+        # https://docs.snowflake.com/en/user-guide/admin-user-management
+        login_error: SnowflakeCollectorError | None = None
+        try:
+            self._ensure_connected()
+        except SnowflakeCollectorError as e:
+            login_error = e
+        else:
+            # The manifest names the account that Snowflake reports.
+            if self._cached_account_id is None:
                 self.test_connection()
-            context = self._build_context(run_id)
+        context = self._build_context(run_id)
 
         all_findings: list[SecurityFinding] = []
         all_coverage: list[CoverageCount] = []
         empty_categories: list[str] = []
-        errors: list[str] = []
-        warnings: list[str] = [
-            "BLIND_SPOT: account_usage views have up to 3-hour "
-            "latency; supplement with INFORMATION_SCHEMA for "
-            "real-time evidence.",
-        ]
+        record.warn(
+            "BLIND_SPOT: account_usage views lag the account by up to 2 hours, "
+            "so changes made shortly before the run may be missing."
+        )
 
-        sub_checks: list[
-            tuple[
-                str,
-                Any,  # method
-                str,  # category-name for empty_categories
-            ]
-        ] = [
-            (
-                "login_history",
-                self._login_history_findings,
-                "snowflake-login-history-row",
-            ),
-            (
-                "users",
-                self._user_inventory_findings,
-                "snowflake-user",
-            ),
-            (
-                "grants",
-                self._grant_inventory_findings,
-                "snowflake-grant",
-            ),
-            (
-                "network_policies",
-                self._network_policy_findings,
-                "snowflake-network-policy",
-            ),
-            (
-                "policies",
-                self._policy_inventory_findings,
-                "snowflake-policy",
-            ),
-            (
-                "key_rotation",
-                self._key_rotation_findings,
-                "snowflake-encryption-key",
-            ),
+        sub_checks: list[tuple[str, Any]] = [
+            ("login_history", self._login_history_findings),
+            ("users", self._user_inventory_findings),
+            ("grants", self._grant_inventory_findings),
+            ("network_policies", self._network_policy_findings),
+            ("policies", self._policy_inventory_findings),
         ]
-
-        is_complete = True
-        for name, method, category in sub_checks:
+        if login_error is not None:
+            unread = ", ".join(name for name, _ in sub_checks)
+            record.error(f"not read: {unread}, because the login failed: {login_error}")
+            sub_checks = []
+        # This one states what Snowflake documents and asks the account nothing.
+        sub_checks.append(("key_rotation", self._key_rotation_findings))
+        for name, method in sub_checks:
             try:
                 sub_findings, coverage = method(context)
             except SnowflakeQueryError as e:
-                is_complete = False
-                errors.append(f"{name}: {e}")
+                record.error(f"{name}: {e}")
                 continue
             except Exception as e:
-                is_complete = False
-                errors.append(f"{name}: unexpected {type(e).__name__}: {e}")
+                record.error(f"{name}: unexpected {type(e).__name__}: {e}")
                 continue
 
             all_findings.extend(sub_findings)
-            # v0.7.9 (closes v0.7.8 F-V08-CR-MEDIUM Snowflake count
-            # separation): the policy sub-check returns a LIST of
-            # CoverageCount entries (one per evidence source — masking
-            # vs row-access — so the manifest reflects distinct
-            # coverage). Other sub-checks return a single CoverageCount.
-            # Normalize both to the all_coverage list.
-            if isinstance(coverage, list):
-                all_coverage.extend(coverage)
-                # The category-empty check fires when ALL sub-source
-                # buckets were empty.
-                if all(c.collected == 0 for c in coverage):
-                    empty_categories.append(category)
-            else:
-                all_coverage.append(coverage)
-                if coverage.collected == 0:
-                    empty_categories.append(category)
+            # A sub-check with several sources returns one count for each
+            # source it could read.
+            counts = coverage if isinstance(coverage, list) else [coverage]
+            all_coverage.extend(counts)
+            empty_categories.extend(count.resource_type for count in counts if count.collected == 0)
 
         finished = utc_now()
         account = self._cached_account_id or self._account
@@ -1441,10 +1518,7 @@ class SnowflakeCollector:
             filters_applied=context.filter_applied,
             coverage_counts=all_coverage,
             total_findings=len(all_findings),
-            is_complete=is_complete,
-            incomplete_reason=("; ".join(errors) if not is_complete else None),
             empty_categories=empty_categories,
-            warnings=warnings,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return all_findings, manifest

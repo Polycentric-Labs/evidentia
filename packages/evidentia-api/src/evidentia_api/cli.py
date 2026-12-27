@@ -21,7 +21,65 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from evidentia_core.rbac import Role, TenantRBACPolicy, load_rbac_policy_auto
+
+from evidentia_api.caller import is_loopback_address
+from evidentia_api.roles import LOOPBACK_ROLE_ENV, resolve_loopback_role, role_without_identity
+
 logger = logging.getLogger(__name__)
+
+
+def _policy_role(path: str) -> str:
+    """Say which role the policy file gives a caller without an identity, and which setting decides it.
+
+    The server process reads the file too. If it cannot, it says why and does not start.
+    """
+    try:
+        policy = load_rbac_policy_auto(Path(path))
+    except (OSError, ValueError):
+        return "their role (default_role)"
+    role = role_without_identity(policy).value
+    if isinstance(policy, TenantRBACPolicy) and policy.policy_for_tenant(None) is None:
+        return f"the role '{role}', because it names no default_tenant that it defines"
+    return f"the role '{role}' (default_role)"
+
+
+def _log_who_gets_in(host: str, role: Role, *, token: bool, policy_file: str) -> None:
+    """Tell the operator who can use this server, before it refuses the first caller.
+
+    Only this launcher knows the bind address. The server decides from each request and does not need it.
+    """
+    if host != "localhost" and not is_loopback_address(host):
+        if token:
+            logger.warning(
+                "SECURITY: binding to %s makes this server reachable from your network. Every API request needs "
+                "the token, which plain HTTP sends in clear text, so put a proxy that terminates TLS in front of it.",
+                host,
+            )
+        else:
+            logger.warning(
+                "SECURITY: binding to %s with no API token configured. Unauthenticated requests from outside this "
+                "machine, or from outside this container, will be refused with a 401. To let callers in, pass "
+                "--auth-token-file or set EVIDENTIA_API_AUTH_TOKEN_FILE.",
+                host,
+            )
+    elif policy_file and not token:
+        logger.info(
+            "The RBAC policy file gives callers on this machine %s. --loopback-role has no effect.",
+            _policy_role(policy_file),
+        )
+    elif not token:
+        logger.info("Callers on this machine have the role '%s'. Set another with --loopback-role.", role.value)
+
+
+def _browser_address(host: str, port: int) -> str:
+    """Return the address of the console for a browser on this machine.
+
+    A wildcard bind has no address of its own, and the server does not take one in the Host header for a
+    loopback name.
+    """
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
 
 
 def serve(
@@ -34,12 +92,13 @@ def serve(
     reload: bool = False,
     security_headers: bool | None = None,
     auth_token_file: str | None = None,
+    loopback_role: str | None = None,
 ) -> int:
     """Spawn uvicorn serving the Evidentia API + web UI.
 
-    Returns the child process exit code. Errors raised before spawn (e.g.
-    missing uvicorn install) surface as ``ImportError`` for the caller to
-    translate into a friendly message.
+    Returns the child process exit code. Errors raised before spawn (a
+    missing uvicorn install is an ``ImportError``, an unknown loopback role a
+    ``ValueError``) are for the caller to translate into a friendly message.
 
     The ``security_headers`` argument controls whether the FastAPI
     application attaches :class:`SecurityHeadersMiddleware` (v0.7.9
@@ -58,16 +117,9 @@ def serve(
             "`uv tool install 'evidentia[gui]'`."
         ) from e
 
-    # Host-binding security: warn if binding to a non-loopback address.
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        logger.warning(
-            "SECURITY: binding to %s exposes the web UI on your network. "
-            "Anyone who can reach this address can view and modify your "
-            "gap reports unless an AuthProvider is configured "
-            "(EVIDENTIA_API_AUTH_TOKEN_FILE) and a reverse proxy fronts "
-            "the bind. Bind to 127.0.0.1 unless you know what you're doing.",
-            host,
-        )
+    # Here as well as in create_app: a refusal in the child process is a
+    # traceback, and with --reload the parent would outlive it.
+    role = resolve_loopback_role(loopback_role)
 
     # Auto-detect security_headers when not explicitly set: on for
     # non-loopback binds, off for loopback. Operator can override with
@@ -84,8 +136,8 @@ def serve(
             )
 
     # Environment plumbing: offline flag + dev mode + security-headers
-    # flag + auth-token-file are read by evidentia_api.app.create_app
-    # via module-level env vars so they survive the subprocess boundary.
+    # flag + auth-token-file + loopback role are read by evidentia_api.app
+    # from env vars so they survive the subprocess boundary.
     env = os.environ.copy()
     if offline:
         env["EVIDENTIA_API_OFFLINE"] = "1"
@@ -95,6 +147,15 @@ def serve(
         env["EVIDENTIA_API_SECURITY_HEADERS"] = "1"
     if auth_token_file:
         env["EVIDENTIA_API_AUTH_TOKEN_FILE"] = auth_token_file
+    env[LOOPBACK_ROLE_ENV] = role.value
+
+    # Read back from the child's environment, because both files can come from an inherited variable.
+    _log_who_gets_in(
+        host,
+        role,
+        token=bool(env.get("EVIDENTIA_API_AUTH_TOKEN_FILE", "").strip()),
+        policy_file=env.get("EVIDENTIA_RBAC_POLICY_FILE", "").strip(),
+    )
 
     cmd = [
         sys.executable,
@@ -118,7 +179,7 @@ def serve(
             import time
 
             time.sleep(1.5)
-            webbrowser.open(f"http://{host}:{port}")
+            webbrowser.open(_browser_address(host, port))
 
         threading.Thread(target=_open, daemon=True).start()
 

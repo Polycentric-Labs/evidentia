@@ -19,11 +19,13 @@ from typing import Any
 import yaml
 from thefuzz import fuzz
 
+from evidentia_core.catalogs.loader import _iter_mappings, _require_mapping
 from evidentia_core.models.control import (
     ControlImplementation,
     ControlInventory,
     ControlStatus,
 )
+from evidentia_core.schema_version import refuse_newer_format
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +91,8 @@ STATUS_ALIASES: dict[str, ControlStatus] = {
 def load_inventory(path: str | Path) -> ControlInventory:
     """Load a control inventory from any supported format.
 
-    Auto-detects format based on file extension and content structure.
+    Auto-detects format based on file extension and content structure. A file
+    that does not have the shape of its format raises ``ValueError``.
     """
     path = Path(path)
     if not path.exists():
@@ -112,12 +115,13 @@ def _parse_json(content: str, source_path: str) -> ControlInventory:
     """Parse a JSON inventory — auto-detect OSCAL vs CISO Assistant vs Evidentia."""
     data = json.loads(content)
 
-    if "component-definition" in data:
-        return _parse_oscal_component_definition(data, source_path)
-    if "ciso_assistant" in data or (isinstance(data, dict) and "framework" in data and "assessments" in data):
-        return _parse_ciso_assistant(data, source_path)
-    if "controls" in data:
-        return _parse_evidentia_dict(data, source_path, "evidentia-json")
+    if isinstance(data, dict):
+        if "component-definition" in data:
+            return _parse_oscal_component_definition(data, source_path)
+        if "ciso_assistant" in data or ("framework" in data and "assessments" in data):
+            return _parse_ciso_assistant(data, source_path)
+        if "controls" in data:
+            return _parse_evidentia_dict(data, source_path, "evidentia-json")
 
     raise ValueError(
         "Unrecognized JSON format. Expected one of: "
@@ -136,8 +140,18 @@ def _parse_evidentia_yaml(content: str, source_path: str) -> ControlInventory:
 
 def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: str) -> ControlInventory:
     """Parse a Evidentia-format dict (from YAML or JSON)."""
+    refuse_newer_format(data, source_path)
+    entries = data["controls"]
+    if entries is None:
+        # "controls:" with nothing below it: "evidentia init" writes this for its empty preset.
+        entries = []
+    if not isinstance(entries, list):
+        raise ValueError("Invalid Evidentia inventory: 'controls' has to be a list")
+
     controls: list[ControlImplementation] = []
-    for item in data.get("controls", []):
+    for number, item in enumerate(entries, 1):
+        if not isinstance(item, dict) or "id" not in item:
+            raise ValueError(f"Invalid Evidentia inventory: Control {number} has no 'id'")
         status_str = str(item.get("status", "not_implemented")).lower().strip()
         status = STATUS_ALIASES.get(status_str, ControlStatus.NOT_IMPLEMENTED)
 
@@ -158,6 +172,7 @@ def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: s
 
     return ControlInventory(
         organization=data.get("organization", "Unknown Organization"),
+        system_name=str(data["system_name"]) if data.get("system_name") else None,
         controls=controls,
         source_format=format_name,
         source_file=source_path,
@@ -166,7 +181,8 @@ def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: s
 
 def _parse_csv(content: str, source_path: str) -> ControlInventory:
     """Parse CSV with fuzzy header matching."""
-    reader = csv.DictReader(StringIO(content))
+    # restval: a line that ends early reads as if its last fields were empty.
+    reader = csv.DictReader(StringIO(content), restval="")
     if not reader.fieldnames:
         raise ValueError("CSV file has no headers")
 
@@ -228,22 +244,33 @@ def _parse_csv(content: str, source_path: str) -> ControlInventory:
     )
 
 
+def _require_text(value: Any, what: str) -> str:
+    """Return ``value`` if it is text. ``str()`` would turn a null into the ID "None"."""
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be a JSON string, got {type(value).__name__}")
+    return value
+
+
 def _parse_oscal_component_definition(data: dict[str, Any], source_path: str) -> ControlInventory:
     """Parse an OSCAL component-definition JSON into a ControlInventory."""
-    comp_def = data["component-definition"]
-    metadata = comp_def.get("metadata", {})
+    comp_def = _require_mapping(data["component-definition"], "component-definition")
+    metadata = _require_mapping(comp_def.get("metadata", {}), "component-definition.metadata")
 
     controls: list[ControlImplementation] = []
-    for component in comp_def.get("components", []):
-        for ctrl_impl in component.get("control-implementations", []):
-            for impl_req in ctrl_impl.get("implemented-requirements", []):
-                control_id = impl_req.get("control-id", "").upper()
+    for component in _iter_mappings(comp_def.get("components", []), "component-definition.components"):
+        for ctrl_impl in _iter_mappings(
+            component.get("control-implementations", []), "component.control-implementations"
+        ):
+            for impl_req in _iter_mappings(
+                ctrl_impl.get("implemented-requirements", []), "control-implementation.implemented-requirements"
+            ):
+                control_id = _require_text(impl_req.get("control-id", ""), "implemented-requirement.control-id").upper()
 
                 # Determine status from OSCAL properties
                 status = ControlStatus.IMPLEMENTED
-                for prop in impl_req.get("props", []):
+                for prop in _iter_mappings(impl_req.get("props", []), "implemented-requirement.props"):
                     if prop.get("name") == "implementation-status":
-                        oscal_status = prop.get("value", "").lower()
+                        oscal_status = _require_text(prop.get("value", ""), "implementation-status.value").lower()
                         if "partial" in oscal_status:
                             status = ControlStatus.PARTIALLY_IMPLEMENTED
                         elif "planned" in oscal_status:
@@ -252,8 +279,8 @@ def _parse_oscal_component_definition(data: dict[str, Any], source_path: str) ->
                             status = ControlStatus.NOT_IMPLEMENTED
 
                 description = ""
-                for statement in impl_req.get("statements", []):
-                    description += statement.get("description", "") + "\n"
+                for statement in _iter_mappings(impl_req.get("statements", []), "implemented-requirement.statements"):
+                    description += _require_text(statement.get("description", ""), "statement.description") + "\n"
 
                 controls.append(
                     ControlImplementation(
@@ -274,15 +301,19 @@ def _parse_oscal_component_definition(data: dict[str, Any], source_path: str) ->
 
 def _parse_ciso_assistant(data: dict[str, Any], source_path: str) -> ControlInventory:
     """Parse a CISO Assistant JSON export into a ControlInventory."""
-    controls: list[ControlImplementation] = []
+    organization = _require_mapping(data.get("organization", {}), "CISO Assistant organization")
+    assessments = data.get("assessments", data.get("compliance_assessments", []))
 
-    for assessment in data.get("assessments", data.get("compliance_assessments", [])):
-        for req in assessment.get("requirements", []):
-            control_id = req.get("ref_id", req.get("urn", "")).strip()
+    controls: list[ControlImplementation] = []
+    for assessment in _iter_mappings(assessments, "CISO Assistant assessments"):
+        for req in _iter_mappings(assessment.get("requirements", []), "CISO Assistant assessment.requirements"):
+            control_id = _require_text(
+                req.get("ref_id", req.get("urn", "")), "CISO Assistant requirement.ref_id (or urn)"
+            ).strip()
             if not control_id:
                 continue
 
-            status_value = req.get("status", "").lower()
+            status_value = _require_text(req.get("status", ""), "CISO Assistant requirement.status").lower()
             status_map = {
                 "compliant": ControlStatus.IMPLEMENTED,
                 "partially_compliant": ControlStatus.PARTIALLY_IMPLEMENTED,
@@ -302,7 +333,7 @@ def _parse_ciso_assistant(data: dict[str, Any], source_path: str) -> ControlInve
             )
 
     return ControlInventory(
-        organization=data.get("organization", {}).get("name", "Unknown Organization"),
+        organization=organization.get("name", "Unknown Organization"),
         controls=controls,
         source_format="ciso-assistant",
         source_file=source_path,

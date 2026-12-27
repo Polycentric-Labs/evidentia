@@ -94,13 +94,15 @@ Both window endpoints are required UTC strings ending in uppercase `Z`, with zer
 
 Events exactly on the start or end are included. With two or more eligible events, gaps include the window start to first event, every adjacent pair, and last event to window end. Exact equality with the allowed interval plus tolerance passes; one microsecond beyond it fails.
 
-| State | Meaning |
-|---|---|
-| `continuous` | Every measured gap fits the requested policy |
-| `gapped` | At least one measured gap exceeds the allowed duration |
-| `insufficient` | Fewer than two eligible in-window publication events; no gap rows |
-| `conflict` | Retained source observations contain a material cadence conflict |
-| `unavailable` | Complete qualifying store discovery could not be established |
+| State | Meaning | CLI exit code |
+|---|---|---|
+| `continuous` | Every measured gap fits the requested policy | 0 |
+| `gapped` | At least one measured gap exceeds the allowed duration | 3 |
+| `insufficient` | Fewer than two eligible in-window publication events; no gap rows | 4 |
+| `conflict` | Retained source observations contain a material cadence conflict | 1 |
+| `unavailable` | Complete qualifying store discovery could not be established | 1 |
+
+A gapped series is an evaluated result, not a command failure, which is why it has its own code. In every state the full JSON result is printed.
 
 Changing a tag or description does not itself create another publication. Material changes to publication time, qualification, node identity or draft status block a clean series; prerelease changes also matter to `full_releases`. The full result preserves the supporting records, event relations and fixed reasons.
 
@@ -113,7 +115,9 @@ The API operations are:
 - `POST /api/collect/release-cadence`
 - `POST /api/conmon/release-series`
 
-Both require configured API authentication and read permission. Poll persistence additionally requires write permission. An absent/malformed policy or changed authority refuses the operation. These requirements apply even though the upstream GitHub requests use no credentials.
+Both require configured API authentication, also from the server's own machine, and read permission. Poll persistence additionally requires write permission. These requirements apply even though the upstream GitHub requests use no credentials.
+
+Without a policy file, whoever has authenticated may use both operations, persistence included. A policy file that cannot be read stops the server at start. The server reads the file only then, so a later edit counts after a restart. In a policy with tenants, the caller has to belong to one, and each tenant ID has to [work as a folder name](../3-concepts/rbac-and-multi-tenancy.md#tenant-claims-and-policy-shape). Otherwise both operations answer 503. They also do if an application that embeds the API changes the policy after `create_app()`.
 
 Use `Content-Type: application/json`. Bodies are closed JSON objects with no extra fields, duplicate keys, query parameters or tenant/store override headers. The fixed profile and schema version are required:
 
@@ -154,7 +158,7 @@ One cooperative 60-second deadline covers the invocation. There are no automatic
 
 The fixed source ceiling is 10 pages of at most 100 rows (1,000 row occurrences), 4 MiB raw and decoded per page, and 16 MiB each across the invocation. Canonical selected facts are limited to 16 KiB per occurrence and 8 MiB total; the complete result is at most 16 MiB. Request JSON is at most 4 KiB. Local discovery permits at most 1,024 qualifying release records across its two passes, with 2,048 charged release reads and 64 MiB total observed store bytes. Limits reject excesses rather than truncate a successful result.
 
-CLI exit 0 means a complete poll with persistence complete or not requested, or a valid series state of `continuous`, `gapped` or `insufficient`. A gapped series is an evaluated result, not a command failure. Partial/unavailable/conflicting operations and support/output failures exit 1; invalid CLI requests exit 2; permission denial exits 77. Inspect the JSON state rather than using exit 0 as a compliance signal.
+For a poll, CLI exit 0 means a complete poll with persistence complete or not requested. A partial or unavailable poll exits 4, or 0 with `--allow-incomplete`, and saves no release record. A complete poll whose record could not be saved exits 1. For a series, the state decides as [listed above](#evaluate-recorded-publications-offline). For both, support and output failures exit 1, invalid CLI requests exit 2 and permission denial exits 77. Inspect the JSON state rather than using exit 0 as a compliance signal.
 
 API refusals distinguish invalid request (422), request/result size (413), media type (415), unavailable support/authority (503) and broken support/operation failure (500), alongside the existing authentication responses. Provider failures use fixed reasons in the full poll result where it can be produced; upstream response bodies are not reflected as error text.
 

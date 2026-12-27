@@ -11,8 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 class TestListCadences:
@@ -480,6 +480,42 @@ class TestSeriesEndpoint:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["series"]["verdict"] == "insufficient"
+
+    def test_evidence_that_could_not_be_read_is_named(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, timedelta
+
+        from evidentia_core.evidence_store import load_evidence_version, save_evidence
+
+        store = tmp_path / "evidence"
+        monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
+        start = datetime(2026, 6, 1, 9, tzinfo=UTC)
+        records = [_save_evidence_artifact(store, start + timedelta(days=7 * i)) for i in range(4)]
+        request = {"slug": "pci-dss-11-6-1-weekly", "since": "2026-06-01", "until": "2026-06-22"}
+
+        before = api_client.post("/api/conmon/series", json=request).json()
+        assert (before["unreadable_records"], before["unreadable_files"]) == (0, [])
+        assert "could not be read" not in before["description"]
+
+        # The correction of one scan is damaged, so the scan itself counts in its place.
+        lineage = records[1].parent
+        first = load_evidence_version(lineage.name, 1, store)
+        assert first is not None
+        correction = save_evidence(first.new_version(description="corrected"), evidence_store_dir=store)
+        correction.write_text("{", encoding="utf-8")
+        resp = api_client.post("/api/conmon/series", json=request)
+        assert resp.status_code == 200, resp.text
+        after = resp.json()
+        assert (after["unreadable_records"], after["unreadable_files"]) == (1, [f"{lineage.name}/v2.json"])
+        assert after["series"]["verdict"] == before["series"]["verdict"] == "continuous"
+        assert after["series"]["gaps"] == []
+        outdated = [o["lineage_id"] for o in after["series"]["observations"] if o["newer_version_unreadable"]]
+        assert outdated == [lineage.name]
+        assert "could not be read" in after["description"]
 
     def test_lookback_days_out_of_range_returns_422(
         self,
@@ -961,7 +997,7 @@ class TestMarkCompleted:
 class TestDedupList:
     """GET /api/conmon/dedup-list reads the alert-dedup JSON file the
     daemon writes (exposed via EVIDENTIA_CONMON_ALERT_DEDUP_FILE).
-    Mirrors the ``evidentia conmon dedup-list`` CLI verb (open read)."""
+    Mirrors the ``evidentia conmon dedup-list`` CLI verb."""
 
     def _write_dedup(self, path: Path) -> None:
         import json as _json
@@ -1053,22 +1089,19 @@ class TestDedupList:
 def conmon_readonly_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
-    """A conmon TestClient under a restrictive read-only RBAC policy.
+    """A conmon client under a restrictive read-only RBAC policy.
 
     Installs a deny-by-default policy whose ``default_role`` is
-    ``reader``. An anonymous request (identity None) resolves to that
-    role, so reads pass while ``require_role("write")`` gates deny —
-    proving the mark-completed gate actually bites (it is inert under
-    the permissive DEFAULT_POLICY the other tests run with).
-    Mirrors test_governance_router.gov_readonly_client.
+    ``reader``. A local request (identity None) resolves to that
+    role, so reads pass while ``require_role("write")`` gates deny,
+    proving the mark-completed gate actually bites (the other tests run
+    as an editor). Mirrors test_governance_router.gov_readonly_client.
     """
     from evidentia_api.routers import conmon as conmon_router
     from evidentia_core.rbac import RBACPolicy, Role
 
-    app = FastAPI()
-    app.include_router(conmon_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(conmon_router.router, policy=policy)) as client:
         yield client
 
 
@@ -1095,8 +1128,8 @@ class TestConmonRBAC:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # dedup-list carries no require_role gate (reads are open), so
-        # it returns 200 even under the read-only policy.
+        # dedup-list carries no require_role gate. The middleware asks for
+        # "read", which the read-only policy allows.
         dedup_file = tmp_path / "dedup.json"
         monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
         resp = conmon_readonly_client.get("/api/conmon/dedup-list")

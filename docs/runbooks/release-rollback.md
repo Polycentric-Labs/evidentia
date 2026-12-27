@@ -172,7 +172,8 @@ ladder" the `security-review-*.md` docs reference — is:
 
 1. **Tell users to pin to the last good version:**
    `pip install evidentia==X.Y.Z-1` (the prior patch). This is the
-   immediate user-facing mitigation and needs no maintainer action.
+   immediate user-facing mitigation and needs no maintainer action. Say
+   in the same message what to do with stored data (see below).
 2. **Yank the bad version's artifacts on PyPI** (§4). Yank ≠ delete;
    cosign + Rekor signatures stay valid; pinned installs of the bad
    version still resolve (§2).
@@ -184,6 +185,25 @@ ladder" the `security-review-*.md` docs reference — is:
 This is forward-only by construction: every step either changes
 availability metadata (yank, GHCR tag) or adds a new release. Nothing is
 rewritten.
+
+### Stored data when a user goes back
+
+A pin changes the code, not the files that the bad version has already
+written. [Going back is not supported for stored data](../api-stability.md#persisted-data):
+the earlier version may refuse those records or leave them out of a list.
+Users therefore need this advice together with the pin:
+
+- **Before an upgrade**, copy the stores. The linked section names their
+  folders.
+- **When going back**, stop Evidentia, move the present stores to another
+  place, and restore the copy from before the upgrade. Records made since
+  then are only in the stores that were moved.
+- **Without such a copy**, leave the stores as they are and wait for the
+  new patch.
+
+The new patch must read what the bad version wrote. If it takes back a
+field that the bad version added, it still has to accept that field in
+stored records.
 
 ### Why there is no auto-yank-on-smoke
 
@@ -229,6 +249,27 @@ slot is consumed but which published nothing. Recovery:
    0.10.16 entry) — a burned number with a one-line explanation reads
    as the safety system working; an unexplained gap reads as history
    editing.
+
+### A bad release candidate
+
+A candidate `vX.Y.ZrcN` is out to be tested, so a defect in it is a normal result. It reaches only the
+people who ask for that version: `pip install evidentia`, `:latest` and the latest Release stay on the
+last final release. A security issue takes the security track (§6) all the same.
+
+1. **Yank the candidate** in all eight PyPI projects (§4.1). The reason names the defect and the next
+   candidate. A yank also takes the candidate out of `pip install --pre` and of the weekly rescan.
+2. **Fix it and publish the next number.** `rc2` follows `rc1`, through the normal PR flow, and it is
+   tested again before the final release. Never use a number twice: the tag cannot be deleted or moved
+   (§1), and PyPI does not take the same file name again, even after a deletion. A candidate whose run
+   failed before it published anything has used up its number too.
+3. **Leave the rest in place.** The signed image `:vX.Y.ZrcN` stays unless nobody may pull it any more
+   (§5.2). The GitHub Release stays as well, because its tag and its assets are locked.
+
+If something did move to the candidate, the job **Candidate is not the current release** in
+`post-publish-smoke.yml` is red and says what. Point `:latest` back to the digest of the last final
+release (§5.1). If the Release is not marked as a pre-release, set the mark on its page: GitHub
+[allows that](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+on an immutable Release.
 
 ---
 
@@ -314,7 +355,8 @@ build failed *after* the PyPI publish).
 Key facts about the GHCR surface:
 
 - The image is published to `ghcr.io/polycentric-labs/evidentia` under
-  two tags pushed at the same digest: `:vX.Y.Z` and `:latest`.
+  two tags pushed at the same digest: `:vX.Y.Z` and `:latest`. A release
+  candidate gets only its own tag, `:vX.Y.ZrcN`.
 - It is **cosign-signed (keyless OIDC)** and carries a **SLSA build
   provenance** attestation on the digest.
 
@@ -439,7 +481,8 @@ Match the channel to the severity:
 - **Pin-to-last-good guidance.** For an actively-harmful release, the
   immediate user message is `pip install evidentia==X.Y.Z-1` (or
   `docker pull …:vX.Y.Z-1`) while the patch is prepared — this needs no
-  maintainer action and is the fastest mitigation.
+  maintainer action and is the fastest mitigation. Add the advice on
+  stored data (§3).
 
 ---
 
@@ -453,6 +496,8 @@ Match the channel to the severity:
 | Cosmetic Release-notes error | Correct in next release's notes + CHANGELOG | Try to edit the published Release (barred, §1) |
 | Smoke test fails at release | Nothing to roll back — `build` failed pre-publish | Add auto-yank on smoke (§3) |
 | Pinned consumer of bad version | They keep working by design (PEP 592, §2) | Expect yank to break their pin |
+| User goes back to the last good version | Restore the stores from before the upgrade (§3) | Expect the earlier version to read newer records |
+| Bad release candidate | Yank it, fix, publish the next `rcN` (§3) | Use its number again; go to the final release with an untested fix |
 
 **Invariants:** tags are immutable and signature-required (§1) ·
 Immutable Releases is on (§1) · yank ≠ delete and preserves provenance

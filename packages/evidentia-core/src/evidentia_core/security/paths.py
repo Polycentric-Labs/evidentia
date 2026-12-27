@@ -25,13 +25,15 @@ Usage at FastAPI router boundaries::
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return path.read_text(encoding="utf-8")
 
-Static analyzers (CodeQL ``py/path-injection`` in particular)
-recognize this exact pattern as a sanitizing barrier and stop
-flagging the downstream filesystem call.
+CodeQL's ``py/path-injection`` query knows this check by its form:
+``os.path.realpath``, then ``str.startswith`` on the result. Keep that
+form. ``Path.resolve`` and ``Path.is_relative_to`` check the same, but
+the query does not know them and reports every file access behind them.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 __all__ = [
@@ -50,6 +52,49 @@ class PathTraversalError(ValueError):
     in full); callers that need to log the offending input should
     log it themselves at the call site.
     """
+
+
+_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _resolve(path: Path) -> str:
+    """Resolve ``path``, also while another writer creates the folders above it.
+
+    On Windows, ``os.path.realpath`` looks a missing path up twice. If its parent folder
+    appears in between, the two answers differ, and Python then keeps the extended
+    form, which starts with two backslashes, a question mark and a backslash. That
+    form is never within a root that is written with a plain drive letter. The folder
+    exists by the next call, so asking again settles it. An answer that stays
+    extended is returned as it is, and the caller refuses it.
+    """
+    resolved = os.path.realpath(path)
+    for _ in range(2):
+        if str(path).startswith(_EXTENDED_PREFIX) or not resolved.startswith(_EXTENDED_PREFIX):
+            break
+        resolved = os.path.realpath(path)
+    return resolved
+
+
+def _leads_elsewhere(path: str, inside: str) -> bool:
+    """Tell whether opening ``path``, whose text starts with ``inside``, could end somewhere else.
+
+    ``os.path.realpath`` gives up without a word at a link that leads back to itself
+    (Python 3.12) and at a step that is longer than the system allows. The rest of the
+    path then stays as it was, with any link in it. The system can still follow such a
+    path, so no link may be left below the root. A junction of Windows does not count as
+    a link, but Windows resolves a path as a whole, so there a second answer shows it.
+    """
+    if _resolve(Path(path)) != path:
+        return True
+    # The steps stay plain text. On Windows, os.path.join drops everything before a name like
+    # "d:notes", and with Python 3.12 Path.relative_to does the same.
+    step = inside
+    for name in path.removeprefix(inside).split(os.sep):
+        step += name
+        if os.path.islink(step):
+            return True
+        step += os.sep
+    return False
 
 
 def validate_within(candidate: Path, safe_root: Path) -> Path:
@@ -88,8 +133,25 @@ def validate_within(candidate: Path, safe_root: Path) -> Path:
         If the resolved candidate is not equal to or a descendant of
         the resolved safe root.
     """
-    resolved_candidate = candidate.resolve(strict=False)
-    resolved_root = safe_root.resolve(strict=False)
-    if not resolved_candidate.is_relative_to(resolved_root):
+    if "\0" in str(candidate):
+        raise PathTraversalError("Path contains a NUL character.")
+    try:
+        os.fsencode(candidate)
+    except UnicodeEncodeError as error:
+        # JSON can carry half of a surrogate pair. Linux and macOS have no file name for it.
+        raise PathTraversalError("Path contains a character that no file name has.") from error
+    resolved = _resolve(candidate)
+    root = _resolve(safe_root)
+    if os.path.normcase(resolved) == os.path.normcase(root):
+        return Path(root)
+    # It ends with a separator, because "store-old" is not within "store". os.path.join(root, "")
+    # would leave the separator out after the name of a Windows share.
+    inside = root if root.endswith(os.sep) else root + os.sep
+    # Windows ignores case, so the root counts in any spelling. The path takes over the one of the root.
+    if os.path.normcase(resolved[: len(inside)]) == os.path.normcase(inside):
+        resolved = inside + resolved[len(inside) :]
+    if not resolved.startswith(inside):
         raise PathTraversalError("Path resolves outside the permitted directory.")
-    return resolved_candidate
+    if _leads_elsewhere(resolved, inside):
+        raise PathTraversalError("Path resolves outside the permitted directory.")
+    return Path(resolved)

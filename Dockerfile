@@ -107,6 +107,9 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD ["python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=5).status == 200 else 1)"]
 
+# The bind stays 0.0.0.0: with 127.0.0.1 a published port would lead nowhere.
+# It lets nobody in by itself. A data request from outside the container gets a
+# 401 unless it carries the configured token (docs/threat-model.md, "The container").
 ENTRYPOINT ["/opt/venv/bin/evidentia"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
 

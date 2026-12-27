@@ -1,0 +1,45 @@
+{
+  "system_id": "b1bb9aa1-c0b3-457d-b06d-3c89d0175f5f",
+  "descriptor": {
+    "name": "Example system 9",
+    "purpose": "An invented system.",
+    "annex_iii_domain": "none",
+    "decision_role": "hybrid",
+    "affects_natural_persons": false,
+    "interacts_with_natural_persons": false,
+    "generates_synthetic_content": false,
+    "is_prohibited_practice": false
+  },
+  "classification": {
+    "descriptor_name": "Example system 9",
+    "eu_ai_act_tier": "minimal",
+    "applicable_nist_ai_rmf_functions": [
+      "map",
+      "govern",
+      "measure",
+      "manage"
+    ],
+    "rationale": [
+      "No prohibitions, Annex III domain, or transparency triggers identified (MINIMAL).",
+      "Advisory/hybrid decision-role; MAP + GOVERN prioritized (human-in-the-loop reduces measurement urgency)."
+    ],
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests."
+  },
+  "provider": "Example Corp",
+  "owner": "owner@example.com",
+  "deployment_status": "production",
+  "linked_controls": [],
+  "last_assessed_at": null,
+  "created_at": "2026-08-17T12:00:28.123456Z",
+  "updated_at": "2026-08-17T12:00:30.123456Z",
+  "fips_199_categorization": null,
+  "ato_reference": null,
+  "ssp_reference": null,
+  "omb_impact": "rights_impacting",
+  "omb_high_impact": {
+    "determination": "not_assessed",
+    "bases": [],
+    "rationale": null,
+    "practices": {}
+  }
+}

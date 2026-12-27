@@ -1,0 +1,96 @@
+{
+ "entries": {
+  "example-key-1": {
+   "body_hash": "d4519729dc26f7199f3ce9b1193a3a2d4b2e2ab7aa55e11d56e9e703ee324716",
+   "recorded_at": "2026-08-17T12:00:04.123456+00:00",
+   "system_id": "9bdca9f8-d4f0-44cd-83b3-3428d4ebb5f8"
+  },
+  "example-key-2": {
+   "body_hash": "d4f775a5d84fb8e51ec4874c6814c24c2f60d570dda044218e5561c0ea584cae",
+   "recorded_at": "2026-08-17T12:00:09.123456+00:00",
+   "system_id": "9be7711f-f1af-4291-abd3-50ad605dcaa4"
+  }
+ },
+ "systems": {
+  "9bdca9f8-d4f0-44cd-83b3-3428d4ebb5f8": {
+   "ato_reference": null,
+   "classification": {
+    "applicable_nist_ai_rmf_functions": [
+     "map",
+     "govern",
+     "measure",
+     "manage"
+    ],
+    "descriptor_name": "Example short request",
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+    "eu_ai_act_tier": "minimal",
+    "rationale": [
+     "No prohibitions, Annex III domain, or transparency triggers identified (MINIMAL).",
+     "Advisory/hybrid decision-role; MAP + GOVERN prioritized (human-in-the-loop reduces measurement urgency)."
+    ]
+   },
+   "created_at": "2026-08-17T12:00:01.123456Z",
+   "deployment_status": "proposed",
+   "descriptor": {
+    "affects_natural_persons": false,
+    "annex_iii_domain": "none",
+    "decision_role": "advisory",
+    "generates_synthetic_content": false,
+    "interacts_with_natural_persons": false,
+    "is_prohibited_practice": false,
+    "name": "Example short request",
+    "purpose": "An invented system."
+   },
+   "fips_199_categorization": null,
+   "last_assessed_at": null,
+   "linked_controls": [],
+   "omb_high_impact": null,
+   "omb_impact": null,
+   "owner": "owner@example.com",
+   "provider": "Example Corp",
+   "ssp_reference": null,
+   "system_id": "9bdca9f8-d4f0-44cd-83b3-3428d4ebb5f8",
+   "updated_at": "2026-08-17T12:00:03.123456Z"
+  },
+  "9be7711f-f1af-4291-abd3-50ad605dcaa4": {
+   "ato_reference": null,
+   "classification": {
+    "applicable_nist_ai_rmf_functions": [
+     "govern",
+     "map",
+     "measure",
+     "manage"
+    ],
+    "descriptor_name": "Example full request",
+    "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+    "eu_ai_act_tier": "high",
+    "rationale": [
+     "Annex III domain 'employment' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+     "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+    ]
+   },
+   "created_at": "2026-08-17T12:00:06.123456Z",
+   "deployment_status": "production",
+   "descriptor": {
+    "affects_natural_persons": true,
+    "annex_iii_domain": "employment",
+    "decision_role": "hybrid",
+    "generates_synthetic_content": false,
+    "interacts_with_natural_persons": false,
+    "is_prohibited_practice": false,
+    "name": "Example full request",
+    "purpose": "An invented system. Prüfung abgeschlossen, 確認済み."
+   },
+   "fips_199_categorization": null,
+   "last_assessed_at": null,
+   "linked_controls": [],
+   "omb_high_impact": null,
+   "omb_impact": null,
+   "owner": "owner@example.com",
+   "provider": "Example Corp",
+   "ssp_reference": null,
+   "system_id": "9be7711f-f1af-4291-abd3-50ad605dcaa4",
+   "updated_at": "2026-08-17T12:00:08.123456Z"
+  }
+ }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "9c72e49a-a58e-4d84-90a1-935aad600844",
+  "title": "Example evidence 9",
+  "description": null,
+  "evidence_type": "repository_metadata",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:11.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 8
+  },
+  "content_hash": null,
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "stale",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {},
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

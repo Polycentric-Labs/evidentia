@@ -22,9 +22,12 @@ Auth posture (v0.10.12 threat model)
 ------------------------------------
 Both CLI and HTTP surfaces apply the existing roles on mutating verbs:
 ``import`` is gated on ``require_role("write")`` and ``remove`` on
-``require_role("admin")``; the three read verbs are open. Under the
-default permissive policy (no ``EVIDENTIA_RBAC_POLICY_FILE``) every
-identity is admin, so behavior is unchanged for un-configured operators.
+``require_role("admin")``. The three read verbs have no gate: the CLI
+runs them for everybody, and over HTTP AuthProviderMiddleware asks for
+``read`` in front of them. Without a policy file
+(``EVIDENTIA_RBAC_POLICY_FILE``) the CLI user and an authenticated API
+caller are admins, while a local API caller, an editor by default, may
+import but not remove.
 
 Security
 --------
@@ -63,6 +66,7 @@ from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
     catalog_entry_sha256,
+    find_user_entry,
     load_user_manifest,
     resolve_catalog_path,
 )
@@ -86,6 +90,7 @@ from evidentia_api.errors import (
     RBAC_DENIED_403,
     api_error,
     error_responses,
+    log_newer_format,
 )
 from evidentia_api.rbac_dependency import require_role
 
@@ -238,7 +243,7 @@ async def license_info(framework_id: str) -> dict[str, object]:
     framework_id = _validate_framework_id(framework_id)
     bundled = load_manifest()
     user = load_user_manifest()
-    entry = user.get(framework_id) or bundled.get(framework_id)
+    entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         raise api_error(
             404,
@@ -596,6 +601,7 @@ def _catalog_failure(
     observation = transaction.observation
     if observation is None:
         raise exc
+    log_newer_format(exc)
     envelope = CatalogStorageErrorEnvelope.model_validate(
         {
             "code": observation.error_code,

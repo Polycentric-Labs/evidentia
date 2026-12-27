@@ -1,0 +1,24 @@
+organization: Example Corp
+system_name: Example System
+system_description: An invented system.
+data_classification: [PII, public]
+hosting: Example hosting
+components:
+  - name: Example database
+    type: database
+    technology: Example engine
+    data_handled: [PII]
+    location: Example region
+    notes: Example note
+  - name: Example website
+    type: web_app
+    technology: Example framework
+threat_actors: [Outsider]
+existing_controls: [EX-1]
+frameworks: [example-baseline]
+risk_tolerance: low
+regulatory_requirements: [GDPR]
+annual_revenue: 10 to 50 million
+employee_count: 50
+customer_count: 1000
+notes: Prüfung abgeschlossen, 確認済み.

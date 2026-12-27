@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 if TYPE_CHECKING:
@@ -54,22 +54,7 @@ def _require_authentication(request: Request) -> None:
 
 _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     **error_responses({403: "Configured authentication and read permission are required."}),
-    401: {
-        "description": "API authentication required.",
-        "content": {
-            "application/json": {
-                "schema": {
-                    "type": "object",
-                    "required": ["detail", "reason", "provider"],
-                    "properties": {
-                        "detail": {"type": "string"},
-                        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                        "provider": {"type": "string"},
-                    },
-                }
-            }
-        },
-    },
+    401: AUTHENTICATION_REQUIRED_401,
 }
 
 if _PACKAGE_STATE == "available":

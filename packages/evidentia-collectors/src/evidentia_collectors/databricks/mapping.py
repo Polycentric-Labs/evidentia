@@ -126,8 +126,8 @@ CLUSTER_OUTDATED_RUNTIME_MAPPINGS: list[ControlMapping] = [
     _m(
         "SI-2",
         OLIRRelationship.SUBSET_OF,
-        "SI-2 Flaw Remediation — cluster runtime is below the "
-        "current LTS. Outdated runtimes accumulate unpatched "
+        "SI-2 Flaw Remediation: Databricks no longer supports this "
+        "cluster runtime. Outdated runtimes accumulate unpatched "
         "vulnerabilities (Spark CVEs, Java CVEs, Databricks "
         "platform CVEs). SI-2(2) Automated Flaw Remediation Status "
         "explicitly requires tracking which components are not on "
@@ -138,8 +138,18 @@ CLUSTER_OUTDATED_RUNTIME_MAPPINGS: list[ControlMapping] = [
         OLIRRelationship.RELATED_TO,
         "CM-2(2) Baseline Configuration — Automation Support — an "
         "outdated runtime is a baseline-deviation indicator: the "
-        "approved baseline is the current LTS; clusters not on it "
-        "are deviations requiring remediation or explicit waiver.",
+        "approved baseline is a supported runtime; clusters not on "
+        "one are deviations requiring remediation or explicit waiver.",
+    ),
+]
+
+CLUSTER_RUNTIME_NOT_DETERMINED_MAPPINGS: list[ControlMapping] = [
+    _m(
+        "SI-2",
+        OLIRRelationship.RELATED_TO,
+        "SI-2 Flaw Remediation: the collector does not know this "
+        "runtime, so its name is no evidence for or against vendor "
+        "support.",
     ),
 ]
 

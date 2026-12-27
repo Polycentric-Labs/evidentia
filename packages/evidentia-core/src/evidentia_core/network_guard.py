@@ -36,12 +36,13 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import logging
+import os
 import socket
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +53,11 @@ __all__ = [
     "check_llm_model",
     "check_url",
     "enforce_public_host",
+    "inspect_llm_endpoint",
+    "is_local_endpoint",
     "is_loopback_or_private",
     "is_offline",
+    "llm_endpoint_from_env",
     "offline_mode",
     "pin_resolved_host",
     "resolve_host_is_private",
@@ -274,6 +278,67 @@ def check_llm_model(
             "ollama/llama3 (or similar) or set api_base to a local "
             "OpenAI-compatible endpoint."
         ),
+    )
+
+
+def llm_endpoint_from_env(provider: str) -> tuple[str, str]:
+    """Return the variable that sets the server of ``provider``, and its address.
+
+    Offline completions and the air-gap reports both ask here, so that a report
+    cannot judge a variable that no call reads. Only Ollama has a default
+    address. For every other provider an empty one means that calls are refused.
+    """
+    if provider in {"ollama", "ollama_chat"}:
+        return "OLLAMA_API_BASE", os.environ.get("OLLAMA_API_BASE") or "http://localhost:11434"
+    if provider in {"vllm", "hosted_vllm"}:
+        return "HOSTED_VLLM_API_BASE", os.environ.get("HOSTED_VLLM_API_BASE") or ""
+    for variable in ("OPENAI_API_BASE", "OPENAI_BASE_URL"):
+        if address := os.environ.get(variable):
+            return variable, address
+    return "OPENAI_API_BASE", ""
+
+
+def is_local_endpoint(url: str) -> bool:
+    """Return True if offline completions accept ``url`` as a server address.
+
+    It has to be an HTTP address on a loopback or private host, without
+    credentials, a query or a fragment.
+    """
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises for a port that is not a valid number
+        return (
+            parts.scheme in {"http", "https"}
+            and is_loopback_or_private(parts.hostname or "")
+            and parts.username is None
+            and parts.password is None
+            and not parts.query
+            and not parts.fragment
+            and "\\" not in url
+            and not any(char.isspace() or ord(char) < 32 for char in url)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def inspect_llm_endpoint(model: str) -> tuple[bool, str]:
+    """Say whether offline completions for ``model`` have a local server, and why.
+
+    The text names the variable that decides, but neither its value, which can
+    hold a credential, nor the model.
+    """
+    provider, slash, _ = model.partition("/")
+    variable, address = llm_endpoint_from_env(provider if slash else "")
+    if is_local_endpoint(address):
+        return True, "Offline completions go to a local/private server. Options set by a single call are not checked."
+    if address:
+        return False, (
+            f"Offline completions are refused. {variable} has to be the address of a local/private "
+            "HTTP server, without credentials or a query."
+        )
+    return False, (
+        f"Offline completions are refused, because {variable} is not set. Give it the address of a "
+        "local/private HTTP server, or select an Ollama model."
     )
 
 
@@ -526,10 +591,9 @@ def _extract_host(url_or_host: str) -> str:
 # process-wide resolution behavior is not altered.
 #
 # Thread-locality is correct on the exposed paths: the CLI is single-process
-# and every API collector route invokes its collector SYNCHRONOUSLY inline in
-# the async handler (no run_in_threadpool / to_thread / await between the
-# enforce_public_host validation and the driver's connect), so the validation
-# and the connection share one thread and the pin holds across both.
+# and FastAPI runs an API collector route from start to end in one worker
+# thread. The enforce_public_host validation and the driver's connect share
+# that thread, so the pin holds across both.
 
 _pin_state = threading.local()
 

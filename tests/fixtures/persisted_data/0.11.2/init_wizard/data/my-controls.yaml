@@ -1,0 +1,32 @@
+# Sample control inventory — replace with your organization's controls.
+# Each entry's `id` should match a control ID in one of the frameworks
+# you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
+#
+# Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
+organization: "Example Corp"
+controls:
+  - id: CC6.1
+    title: "Logical and Physical Access Controls"
+    status: partially_implemented
+    implementation_notes: "RBAC in app layer; physical access managed by AWS."
+    owner: "Security Team"
+
+  - id: CC6.2
+    title: "Prior to Issuing System Credentials"
+    status: implemented
+    implementation_notes: "New-hire checklist enforced via Okta HR integration."
+
+  - id: CC6.3
+    title: "Role-Based Access Control"
+    status: partially_implemented
+    implementation_notes: "Production RBAC deployed; staging migration planned for Q3."
+
+  - id: CC6.6
+    title: "Transmission of Information"
+    status: implemented
+    implementation_notes: "TLS 1.2+ enforced on all edges via ALB policy."
+
+  - id: CC7.2
+    title: "System Monitoring"
+    status: planned
+    implementation_notes: "SIEM deployment scheduled; currently using CloudTrail + manual review."

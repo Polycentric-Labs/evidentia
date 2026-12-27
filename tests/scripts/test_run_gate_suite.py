@@ -43,6 +43,16 @@ def test_scopes_are_declarative() -> None:
     assert "parity" not in consistency
 
 
+def test_only_the_full_scope_enforces_the_dates_of_the_version_limits() -> None:
+    """Every pull request runs the consistency scope, and a passed date must not stop one."""
+    consistency = {c.name: c.argv for c in g.checks_for_scope("consistency")}
+    full = {c.name: c.argv for c in g.checks_for_scope("full")}
+    script = ("python", "scripts/check_version_limits.py")
+    assert consistency["version_limits"] == full["version_limits"] == script
+    assert full["version_limit_dates"] == (*script, "--enforce-dates")
+    assert not any("--enforce-dates" in argv for argv in consistency.values())
+
+
 def test_cli_lists_checks_without_running(capsys) -> None:
     rc = g.main(["--scope", "consistency", "--list"])
     out = capsys.readouterr().out

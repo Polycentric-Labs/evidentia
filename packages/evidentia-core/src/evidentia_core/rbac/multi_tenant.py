@@ -1,4 +1,4 @@
-"""Multi-tenant RBAC primitives (v0.9.7 P2.3 — v1.0 prep).
+"""Multi-tenant RBAC primitives.
 
 Adds a per-tenant layer above the v0.9.5 single-tenant
 :class:`evidentia_core.rbac.policy.RBACPolicy`. The single-tenant
@@ -20,9 +20,8 @@ distinct authorization domains in one Evidentia instance.
         default_role: deny
     default_tenant: acme-corp  # tenant assigned to identities
                                # without an explicit tenant claim
-    cross_tenant_admin_role: admin  # optional: identities holding
-                                    # this role IN their tenant ALSO
-                                    # have admin in all other tenants
+    cross_tenant_admin_role: deny  # default; "admin" grants
+                                   # nothing more yet, see below
 
 **Identity claim format**:
 - single-tenant identity (no claim): ``alice@example.com``
@@ -33,7 +32,7 @@ The double-``@`` separator is chosen to (a) be lexically distinct
 from any RFC 5322 valid email + (b) avoid collision with the
 domain part of normal email addresses.
 
-**v0.9.7 partial scope** (what ships now):
+**What it covers**:
 
 - :class:`TenantRBACPolicy` Pydantic model (root multi-tenant policy)
 - :func:`check_permission_multi_tenant(identity, action, policy)`
@@ -41,25 +40,28 @@ domain part of normal email addresses.
 - :func:`load_multi_tenant_policy_from_file(path)` YAML loader
 - :func:`resolve_tenant_from_identity(identity)` parse helper
 
-**v1.0 follow-up scope** (deferred):
+The CLI and the API load a file with a ``tenants:`` key through
+:func:`load_rbac_policy_auto` and decide with
+:func:`check_permission_multi_tenant`, in the same places as with a
+single-tenant policy. The CLI also takes the tenant from
+``--rbac-tenant`` or ``EVIDENTIA_RBAC_TENANT``.
 
-- CLI integration: `--rbac-tenant` global flag + tenant-aware
-  policy loader auto-detection in :mod:`evidentia.cli._rbac_lifecycle`
-- FastAPI integration: tenant claim extraction from the v0.8.1
-  AuthProvider result + per-request tenant-policy resolution
-- Cross-tenant impersonation audit trail (RBAC_TENANT_BOUNDARY_CROSSED)
-- Tenant-scoped storage paths (one POA&M / evidence store per tenant)
+**What it does not cover**:
 
-The v0.9.7 surface is enough for operators to model multi-tenant
-authorization in their YAML + call ``check_permission_multi_tenant``
-from custom code; the CLI + REST integration ships in v1.0 after
-walk-through-driven validation.
+- Separate data. A tenant decides the role, not which records it
+  applies to. All tenants share the same stores; only release
+  cadence keeps its evidence under ``tenants/<tenant>/``.
+- A tenant claim for the API token. Its principal is always
+  ``local-operator``.
+- The intended semantic of ``cross_tenant_admin_role``: admin in all
+  other tenants for whoever holds the role in a home tenant. That
+  needs a claim for the home tenant, which nothing passes on.
 
 Threat-model boundary: multi-tenant RBAC does NOT replace
 authentication. Identity (with or without a tenant claim) arrives
-from the v0.8.1 AuthProvider; multi-tenant RBAC consumes it. If
-the AuthProvider does not propagate tenant claims, every identity
-defaults to ``default_tenant``.
+from the AuthProvider or from a login in front of the API;
+multi-tenant RBAC consumes it. An identity without a claim belongs
+to ``default_tenant``, and is denied if there is none.
 """
 
 from __future__ import annotations
@@ -102,9 +104,10 @@ class InvalidTenantIdError(ValueError):
 def validate_tenant_id(tenant_id: str) -> str:
     """Validate + return a tenant id as a safe filesystem path component (v0.9.8 P1.6).
 
-    Used by :mod:`evidentia_core.evidence_store` and
-    :mod:`evidentia_core.poam_store` to gate the tenant-scoped
-    path layout. The tenant id is rejected when:
+    ``get_evidence_store_dir`` and ``get_poam_store_dir`` check the
+    tenant with it if a caller gives them one. No command or route
+    does. Release cadence, the only part that has a store per tenant,
+    checks the same pattern itself. The tenant id is rejected when:
 
     - Empty / whitespace-only
     - Longer than 63 characters (POSIX path-component soft limit)
@@ -181,10 +184,9 @@ class TenantRBACPolicy(EvidentiaModel):
         default=None,
         description=(
             "Tenant assigned to identities arriving WITHOUT an "
-            "explicit ``@@tenant`` claim. When ``None``, no-claim "
-            "identities are treated as anonymous + resolve to the "
-            "tenant's ``default_role``. Operators wanting strict "
-            "tenant-claim enforcement leave this ``None``; operators "
+            "explicit ``@@tenant`` claim, and to a caller without an "
+            "identity. When ``None``, both are denied. Operators wanting "
+            "strict tenant-claim enforcement leave this ``None``; operators "
             "wanting backward-compat with v0.9.5 single-tenant "
             "behavior set it to their primary tenant_id."
         ),
@@ -192,53 +194,35 @@ class TenantRBACPolicy(EvidentiaModel):
     cross_tenant_admin_role: Role = Field(
         default=Role.DENY,
         description=(
-            "Intended semantic (full v1.0): identities holding THIS "
-            "role in their assigned HOME tenant are also granted "
-            "admin in ALL other tenants when invoked against a "
-            "target tenant. Default :attr:`Role.DENY` disables the "
-            "feature entirely (recommended for v0.9.7).\n\n"
-            "**v0.9.7 LIMITED IMPL** — the decision function "
-            ":func:`check_permission_multi_tenant` only sees ONE "
-            "tenant (the claim's). Without a separate home-tenant "
-            "claim propagation path (deferred to v1.0 CLI/REST "
-            "wiring), this field DEGRADES to: 'if the identity "
-            "holds the escalation role IN THE TARGET TENANT, allow "
-            "admin scope.' This is NOT cross-tenant escalation in "
-            "the full sense; it is a slight in-tenant permissions "
-            "widening. Most operators leave the field at "
-            ":attr:`Role.DENY` until v1.0 wires the full semantic. "
-            "v0.9.8 P1.5 emits :attr:`EventAction.RBAC_TENANT_"
-            "BOUNDARY_CROSSED` on every escalation decision so SIEM "
-            "operators see the deterministic record (closes the "
-            "v0.9.7 reservation).\n\n"
-            "**v0.9.8 P1.4 (F-V98-04)** — constrained to "
-            ":attr:`Role.ADMIN` or :attr:`Role.DENY` only. A sub-admin "
-            "value (editor / reader) would, under the limited "
-            "semantic, let a target-tenant editor escalate to an "
-            "action the per-tenant check denied — a privilege-widening "
-            "footgun. The validator below rejects anything else."
+            "Reserved for people who look after several tenants: "
+            "whoever holds this role in a home tenant would be an admin "
+            "in all the others. That needs a claim for the home tenant, "
+            "and nothing passes one on yet. "
+            ":func:`check_permission_multi_tenant` knows only the tenant "
+            "of the call, where an admin may do everything already. So "
+            ":attr:`Role.ADMIN` grants nothing more than the default, "
+            ":attr:`Role.DENY`. Its one effect is on the audit log: each "
+            "call that the tenant's own policy denies emits "
+            ":attr:`EventAction.RBAC_TENANT_BOUNDARY_CROSSED`. No other "
+            "value is accepted."
         ),
     )
 
     @field_validator("cross_tenant_admin_role")
     @classmethod
     def _restrict_cross_tenant_admin_role(cls, value: object) -> object:
-        """Reject sub-admin escalation roles (v0.9.8 P1.4 / F-V98-04).
+        """Accept only :attr:`Role.ADMIN` and :attr:`Role.DENY` (F-V98-04).
 
-        The field is named ``cross_tenant_admin_role``; the only
-        meaningful settings are :attr:`Role.ADMIN` (enable the
-        v1.0-bound escalation scaffolding) or :attr:`Role.DENY`
-        (disable it — the safe default). A sub-admin value would be a
-        privilege-widening footgun under the v0.9.7 limited semantic,
-        so it is rejected at model-construction time.
+        With a lower role, everybody who holds it in a tenant could do
+        there what only an admin may.
         """
         role = value if isinstance(value, Role) else Role(value)
         if role not in (Role.ADMIN, Role.DENY):
             raise ValueError(
                 f"cross_tenant_admin_role must be 'admin' or 'deny'; "
-                f"got {role.value!r}. A sub-admin escalation role is a "
-                f"privilege-widening footgun under the v0.9.7 limited "
-                f"cross-tenant semantic (see F-V98-04)."
+                f"got {role.value!r}. With a lower role, everybody who "
+                f"holds it in a tenant could do there what only an "
+                f"admin may."
             )
         return value
 
@@ -248,13 +232,10 @@ class TenantRBACPolicy(EvidentiaModel):
         policy: RBACPolicy,
         tenant_id: str = "default",
     ) -> TenantRBACPolicy:
-        """Wrap a v0.9.5 RBACPolicy as a single-tenant
-        :class:`TenantRBACPolicy`.
+        """Wrap an :class:`RBACPolicy` as a policy with exactly one tenant.
 
-        Used by tests + by the v1.0 single-tenant-config-as-multi-
-        tenant compat shim. The resulting policy has exactly one
-        tenant + sets it as the default so identities without a
-        tenant claim resolve to it.
+        That tenant is also the default, so identities without a
+        tenant claim belong to it.
         """
         return cls(
             tenants={tenant_id: policy},
@@ -296,10 +277,10 @@ def check_permission_multi_tenant(
        OR no-claim-and-no-default → return False (deny).
     3. Check ``bare_identity``'s role in that tenant's policy via the
        v0.9.5 :func:`evidentia_core.rbac.check_permission`.
-    4. Cross-tenant admin escalation: if the per-tenant check denies,
-       check whether the bare_identity has the policy's
-       :attr:`cross_tenant_admin_role` in ITS OWN tenant. If so,
-       grant admin-scope access in the target tenant.
+    4. If that denies and ``cross_tenant_admin_role`` is ``admin``, emit
+       :attr:`EventAction.RBAC_TENANT_BOUNDARY_CROSSED`. The answer
+       stays a deny: the setting grants nothing yet (see its
+       description).
 
     Raises ``KeyError`` for unknown ``action`` values — same fail-loud
     semantic as the single-tenant decision function.
@@ -312,16 +293,13 @@ def check_permission_multi_tenant(
     # Per-tenant check.
     role = tenant_policy.role_for(bare_identity)
     if role == Role.DENY:
-        # Per-tenant deny; fall through to cross-tenant check below.
+        # Per-tenant deny; fall through to the audit event below.
         pass
     else:
         min_role = ACTION_MIN_ROLE[action]
         if role.outranks_or_equal(min_role):
             return True
 
-    # Cross-tenant admin escalation: only meaningful when policy
-    # explicitly enables it (cross_tenant_admin_role != DENY).
-    #
     # :class:`EvidentiaModel` sets ``use_enum_values=True``, so
     # ``policy.cross_tenant_admin_role`` round-trips as the raw
     # string (``'deny'`` / ``'admin'`` / etc.) rather than the
@@ -338,47 +316,13 @@ def check_permission_multi_tenant(
     )
     if escalation_role == Role.DENY:
         return False
-    # v0.9.7 LIMITED IMPL — name vs behavior caveat:
-    #
-    # The field is named `cross_tenant_admin_role` and the
-    # docstring promises "identities holding THIS role in their
-    # assigned tenant are also granted admin in ALL other tenants."
-    # The FULL semantic requires re-resolving the identity's HOME
-    # tenant from a server-side claim, independently of the target
-    # tenant the caller asked about — that re-resolution path
-    # depends on v1.0 CLI/REST wiring that propagates the
-    # authenticated home-tenant claim separately from the requested
-    # target tenant.
-    #
-    # In v0.9.7, the function only sees ONE tenant (the claimed
-    # one). So this block effectively checks whether the identity
-    # has the escalation role IN THE TARGET TENANT — which is
-    # equivalent to: "if the user holds cross_tenant_admin_role in
-    # this tenant, allow the action." It is NOT cross-tenant
-    # escalation in the full sense.
-    #
-    # Result: v0.9.7 callers that opt into cross_tenant_admin_role
-    # get a SLIGHT permissions widening (escalation-role holders
-    # in the target tenant get admin-scope) but NOT the
-    # cross-tenant semantic. Most operators leave the field at
-    # DENY (default) and wait for v1.0 to wire it properly.
-    #
-    # This block is preserved for forward-compat: v1.0's wiring
-    # path inserts a `home_tenant` parameter and re-resolves the
-    # home policy independently; today's callers can still set the
-    # field without breaking when v1.0 lands.
+    # Only the tenant of the call is known here, and an admin of it has
+    # already got True above. So this is False for everybody who arrives,
+    # until something passes on a claim for the caller's home tenant.
     home_role = tenant_policy.role_for(bare_identity)
     escalation_granted = home_role.outranks_or_equal(escalation_role)
-    # v0.9.8 P1.5 — emit the audit event the v0.9.7 docstring
-    # reserved. Fires on every escalation DECISION (granted or
-    # denied via escalation degradation), so SIEM operators see a
-    # deterministic record per attempted boundary crossing.
-    #
-    # v0.9.8 P1.4 (F-V98-03): supply the structured `evidentia=`
-    # payload documented in EventAction.RBAC_TENANT_BOUNDARY_CROSSED
-    # so SIEM filters can pivot on the fields directly rather than
-    # regex-ing the human-readable message. Mirrors every other audit
-    # emitter (scope.py, poam.py, conmon.py, ai_gov.py).
+    # The fields go into `evidentia=` as well (F-V98-03), so that a SIEM
+    # can filter on them instead of parsing the message.
     _log.warning(
         action=EventAction.RBAC_TENANT_BOUNDARY_CROSSED,
         outcome=(EventOutcome.SUCCESS if escalation_granted else EventOutcome.FAILURE),

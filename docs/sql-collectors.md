@@ -7,13 +7,20 @@ from running SQL databases and emit `SecurityFinding` objects mapped
 to NIST 800-53 Rev 5 controls. Each adapter is a separate optional
 extra so you only install what you need.
 
-| Adapter | Extra | Driver | DB versions tested |
+| Adapter | Extra | Driver | DB versions targeted |
 |---|---|---|---|
 | PostgreSQL | `[sql-postgres]` | `psycopg[binary]>=3.1` | 14, 15, 16 |
 | MySQL / MariaDB | `[sql-mysql]` | `PyMySQL>=1.1` | MySQL 8.0+, MariaDB 10.x+ |
 | SQLite | `[sql-sqlite]` (empty) | stdlib `sqlite3` | 3.x (stdlib) |
 | MS SQL Server | `[sql-mssql]` | `pyodbc>=5.0` + ODBC Driver 18 | 2017, 2019, 2022, Azure SQL |
 | Oracle | `[sql-oracle]` | `oracledb>=2.0` (thin) | 19c, 21c, 23c, Database Free |
+
+The queries are written for these versions. The adapters are checked against
+recorded or authored responses, not against live servers, and every run record
+says so in `validation`
+([what the field means](api-stability.md#collection-run-record-v014-provisional)).
+The repository also has one optional test that runs the PostgreSQL adapter
+against a `postgres:16-alpine` container.
 
 Or pull all five at once with the umbrella `[sql]` extra.
 
@@ -52,6 +59,23 @@ Privilege** when the principal exceeds read-only:
 A detected write privilege does **not** abort collection — the
 adapter still emits the read-only evidence findings and lets the
 operator decide whether the violation blocks acceptance.
+
+### Values the login may not read
+
+A query the server refuses is recorded as an error in the
+`CollectionManifest`, and the run is then incomplete. A check that
+depends on a value nobody could read is `UNKNOWN`, never a pass or a
+fail, unless another setting already proves a gap.
+
+Two servers leave rows out instead of refusing the query:
+
+- PostgreSQL does not list a setting that the login may not see. When a
+  check decides by that setting, it counts as unread. For any other
+  setting the run record has a warning.
+- SQL Server returns fewer rows from its catalog views. The collector
+  therefore asks first whether the login has `VIEW ANY DEFINITION` and
+  `VIEW ANY DATABASE`. Without them the run is incomplete, and a check
+  passes or fails only on what the server did show.
 
 ### Secret handling
 
@@ -129,7 +153,7 @@ GET /api/collectors/status
 | **AU-3** Content of Audit Records | `log_line_prefix` | `audit_log_format` | — | server-audit specifications | unified-audit policy definitions |
 | **IA-5** Authenticator Management | — (covered via SC-12) | — | — | — | `dba_profiles` PASSWORD resources |
 | **SC-12** Cryptographic Key Establishment | `password_encryption` (must be `scram-sha-256`) + TLS settings | `default_authentication_plugin` + `ssl_*` | — | `CONNECTIONPROPERTY('encrypt_option')` | `sqlnet.encryption_server` |
-| **SC-28** Protection of Information at Rest | TLS posture + filesystem-level (BLIND_SPOT) | `innodb_*_encryption` + keyring plugin | encryption-extension probe (SEE / SQLCipher / WxSQLite3) | `sys.dm_database_encryption_keys` (TDE) | `v$encryption_wallet` + `dba_tablespaces.encrypted` (Advanced Security Option) |
+| **SC-28** Protection of Information at Rest | TLS posture + filesystem-level (BLIND_SPOT) | `innodb_*_encryption` + keyring plugin or component | encryption-extension probe (SEE / SQLCipher / WxSQLite3) | `sys.dm_database_encryption_keys` (TDE) | `v$encryption_wallet` + `dba_tablespaces.encrypted` (Advanced Security Option) |
 | **SI-7** Software/Firmware/Information Integrity | — | — | `PRAGMA integrity_check` + `PRAGMA foreign_key_check` | — | — |
 
 Each emitted finding carries the relevant `control_ids` plus an
@@ -151,6 +175,10 @@ maps to this control).
   log status (`pg_settings.log_*`, pgaudit if loaded), encryption
   posture (`pg_settings.ssl_*` for TLS-on-the-wire), crypto
   config (`password_encryption`).
+- The audit-log check needs `log_connections` to log who signed in. From
+  PostgreSQL 18 on the setting is a list: `authentication`,
+  `authorization`, `all` and the old word `on` do that, `receipt` and
+  `setup_durations` alone do not.
 - BLIND_SPOTS: SC-28 in-rest encryption is filesystem-level
   (LUKS / dm-crypt / RDS storage encryption) and not directly
   queryable; cloud-managed Postgres restricts visibility on a
@@ -160,7 +188,10 @@ maps to this control).
 
 - Required privileges: `GRANT SELECT ON mysql.user TO 'reader'@'%';`
   + `GRANT SELECT ON information_schema.* TO 'reader'@'%';` plus
-  `GRANT PROCESS ON *.* TO 'reader'@'%';` for `SHOW VARIABLES`.
+  `GRANT PROCESS ON *.* TO 'reader'@'%';` for `SHOW VARIABLES`. On a
+  server with table encryption (MySQL 8.0.24 and later) also
+  `GRANT SELECT ON performance_schema.keyring_component_status TO
+  'reader'@'%';`, which shows a keyring component.
 - BLIND_SPOTS:
   - `EVIDENTIA-MYSQL-AUDIT-PLUGIN-COMMUNITY` — Community Edition has
     no built-in audit-log plugin; operators needing AU-2/AU-3
@@ -208,13 +239,18 @@ collector focuses on file + extension-level evidence:
   standalone download from Microsoft.
 - Required privileges: `GRANT VIEW SERVER STATE TO evidentia_reader;`
   + `GRANT VIEW ANY DEFINITION TO evidentia_reader;` plus
-  `db_datareader` membership on each database in scope.
+  `db_datareader` membership on each database in scope. The login also
+  needs `VIEW ANY DATABASE`, which SQL Server grants to every login
+  unless it was revoked.
 - Collected evidence: `sys.server_principals` + `sys.database_principals`
   for AC-2 inventory, `sys.server_role_members` for sysadmin
   count, `sys.server_audits` + `is_state_enabled` for AU-2,
   `sys.dm_database_encryption_keys.encryption_state` for TDE
   (state=3 means encrypted), `CONNECTIONPROPERTY` for connection
-  encryption posture.
+  encryption posture. The TDE check passes only when every user
+  database is in state 3. A database that is still being encrypted or
+  decrypted fails it, and during a change of its key or of the key's
+  protection the check is `UNKNOWN`.
 - BLIND_SPOTS:
   - `EVIDENTIA-MSSQL-EXTENDED-EVENTS` — XE sessions used for
     audit are not enumerated; out-of-band collection required
@@ -244,8 +280,10 @@ collector focuses on file + extension-level evidence:
     audit coexistence requires out-of-band reconciliation
   - `EVIDENTIA-ORACLE-CDB-PDB-CONTEXT` — Multitenant deployments
     need per-PDB collection runs
-  - `EVIDENTIA-ORACLE-NETWORK-ENCRYPTION-CLIENT` — `sqlnet.ora` is
-    OS-level configuration not always queryable via `V$PARAMETER`
+  - `EVIDENTIA-ORACLE-NETWORK-ENCRYPTION-CLIENT`: `sqlnet.ora` is
+    OS-level configuration, and `V$PARAMETER` normally does not show what
+    is set there. The SC-12 check is then `UNKNOWN`, with a warning in the
+    run record. Keep the server's `sqlnet.ora` as evidence instead.
 
 ## Troubleshooting
 
@@ -283,8 +321,33 @@ Append `?sslmode=require` to the connection URI.
 ### MySQL: cloud-managed missing variables
 
 Some `SHOW VARIABLES` outputs are restricted on RDS / Aurora /
-Cloud SQL. The collector handles missing values gracefully — they're
-recorded as INDETERMINATE rather than treated as misconfigurations.
+Cloud SQL. When a variable cannot be read, the run is incomplete, its
+record names the variable, and the check that needs it is `UNKNOWN`.
+
+A variable the server does not have is no error, but it is no evidence
+either. MySQL 8.4, for example, no longer has `have_ssl` and
+`default_authentication_plugin`. The run record names such a variable
+as a warning, and the check uses the variables that answer the same
+question: `tls_version` and `require_secure_transport` for TLS,
+`authentication_policy` for the password plugin. If the server has none
+of them, the check is `UNKNOWN`. The variables of an audit plugin that
+is not loaded decide nothing and are left out.
+
+### MySQL: which keyring the server uses
+
+The encryption-at-rest check passes when table encryption is on and a
+keyring is loaded. The variable `keyring_file_data` belongs to the
+`keyring_file` plugin, which MySQL 8.4 no longer has. A server without
+that variable is asked for an active plugin of type `KEYRING` in
+`information_schema.PLUGINS`, and if it has none, for a component in
+`performance_schema.keyring_component_status`. The finding names the list
+that answered. When neither shows a keyring, the check fails. It also
+fails when table encryption is off, and then no list is read.
+
+A list that the login may not read makes the run incomplete, and the check
+is `UNKNOWN` unless the other list shows a keyring. MariaDB keeps its keys
+in plugins that this check does not know, so with encryption on it is
+`UNKNOWN` there as well.
 
 ### MSSQL: `[Microsoft][ODBC Driver Manager] Data source name not found`
 

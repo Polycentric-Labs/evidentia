@@ -1,0 +1,16 @@
+{
+  "id": "10c6f624-7e2d-4077-a6a8-d73429455ad3",
+  "name": "Example metric 2",
+  "description": "An invented metric.",
+  "kind": "kpi",
+  "direction": "higher_is_better",
+  "unit": "percent",
+  "owner_email": null,
+  "warning_threshold": null,
+  "critical_threshold": null,
+  "observations": [],
+  "notes": null,
+  "created_at": "2026-08-17T12:00:07.123456Z",
+  "updated_at": "2026-08-17T12:00:09.123456Z",
+  "evidentia_version": "0.13.3"
+}

@@ -601,10 +601,11 @@ class TestPoamDelete:
 
 
 class TestPoamCalendar:
-    def test_empty_calendar_shows_clean_message(self, runner: CliRunner) -> None:
+    def test_empty_calendar_says_that_nothing_was_checked(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["poam", "calendar", "--today", "2026-05-08"])
-        assert result.exit_code == 0
-        assert "No overdue or due-soon" in result.output
+        assert result.exit_code == 5
+        assert "Nothing was checked" in result.output
+        assert "No overdue or due-soon" not in result.output
 
     def test_overdue_milestone_surfaces(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
@@ -617,7 +618,7 @@ class TestPoamCalendar:
         )
         save_poam(gap)
         result = runner.invoke(app, ["poam", "calendar", "--today", "2026-05-08"])
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         assert "OVERDUE milestones" in result.output
 
     def test_due_soon_milestone_surfaces(self, runner: CliRunner) -> None:
@@ -657,7 +658,7 @@ class TestPoamCalendar:
                 "--json",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         body = json.loads(result.output)
         assert body["today"] == "2026-05-08"
         assert len(body["overdue"]) == 1

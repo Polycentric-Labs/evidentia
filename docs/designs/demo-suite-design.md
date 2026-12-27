@@ -8,7 +8,7 @@ showcase strategy" + the private `evidentia_demo_strategy_decision` memory).
 ## 1. Goal & audience
 
 Three demo surfaces telling **one story** (the `examples/meridian-fintech-v2/` sample —
-48 controls across NIST 800-53 Moderate + SOC 2 + GDPR, with pre-baked `gap diff`
+48 controls across NIST 800-53 Moderate + SOC 2, with pre-baked `gap diff`
 snapshots) to **both** evaluator types Evidentia is shown to:
 
 - **Technical** (eng / security / platform) — wants to see the *real* tool run.
@@ -50,7 +50,8 @@ evidentia catalog list --tier A | head
 evidentia gap analyze --inventory my-controls.yaml \
   --frameworks nist-800-53-rev5-moderate,soc2-tsc --output report.json
 evidentia gap analyze --inventory my-controls.yaml \
-  --frameworks nist-800-53-rev5-moderate --output ar.oscal.json --format oscal-ar
+  --frameworks nist-800-53-rev5-moderate --output ar.oscal.json --format oscal-ar \
+  --findings findings.json
 evidentia oscal verify ar.oscal.json
 ```
 

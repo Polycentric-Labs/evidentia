@@ -82,7 +82,7 @@ The session leaves ten seconds of the original run budget for sealing and public
 
 ## Surface outcomes and output
 
-Complete sources return HTTP 200 and CLI exit 0, including unresolved or reversed clocks. Incomplete and unavailable source results return HTTP 200 and CLI exit 1. The full validated JSON is published before a nonzero exit. Invalid internal output returns a static collector failure without a substitute result.
+Complete sources return HTTP 200 and CLI exit 0, including unresolved or reversed clocks. Incomplete and unavailable source results return HTTP 200 and CLI exit 4, which `--allow-incomplete` turns into 0. The full validated JSON is published before a nonzero exit. Invalid internal output returns a static collector failure without a substitute result.
 
 The CLI reads bounded regular files through identity checks and refuses symlinks, reparse points, multiple hard links, input/output aliases and changed inputs. Output reservation protects both the request and selected profile file. An existing destination is replaced only after the owned sibling is written, flushed, synchronized and read back. Changed destinations or reservations are refused. Without an output path, original result bytes go to stdout and human diagnostics go to stderr.
 

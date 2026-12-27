@@ -78,10 +78,13 @@ evidentia doctor --check-air-gap
 ```
 
 Investigate warnings, then use the `--offline` global flag. The doctor report
-uses selected prefix/base configuration checks; it neither exercises a completion
-nor verifies every effective routing option. A `CONFIG ONLY` result is not proof
-of network isolation or permission to use an unsupported route. The report
-leaves dependency telemetry unverified:
+checks the server address that offline completions would use for the configured
+model; it neither exercises a completion nor verifies every effective routing
+option. A `CONFIG ONLY` result is not proof of network isolation or permission to
+use an unsupported route. The command exits 3 when a row says `REVIEW CONFIG`,
+which is also the case when no local model is configured, and 0 otherwise. The
+report leaves dependency telemetry unverified, and that row does not change the
+exit code:
 
 **Bash / Linux / macOS**
 
@@ -135,7 +138,7 @@ evidentia --offline risk generate --gap-id GAP-0001 --context system-context.yam
 
 To use a local OpenAI-compatible server, select `openai/local-model` and set `OPENAI_API_BASE` to its local API root, for example `http://127.0.0.1:8000/v1`. vLLM servers are supported through the same protocol. In-process vLLM loading is deferred for v0.13; migrate to a separately running local server.
 
-`EVIDENTIA_LLM_API_BASE` only affects diagnostic/status code. Text messages, function schemas, structured output and streaming are supported. Unknown per-call routing options, custom transports/callbacks and multimodal content are refused. Ambient proxies are ignored for these calls; redirects are refused.
+`EVIDENTIA_LLM_API_BASE` does not configure completions. Text messages, function schemas, structured output and streaming are supported. Unknown per-call routing options, custom transports/callbacks and multimodal content are refused. Ambient proxies are ignored for these calls; redirects are refused.
 
 Keep routing configuration stable and restrict the inference server's network access. The guard cannot constrain arbitrary in-process code, every dependency import or a server that forwards requests. See [endpoint precedence and the compatibility boundary](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#local-inference-server-configuration) and the [in-process qualification follow-up](../6-project/roadmap.md#offline-in-process-inference-follow-up). Online provider behavior is unchanged.
 

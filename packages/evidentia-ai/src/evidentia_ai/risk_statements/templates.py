@@ -95,6 +95,12 @@ class SystemContext(EvidentiaModel):
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> SystemContext:
-        """Load a SystemContext from a YAML file."""
+        """Load a SystemContext from a YAML file.
+
+        A key without a value keeps its default. ``evidentia init`` writes
+        ``existing_controls:`` with only a comment under it.
+        """
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = {key: value for key, value in data.items() if value is not None}
         return cls.model_validate(data)

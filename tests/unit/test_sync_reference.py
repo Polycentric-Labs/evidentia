@@ -107,6 +107,17 @@ def test_collect_mcp_tools_renders_signatures(mod: Any) -> None:
     assert tools[1]["signature"] == "get_thing(thing_id: str, verbose: bool = True) -> dict[str, str]"
 
 
+def test_mcp_page_promises_no_more_than_the_contract(mod: Any) -> None:
+    """The contract leaves out what the tools return. When it takes the results in, both texts change."""
+    contract = " ".join((REPO_ROOT / "docs" / "api-stability.md").read_text(encoding="utf-8").split())
+    page = mod.render_mcp_tools([])
+
+    assert "Result types are not part of it yet, apart from the models that section 1 freezes." in contract
+    assert (
+        "Results are not part of the promise yet, apart from the models that section 1 of that document freezes."
+    ) in page
+
+
 def test_format_signature_handles_no_return_and_no_annotation(mod: Any) -> None:
     import ast
 

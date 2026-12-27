@@ -26,8 +26,8 @@ Endpoints:
 
 RBAC posture: mirrors the CLI's ``@require_role_cli`` gates on these
 exact verbs (``save`` = ``write``; ``history`` / ``show`` = ``read``).
-The default policy is permissive (anonymous passes) — RBAC only bites
-when an operator configures ``EVIDENTIA_RBAC_POLICY_FILE``.
+Without a policy file (``EVIDENTIA_RBAC_POLICY_FILE``) an authenticated
+caller passes both, and a local caller passes what its loopback role allows.
 
 DO NOT call :meth:`EvidenceArtifact.compute_hash` server-side — the
 CLI does not, and parity is the contract.

@@ -11,6 +11,10 @@ classifies each `(framework, control_id)` pair as one of five states:
 - **severity_decreased**: same gap appears in both, severity went down.
 - **unchanged**: same gap, same severity, both reports.
 
+A base gap that is absent from head because head did not analyze its framework
+has none of these states. ``GapDiff.frameworks_missing_from_head`` names such
+frameworks.
+
 The model is Pydantic-validated and JSON-serializable so CI jobs can
 upload diff reports as artifacts without custom serializer code.
 """
@@ -121,6 +125,13 @@ class GapDiff(EvidentiaModel):
     frameworks_analyzed: list[str] = Field(
         description="Union of frameworks analyzed in either report",
     )
+    frameworks_missing_from_head: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Frameworks that the base report analyzed and the head report did not. "
+            "Their gaps count neither as open nor as closed"
+        ),
+    )
 
     summary: GapDiffSummary = Field(
         default_factory=GapDiffSummary,
@@ -129,7 +140,10 @@ class GapDiff(EvidentiaModel):
 
     entries: list[GapDiffEntry] = Field(
         default_factory=list,
-        description="Every gap key present in base or head (or both)",
+        description=(
+            "Every gap key present in base or head (or both), except the base gaps "
+            "that head lacks because it did not analyze their framework"
+        ),
     )
 
     @property

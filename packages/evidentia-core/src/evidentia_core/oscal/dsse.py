@@ -91,7 +91,7 @@ def parse_envelope(text: str) -> Envelope:
     """Parse + strict-validate a DSSE envelope. Raises :class:`DSSEError`."""
     try:
         obj = json.loads(text)
-    except (json.JSONDecodeError, TypeError, RecursionError) as e:
+    except (ValueError, TypeError, RecursionError) as e:
         raise DSSEError(f"envelope is not valid JSON: {e}") from e
     if not isinstance(obj, dict):
         raise DSSEError("envelope must be a JSON object")

@@ -9,13 +9,13 @@ of ``tests/dast/`` (root ``addopts --ignore``). CI:
 ``.github/workflows/dast.yml`` (weekly + dispatch + api-path PRs;
 non-required, observe-first).
 
-Auth/RBAC note (probed 2026-07-06): ``create_app(offline=True)`` builds
-the app under ``RBACPolicy``'s permissive ``DEFAULT_POLICY``, so the
-``require_role(...)`` gates on the mutating routes are inert — all six
-operations in the two linked lifecycles are reachable anonymously
-(the RBAC-enforcement integration tests install a *separate*
-deny-by-default policy to prove the gates bite by contrast). No
-auth-bypass fixture is needed, matching the stateless suite's usage.
+Auth/RBAC note: the API answers only a caller on the same machine
+unless a token is configured, and it gives that caller the editor role.
+The fuzzer needs more, because both DELETE operations of the two linked
+lifecycles are admin-only. So the app runs with
+``loopback_role="admin"``, and ``as_loopback`` presents schemathesis as a
+local caller. A 401 or 403 fails the walk (see ``after_call``).
+Who may do what has its own tests in ``tests/unit/test_api``.
 
 Registry isolation: the ai-gov handlers instantiate ``AIRegistryStore``
 per request, which reads ``EVIDENTIA_AI_REGISTRY_DIR`` at construction.
@@ -79,6 +79,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from typing import Any
 
 import pytest
 
@@ -112,6 +113,7 @@ import evidentia_api.rate_limit as _rate_limit  # noqa: E402
 _rate_limit.DEFAULT_RATE_LIMITED_PATHS = frozenset()
 
 from evidentia_api.app import create_app  # noqa: E402
+from loopback import as_loopback  # noqa: E402
 
 # Scope the state machine to exactly the six operations that are sources
 # or targets of this deliverable's two ``links`` blocks. as_state_machine()
@@ -131,7 +133,8 @@ _LINKED_LIFECYCLES = (
 
 
 def _make_state_machine() -> type:
-    schema = schemathesis.openapi.from_asgi("/api/openapi.json", create_app(offline=True))
+    app = as_loopback(create_app(offline=True, loopback_role="admin"))
+    schema = schemathesis.openapi.from_asgi("/api/openapi.json", app)
     schema = schema.include(path_regex=_LINKED_LIFECYCLES)
     return schema.as_state_machine()
 
@@ -162,6 +165,13 @@ class BoundedAPIWorkflow(APIWorkflow):  # type: ignore[misc,valid-type]
             os.environ[var] = tempfile.mkdtemp(prefix=prefix)
             if previous:
                 shutil.rmtree(previous, ignore_errors=True)
+
+    def after_call(self, response: Any, case: Any) -> None:
+        # The routes document their 403, so a walk that is refused everywhere would pass every check and
+        # look like a clean run.
+        assert response.status_code not in (401, 403), (
+            f"{case.method} {case.path} refused the fuzzer: {response.status_code}"
+        )
 
 
 TestStateful = BoundedAPIWorkflow.TestCase

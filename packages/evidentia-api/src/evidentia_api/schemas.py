@@ -11,7 +11,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+from evidentia_core.audit.provenance import CollectionManifest
+from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.rbac import Role
 from pydantic import BaseModel, ConfigDict, Field
 
 # Engine-supported export formats, mirrored from
@@ -42,10 +45,18 @@ class HealthResponse(BaseModel):
     auth_configured: bool = Field(
         default=False,
         description=(
-            "True when an API AuthProvider is configured. False = an anonymous "
-            "deployment; the web console reads this to gate credentialed / "
-            "network-egress actions (collect, integrations) per the v0.10.12 "
-            "threat model and to show an unsecured-deployment notice."
+            "True when an AuthProvider is configured, so that every data route "
+            "needs a credential. False: only callers on the server's own machine "
+            "get in. The web console offers credentialed and network-egress "
+            "actions (collect, integrations) only when this is true."
+        ),
+    )
+    loopback_role: Role | None = Field(
+        default=None,
+        description=(
+            "What the caller may do without a credential. Set only in the answer "
+            "to a caller on the server's own machine, and null once an "
+            "AuthProvider is configured."
         ),
     )
 
@@ -93,7 +104,10 @@ class GapAnalyzeRequest(BaseModel):
     )
     system_name: str | None = Field(
         default=None,
-        description="Override inventory.system_name.",
+        description=(
+            "Override inventory.system_name. Two runs of one uploaded inventory under different names are "
+            "stored as two reports."
+        ),
     )
 
 
@@ -118,6 +132,10 @@ class GapExportRequest(BaseModel):
     ``report_key`` is accepted as an alternative source so a caller can
     export a report already persisted in the gap store without re-sending
     the whole body. Exactly one of ``report`` / ``report_key`` must be set.
+
+    ``findings`` and ``collection_manifests`` are the evidence for an
+    ``oscal-ar`` document, as a collect route returns them. They match the
+    CLI's ``--findings`` and ``--collection-manifest``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -141,6 +159,23 @@ class GapExportRequest(BaseModel):
     report_key: str | None = Field(
         default=None,
         description="gap_store SHA-16 key of a saved report to export instead.",
+    )
+    findings: list[SecurityFinding] | None = Field(
+        default=None,
+        max_length=100_000,
+        description=(
+            "Collector findings to embed as evidence, for oscal-ar only. A finding whose run "
+            "has no record in collection_manifests is marked not-recorded in the document."
+        ),
+    )
+    collection_manifests: list[CollectionManifest] | None = Field(
+        default=None,
+        max_length=1_000,
+        description=(
+            "Run records of those findings, for oscal-ar only. The document then states whether "
+            "its evidence is complete. A record that matches none of the findings is refused, "
+            "unless the run reported none."
+        ),
     )
 
 

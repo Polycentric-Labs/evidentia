@@ -15,8 +15,12 @@ Public surface::
     from evidentia_collectors.aws import AwsCollector
 
     collector = AwsCollector(region="us-east-1")
-    findings = collector.collect_all()
-    # -> list[SecurityFinding]
+    findings, manifest = collector.collect_all_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
+
+``collect_all()`` returns the findings alone, without the record of what the
+run could not read.
 
 Each ``SecurityFinding`` carries ``.control_ids`` populated via the
 curated mapping in :mod:`.mapping`. Unmapped sources fall back to

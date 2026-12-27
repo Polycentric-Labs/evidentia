@@ -16,7 +16,7 @@
 #     → current (next-due 2027-08-01)
 #   - dod-rmf-annual: annual, last 2025-09-01
 #     → current (next-due 2026-09-01)
-#   - occ-2026-13a-model-risk: annual, last 2025-10-15
+#   - occ-2026-13-model-risk: annual, last 2025-10-15
 #     → current (next-due 2026-10-15)
 nist-800-53-rev5-ca7: 2026-03-15
 fedramp-conmon-poam: 2026-04-29
@@ -24,4 +24,4 @@ fedramp-conmon-scans: 2026-05-10
 fedramp-conmon-annual: 2025-07-01
 cmmc-l2-triennial: 2024-08-01
 dod-rmf-annual: 2025-09-01
-occ-2026-13a-model-risk: 2025-10-15
+occ-2026-13-model-risk: 2025-10-15

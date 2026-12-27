@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from evidentia_api.routers import release_cadence as route
 from evidentia_core.rbac import RBACPolicy
-from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 from tests.unit.test_api.test_release_cadence_authority import POLL, SERIES, make_app, request_value
 
@@ -38,7 +38,7 @@ def test_exact_module_absence_is_independently_proved(monkeypatch, missing, spec
             util=SimpleNamespace(find_spec=lambda name: None if spec_absent else object()),
         ),
     )
-    result = TestClient(app).post(POLL, json=request_value())
+    result = loopback_client(app).post(POLL, json=request_value())
     assert (result.status_code, result.json()["code"]) == expected
     assert calls == ["evidentia_collectors.release_cadence.collector"]
     assert POLL in app.openapi()["paths"] and SERIES in app.openapi()["paths"]
@@ -62,7 +62,7 @@ def test_broken_exports_never_become_unavailable(monkeypatch, fault):
         return fault
 
     monkeypatch.setattr(route, "importlib", SimpleNamespace(import_module=importing))
-    result = TestClient(app).post(POLL, json=request_value())
+    result = loopback_client(app).post(POLL, json=request_value())
     assert result.status_code == 500 and result.json()["code"] == "support_broken"
 
 
@@ -77,7 +77,7 @@ def test_no_support_disclosure_before_actual_authority(monkeypatch, provider, ro
         raise AssertionError("Optional support must not be inspected on denial.")
 
     monkeypatch.setattr(route, "_load_poll", forbidden)
-    result = TestClient(app).post(POLL, json=request_value(persist=persist))
+    result = loopback_client(app).post(POLL, json=request_value(persist=persist))
     assert result.status_code == status
 
 
@@ -89,7 +89,7 @@ def test_offline_series_has_no_optional_collector_dependency(monkeypatch, tmp_pa
         raise AssertionError("Offline series uses only Core.")
 
     monkeypatch.setattr(route, "_load_poll", forbidden)
-    result = TestClient(app).post(SERIES, json=request_value(series=True))
+    result = loopback_client(app).post(SERIES, json=request_value(series=True))
     assert result.status_code == 200 and result.json()["state"] == "insufficient"
 
 

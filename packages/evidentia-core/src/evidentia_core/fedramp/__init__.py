@@ -14,12 +14,14 @@ which checks documents produced by
 from evidentia_core.fedramp.ksi import (
     FRR_CATALOG_ID,
     KSI_CATALOG_ID,
+    REMOVED_FRR_IDS,
     KsiCoverage,
     build_sdr_document,
     frr_coverage,
     ksi_coverage,
     load_frr_catalog,
     load_ksi_catalog,
+    removed_requirements,
     validate_sdr_document,
 )
 from evidentia_core.fedramp.scn import validate_scn_document
@@ -27,12 +29,14 @@ from evidentia_core.fedramp.scn import validate_scn_document
 __all__ = [
     "FRR_CATALOG_ID",
     "KSI_CATALOG_ID",
+    "REMOVED_FRR_IDS",
     "KsiCoverage",
     "build_sdr_document",
     "frr_coverage",
     "ksi_coverage",
     "load_frr_catalog",
     "load_ksi_catalog",
+    "removed_requirements",
     "validate_scn_document",
     "validate_sdr_document",
 ]

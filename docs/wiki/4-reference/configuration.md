@@ -28,6 +28,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_AI_REGISTRY_DIR` |
 | `EVIDENTIA_API_AUTH_TOKEN_FILE` |
 | `EVIDENTIA_API_DEV` |
+| `EVIDENTIA_API_LOOPBACK_ROLE` |
 | `EVIDENTIA_API_OFFLINE` |
 | `EVIDENTIA_API_SECURITY_HEADERS` |
 | `EVIDENTIA_AUDIT_RO` |
@@ -45,7 +46,6 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_EXPLAIN_CACHE_DIR` |
 | `EVIDENTIA_GAP_STORE_DIR` |
 | `EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE` |
-| `EVIDENTIA_LLM_API_BASE` |
 | `EVIDENTIA_LLM_MODEL` |
 | `EVIDENTIA_LLM_TEMPERATURE` |
 | `EVIDENTIA_MCP_SIGNER_FACTORY` |
@@ -80,7 +80,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 
 ## Offline AI configuration
 
-Offline generation supports Ollama and local OpenAI-compatible servers, including vLLM. Set `OLLAMA_API_BASE` for Ollama, `OPENAI_API_BASE` or `OPENAI_BASE_URL` for OpenAI-compatible routes, or `HOSTED_VLLM_API_BASE` for vLLM prefixes. Include the server API root, such as `/v1`, where required. Only Ollama defaults to localhost. Conflicting explicit bases are refused. `EVIDENTIA_LLM_API_BASE` affects diagnostic/status code, not completions.
+Offline generation supports Ollama and local OpenAI-compatible servers, including vLLM. Set `OLLAMA_API_BASE` for Ollama, `OPENAI_API_BASE` or `OPENAI_BASE_URL` for OpenAI-compatible routes, or `HOSTED_VLLM_API_BASE` for vLLM prefixes. Include the server API root, such as `/v1`, where required. Only Ollama defaults to localhost. Conflicting explicit bases are refused. `EVIDENTIA_LLM_API_BASE` has no effect.
 
 The dedicated transport ignores environment proxies and refuses redirects. Unknown per-call routing options, custom transports/callbacks and multimodal content are refused. Text messages, function schemas, structured output and streaming remain supported. In-process vLLM loading is deferred for v0.13; use a separately running local server.
 

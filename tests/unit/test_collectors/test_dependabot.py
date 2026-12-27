@@ -73,10 +73,10 @@ def _make_collector(
     """Build a collector with a mocked GitHub client."""
     client = MagicMock()
     if fail_with is not None:
-        client.request.side_effect = fail_with
+        client.request_page.side_effect = fail_with
     else:
-        # Simulate single page (less than per_page=100, so pagination stops).
-        client.request.return_value = alerts or []
+        # One page, and no next page.
+        client.request_page.return_value = (alerts or [], None)
 
     return DependabotCollector(
         owner="polycentric-labs",
@@ -276,6 +276,22 @@ def test_include_auto_dismissed_false_skips_auto_dismissed() -> None:
     assert findings[0].source_finding_id == "1"
 
 
+def test_alerts_that_the_filter_left_out_do_not_count_as_matched() -> None:
+    alerts = [
+        _make_alert(number=1),
+        _make_alert(number=2, state="dismissed", dismissed_reason="not_used"),
+        _make_alert(number=3, state="auto_dismissed"),
+    ]
+
+    _, manifest = _make_collector(alerts=alerts).collect_v2(include_dismissed=False, include_auto_dismissed=False)
+
+    assert {c.resource_type: (c.scanned, c.matched_filter, c.collected) for c in manifest.coverage_counts} == {
+        "github-dependabot-alert-open": (1, 1, 1),
+        "github-dependabot-alert-dismissed": (1, 0, 0),
+        "github-dependabot-alert-auto_dismissed": (1, 0, 0),
+    }
+
+
 # ── manifest + provenance ────────────────────────────────────────────────
 
 
@@ -306,6 +322,32 @@ def test_manifest_empty_set_attestation_when_no_alerts() -> None:
     collector = _make_collector(alerts=[])
     _, manifest = collector.collect_v2()
     assert "github-dependabot-alerts" in manifest.empty_categories
+
+
+def test_a_filter_that_left_every_alert_out_attests_nothing() -> None:
+    alerts = [
+        _make_alert(number=1, state="dismissed", dismissed_reason="tolerable_risk"),
+        _make_alert(number=2, state="dismissed", dismissed_reason="no_bandwidth"),
+        _make_alert(number=3, state="auto_dismissed"),
+    ]
+
+    findings, manifest = _make_collector(alerts=alerts).collect_v2(
+        include_dismissed=False, include_auto_dismissed=False
+    )
+
+    assert findings == []
+    assert manifest.empty_categories == []
+    assert manifest.warnings == [
+        "dependabot alerts: the filters left out all 3 that GitHub has (dismissed: 2, auto_dismissed: 1)"
+    ]
+    assert manifest.is_complete
+
+
+def test_a_filter_with_nothing_to_leave_out_still_attests_an_empty_list() -> None:
+    _, manifest = _make_collector(alerts=[]).collect_v2(include_dismissed=False, include_auto_dismissed=False)
+
+    assert manifest.empty_categories == ["github-dependabot-alerts"]
+    assert manifest.warnings == []
 
 
 def test_collection_context_populated_on_findings() -> None:
@@ -367,6 +409,7 @@ def test_dry_run_returns_empty_without_api_calls() -> None:
     findings = collector.collect(dry_run=True)
     assert findings == []
     client.request.assert_not_called()
+    client.request_page.assert_not_called()
 
 
 # ── default policy sanity check ──────────────────────────────────────────

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { reportName } from "@/lib/utils";
 
 /**
  * Dashboard — historical gap reports from the gap store + top-level metrics.
@@ -117,8 +118,8 @@ export function DashboardPage() {
         {reportsQuery.isSuccess && totalReports === 0 && (
           <div className="empty-state">
             No reports yet. Run{" "}
-            <code className="kbd">evidentia gap analyze</code> in the terminal to
-            create your first report. The UI will show it here.
+            <code className="kbd">evidentia gap analyze</code> in the terminal
+            to create your first report. The UI will show it here.
           </div>
         )}
 
@@ -135,7 +136,7 @@ export function DashboardPage() {
                       <div className="stack-2" style={{ minWidth: 0 }}>
                         <div className="row gap-2 wrap">
                           <span className="card-title base">
-                            {report.organization || "(unknown org)"}
+                            {reportName(report)}
                           </span>
                           {report.coverage_percentage != null && (
                             <Badge variant="secondary">
@@ -153,7 +154,9 @@ export function DashboardPage() {
                         </p>
                       </div>
                       <div className="row gap-2" style={{ flexShrink: 0 }}>
-                        <Badge variant="outline">{report.total_gaps} gaps</Badge>
+                        <Badge variant="outline">
+                          {report.total_gaps} gaps
+                        </Badge>
                         {report.critical_gaps > 0 && (
                           <Badge variant="critical">
                             {report.critical_gaps} critical

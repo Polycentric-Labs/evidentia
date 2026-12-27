@@ -4,7 +4,7 @@ Four extension surfaces for out-of-tree authors to ship custom
 implementations without forking core:
 
 - ``AuthProvider`` (auth) — pluggable authentication backends for
-  ``evidentia serve`` (token files, OAuth, mTLS, etc.)
+  ``evidentia serve`` (token files, OAuth access tokens, etc.)
 - ``StorageBackend`` (storage) — pluggable persistence for gap
   reports, collector findings, and audit-relevant records
   (filesystem, S3, IPFS, etc.)

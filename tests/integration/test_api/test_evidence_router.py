@@ -5,11 +5,9 @@ Surfaces the v0.9.6 WORM-enforced evidence store (3 CLI verbs:
 evidence store to ``tmp_path`` via ``EVIDENTIA_EVIDENCE_STORE_DIR`` so
 no state leaks across tests or into the real user profile.
 
-The evidence router is NOT (yet) registered in ``app.py`` — the
-controller integrates it. So these tests build a standalone FastAPI
-app that includes the router under the same ``/api`` prefix the other
-routers use, keeping the request paths identical to production once it
-IS registered.
+These tests build a standalone FastAPI app that includes the router
+under the same ``/api`` prefix the other routers use, which keeps the
+request paths identical to production.
 """
 
 from __future__ import annotations
@@ -21,43 +19,37 @@ from evidentia_api.routers import evidence as evidence_router
 from evidentia_core.evidence_store import save_evidence
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.rbac import RBACPolicy, Role
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    """Fresh TestClient backed by an isolated tmp evidence store.
+    """Fresh local client backed by an isolated tmp evidence store.
 
     Builds a minimal app that mounts ONLY the evidence router under
-    the canonical ``/api`` prefix. The RBAC dependency falls back to
-    the permissive DEFAULT_POLICY when ``app.state.rbac_policy`` is
-    unset, so anonymous requests pass (mirrors the production default).
+    the canonical ``/api`` prefix. There is no policy, so the client is
+    an editor (mirrors the production default).
     """
     store = tmp_path / "evidence-store"
     monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
-    app = FastAPI()
-    app.include_router(evidence_router.router, prefix="/api", tags=["evidence"])
-    return TestClient(app)
+    return loopback_client(router_app(evidence_router.router))
 
 
 @pytest.fixture
 def readonly_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    """TestClient under a restrictive read-only RBAC policy.
+    """Local client under a restrictive read-only RBAC policy.
 
     Sets ``app.state.rbac_policy`` to a deny-by-default policy whose
-    ``default_role`` is ``reader`` — so an anonymous request (no
+    ``default_role`` is ``reader``, so a local request (no
     AuthProvider configured → identity None → ``role_for(None)`` resolves
     to ``default_role``) can READ but NOT write. This proves the
-    ``require_role("write")`` gate on ``POST /evidence`` actually bites
-    rather than being inert under the permissive DEFAULT_POLICY.
+    ``require_role("write")`` gate on ``POST /evidence`` actually bites.
     """
     store = tmp_path / "evidence-store"
     monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
-    app = FastAPI()
-    app.include_router(evidence_router.router, prefix="/api", tags=["evidence"])
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    return TestClient(app)
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    return loopback_client(router_app(evidence_router.router, policy=policy))
 
 
 def _make_payload(
@@ -237,9 +229,8 @@ class TestShow:
 class TestEvidenceRBAC:
     """Under a restrictive read-only policy the write gate must deny.
 
-    The default permissive DEFAULT_POLICY lets every anonymous request
-    through, so the ``require_role("write")`` gate is normally inert in
-    the other tests. These tests install a deny-by-default (read-only)
+    The other tests run as an editor, whom the ``require_role("write")``
+    gate lets through. These tests install a deny-by-default (read-only)
     policy and prove the gate actually returns 403 on a write while
     reads still succeed.
     """

@@ -1,0 +1,12 @@
+{
+  "acquisition_id": "0a168a29-b5e8-4db1-bb9e-4c4001162155",
+  "name": "Example acquisition 4",
+  "solicitation_reference": null,
+  "description": null,
+  "linked_system_id": null,
+  "likely_high_impact": "not_assessed",
+  "covered_note": null,
+  "phases": {},
+  "created_at": "2026-08-17T12:00:10.123456Z",
+  "updated_at": "2026-08-17T12:00:12.123456Z"
+}

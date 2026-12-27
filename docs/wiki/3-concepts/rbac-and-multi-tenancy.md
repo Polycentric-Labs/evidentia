@@ -1,10 +1,10 @@
 # RBAC and multi-tenancy
 
-Evidentia ships role-based access-control (RBAC) primitives and a multi-tenant extension on top of them. This page explains what those primitives do, how the decision functions work, and — critically — what is and is not wired yet. The single-tenant RBAC layer is enforced on every mutating REST operation and on the `evidence`, `catalog`, `collect` and `conmon release-series` CLI verbs today (the other CLI mutators rely on the operator shell; CLI gating is a v0.13.1 item); the **multi-tenant** layer is a data-plus-decision layer whose CLI/REST integration is a roadmap item for v0.11+. This page is precise about that boundary so you do not overclaim a capability that hasn't shipped.
+Evidentia ships role-based access-control (RBAC) primitives and a multi-tenant extension on top of them. This page explains what those primitives do, how the decision functions work, and what is and is not wired yet. RBAC is enforced on every REST operation that touches data, and on a few CLI commands. The other CLI commands do not ask the policy ([What a policy covers](#what-a-policy-covers) names the ones that do). A **multi-tenant** policy is enforced in the same places. It gives people a role per tenant but does not separate the data: [all tenants share the same stores](#whats-wired-multi-tenant-and-what-is-not). This page is precise about that boundary so you do not overclaim a capability that hasn't shipped.
 
 The code lives in `packages/evidentia-core/src/evidentia_core/rbac/` (`policy.py` for single-tenant, `multi_tenant.py` for multi-tenant).
 
-> **Scope, up front.** RBAC is **not authentication.** Identity arrives from a separate `AuthProvider` layer (token `sub` claim, mTLS subject DN, SSO); RBAC consumes the authenticated identity string and maps it to a role. If you haven't wired authentication, RBAC has nothing to enforce against.
+> **Scope, up front.** RBAC is **not authentication.** Identity arrives from a separate layer, either an `AuthProvider`, which reads the `Authorization` header, or [a login of your own](#a-login-of-your-own) in front of the API. RBAC consumes the authenticated identity string and maps it to a role. Without authentication the REST API knows no names. It lets in callers on its own machine, gives them all the same role, and refuses everybody else (see [Without a policy file](#without-a-policy-file)).
 
 ## Single-tenant RBAC (`rbac/policy.py`)
 
@@ -18,8 +18,8 @@ The single-tenant model is deliberately minimal: a small role hierarchy and one 
 |---|---|---|---|
 | `DENY` | `deny` | 0 | Pseudo-role — no permission. Used as `default_role` for deny-by-default; never assignable to a real identity. |
 | `READER` | `reader` | 1 | list / show / view operations. |
-| `EDITOR` | `editor` | 2 | create / update / delete on user-owned records (POA&M items, milestones, AI registrations). |
-| `ADMIN` | `admin` | 3 | global config (RBAC policy itself, catalogs, system secrets). |
+| `EDITOR` | `editor` | 2 | create / update user-owned records (POA&M items, milestones, AI registrations); deleting them needs `admin`. |
+| `ADMIN` | `admin` | 3 | delete records, remove an imported catalog, save the project configuration. |
 
 The ordering is encoded in `Role.rank()` and compared via `Role.outranks_or_equal(other)`, so callers never hardcode the hierarchy. The action taxonomy is the module-level `ACTION_MIN_ROLE` dict: `read → READER`, `write → EDITOR`, `admin → ADMIN`.
 
@@ -28,7 +28,7 @@ The ordering is encoded in `Role.rank()` and compared via `Role.outranks_or_equa
 `RBACPolicy` (an `EvidentiaModel`) maps identities to roles with an explicit default:
 
 - `identities: dict[str, Role]` — exact-match, case-sensitive identity→role mapping.
-- `default_role: Role` — the role for identities not in the map. **Default `ADMIN`**, which preserves single-tenant "no enforcement" behavior so existing single-operator deployments don't break. Operators wanting deny-by-default set this to `DENY`. (`role_for(identity)` is the single resolution path; it coerces the `use_enum_values` string back to a `Role` so callers always get the enum.)
+- `default_role: Role`: the role for identities not in the map, and for a caller without an identity. **Default `DENY`**, so a policy that leaves it out gives no role to whoever it does not list. (`role_for(identity)` is the single resolution path; it coerces the `use_enum_values` string back to a `Role` so callers always get the enum.)
 
 The decision function:
 
@@ -36,7 +36,7 @@ The decision function:
 check_permission(identity, action, *, policy=None) -> bool
 ```
 
-It resolves the identity to a role, returns `False` immediately if the role is `DENY`, otherwise returns whether the role outranks-or-equals the action's minimum. An **unknown `action`** raises `KeyError` — a deliberate fail-loud choice so misuse surfaces at the call site rather than silently becoming a production 403. The default policy (`DEFAULT_POLICY`, everyone-is-admin) is used when no explicit policy is passed.
+It resolves the identity to a role, returns `False` immediately if the role is `DENY`, otherwise returns whether the role outranks-or-equals the action's minimum. An **unknown `action`** raises `KeyError`, a deliberate fail-loud choice so misuse surfaces at the call site rather than silently becoming a production 403. When no policy is passed, `DEFAULT_POLICY` applies, which makes everyone an admin. That suits the CLI, whose user already owns the files. A server must always pass a policy, and the REST API does.
 
 Policies load from YAML or JSON via `load_policy_from_file(path)`:
 
@@ -46,18 +46,70 @@ identities:
   alice@example.com: admin
   bob@example.com: editor
   reviewer@example.com: reader
-default_role: reader   # role for unlisted identities; "deny" = no access
+default_role: reader   # role for unlisted identities; "deny" = no role
 ```
 
-`default_role` is required to be explicit so an operator cannot accidentally ship a policy that grants admin to unknown identities.
+If you leave `default_role` out, it is `deny`. A policy gives unknown identities a role only if it says so.
+
+List everybody who needs a role:
+
+- The API token signs in as `local-operator`. Without an entry the token holder gets `default_role`, not `admin`.
+- The CLI takes its name from `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY`.
+- A CLI call without a name, and an API caller on the server's machine without a token, have no identity. Both get `default_role`.
+
+### What a policy covers
+
+- **The API asks the policy about every request for data.** A caller whose role is `deny` gets a 403 from all of these routes, reads included. What stays open is what is [open to everybody](web-console-security.md#standing-controls): the liveness probes, the API description and the static files of the console.
+- **The CLI asks it in these commands and in no others:** `evidence save`, `evidence show`, `evidence history`, `catalog import`, `catalog remove`, `conmon release-series`, and under `collect` the commands `entra-m365`, `retention`, `enterprise-retention`, `registry`, `incident-clock`, `scap` and `release-cadence`. A denied call exits with code 77. Every other command runs whatever the policy says, including those that change and delete records. The CLI works with the file permissions of the person who starts it, so use those to keep other users of the machine away from the stores.
+
+### Without a policy file
+
+| Caller | Role |
+|---|---|
+| The CLI user | `admin` |
+| Whoever sends the API token | `admin` |
+| Whoever [a login of your own](#a-login-of-your-own) names, while no token is configured | `admin` |
+| A program on the server's machine, while no token is configured | The loopback role: `editor`, unless `evidentia serve --loopback-role` or `EVIDENTIA_API_LOOPBACK_ROLE` says otherwise |
+| Everybody else at the API | None. The answer is a 401. |
+
+[Web console security](web-console-security.md#default-posture) explains how the server tells its own machine from everybody else.
+
+### A login of your own
+
+An application that embeds the API can sign people in itself, for example with a cookie or a client certificate. Middleware that you add after `create_app()` runs first and passes the name on:
+
+```python
+from evidentia_api.app import create_app
+from starlette.middleware.base import BaseHTTPMiddleware
+
+app = create_app(loopback_role="deny")
+
+
+async def sign_in(request, call_next):
+    request.state.identity = my_login(request)  # a name, or None for a stranger
+    return await call_next(request)
+
+
+app.add_middleware(BaseHTTPMiddleware, dispatch=sign_in)
+```
+
+Whoever has a name counts as authenticated, and the policy file gives the role. Five rules go with that:
+
+- Set the name only for somebody your code has signed in. Without a policy file, that person is an `admin`.
+- Keep `loopback_role="deny"`. Otherwise a caller without a name still has the loopback role on the server's own machine, or behind a proxy that looks like it. A policy file overrides the loopback role, and its `default_role` then decides about a caller without a name. So leave `default_role` out or set it to `deny`, and list everybody who may read.
+- Refuse names that contain `@@`, unless your own code adds the tenant. If the policy file has tenants, the part after `@@` picks one, so whoever signs in as `alice@@acme` acts as `alice` in `acme`.
+- If the login uses a cookie, refuse cross-site requests in the same middleware. The API looks for them only while a caller has no name.
+- Do not configure a token as well. Once there is one, every request for data needs it, and a name alone gets a 401.
+
+The release cadence routes and a few collectors need a principal from an `AuthProvider`. Without one they answer 403 `auth_not_configured`.
 
 ### What's wired (single-tenant)
 
-The single-tenant layer is enforced at runtime: operators point `EVIDENTIA_RBAC_POLICY_FILE` at their YAML, the CLI accepts a per-invocation `--rbac-identity` override (and the `EVIDENTIA_RBAC_IDENTITY` env var), and the FastAPI side has a `require_role(min_role)` dependency factory (`evidentia_api.rbac_dependency`) that makes router-level enforcement a one-liner. `Role`, `RBACPolicy`, `check_permission`, and `load_policy_from_file` are all frozen library entry points per [api-stability](../6-project/api-stability.md).
+The single-tenant layer is enforced at runtime: operators point `EVIDENTIA_RBAC_POLICY_FILE` at their YAML, the CLI accepts a per-invocation `--rbac-identity` override (and the `EVIDENTIA_RBAC_IDENTITY` env var), and the FastAPI side has a `require_role(action)` dependency factory (`evidentia_api.rbac_dependency`) that makes router-level enforcement a one-liner. In front of the routes, `AuthProviderMiddleware` asks for `read`, so a route without a gate of its own is closed to a denied caller too. `Role`, `RBACPolicy`, `check_permission`, and `load_policy_from_file` are all frozen library entry points per [api-stability](../6-project/api-stability.md).
 
 ## Multi-tenant RBAC (`rbac/multi_tenant.py`)
 
-The multi-tenant layer (v0.9.7) adds a per-tenant layer *above* the single-tenant policy — distinct authorization domains within one Evidentia instance — without disturbing the single-tenant surface, which stays frozen and canonical for single-operator deployments. It is an **additive opt-in.**
+The multi-tenant layer puts one policy per tenant *above* the single-tenant one, so that a single Evidentia instance can hold several authorization domains. The CLI and the API decide with it [in the same places](#whats-wired-multi-tenant-and-what-is-not) as with a single-tenant policy. It is an **additive opt-in**: the single-tenant surface stays as it is, frozen and canonical for single-operator deployments.
 
 ### Tenant claims and policy shape
 
@@ -66,13 +118,15 @@ Identity strings can carry a tenant claim using the canonical `@@` separator:
 - `alice@example.com` — no claim.
 - `alice@example.com@@acme-corp` — claims tenant `acme-corp`.
 
-`resolve_tenant_from_identity(identity)` parses an identity into `(bare_identity, tenant_claim)`. The `@@` separator (the `TENANT_CLAIM_SEPARATOR` constant) is chosen to be lexically distinct from any RFC 5322 valid email and not collide with the domain part of normal addresses. Tenant IDs are validated by `validate_tenant_id` against a safe-slug pattern (`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`) so a tenant ID can't escape a filesystem path component (raising `InvalidTenantIdError` otherwise) — this gates the tenant-scoped store path layout.
+`resolve_tenant_from_identity(identity)` parses an identity into `(bare_identity, tenant_claim)`. The `@@` separator (the `TENANT_CLAIM_SEPARATOR` constant) is chosen to be lexically distinct from any RFC 5322 valid email and not collide with the domain part of normal addresses.
+
+Use short slugs as tenant IDs. Where an ID becomes the name of a folder, it has to match `^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`, so that it cannot lead out of the store. Today that is the case in release cadence only. `validate_tenant_id` checks the same pattern for applications that embed the stores, and raises `InvalidTenantIdError`. Loading a policy file does not check it.
 
 `TenantRBACPolicy` (an `EvidentiaModel`) holds:
 
 - `tenants: dict[str, RBACPolicy]` — a complete single-tenant `RBACPolicy` per tenant.
-- `default_tenant: str | None` — the tenant for identities arriving *without* a claim. `None` means strict claim-enforcement (no-claim → no policy → deny); set it to a primary tenant for v0.9.5-style backward compatibility.
-- `cross_tenant_admin_role: Role` — default `DENY` (feature disabled). A `field_validator` constrains this to `ADMIN` or `DENY` only; a sub-admin value is rejected because it would be a privilege-widening footgun (finding F-V98-04).
+- `default_tenant: str | None`: the tenant for whoever arrives *without* a claim. The API token does, because its name is always `local-operator`, and so does a caller without a name. `None` means strict claim-enforcement (no-claim → no policy → deny), so the API then refuses the token as well. Set it to a primary tenant for v0.9.5-style backward compatibility, and give `local-operator` a role there.
+- `cross_tenant_admin_role: Role`: default `DENY`. `ADMIN` is the only other value that the model accepts, and it [grants nothing yet](#decision-function-and-cross_tenant_admin_role). With a lower role, everybody who holds it in a tenant could do there what only an admin may (finding F-V98-04).
 
 The loader is `load_multi_tenant_policy_from_file(path)`, and `load_rbac_policy_auto(path)` auto-detects single- versus multi-tenant by the presence of a top-level `tenants:` key — the single detection point shared by both enforcement surfaces (a v0.9.8 review, F-V98-02, caught the API side previously lacking the detection the CLI had).
 
@@ -91,31 +145,32 @@ default_tenant: acme-corp
 cross_tenant_admin_role: deny   # default; explicit for clarity
 ```
 
-### Decision function and the v0.9.7 limited semantic
+### Decision function and `cross_tenant_admin_role`
 
-`check_permission_multi_tenant(identity, action, *, policy)` runs: parse the identity → resolve the tenant (claim or `default_tenant`) to a per-tenant `RBACPolicy` (unknown tenant or no-claim-and-no-default → deny) → run the v0.9.5 `check_permission` against that tenant's policy → optionally apply cross-tenant admin escalation. Unknown actions raise `KeyError`, same fail-loud semantic as single-tenant.
+`check_permission_multi_tenant(identity, action, *, policy)` parses the identity, takes the policy of its tenant (the claimed one, or `default_tenant`), and decides by the role that the identity has there. A tenant that the file does not define means deny, and so does an identity without a claim if there is no default. Unknown actions raise `KeyError`, same fail-loud semantic as single-tenant.
 
-**An honest caveat about `cross_tenant_admin_role`.** The field's *intended* full semantic (the v1.0 target) is: an identity holding this role in its assigned **home** tenant is also granted admin in **all other** tenants. The full semantic requires re-resolving the identity's home tenant from a server-side claim *independently* of the target tenant — and that re-resolution path depends on the v1.0 CLI/REST wiring that propagates an authenticated home-tenant claim separately. In v0.9.7 the decision function only ever sees **one** tenant (the claimed one). So with the field enabled, the block effectively degrades to "if the identity holds the escalation role *in the target tenant*, grant admin scope" — a slight in-tenant permissions widening, **not** true cross-tenant escalation. Most operators leave the field at the `DENY` default until v1.0 wires it properly. (Every escalation *decision* — granted or denied — emits the `RBAC_TENANT_BOUNDARY_CROSSED` audit event, added in v0.9.8 P1.5, so SIEM operators get a deterministic record of each attempted boundary crossing.)
+**`cross_tenant_admin_role` grants nothing yet.** It is reserved for people who look after several tenants: whoever holds the role in a **home** tenant would be an admin in **all others** too. For that, the decision function would have to know the home tenant apart from the tenant of the call, and nothing passes on such a claim. It only ever sees **one** tenant. So `admin` grants nothing more than `deny` does today, because whoever holds `admin` in that tenant may do everything there already. Its one effect is on the audit log: each time the tenant's own policy denies a call, the event `RBAC_TENANT_BOUNDARY_CROSSED` is written, always with the outcome `failure`. Leave the field at its default.
 
-### What's wired (multi-tenant) — and what is not
+### What's wired (multi-tenant), and what is not
 
-This is the part to be precise about. The v0.9.7 multi-tenant scope, per the `multi_tenant.py` module docstring, is **data + decision only**:
+Point `EVIDENTIA_RBAC_POLICY_FILE` at a file with a `tenants:` key. The CLI and the API both load it and decide by tenant, in the same places as with a single-tenant policy.
 
-**Ships now:** the `TenantRBACPolicy` model, the `check_permission_multi_tenant` decision helper, the `load_multi_tenant_policy_from_file` loader, and the `resolve_tenant_from_identity` / `validate_tenant_id` parse helpers. An operator can model multi-tenant authorization in YAML and call the decision function from custom code today.
+- **The CLI** takes the tenant from the `@@` claim in the identity, from `--rbac-tenant`, or from `EVIDENTIA_RBAC_TENANT`, which the flag overrides. It believes what it is told, as it does with the identity. If the claim names a different tenant than the flag or the variable, a command that checks a role stops with exit code 77. Without an identity, the flag and the variable have no effect.
+- **The API** takes it from the `@@` claim in the name of the authenticated caller, which comes from an `AuthProvider` or from [a login of your own](#a-login-of-your-own). A client cannot claim a tenant with a header.
+- **Whoever names no tenant** belongs to `default_tenant`, and is refused if there is none. That includes the API token and every caller without a name.
 
-**Deferred to v0.11+ (roadmap, not shipped):**
+**A tenant decides the role, not which records it applies to.** All tenants share the same stores, so whoever may read in one tenant also reads what people in another one wrote. Only the release cadence commands and routes keep their evidence apart, under `tenants/<tenant>/` in the evidence store. This is a known limit, and v1.0 will still have it. To separate the data of two organizations, run a server for each, with store directories of its own.
 
-- **CLI integration** — a `--rbac-tenant` global flag and tenant-aware policy-loader auto-detection in the CLI lifecycle.
-- **FastAPI integration** — tenant-claim extraction from the `AuthProvider` result + per-request tenant-policy resolution.
-- **The full cross-tenant escalation semantic** — independent home-tenant claim propagation (see the caveat above).
-- **Tenant-scoped storage paths** — one POA&M / evidence store per tenant.
+**Not shipped**, and on the [roadmap](../6-project/roadmap.md) for a time after v1.0:
 
-In other words: the multi-tenant *decision logic* is real, frozen, and tested, but you cannot today flip a CLI flag or a REST header and have Evidentia transparently enforce multi-tenant boundaries end-to-end. That wiring is the v1.0/v0.11+ work, intentionally deferred until walk-through-driven validation. Treat multi-tenancy as a building block you can compose against, not a turnkey deployment mode.
+- **A tenant claim for the API token.** Its name is always `local-operator`.
+- **Admin rights across tenants**, which `cross_tenant_admin_role` is reserved for.
+- **Separate stores per tenant**, beyond release cadence.
 
 ## Related reading
 
 - [Evidence integrity](evidence-integrity.md) — the CIMD scope layer (MCP-client tool gating), which complements RBAC's identity→role gating.
-- [Frozen surfaces and stability](frozen-surfaces-and-stability.md) — which RBAC symbols are frozen versus the wiring roadmap.
+- [Frozen surfaces and stability](frozen-surfaces-and-stability.md): what a frozen surface promises, the RBAC entry points included.
 - [Architecture](architecture.md) — where authorization sits relative to the rest of the pipeline.
 - [`6-project/api-stability.md`](../6-project/api-stability.md) — the frozen RBAC library entry points + env-var contract.
-- [`6-project/roadmap.md`](../6-project/roadmap.md) — the v0.11+ CLI/REST wiring direction.
+- [`6-project/roadmap.md`](../6-project/roadmap.md): what is still planned for multi-tenant RBAC.

@@ -35,6 +35,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from evidentia_core._python_support import missing_release
 from evidentia_core.models.common import (
     ControlMapping,
     OLIRRelationship,
@@ -161,7 +162,8 @@ def _load_ocsf() -> Any:
         from py_ocsf_models.objects.resource_details import ResourceDetails
     except ImportError as exc:  # pragma: no cover - exercised only without the extra
         raise OCSFMappingError(
-            "OCSF mapping needs the optional 'ocsf' extra. Install it with: pip install 'evidentia-core[ocsf]'."
+            missing_release("py-ocsf-models")
+            or "OCSF mapping needs the optional 'ocsf' extra. Install it with: pip install 'evidentia-core[ocsf]'."
         ) from exc
 
     return SimpleNamespace(

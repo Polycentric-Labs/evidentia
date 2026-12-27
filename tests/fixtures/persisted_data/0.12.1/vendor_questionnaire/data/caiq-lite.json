@@ -1,0 +1,54 @@
+{
+  "id": "04efce9f-b57b-41a8-9c92-74a500f66566",
+  "format": "caiq-lite",
+  "title": "CAIQ-Lite Vendor Due-Diligence Questionnaire — Example Vendor 1",
+  "generated_at": "2026-08-17T12:00:04.123456Z",
+  "vendor": {
+    "vendor_id": "e5643972-1a1c-48c5-8af8-ea25f914ff93",
+    "vendor_name": "Example Vendor 1",
+    "vendor_type": "saas",
+    "criticality_tier": "critical",
+    "relationship_owner": "owner@example.com",
+    "contract_start_date": "2026-01-01",
+    "contract_end_date": "2027-12-31",
+    "region": "Example region",
+    "regulatory_classification": [
+      "custody",
+      "clearing",
+      "model",
+      "data_processor",
+      "critical_third_party"
+    ],
+    "fourth_party_count": 1,
+    "fourth_party_names": [
+      "Example Subprocessor"
+    ]
+  },
+  "questions": [
+    {
+      "id": "CAIQ-AAC-01",
+      "domain": "Audit Assurance & Compliance",
+      "question_text": "Do you provide independent third-party audit reports (SOC 2 Type II, ISO 27001, PCI DSS, FedRAMP, or equivalent) covering the services you provide?",
+      "response_options": [
+        "Yes",
+        "No",
+        "Partial"
+      ],
+      "notes": "Adapted from CAIQ AAC-01.",
+      "vendor_response": "Yes"
+    },
+    {
+      "id": "CAIQ-AAC-02",
+      "domain": "Audit Assurance & Compliance",
+      "question_text": "Do you map your security controls to industry frameworks (NIST 800-53, ISO 27001, CSA CCM)?",
+      "response_options": [
+        "Yes",
+        "No"
+      ],
+      "notes": "Adapted from CAIQ AAC-02.",
+      "vendor_response": "Yes"
+    }
+  ],
+  "licensing_attribution": "CAIQ question content adapted from the Cloud Security Alliance (CSA) Consensus Assessments Initiative Questionnaire (CAIQ) v4.0.3, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Original publication: https://cloudsecurityalliance.org/research/cloud-controls-matrix/. The Evidentia caiq-lite template is a representative subset (~25 questions across the 17 CAIQ control domains); operators wanting the full 245-question CAIQ should download from CSA + use the planned `--from-template` BYO ingestion path.",
+  "evidentia_version": "0.12.1"
+}

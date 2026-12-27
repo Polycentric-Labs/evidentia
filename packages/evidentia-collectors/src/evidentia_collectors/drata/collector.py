@@ -8,10 +8,9 @@ walkthrough + credential handling protocol.
 
 Mirrors the v0.7.9 P0.4 first-slice Vanta collector pattern
 (typed exception hierarchy, ECS-structured logging, BLIND_SPOTS
-list, defensive field-shape parsing). Drata's vendor-inventory
-surface lives at ``/public/v1/vendors`` (vs Vanta's ``/v1/vendors``)
-but the cursor-based pagination + bearer-token auth contract is
-shape-compatible.
+list, defensive field-shape parsing). Drata's vendor list is at
+``/public/v2/vendors``. As at Vanta, a bearer token opens it and a
+cursor leads from page to page.
 
 v0.7.9 P0.4 second slice ships vendor-inventory only. Subsequent
 slices add Drata control-test pulls + ongoing-monitoring posture
@@ -49,6 +48,8 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._vendor_risk import Ratings, read_ratings, warn_about_unread
 from evidentia_collectors.drata.mapping import (
     VENDOR_HIGH_RISK_MAPPINGS,
     VENDOR_INVENTORY_MAPPINGS,
@@ -73,13 +74,54 @@ DEFAULT_BASE_URL = "https://public-api.drata.com"
 # response.
 DEFAULT_MAX_VENDORS = 2000
 
-# Per-page count for paginated endpoints. Drata's documented
-# upper-bound is 100; the collector requests this to minimize
-# request count.
+# Per-page count for paginated endpoints. Drata sends 50 entries
+# to a request that names no number, and allows up to 500.
 DEFAULT_PAGE_SIZE = 100
 
 # Connect + read timeout (seconds).
 DEFAULT_TIMEOUT_SECONDS = 30.0
+
+# Where an answer keeps its paging details. Drata documents the first block and
+# the first cursor. The others are names that a reshaped answer may use.
+_PAGING_BLOCKS = ("pagination", "pageInfo", "page_info")
+_CURSOR_FIELDS = ("cursor", "nextPageToken", "next_page_token", "endCursor", "end_cursor")
+
+# Where a vendor record may state a risk level. Drata documents the first two
+# fields: its console shows them as residual risk and as inherent risk. The
+# others are names that reshaped or exported records use.
+_RISK_LEVEL_FIELDS = (
+    "risk",
+    "impactLevel",
+    "riskLevel",
+    "risk_level",
+    "riskTier",
+    "risk_tier",
+    "riskRating",
+    "risk_rating",
+    "riskClass",
+    "risk_class",
+    "severity",
+    "tier",
+)
+# Drata documents the first two blocks too. They name a level on a scale that
+# the customer may have defined, so not every name can be read.
+_RISK_BLOCKS = (
+    "inherentRiskLevel",
+    "residualRiskLevel",
+    "riskAssessment",
+    "risk_assessment",
+    "assessment",
+    "risk_summary",
+    "riskSummary",
+)
+_RISK_BLOCK_FIELDS = ("name", "level", "tier", "severity", "rating", "class")
+# The request asks Drata for the first two blocks by name. These ids come with
+# every answer.
+_RISK_BLOCK_IDS = {"inherentRiskLevel": "inherentRiskLevelId", "residualRiskLevel": "residualRiskLevelId"}
+_RISK_SCORE_FIELDS = ("inherentRisk", "residualRisk")
+
+_HIGH_RISK_LEVELS = frozenset({"HIGH", "MAJOR", "CRITICAL", "SEVERE"})
+_RISK_LEVELS = _HIGH_RISK_LEVELS | {"MODERATE", "MEDIUM", "LOW", "MINOR", "INSIGNIFICANT"}
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -120,7 +162,8 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "description": (
             "Drata's per-control test evidence (the SOC-2 / ISO-27001 "
             "readiness signal that drives most operators' Drata usage) "
-            "is exposed via /public/v1/controls but is NOT enumerated "
+            "is exposed via /public/v2/workspaces/{workspaceId}/"
+            "monitoring-tests but is NOT enumerated "
             "in the v0.7.9 P0.4 second slice. The collector ships "
             "vendor-inventory only; control test pull-in lands in a "
             "follow-up slice."
@@ -160,7 +203,9 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "fields, the collector keeps producing inventory "
             "evidence but specific field-derived signals (e.g., "
             "Drata's risk-level flag → high-risk-finding upgrade) "
-            "may not trigger until the parser is updated."
+            "may not trigger until the parser is updated. The run "
+            "then carries a warning with the number of vendors "
+            "whose risk level it could not read."
         ),
     },
 ]
@@ -224,26 +269,26 @@ class DrataCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, **params: Any) -> list[dict[str, Any]]:
-        """Pull a paginated endpoint to its natural end (or hard cap).
+    def _paginate(self, path: str, record: RunRecord, out: list[Any], **params: Any) -> None:
+        """Pull a paginated endpoint into ``out``, to its natural end or the hard cap.
 
-        Drata uses cursor-based pagination — responses carry a
-        ``nextPageToken`` field at the top level (not nested in a
-        page-info object like Vanta). We follow the cursor until
-        either the API runs out OR the hard cap is hit.
-
-        Defensive: missing pagination metadata is treated as
-        end-of-results rather than an error. Also accepts
-        Vanta-style ``pageInfo`` shape as a fallback for forward
-        compatibility if Drata adopts the same convention.
+        Drata uses cursor-based pagination: ``data`` holds the list, and
+        ``cursor`` in ``pagination`` asks for the next page. It is null on
+        the last one. Paging details in another known place count too, and
+        a response without any is the last page. Stopping for any other
+        reason goes into ``record``, and so does a reported total above
+        what was read. An error leaves the pages before it in ``out``.
         """
-        out: list[dict[str, Any]] = []
         cursor: str | None = None
+        total: object = None
         while True:
             page_params = dict(params)
-            page_params.setdefault("pageSize", DEFAULT_PAGE_SIZE)
+            page_params.setdefault("size", DEFAULT_PAGE_SIZE)
             if cursor:
-                page_params["pageToken"] = cursor
+                page_params["cursor"] = cursor
+            else:
+                # Drata reports the total only on the first page.
+                page_params["includeTotalCount"] = True
             data = self._get(path, **page_params)
             # v0.7.9 P0.4 Continuous H-2: explicit-key priority order
             # rather than `or`-fall-through. Falsy `[]` (legitimate
@@ -257,28 +302,29 @@ class DrataCollector(BaseSaaSCollector):
             elif "vendors" in data and isinstance(data["vendors"], list):
                 results = data["vendors"]
             else:
-                results = []
-            out.extend(r for r in results if isinstance(r, dict))
-            if len(out) >= self._max_vendors:
-                out = out[: self._max_vendors]
-                break
-            # Drata top-level cursor field
-            next_cursor = data.get("nextPageToken") or data.get("next_page_token")
-            # Fallback to Vanta-style nested pageInfo for forward
-            # compatibility (no harm if Drata never emits it).
+                record.error(f"vendors: GET {path} answered without a vendor list this collector knows")
+                return
+            out.extend(results)
+            paging: Any = next((data[block] for block in _PAGING_BLOCKS if data.get(block)), {})
+            # A block without a cursor field belongs to a way of paging that is not followed here.
+            known = isinstance(paging, dict) and (not paging or any(field in paging for field in _CURSOR_FIELDS))
+            details = {**data, **paging} if known else data
+            next_cursor = next((details[field] for field in _CURSOR_FIELDS if details.get(field)), None)
+            total = details.get("totalCount") or details.get("total") or total
+            if record.reached("max_vendors", self._max_vendors, len(out), more=bool(next_cursor), what="vendors"):
+                del out[self._max_vendors :]
+                return
+            if not known:
+                record.error("vendors: Drata sent paging details in an unknown form, so any next page was not read")
+                return
             if not next_cursor:
-                page_info = data.get("pageInfo") or data.get("page_info") or {}
-                if isinstance(page_info, dict):
-                    next_cursor = page_info.get("endCursor") or page_info.get("end_cursor")
-            if not next_cursor or not isinstance(next_cursor, str):
-                break
-            if cursor is not None and next_cursor == cursor:
-                # Stuck-cursor guard (v0.7.9 P0.4 Continuous H-1):
-                # same cursor twice → stop instead of looping to
-                # max_vendors.
-                break
+                record.expect(total, len(out), "vendors")
+                return
+            if not isinstance(next_cursor, str) or next_cursor == cursor:
+                # Following a repeated cursor would loop forever.
+                record.error("vendors: Drata offered a next page without a usable cursor, so it was not read")
+                return
             cursor = next_cursor
-        return out
 
     # ── public collect API ─────────────────────────────────────────
 
@@ -307,30 +353,30 @@ class DrataCollector(BaseSaaSCollector):
             evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
         )
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
-        scanned = 0
+        record = RunRecord()
+        record.warn("not read by this collector: control tests, ongoing monitoring events")
+        rows: list[Any] = []
         try:
-            vendors = self._paginate("/public/v1/vendors")
-            scanned = len(vendors)
-            for v in vendors:
-                findings.extend(self._vendor_to_findings(v, context))
-        except DrataAuthError:
+            self._paginate("/public/v2/vendors", record, rows, **{"expand[]": list(_RISK_BLOCK_IDS)})
+        except (DrataAuthError, DrataConnectionError, DrataQueryError) as exc:
+            # A token that is refused at once is fatal. Later on, an error only
+            # ends the list: the vendors read before it stay.
+            fatal = isinstance(exc, DrataAuthError) and not rows
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message="Drata authentication failed",
-                evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
-            )
-            raise
-        except (DrataConnectionError, DrataQueryError) as exc:
-            errors.append(f"vendors: {exc}")
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=f"Drata vendor collection failed: {exc!r}",
+                message=("Drata authentication failed" if fatal else f"Drata vendor collection failed: {exc!r}"),
                 evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
                 error={"type": type(exc).__name__, "message": str(exc)},
             )
+            if fatal:
+                raise
+            record.error(f"vendors: {exc}")
+        vendors = record.objects(rows, "vendors")
+        scanned = len(vendors)
+        for v in vendors:
+            findings.extend(self._vendor_to_findings(v, context))
+        warn_about_unread([(self._vendor_name(v), self._ratings(v)) for v in vendors], record)
 
         manifest = CollectionManifest(
             run_id=run_id,
@@ -349,20 +395,14 @@ class DrataCollector(BaseSaaSCollector):
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                "control_tests",  # P0.4 follow-up slice
-                "ongoing_monitoring_events",  # P0.4 follow-up slice
-            ],
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         # v0.7.12 P3 closure of v0.7.9 M-3: drop over-defensive
         # contextlib.suppress wrapping on the audit logger.
         _log.info(
             action=EventAction.COLLECT_COMPLETED,
-            outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.UNKNOWN),
+            outcome=(EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.UNKNOWN),
             message=(f"Drata collection finished: {len(findings)} finding(s) across {scanned} vendor(s)"),
             evidentia={
                 "run_id": run_id,
@@ -376,6 +416,10 @@ class DrataCollector(BaseSaaSCollector):
 
     # ── per-vendor mapping ─────────────────────────────────────────
 
+    @staticmethod
+    def _vendor_name(vendor: dict[str, Any]) -> str:
+        return str(vendor.get("name") or vendor.get("displayName") or vendor.get("vendorName") or "unknown")
+
     def _vendor_to_findings(self, vendor: dict[str, Any], context: CollectionContext) -> list[SecurityFinding]:
         """Project a Drata vendor JSON dict into one or more findings.
 
@@ -385,7 +429,7 @@ class DrataCollector(BaseSaaSCollector):
         MEDIUM severity calling for operator review.
         """
         vendor_id = str(vendor.get("id") or vendor.get("vendorId") or vendor.get("uuid") or "unknown")
-        vendor_name = str(vendor.get("name") or vendor.get("displayName") or vendor.get("vendorName") or "unknown")
+        vendor_name = self._vendor_name(vendor)
         out: list[SecurityFinding] = [
             SecurityFinding(
                 title=f"Drata vendor inventoried: {vendor_name}",
@@ -419,8 +463,8 @@ class DrataCollector(BaseSaaSCollector):
                     title=(f"Drata-flagged high-risk vendor: {vendor_name}"),
                     description=(
                         f"Vendor {vendor_name!r} (Drata id: "
-                        f"{vendor_id}) carries a HIGH or CRITICAL "
-                        "risk-level flag in the operator's Drata "
+                        f"{vendor_id}) carries a HIGH, MAJOR or "
+                        "CRITICAL risk level in the operator's Drata "
                         "register. Recommended action: review "
                         "Drata's underlying assessment + confirm "
                         "ongoing-monitoring cadence in the v0.7.9 "
@@ -430,7 +474,7 @@ class DrataCollector(BaseSaaSCollector):
                     ),
                     severity=Severity.MEDIUM,
                     status=FindingStatus.ACTIVE,
-                    # v0.10.0: Drata's HIGH/CRITICAL risk-level flag
+                    # v0.10.0: a high risk level in Drata
                     # is a failed vendor-risk-tier check pending
                     # operator review per OCC 2013-29 §III.A.4.
                     compliance_status=ComplianceStatus.FAIL,
@@ -445,62 +489,35 @@ class DrataCollector(BaseSaaSCollector):
             )
         return out
 
-    @staticmethod
-    def _is_high_risk(vendor: dict[str, Any]) -> bool:
-        """Best-effort high-risk detection across documented + de-facto
-        Drata vendor-record field shapes.
+    @classmethod
+    def _is_high_risk(cls, vendor: dict[str, Any]) -> bool:
+        """Say whether any risk rating in the record is a high one."""
+        return not _HIGH_RISK_LEVELS.isdisjoint(cls._ratings(vendor).values())
 
-        Defensive: returns False on any unrecognised shape rather
-        than raising. Operators relying on the high-risk signal
-        should verify against their Drata UI; the BLIND_SPOTS list
-        documents the field-shape uncertainty.
+    @staticmethod
+    def _ratings(vendor: dict[str, Any]) -> Ratings:
+        """Return every risk rating in the record.
+
+        ``UNSCORED`` gives no level: Drata sends it when nobody rated the
+        vendor. ``NONE`` gives none either, because Drata does not document
+        whether it stands for no risk or for no entry.
         """
-        # Drata's API has used `riskLevel` + `risk_level` in published
-        # versions; older releases used `riskTier`. Accept any.
-        #
-        # v0.7.13 P3 L-2: extended the documented surface to also
-        # cover `severity`, `tier`, `risk` (bare), `riskRating`,
-        # `risk_rating`, `riskClass`, `risk_class`.
-        for key in (
-            "riskLevel",
-            "risk_level",
-            "riskTier",
-            "risk_tier",
-            "riskRating",
-            "risk_rating",
-            "riskClass",
-            "risk_class",
-            "severity",
-            "tier",
-            "risk",
-        ):
-            value = vendor.get(key)
-            if isinstance(value, str) and value.upper() in ("HIGH", "CRITICAL", "SEVERE"):
-                return True
-        # Some Drata exports nest risk under a `riskAssessment` block.
-        # v0.7.13 P3 L-2: also probe `assessment` / `risk_summary`
-        # nested blocks under the same set of inner keys.
-        for outer in (
-            "riskAssessment",
-            "risk_assessment",
-            "assessment",
-            "risk_summary",
-            "riskSummary",
-        ):
-            block = vendor.get(outer)
-            if isinstance(block, dict):
-                for key in ("level", "tier", "severity", "rating", "class"):
-                    value = block.get(key)
-                    if isinstance(value, str) and value.upper() in ("HIGH", "CRITICAL", "SEVERE"):
-                        return True
-        # Drata also sometimes uses `inherentRisk` or `residualRisk`
-        # numeric fields on a 1-5 / 1-25 scale; treat 4+ on a 5-scale
-        # OR 16+ on a 25-scale as HIGH.
-        for key in ("inherentRisk", "residualRisk"):
-            value = vendor.get(key)
-            if isinstance(value, int) and (
-                (value >= 4 and value <= 5)  # 1-5 scale
-                or (value >= 16 and value <= 25)  # 1-25 scale
-            ):
-                return True
-        return False
+        # An id without its block says that there is a level, but not which one.
+        ids = [level_id for block, level_id in _RISK_BLOCK_IDS.items() if not vendor.get(block)]
+        fields = (*_RISK_LEVEL_FIELDS, *_RISK_BLOCKS, *ids, *_RISK_SCORE_FIELDS)
+        ratings = read_ratings(vendor, fields, _RISK_BLOCK_FIELDS, _RISK_LEVELS)
+        for field in _RISK_SCORE_FIELDS:
+            score = vendor.get(field)
+            if level := _score_level(score):
+                ratings[f"{field}: {score}"] = level
+        return ratings
+
+
+def _score_level(score: object) -> str | None:
+    """Read a risk score on a scale from 1 to 5 or from 1 to 25 as HIGH or LOW.
+
+    The record does not say which of the two scales it is.
+    """
+    if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 25:
+        return None
+    return "HIGH" if score in (4, 5) or score >= 16 else "LOW"

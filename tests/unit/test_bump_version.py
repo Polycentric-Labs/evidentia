@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from packaging.specifiers import SpecifierSet
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUMP_SCRIPT_PATH = REPO_ROOT / "scripts" / "bump_version.py"
@@ -158,6 +159,63 @@ class TestBumpPinRange:
         """
         _, tgt = bump.bump_pin_range(current, target, self.PKGS)
         assert tgt == expected_target_pin
+
+    @pytest.mark.parametrize(
+        ("current", "target", "before", "after"),
+        [
+            ("0.13.3", "0.14.0rc1", ">=0.13.3,<0.14.0", ">=0.14.0rc1,<0.15.0"),
+            ("0.14.0rc1", "0.14.0rc2", ">=0.14.0rc1,<0.15.0", ">=0.14.0rc2,<0.15.0"),
+            ("0.14.1", "1.0.0rc1", ">=0.14.1,<0.15.0", ">=1.0.0rc1,<1.1.0"),
+            ("1.0.0rc2", "1.0.0", ">=1.0.0rc2,<1.1.0", ">=1.0.0,<1.1.0"),
+            ("1.0.1", "1.1.0rc1", ">=1.0.1,<1.1.0", ">=1.1.0rc1,<1.2.0"),
+        ],
+    )
+    def test_candidate_and_major_pins_move(self, bump: Any, current: str, target: str, before: str, after: str) -> None:
+        """A pin written for a candidate has to be found again by the next bump."""
+        pattern, replacement = bump.bump_pin_range(current, target, self.PKGS)
+        for name in ("evidentia-core", "evidentia-core[worm-s3]"):
+            assert re.fullmatch(pattern, name + before)
+            assert re.sub(pattern, replacement, name + before) == name + after
+
+    @pytest.mark.parametrize(
+        ("target", "by_default", "with_pre_releases"),
+        [
+            (
+                "1.0.0rc2",
+                ["1.0.0rc2", "1.0.0rc3", "1.0.0", "1.0.1rc1", "1.0.1"],
+                ["1.0.0rc2", "1.0.0rc3", "1.0.0", "1.0.1rc1", "1.0.1"],
+            ),
+            ("1.0.0", ["1.0.0", "1.0.1"], ["1.0.0", "1.0.1rc1", "1.0.1"]),
+        ],
+    )
+    def test_a_final_release_takes_a_later_candidate_only_when_pre_releases_are_allowed(
+        self, bump: Any, target: str, by_default: list[str], with_pre_releases: list[str]
+    ) -> None:
+        """The candidates of 1.0.0 are outside its range, but 1.0.1rc1 is inside: the installer decides.
+
+        ``filter`` without an option chooses like pip and uv without an option.
+        """
+        _, pin = bump.bump_pin_range("1.0.0rc1", target, self.PKGS)
+        siblings = ["0.14.1", "1.0.0rc1", "1.0.0rc2", "1.0.0rc3", "1.0.0", "1.0.1rc1", "1.0.1", "1.1.0rc1", "1.1.0"]
+        in_range = SpecifierSet(pin.removeprefix(r"\g<name>"))
+        assert list(in_range.filter(siblings)) == by_default
+        assert [version for version in siblings if in_range.contains(version, prereleases=True)] == with_pre_releases
+
+
+class TestDetectCurrentVersion:
+    @pytest.mark.parametrize("version", ["0.13.3", "0.14.0rc1", "1.0.0rc12", "1.0.0"])
+    def test_reads_finals_and_candidates(self, bump: Any, chdir_tmp: Path, version: str) -> None:
+        core = chdir_tmp / "packages" / "evidentia-core"
+        core.mkdir(parents=True)
+        (core / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n', encoding="utf-8")
+        assert bump.detect_current_version() == version
+
+    def test_refuses_another_spelling(self, bump: Any, chdir_tmp: Path) -> None:
+        core = chdir_tmp / "packages" / "evidentia-core"
+        core.mkdir(parents=True)
+        (core / "pyproject.toml").write_text('[project]\nversion = "1.0.0-rc.1"\n', encoding="utf-8")
+        with pytest.raises(SystemExit, match=r"evidentia-core/pyproject\.toml: '1\.0\.0-rc\.1' is not a version"):
+            bump.detect_current_version()
 
 
 class TestBuilderBaseImage:
@@ -319,6 +377,26 @@ class TestReplacementsForKind:
         assert "**v0.10.7 (2026-05-29)**" in out
         assert "**v0.10.6 (2026-05-27)**" in out
 
+    @pytest.mark.parametrize(
+        ("kind", "text"),
+        [
+            ("python_version", 'version = "1.0.0rc1"\n'),
+            ("python_version", 'min_version = "1.0.0"\n'),
+            ("json_version", '"version": "1.0.0rc1"'),
+            ("pip_extra_pin", "evidentia[gui]==1.0.0rc1\n"),
+            ("pip_extra_pin", "evidentia[gui]==1.0.0-rc.1\n"),
+            ("cff_version", "version: 1.0.0rc1\n"),
+            ("cff_version", "version: 1.0.0-rc.1\n"),
+            ("cff_version", "version: 1.0.0.post1\n"),
+            ("cff_version", "cff-version: 1.0.0\n"),
+            ("readme_container_tag", "ghcr.io/polycentric-labs/evidentia:v1.0.0rc1 "),
+            ("readme_container_tag", "ghcr.io/polycentric-labs/evidentia:v1.0.0-RC.1 "),
+        ],
+    )
+    def test_a_final_is_not_found_inside_its_candidate_or_another_field(self, bump: Any, kind: str, text: str) -> None:
+        pairs = bump.replacements_for_kind(kind, "1.0.0", "1.0.1", packages=[], bump_date="2027-01-01")
+        assert _apply(pairs, text) == (text, 0)
+
     def test_unknown_kind_exits(self, bump: Any) -> None:
         with pytest.raises(SystemExit):
             bump.replacements_for_kind("nonsense_kind", "0.10.7", "0.10.8", packages=self.PKGS, bump_date="2026-05-29")
@@ -435,6 +513,19 @@ class TestForceSetAnchorLine:
         line, n = bump.force_set_anchor_line("image: ghcr.io/x/evidentia:v0.10.6\n", "0.10.8")
         assert n == 1
         assert line == "image: ghcr.io/x/evidentia:v0.10.8\n"
+
+    @pytest.mark.parametrize(
+        ("before", "target", "after"),
+        [
+            ("Latest patch: v0.14.1 (x)\n", "1.0.0", "Latest patch: v1.0.0 (x)\n"),
+            ("Latest patch: v1.0.0 (x)\n", "1.0.1", "Latest patch: v1.0.1 (x)\n"),
+            ("evidentia-1.0.1-py3-none-any.whl\n", "1.1.0", "evidentia-1.1.0-py3-none-any.whl\n"),
+            ("evidentia:v1.0.0rc1\n", "1.0.0", "evidentia:v1.0.0\n"),
+            ("evidentia:v1.0.0-rc.1\n", "1.0.0", "evidentia:v1.0.0\n"),
+        ],
+    )
+    def test_force_sets_one_dot_x_and_candidates(self, bump: Any, before: str, target: str, after: str) -> None:
+        assert bump.force_set_anchor_line(before, target) == (after, 1)
 
     def test_no_version_literal_reports_zero(self, bump: Any) -> None:
         """A line with no project-version literal yields 0 subs (the caller

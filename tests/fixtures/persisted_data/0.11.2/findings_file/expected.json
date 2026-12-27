@@ -1,0 +1,249 @@
+[
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:01.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {
+    "severity": [
+     "high"
+    ]
+   },
+   "pagination_context": {
+    "continuation_token": "example-page",
+    "is_complete": false,
+    "page_number": 1,
+    "page_size": 50,
+    "total_pages": 2
+   },
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "fail",
+  "control_mappings": [
+   {
+    "control_id": "EX-1",
+    "control_title": "Example control 1",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "equivalent-to"
+   },
+   {
+    "control_id": "EX-2",
+    "control_title": "Example control 2",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "equal-to"
+   },
+   {
+    "control_id": "EX-3",
+    "control_title": "Example control 3",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "subset-of"
+   },
+   {
+    "control_id": "EX-4",
+    "control_title": "Example control 4",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "superset-of"
+   },
+   {
+    "control_id": "EX-5",
+    "control_title": "Example control 5",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "intersects-with"
+   },
+   {
+    "control_id": "EX-6",
+    "control_title": "Example control 6",
+    "framework": "example-baseline",
+    "justification": "Prüfung abgeschlossen, 確認済み.",
+    "relationship": "related-to"
+   }
+  ],
+  "description": "Prüfung abgeschlossen, 確認済み.",
+  "first_observed": "2026-08-17T12:00:03.123456Z",
+  "id": "5ec632c2-05dd-535a-8066-b9964003a035",
+  "last_observed": "2026-08-17T12:00:04.123456Z",
+  "raw_data": {
+   "example": [
+    1,
+    2.5,
+    null,
+    true,
+    "Prüfung abgeschlossen, 確認済み."
+   ]
+  },
+  "remediation": "Example fix.",
+  "resolved_at": "2026-08-03T00:00:00Z",
+  "resource_account": "example-account",
+  "resource_id": "example-resource",
+  "resource_region": "example-region",
+  "resource_type": "example-database",
+  "severity": "high",
+  "source_finding_id": "example-1",
+  "source_system": "example-system",
+  "status": "resolved",
+  "title": "Example finding 2"
+ },
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:05.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {},
+   "pagination_context": null,
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "pass",
+  "control_mappings": [],
+  "description": "An invented finding.",
+  "first_observed": "2026-08-17T12:00:06.123456Z",
+  "id": "0a7e6dd8-b805-4592-86a4-1e0e36a422f6",
+  "last_observed": "2026-08-17T12:00:07.123456Z",
+  "raw_data": null,
+  "remediation": null,
+  "resolved_at": null,
+  "resource_account": null,
+  "resource_id": null,
+  "resource_region": null,
+  "resource_type": null,
+  "severity": "critical",
+  "source_finding_id": null,
+  "source_system": "example-system",
+  "status": "active",
+  "title": "Example finding 1"
+ },
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:08.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {},
+   "pagination_context": null,
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "fail",
+  "control_mappings": [],
+  "description": "An invented finding.",
+  "first_observed": "2026-08-17T12:00:09.123456Z",
+  "id": "3c2522b4-9e80-4463-8068-d8cdcfc7b428",
+  "last_observed": "2026-08-17T12:00:10.123456Z",
+  "raw_data": null,
+  "remediation": null,
+  "resolved_at": null,
+  "resource_account": null,
+  "resource_id": null,
+  "resource_region": null,
+  "resource_type": null,
+  "severity": "high",
+  "source_finding_id": null,
+  "source_system": "example-system",
+  "status": "resolved",
+  "title": "Example finding 2"
+ },
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:11.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {},
+   "pagination_context": null,
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "warning",
+  "control_mappings": [],
+  "description": "An invented finding.",
+  "first_observed": "2026-08-17T12:00:12.123456Z",
+  "id": "bada4614-2fbd-47d5-bf9e-2d7a95714fe2",
+  "last_observed": "2026-08-17T12:00:13.123456Z",
+  "raw_data": null,
+  "remediation": null,
+  "resolved_at": null,
+  "resource_account": null,
+  "resource_id": null,
+  "resource_region": null,
+  "resource_type": null,
+  "severity": "medium",
+  "source_finding_id": null,
+  "source_system": "example-system",
+  "status": "suppressed",
+  "title": "Example finding 3"
+ },
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:14.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {},
+   "pagination_context": null,
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "not_applicable",
+  "control_mappings": [],
+  "description": "An invented finding.",
+  "first_observed": "2026-08-17T12:00:15.123456Z",
+  "id": "5d0c9400-dc80-4ef8-a90f-e235f69bf2e7",
+  "last_observed": "2026-08-17T12:00:16.123456Z",
+  "raw_data": null,
+  "remediation": null,
+  "resolved_at": null,
+  "resource_account": null,
+  "resource_id": null,
+  "resource_region": null,
+  "resource_type": null,
+  "severity": "low",
+  "source_finding_id": null,
+  "source_system": "example-system",
+  "status": "active",
+  "title": "Example finding 4"
+ },
+ {
+  "collection_context": {
+   "collected_at": "2026-08-17T12:00:17.123456Z",
+   "collector_id": "example-collector",
+   "collector_version": "1.0.0",
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.11.2",
+   "filter_applied": {},
+   "pagination_context": null,
+   "run_id": "01J00000000000000000000001",
+   "source_system_id": "example-system"
+  },
+  "compliance_status": "unknown",
+  "control_mappings": [],
+  "description": "An invented finding.",
+  "first_observed": "2026-08-17T12:00:18.123456Z",
+  "id": "ce1691f2-0cb6-40f7-9c62-4271b3d2888f",
+  "last_observed": "2026-08-17T12:00:19.123456Z",
+  "raw_data": null,
+  "remediation": null,
+  "resolved_at": null,
+  "resource_account": null,
+  "resource_id": null,
+  "resource_region": null,
+  "resource_type": null,
+  "severity": "informational",
+  "source_finding_id": null,
+  "source_system": "example-system",
+  "status": "resolved",
+  "title": "Example finding 5"
+ }
+]

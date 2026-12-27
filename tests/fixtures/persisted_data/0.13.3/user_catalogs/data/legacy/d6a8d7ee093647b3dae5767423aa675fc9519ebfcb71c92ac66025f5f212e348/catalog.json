@@ -1,0 +1,34 @@
+{
+  "framework_name": "Example catalog",
+  "version": "1.0",
+  "source": "https://example.com/example-vulnerabilities",
+  "category": "vulnerability",
+  "vulnerabilities": [
+    {
+      "cve_id": "CVE-2026-0001",
+      "vendor": "Example Corp",
+      "product": "Example product",
+      "vulnerability_name": "Example weakness",
+      "description": "An invented vulnerability. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+      "cwe_ids": [
+        "CWE-287"
+      ],
+      "cvss_v3_score": 9.8,
+      "cvss_v4_score": 9.3,
+      "date_published": "2026-07-01",
+      "date_added": "2026-07-02",
+      "known_ransomware_use": true,
+      "required_action": "Install the update.",
+      "due_date": "2026-07-23",
+      "references": [
+        "https://example.com/vulnerability"
+      ]
+    }
+  ],
+  "tier": "B",
+  "license_required": true,
+  "license_terms": "Example terms",
+  "license_url": "https://example.com/license",
+  "placeholder": true,
+  "framework_id": "example-vulnerabilities"
+}

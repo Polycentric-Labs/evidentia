@@ -25,6 +25,7 @@ v0.7.0 enterprise-grade refactor (checklist items B3, B10, H5, H6, H9):
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +54,7 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord, listed
 from evidentia_collectors.aws.mapping import (
     map_config_rule_to_control_mappings,
     map_security_hub_control_to_control_mappings,
@@ -66,6 +68,12 @@ _log = get_logger("evidentia.collectors.aws")
 
 COLLECTOR_ID_CONFIG = "aws-config"
 COLLECTOR_ID_SECURITY_HUB = "aws-security-hub"
+
+DEFAULT_MAX_FINDINGS = 1000
+"""How many Security Hub findings one run reads unless told otherwise."""
+
+# The most names DescribeConfigRuleEvaluationStatus accepts.
+_MAX_RULES_PER_STATUS_CALL = 25
 
 
 class AwsCollectorError(Exception):
@@ -81,8 +89,9 @@ class AwsCollector:
     Usage::
 
         collector = AwsCollector(region="us-east-1")
-        findings = collector.collect_all()                  # v0.6 API
-        findings, manifest = collector.collect_all_v2()     # v0.7.0 enterprise
+        findings, manifest = collector.collect_all_v2()
+        if not manifest.is_complete:
+            print(manifest.incomplete_reason)
     """
 
     def __init__(
@@ -178,9 +187,21 @@ class AwsCollector:
         When ``context`` is None, the SecurityFinding default
         (synthetic-legacy) is used. v0.7.0 collectors should pass a
         real CollectionContext.
+
+        A list cannot say which rules gave no result. Use
+        :meth:`collect_all_v2`, whose manifest can.
         """
+        findings, _rule_counts = self._config_findings(context, RunRecord())
+        return findings
+
+    def _config_findings(
+        self, context: CollectionContext | None, record: RunRecord
+    ) -> tuple[list[SecurityFinding], list[CoverageCount]]:
+        """Return the findings and one count of rules for each result Config gave."""
         client = self._client("config")
         findings: list[SecurityFinding] = []
+        rules: defaultdict[str, list[str]] = defaultdict(list)
+        without_details: list[str] = []
 
         paginator = client.get_paginator("describe_compliance_by_config_rule")
         for page in paginator.paginate():
@@ -188,12 +209,70 @@ class AwsCollector:
                 if not isinstance(rule, dict):
                     continue
                 rule_name = str(rule.get("ConfigRuleName", ""))
-                compliance = rule.get("Compliance") or {}
-                if compliance.get("ComplianceType") != "NON_COMPLIANT":
+                result = str((rule.get("Compliance") or {}).get("ComplianceType") or "UNKNOWN")
+                rules[result].append(rule_name)
+                if result != "NON_COMPLIANT":
                     continue
-                findings.extend(self._config_rule_findings(client, rule_name, context))
+                rule_findings = self._config_rule_findings(client, rule_name, context)
+                if not rule_findings:
+                    without_details.append(rule_name)
+                findings.extend(rule_findings)
 
-        return findings
+        if not rules:
+            record.warn(f"aws-config: there is no rule in {self._region}, so AWS Config checked nothing there")
+        if without_details:
+            record.error(
+                f"aws-config: {len(without_details)} rule(s) are NON_COMPLIANT, but AWS Config listed no resource "
+                f"for them: {listed(without_details)}"
+            )
+        if "INSUFFICIENT_DATA" in rules:
+            self._explain_missing_results(client, rules["INSUFFICIENT_DATA"], record)
+        known = {"COMPLIANT", "NON_COMPLIANT", "INSUFFICIENT_DATA"}
+        if unknown := [name for result, names in rules.items() if result not in known for name in names]:
+            record.error(
+                f"aws-config: {len(unknown)} rule(s) came without a result that this collector knows: {listed(unknown)}"
+            )
+
+        return findings, [
+            CoverageCount(
+                resource_type=f"aws-config-rule-{result.lower().replace('_', '-')}",
+                scanned=len(names),
+                matched_filter=len(names) if result == "NON_COMPLIANT" else 0,
+                collected=len(names) - len(without_details) if result == "NON_COMPLIANT" else 0,
+            )
+            for result, names in rules.items()
+        ]
+
+    def _explain_missing_results(self, client: Any, names: list[str], record: RunRecord) -> None:
+        """Say whether rules without a result are a gap.
+
+        AWS Config answers INSUFFICIENT_DATA for a rule that never ran or that
+        fails, but also for one that ran and found nothing in its scope. Most
+        accounts have some of the last kind, and those hide nothing.
+        """
+        evaluated: set[str] = set()
+        try:
+            paginator = client.get_paginator("describe_config_rule_evaluation_status")
+            for start in range(0, len(names), _MAX_RULES_PER_STATUS_CALL):
+                for page in paginator.paginate(ConfigRuleNames=names[start : start + _MAX_RULES_PER_STATUS_CALL]):
+                    evaluated.update(
+                        str(status.get("ConfigRuleName"))
+                        for status in page.get("ConfigRulesEvaluationStatus", [])
+                        if _last_evaluation_succeeded(status)
+                    )
+        except Exception as e:
+            record.error(
+                f"aws-config: {len(names)} rule(s) have no result, and the reason is unknown because "
+                f"DescribeConfigRuleEvaluationStatus failed ({type(e).__name__}: {e}): {listed(names)}"
+            )
+            return
+        if silent := [name for name in names if name not in evaluated]:
+            record.error(
+                f"aws-config: {len(silent)} rule(s) have no result, and AWS Config does not report that their "
+                f"last run succeeded: {listed(silent)}"
+            )
+        if idle := [name for name in names if name in evaluated]:
+            record.warn(f"aws-config: {len(idle)} rule(s) ran and found nothing in their scope: {listed(idle)}")
 
     def _config_rule_findings(
         self,
@@ -258,32 +337,38 @@ class AwsCollector:
         self,
         *,
         workflow_status: list[str] | None = None,
-        max_findings: int = 1000,
+        max_findings: int = DEFAULT_MAX_FINDINGS,
         context: CollectionContext | None = None,
     ) -> list[SecurityFinding]:
-        """Return Security Hub findings as SecurityFinding objects."""
-        client = self._client("securityhub")
-        findings: list[SecurityFinding] = []
+        """Return at most ``max_findings`` Security Hub findings.
 
+        A list cannot say that it was cut short. Use
+        :meth:`collect_all_v2`, whose manifest can.
+        """
+        return self._security_hub_findings(workflow_status, max_findings, context, RunRecord())
+
+    def _security_hub_findings(
+        self,
+        workflow_status: list[str] | None,
+        max_findings: int,
+        context: CollectionContext | None,
+        record: RunRecord,
+    ) -> list[SecurityFinding]:
+        client = self._client("securityhub")
         filters: dict[str, Any] = {
             "WorkflowStatus": [{"Value": s, "Comparison": "EQUALS"} for s in (workflow_status or ["NEW", "NOTIFIED"])],
             "RecordState": [{"Value": "ACTIVE", "Comparison": "EQUALS"}],
         }
 
+        raw_findings: list[dict[str, Any]] = []
         paginator = client.get_paginator("get_findings")
-        seen = 0
         for page in paginator.paginate(Filters=filters):
-            for raw in page.get("Findings", []):
-                if not isinstance(raw, dict):
-                    continue
-                if seen >= max_findings:
-                    break
-                findings.append(self._security_hub_finding(raw, context))
-                seen += 1
-            if seen >= max_findings:
+            raw_findings.extend(raw for raw in page.get("Findings", []) if isinstance(raw, dict))
+            more = bool(page.get("NextToken"))
+            if record.reached("max_findings", max_findings, len(raw_findings), more=more, what="aws-security-hub"):
                 break
 
-        return findings
+        return [self._security_hub_finding(raw, context) for raw in raw_findings[:max_findings]]
 
     def _security_hub_finding(
         self,
@@ -376,12 +461,14 @@ class AwsCollector:
         *,
         include_config: bool = True,
         include_security_hub: bool = True,
+        max_findings: int = DEFAULT_MAX_FINDINGS,
         dry_run: bool = False,
     ) -> list[SecurityFinding]:
         """Run every sub-collector and return a merged list.
 
-        Backward-compatible v0.6 API — returns only findings. Callers
-        wanting the v0.7.0 manifest should use :meth:`collect_all_v2`.
+        Returns only findings, so it cannot say that a sub-collector
+        failed or stopped at ``max_findings``. :meth:`collect_all_v2`
+        returns the manifest that does.
 
         Parameters
         ----------
@@ -400,6 +487,7 @@ class AwsCollector:
         findings, _manifest = self.collect_all_v2(
             include_config=include_config,
             include_security_hub=include_security_hub,
+            max_findings=max_findings,
         )
         return findings
 
@@ -408,14 +496,20 @@ class AwsCollector:
         *,
         include_config: bool = True,
         include_security_hub: bool = True,
+        max_findings: int = DEFAULT_MAX_FINDINGS,
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
-        """Enterprise-grade v0.7.0 orchestrator.
+        """Run every sub-collector and return ``(findings, manifest)``.
 
-        Returns ``(findings, manifest)`` — the manifest documents
-        coverage, completeness, and any errors encountered. Empty-set
-        attestation for categories that were scanned but returned no
-        findings (checklist item B5).
+        The manifest documents coverage, completeness, and any errors
+        encountered. Empty-set attestation for categories that were
+        scanned but returned no findings (checklist item B5).
+
+        ``max_findings`` limits Security Hub. When it has more, the
+        manifest marks the run truncated.
         """
+        if max_findings < 1:
+            raise ValueError(f"max_findings must be 1 or more; got {max_findings}")
+        record = RunRecord()
         run_id = new_run_id()
         started_at = utc_now()
         try:
@@ -441,10 +535,10 @@ class AwsCollector:
             )
             credential_identity = "aws:unknown-identity"
             account_id = "unknown"
+            record.warn("sts:GetCallerIdentity failed, so the account and the identity of this run are unknown")
         source_system_id = f"aws-account:{account_id}:{self._region}"
 
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
         empty_categories: list[str] = []
         coverage_counts: list[CoverageCount] = []
 
@@ -477,7 +571,7 @@ class AwsCollector:
                     filter_applied={"compliance_type": "NON_COMPLIANT"},
                 )
                 try:
-                    config_findings = self.collect_config_findings(context)
+                    config_findings, rule_counts = self._config_findings(context, record)
                     findings.extend(config_findings)
                     coverage_counts.append(
                         CoverageCount(
@@ -487,14 +581,16 @@ class AwsCollector:
                             collected=len(config_findings),
                         )
                     )
-                    if not config_findings:
+                    coverage_counts.extend(rule_counts)
+                    # No findings from rules that never ran is not the same as nothing to find.
+                    if rule_counts and not config_findings and not record.errors:
                         empty_categories.append("aws-config-non-compliant")
                         _log.info(
                             action=EventAction.MANIFEST_EMPTY_SET_ATTESTED,
                             message=("AWS Config: zero non-compliant rule evaluations (attested empty)"),
                         )
                 except (ConnectionError, TimeoutError) as e:
-                    errors.append(f"aws-config: transient error: {e}")
+                    record.error(f"aws-config: transient error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -503,7 +599,7 @@ class AwsCollector:
                     )
                 except Exception as e:
                     # Typed catch replaces pre-v0.7.0 bare except.
-                    errors.append(f"aws-config: {type(e).__name__}: {e}")
+                    record.error(f"aws-config: {type(e).__name__}: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -523,7 +619,7 @@ class AwsCollector:
                     },
                 )
                 try:
-                    sh_findings = self.collect_security_hub_findings(context=context)
+                    sh_findings = self._security_hub_findings(None, max_findings, context, record)
                     findings.extend(sh_findings)
                     coverage_counts.append(
                         CoverageCount(
@@ -540,7 +636,7 @@ class AwsCollector:
                             message=("Security Hub: zero active findings (attested empty)"),
                         )
                 except (ConnectionError, TimeoutError) as e:
-                    errors.append(f"aws-security-hub: transient error: {e}")
+                    record.error(f"aws-security-hub: transient error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -548,7 +644,7 @@ class AwsCollector:
                         error={"type": type(e).__name__, "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"aws-security-hub: {type(e).__name__}: {e}")
+                    record.error(f"aws-security-hub: {type(e).__name__}: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -556,6 +652,13 @@ class AwsCollector:
                         error={"type": type(e).__name__, "message": str(e)},
                     )
 
+            filters_applied: dict[str, Any] = {
+                "region": self._region,
+                "include_config": include_config,
+                "include_security_hub": include_security_hub,
+            }
+            if include_security_hub:
+                filters_applied["max_findings"] = max_findings
             manifest = CollectionManifest(
                 run_id=run_id,
                 collector_id="aws",
@@ -563,19 +666,17 @@ class AwsCollector:
                 collection_started_at=started_at,
                 collection_finished_at=utc_now(),
                 source_system_ids=[source_system_id],
-                filters_applied={"region": self._region},
+                filters_applied=filters_applied,
                 coverage_counts=coverage_counts,
                 total_findings=len(findings),
-                is_complete=not errors,
-                incomplete_reason=("; ".join(errors) if errors else None),
                 empty_categories=empty_categories,
-                errors=errors,
+                **record.manifest_fields("aws"),
             )
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
-                message=(f"AWS collection completed: {len(findings)} findings, {len(errors)} errors"),
+                outcome=EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.FAILURE,
+                message=(f"AWS collection completed: {len(findings)} findings, {len(record.errors)} errors"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={"findings_count": len(findings)},
@@ -604,6 +705,12 @@ class AwsCollector:
 
 
 # ── helpers ──────────────────────────────────────────────────────────────
+
+
+def _last_evaluation_succeeded(status: dict[str, Any]) -> bool:
+    succeeded = status.get("LastSuccessfulEvaluationTime")
+    failures = (status.get("LastFailedEvaluationTime"), status.get("LastFailedInvocationTime"))
+    return succeeded is not None and all(failed is None or failed <= succeeded for failed in failures)
 
 
 def _severity_from_label(label: str) -> Severity:

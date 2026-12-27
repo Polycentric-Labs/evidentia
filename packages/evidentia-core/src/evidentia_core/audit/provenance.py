@@ -18,11 +18,11 @@ Public classes:
   across findings from the same run, but stays with each finding if
   the payload is split, filtered, or re-exported. Chain-of-custody
   survives transformations.
-- :class:`CollectionManifest` is one-per-run, attached to the OSCAL AR
-  document's ``metadata.props`` and written as an optional sibling
-  file. Captures coverage, filters, record counts, and — crucially —
-  explicit empty-set attestations so a reviewer can distinguish
-  "no findings" from "collection never ran" or "collection crashed".
+- :class:`CollectionManifest` is one-per-run: the CLI writes it next to
+  the findings file and the OSCAL AR exporter embeds it. Captures
+  coverage, filters, record counts, and explicit empty-set attestations,
+  so a reviewer can distinguish "no findings" from "collection never
+  ran", "collection crashed" or "collection stopped at a limit".
 - :class:`GenerationContext` (v0.7.1) is the AI-output sibling of
   :class:`CollectionContext`. Risk statements and plain-English control
   explanations are *generated* (not collected from a source system) and
@@ -33,11 +33,11 @@ Public classes:
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
-from typing import Any
+from datetime import date, datetime
+from typing import Any, Literal, Self
 
 import ulid
-from pydantic import Field
+from pydantic import ConfigDict, Field, model_validator
 
 from evidentia_core.models.common import EvidentiaModel, current_version, utc_now
 
@@ -329,22 +329,68 @@ class CoverageCount(EvidentiaModel):
     )
 
 
+class CollectorValidation(EvidentiaModel):
+    """How a collector has been checked against the system it reads.
+
+    PROVISIONAL, like the rest of the run record: public and documented, but
+    outside the freeze, so a minor release can change it. The status describes
+    the collector, not the run that carries it. ``fixture`` means recorded or
+    authored responses only, so an auditor should not read it as proof that the
+    live service answers the same way.
+    """
+
+    # One shared instance describes every run of a collector.
+    model_config = ConfigDict(frozen=True)
+
+    basis: Literal["fixture", "live"] = Field(
+        description=(
+            "'fixture' when the collector was only checked against recorded or "
+            "authored responses, 'live' when a dated run against the real "
+            "service is on record."
+        ),
+    )
+    live_run_date: date | None = Field(
+        default=None,
+        description="Date of the recorded live run. Set exactly when the basis is 'live'.",
+    )
+    live_run_scope: str | None = Field(
+        default=None,
+        max_length=200,
+        description="What the live run covered, in a few words. Set exactly when the basis is 'live'.",
+    )
+
+    @model_validator(mode="after")
+    def _live_details_match_the_basis(self) -> Self:
+        if self.basis == "live":
+            if self.live_run_date is None or not self.live_run_scope:
+                raise ValueError("a live basis needs live_run_date and live_run_scope")
+        elif self.live_run_date is not None or self.live_run_scope is not None:
+            raise ValueError("only a live basis can carry live_run_date or live_run_scope")
+        return self
+
+
 class CollectionManifest(EvidentiaModel):
-    """Per-run manifest attesting to collection scope and completeness.
+    """The run record: what one collection run read, and whether that was all of it.
 
-    Implements checklist item B5 (completeness attestation). One
-    manifest per collection run is attached to the OSCAL Assessment
-    Results document's ``metadata.props`` and optionally written as a
-    sibling ``<output>.manifest.json`` for standalone inspection.
+    PROVISIONAL: public and documented, but outside the freeze, so a minor
+    release can change it (see ``docs/api-stability.md``). Implements checklist
+    item B5 (completeness attestation).
 
-    The manifest is signed using the same signing pipeline as the AR
-    itself. A verified manifest establishes:
+    ``evidentia collect ... --output PATH`` writes it to
+    ``PATH.manifest.json``. Given the manifests of the findings it embeds, the
+    OSCAL Assessment Results exporter stores each one as a back-matter
+    resource with a SHA-256 digest, so ``evidentia oscal verify`` and any
+    signature over the document cover it.
+
+    It states:
 
     1. Which source systems were scanned.
     2. Which filters were applied.
     3. How many resources of each type were examined.
-    4. Whether any categories were intentionally empty.
-    5. Whether any errors truncated collection (``is_complete=False``).
+    4. Which categories were scanned and found empty.
+    5. Whether anything was missed (``is_complete=False``), why, and whether a
+       limit was the cause.
+    6. How the collector itself has been validated.
     """
 
     run_id: str = Field(
@@ -387,6 +433,18 @@ class CollectionManifest(EvidentiaModel):
         default=None,
         description=("Human-readable reason the run didn't complete. MUST be populated when ``is_complete=False``."),
     )
+    truncated: bool | None = Field(
+        default=None,
+        description=(
+            "True when a limit stopped the run while the source still had "
+            "more to read; such a run is never complete. False when no limit "
+            "was reached. None when the run did not record it."
+        ),
+    )
+    truncated_by: list[str] = Field(
+        default_factory=list,
+        description="Names of the limits that stopped the run, for example 'max_users'. Empty unless truncated.",
+    )
     empty_categories: list[str] = Field(
         default_factory=list,
         description=(
@@ -411,7 +469,22 @@ class CollectionManifest(EvidentiaModel):
             "means 'partial success'."
         ),
     )
+    validation: CollectorValidation | None = Field(
+        default=None,
+        description="How the collector has been checked against its source. None when the run did not record it.",
+    )
     evidentia_version: str = Field(
         default_factory=current_version,
         description="Version of evidentia-core that wrote this manifest",
     )
+
+    @model_validator(mode="after")
+    def _truncation_is_consistent(self) -> Self:
+        if self.truncated:
+            if self.is_complete:
+                raise ValueError("a truncated run cannot be complete")
+            if not self.truncated_by:
+                raise ValueError("a truncated run must name the limit that stopped it")
+        elif self.truncated_by:
+            raise ValueError("truncated_by names a limit, but the run is not marked truncated")
+        return self

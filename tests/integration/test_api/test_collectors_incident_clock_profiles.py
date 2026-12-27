@@ -71,6 +71,17 @@ def test_bad_profile_file_is_lazy_and_uniform(
     credentials.assert_not_called()
 
 
+def test_a_profile_file_of_a_later_version_is_named(
+    clients: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "private-profile.json"
+    target.write_bytes(json.dumps({**CONFIG, "schema_version": "2"}).encode())
+    monkeypatch.setenv("EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE", str(target))
+    response = clients(Actor()).post(ROUTE, json=VALID, headers=AUTH)
+    assert response.status_code == 409 and response.json()["detail"]["error"] == "newer_schema_version"
+    assert "Upgrade Evidentia" in response.json()["detail"]["message"] and str(target) not in response.text
+
+
 def test_profile_file_load_follows_authentication_and_request_validation(
     clients: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -7,12 +7,16 @@ the persistent fixture inventory files in tests/fixtures/.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
+from evidentia_core._python_support import missing_release
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.gap_analyzer import GapAnalyzer, export_report, load_inventory
+from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport, GapSeverity
+from evidentia_core.ocsf import OCSFMappingError
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
@@ -32,6 +36,16 @@ def test_load_yaml_inventory():
     assert inv.source_format == "evidentia"
     ids = {c.id for c in inv.controls}
     assert {"AC-2", "AC-3", "IA-2", "CC6.1", "CC7.1"}.issubset(ids)
+
+
+@pytest.mark.parametrize(
+    ("line", "name"), [("system_name: Payroll", "Payroll"), ("system_name: 2026", "2026"), ("system_name:", None)]
+)
+def test_an_inventory_names_its_system(tmp_path, line, name):
+    """Earlier releases did not read the key, so a value that is no text must not stop the file from loading."""
+    inventory = tmp_path / "my-controls.yaml"
+    inventory.write_text(f"organization: Acme\n{line}\ncontrols: []\n", encoding="utf-8")
+    assert load_inventory(inventory).system_name == name
 
 
 def test_load_csv_inventory():
@@ -62,6 +76,15 @@ def test_gap_analysis_runs_end_to_end():
     assert report.total_gaps < report.total_controls_required
     # Should have detected at least some efficiency opportunities with 2-fw threshold
     assert len(report.efficiency_opportunities) >= 0
+
+
+def test_a_name_with_line_breaks_stays_on_its_line_in_the_log(caplog):
+    """Otherwise an inventory or a request could write log lines of its own (CWE-117)."""
+    inventory = ControlInventory(organization="Acme\r\nINFO forged", controls=[])
+    with caplog.at_level(logging.INFO, logger="evidentia_core.gap_analyzer.analyzer"), pytest.raises(ValueError):
+        GapAnalyzer().analyze(inventory, ["soc2-tsc", "none\nINFO forged"])
+    (line,) = [record.getMessage() for record in caplog.records if "Starting gap analysis" in record.msg]
+    assert line == (r"Starting gap analysis for 'Acme\r\nINFO forged': 0 controls vs ['soc2-tsc', 'none\nINFO forged']")
 
 
 def test_gaps_are_sorted_by_priority():
@@ -144,6 +167,10 @@ def test_export_all_formats(tmp_path, fmt, ext):
     )
 
     out_path = tmp_path / f"report.{ext}"
+    if fmt == "ocsf-detection" and missing_release("py-ocsf-models"):
+        with pytest.raises(OCSFMappingError, match="no release for Python"):
+            export_report(report, out_path, format=fmt)
+        return
     result = export_report(report, out_path, format=fmt)  # type: ignore[arg-type]
     assert result.exists()
     assert result.stat().st_size > 0

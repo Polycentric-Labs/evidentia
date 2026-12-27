@@ -35,14 +35,10 @@ when an :class:`AuthProvider` is configured, ``/api/metrics`` is
 auth-gated like every other ``/api/*`` route — :class:`~evidentia_api.
 auth_middleware.AuthProviderMiddleware` gates it and it is NOT in
 the ``UNAUTHENTICATED_PATHS`` allowlist. When no AuthProvider is
-configured (the v0.8.0 backward-compat default for localhost-bound
-deployments), the endpoint is reachable without a token — the same
-trust boundary that applies to ``/api/docs`` + ``/api/health``.
-For non-loopback bind (`--host 0.0.0.0`) operators MUST configure
-an AuthProvider AND/OR front the endpoint with reverse-proxy auth:
-Prometheus exposition output reveals server fingerprint +
-operational telemetry an attacker can use to time auth-spray
-attacks.
+configured, only a scraper on the same machine gets an answer; one on
+another machine needs the token. Prometheus exposition output reveals
+server fingerprint + operational telemetry an attacker can use to time
+auth-spray attacks, so do not open this path in a proxy.
 """
 
 from __future__ import annotations
@@ -57,10 +53,12 @@ from evidentia_core.audit.metrics import (
     render_metrics,
 )
 from evidentia_core.conmon.daemon import read_daemon_status
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse
 
 from evidentia_api import __version__ as api_version
+from evidentia_api.errors import log_newer_format
 
 router = APIRouter()
 
@@ -75,7 +73,8 @@ def _render_conmon_daemon_gauges() -> str:
     Returns an empty string when the env var is unset or the file
     can't be read — Prometheus scrapers tolerate sparse metric
     sets gracefully (gauges absent in one scrape simply gap in
-    the time series).
+    the time series). A file of a later version is named in the
+    log, because one unread file must not end the whole scrape.
 
     Emitted gauges:
 
@@ -94,7 +93,11 @@ def _render_conmon_daemon_gauges() -> str:
     status_file_env = os.environ.get("EVIDENTIA_CONMON_DAEMON_STATUS_FILE", "").strip()
     if not status_file_env:
         return ""
-    payload = read_daemon_status(Path(status_file_env))
+    try:
+        payload = read_daemon_status(Path(status_file_env))
+    except NewerFormatError as exc:
+        log_newer_format(exc)
+        return ""
     if payload is None:
         return ""
 

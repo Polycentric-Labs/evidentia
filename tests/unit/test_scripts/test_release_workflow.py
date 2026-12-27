@@ -1,0 +1,274 @@
+"""release.yml publishes a release candidate without calling it the current release."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import shutil
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ._releases import CANDIDATES, FINALS, NOT_VERSIONS, siblings
+from ._workflow_step import ROOT, Outcome, find_step, run_step, workflow
+
+RELEASE = "release.yml"
+CANONICAL = "Polycentric-Labs/evidentia"
+IMAGE = "ghcr.io/polycentric-labs/evidentia"
+DIGEST = "sha256:" + "ab" * 32
+REQUIREMENTS_ASSET = "evidentia-container-requirements.txt"
+
+
+def guard(root: Path, ref: str, *, event: str = "push", repository: str = CANONICAL) -> Outcome:
+    runner = {"GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": repository, "GITHUB_REF": ref}
+    outcome = run_step(root, RELEASE, "tag-guard", "Check repository", runner=runner)
+    assert outcome.returncode == 0, outcome.log
+    return outcome
+
+
+@pytest.mark.parametrize(("version", "prerelease"), [(v, "false") for v in FINALS] + [(v, "true") for v in CANDIDATES])
+def test_the_guard_accepts_the_two_forms_and_tells_them_apart(tmp_path: Path, version: str, prerelease: str) -> None:
+    outcome = guard(tmp_path, f"refs/tags/v{version}")
+    assert outcome.outputs == {"publishable": "true", "prerelease": prerelease}
+
+
+@pytest.mark.parametrize("tag", [f"v{version}" for version in NOT_VERSIONS] + ["", "1.0.0", "V1.0.0", "vv1.0.0"])
+def test_the_guard_refuses_every_other_tag(tmp_path: Path, tag: str) -> None:
+    assert guard(tmp_path, f"refs/tags/{tag}").outputs == {"publishable": "false", "prerelease": "false"}
+
+
+@pytest.mark.parametrize("tag", ["v0.14.0", "v0.14.0rc1"])
+@pytest.mark.parametrize(
+    ("event", "repository", "ref"),
+    [
+        ("workflow_dispatch", CANONICAL, "refs/tags/{tag}"),
+        ("schedule", CANONICAL, "refs/tags/{tag}"),
+        ("push", "someone/evidentia", "refs/tags/{tag}"),
+        ("push", CANONICAL, "refs/heads/{tag}"),
+        ("push", CANONICAL, "refs/heads/refs/tags/{tag}"),
+        ("push", CANONICAL, "{tag}"),
+    ],
+)
+def test_only_a_pushed_tag_of_this_repository_publishes(
+    tmp_path: Path, tag: str, event: str, repository: str, ref: str
+) -> None:
+    outcome = guard(tmp_path, ref.format(tag=tag), event=event, repository=repository)
+    assert outcome.outputs == {"publishable": "false", "prerelease": "false"}
+
+
+def compile_requirements(root: Path, version: str) -> Outcome:
+    """Run the step with a stand-in for pip-compile that pins the first line of its input."""
+    (root / "work/dist").mkdir(parents=True)
+    (root / f"work/dist/evidentia-{version}-py3-none-any.whl").touch()
+    outcome = run_step(
+        root,
+        RELEASE,
+        "build",
+        "Regenerate hash-pinned",
+        given={"steps.version.outputs.semver": version},
+        tools={"docker": "head -n 1 docker/requirements.in > docker/requirements.txt"},
+    )
+    assert outcome.returncode == 0, outcome.log
+    return outcome
+
+
+def test_a_final_release_resolves_from_the_same_input_as_before(tmp_path: Path) -> None:
+    compile_requirements(tmp_path, "0.14.0")
+    written = (tmp_path / "work/docker/requirements.in").read_text(encoding="utf-8")
+    assert written == "evidentia[gui]==0.14.0\nurllib3>=2.7.0\nfilelock>=4.3.0\n"
+
+
+def test_a_candidate_names_every_sibling_at_its_own_version(tmp_path: Path) -> None:
+    compile_requirements(tmp_path, "0.14.0rc1")
+    written = (tmp_path / "work/docker/requirements.in").read_text(encoding="utf-8").splitlines()
+    assert written[:3] == ["evidentia[gui]==0.14.0rc1", "urllib3>=2.7.0", "filelock>=4.3.0"]
+    assert sorted(written[3:]) == sorted(f"{name}==0.14.0rc1" for name in siblings("gui"))
+
+
+def test_no_third_party_package_may_become_a_pre_release() -> None:
+    lines = find_step(RELEASE, "build", "Regenerate hash-pinned")["run"].splitlines()
+    commands = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+    assert not re.search(r"--pre\b|--prerelease|PIP_PRE|UV_PRERELEASE", commands)
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_the_requirements_of_the_image_become_an_asset(tmp_path: Path, version: str) -> None:
+    compile_requirements(tmp_path, version)
+    asset = tmp_path / "work" / REQUIREMENTS_ASSET
+    assert asset.read_bytes() == (tmp_path / "work/docker/requirements.txt").read_bytes()
+    assert REQUIREMENTS_ASSET in find_step(RELEASE, "build", "Upload release-dist")["with"]["path"].split()
+
+
+def run_the_built_image(root: Path, version: str, reported: str) -> Outcome:
+    docker = f"""
+        case "$1" in
+          image) echo linux/amd64 ;;
+          run) echo "Evidentia v{reported}"; echo "Python 3.13.18" ;;
+          *) exit 98 ;;
+        esac
+    """
+    step, given = "Smoke test \u2014 `evidentia version`", {"steps.version.outputs.semver": version}
+    return run_step(root, RELEASE, "build", step, given=given, tools={"docker": docker})
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_the_built_image_has_to_report_the_version_of_the_release(tmp_path: Path, version: str) -> None:
+    outcome = run_the_built_image(tmp_path, version, version)
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.calls_of("docker", "run") == [["--rm", "evidentia:rc", "version"]]
+
+
+@pytest.mark.parametrize(
+    ("version", "reported"),
+    [("0.14.0", "0.14.0rc1"), ("0.14.0rc1", "0.14.0rc12"), ("0.14.0rc1", "0.14.0"), ("0.14.1", "0.14.10")],
+)
+def test_a_built_image_with_a_similar_version_fails(tmp_path: Path, version: str, reported: str) -> None:
+    outcome = run_the_built_image(tmp_path, version, reported)
+    assert outcome.returncode != 0
+    assert f"::error::image version does not match {version}" in outcome.log
+
+
+def push(root: Path, tag: str, prerelease: str) -> Outcome:
+    given = {"steps.version.outputs.tag": tag, "needs.tag-guard.outputs.prerelease": prerelease}
+    tools = {"docker": f'if [ "$1" = buildx ]; then echo {DIGEST}; fi'}
+    return run_step(root, RELEASE, "publish-container", "Tag + push", given=given, tools=tools)
+
+
+@pytest.mark.parametrize(
+    ("tag", "prerelease", "refs"),
+    [
+        ("v0.14.0", "false", [f"{IMAGE}:v0.14.0", f"{IMAGE}:latest"]),
+        ("v0.14.0rc1", "true", [f"{IMAGE}:v0.14.0rc1"]),
+    ],
+)
+def test_only_a_final_release_moves_latest(tmp_path: Path, tag: str, prerelease: str, refs: list[str]) -> None:
+    outcome = push(tmp_path, tag, prerelease)
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.calls_of("docker", "tag") == [["evidentia:rc", ref] for ref in refs]
+    assert outcome.calls_of("docker", "push") == [[ref] for ref in refs]
+    assert outcome.outputs == {"digest": DIGEST}
+
+
+@pytest.mark.parametrize("prerelease", ["", "True", "yes"])
+def test_nothing_is_pushed_while_the_kind_of_release_is_unknown(tmp_path: Path, prerelease: str) -> None:
+    outcome = push(tmp_path, "v0.14.0rc1", prerelease)
+    assert outcome.returncode != 0
+    assert outcome.calls_of("docker") == []
+
+
+def assemble_body(root: Path, version: str, changes: str = "- A change that readers have to know.\n" * 40) -> Outcome:
+    work = root / "work"
+    (work / "scripts").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/extract_changelog_block.py", work / "scripts")
+    changelog = f"## [Unreleased]\n\n## [{version}] - 2026-12-25\n\n{changes}\n## [0.13.3] - 2026-12-01\n"
+    (work / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    given = {
+        "steps.version.outputs.semver": version,
+        "steps.version.outputs.tag": f"v{version}",
+        "steps.push.outputs.digest": DIGEST,
+        "needs.tag-guard.outputs.prerelease": "true" if "rc" in version else "false",
+    }
+    return run_step(root, RELEASE, "publish-container", "Assemble Release body", given=given)
+
+
+def release_body(root: Path, version: str) -> str:
+    outcome = assemble_body(root, version)
+    assert outcome.returncode == 0, outcome.log
+    return (root / "work/release-body.md").read_text(encoding="utf-8")
+
+
+def test_the_page_of_a_candidate_begins_with_what_it_is(tmp_path: Path) -> None:
+    first = release_body(tmp_path, "0.14.0rc1").splitlines()[0]
+    assert "release candidate" in first
+    assert "testing" in first
+    assert "not the current release" in first
+
+
+def test_below_the_note_both_kinds_have_the_same_page(tmp_path: Path) -> None:
+    final = release_body(tmp_path / "final", "0.14.0")
+    note, heading, rest = release_body(tmp_path / "candidate", "0.14.0rc1").partition("## Highlights\n")
+    latest = f"- `{IMAGE}:latest`\n"
+    assert final.startswith("## Highlights\n")
+    assert final.count(latest) == 1
+    assert heading + rest == final.replace(latest, "").replace("0.14.0", "0.14.0rc1")
+    assert ":latest" not in note
+
+
+def test_the_install_commands_of_a_candidate_name_every_package(tmp_path: Path) -> None:
+    note = release_body(tmp_path, "0.14.0rc1").partition("## Highlights")[0]
+    [pip] = re.findall(r"^pip install (.+)$", note, re.MULTILINE)
+    [uv] = re.findall(r"^uv pip install (.+)$", note, re.MULTILINE)
+    assert sorted(shlex.split(pip)) == sorted(f"{name}==0.14.0rc1" for name in {"evidentia", *siblings()})
+    assert uv == pip
+    assert '`"evidentia[gui,mcp]==0.14.0rc1"`' in note
+    for name in siblings("gui", "mcp") - siblings():
+        assert f"`{name}==0.14.0rc1`" in note
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_the_commands_that_check_a_release_carry_its_own_version(tmp_path: Path, version: str) -> None:
+    body = release_body(tmp_path, version)
+    for published in (
+        f"cosign verify {IMAGE}:v{version} ",
+        f"release.yml@refs/tags/v{version}'",
+        f"gh attestation verify oci://{IMAGE}:v{version} ",
+        f'"pypi:evidentia-{version}-py3-none-any.whl"',
+        f"- Digest: `{DIGEST}`",
+    ):
+        assert body.count(published) == 1, published
+    assert not re.search(r"__[A-Z]+__", body)
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_a_stub_changelog_block_is_refused(tmp_path: Path, version: str) -> None:
+    outcome = assemble_body(tmp_path, version, "- Fixes.\n")
+    assert outcome.returncode != 0
+    assert "::error::" in outcome.log
+
+
+def release_steps() -> dict[str, dict[str, Any]]:
+    """The steps that create a Release, by the answer of the guard that they wait for."""
+    found = {}
+    for step in workflow(RELEASE)["jobs"]["publish-container"]["steps"]:
+        if "action-gh-release" in step.get("uses", "") or "gh release create" in step.get("run", ""):
+            condition = r"\$\{\{ needs\.tag-guard\.outputs\.prerelease == '(true|false)' \}\}"
+            match = re.fullmatch(condition, step.get("if", ""))
+            assert match, step["name"]
+            assert match[1] not in found
+            found[match[1]] = step
+    return found
+
+
+def create_candidate(root: Path) -> list[str]:
+    outcome = run_step(
+        root,
+        RELEASE,
+        "publish-container",
+        release_steps()["true"]["name"],
+        given={"github.token": "a-token", "steps.version.outputs.tag": "v0.14.0rc1"},
+        runner={"GITHUB_REPOSITORY": CANONICAL},
+        tools={"gh": ":"},
+    )
+    assert outcome.returncode == 0, outcome.log
+    [arguments] = outcome.calls_of("gh", "release", "create")
+    return arguments
+
+
+def test_a_candidate_becomes_a_pre_release_and_not_the_latest(tmp_path: Path) -> None:
+    arguments = create_candidate(tmp_path)
+    assert arguments[0] == "v0.14.0rc1"
+    assert {"--verify-tag", "--prerelease", "--latest=false"} <= set(arguments)
+    options = dict(pairwise(arguments))
+    assert options["--repo"] == CANONICAL
+    assert options["--title"] == "v0.14.0rc1"
+    assert options["--notes-file"] == "release-body.md"
+
+
+def test_both_kinds_of_release_carry_the_same_files(tmp_path: Path) -> None:
+    final = release_steps()["false"]["with"]
+    assert final["body_path"] == "release-body.md"
+    files = final["files"].split()
+    assert files == ["evidentia-sbom.cdx.json", "evidentia.intoto.jsonl", REQUIREMENTS_ASSET]
+    assert create_candidate(tmp_path)[-3:] == files

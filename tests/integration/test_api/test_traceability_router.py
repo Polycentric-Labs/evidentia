@@ -17,18 +17,16 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture
 def trace_client() -> Iterator[TestClient]:
-    """A TestClient over a local app holding ONLY the traceability router."""
+    """A local client over an app holding ONLY the traceability router."""
     from evidentia_api.routers import traceability as traceability_router
 
-    app = FastAPI()
-    app.include_router(traceability_router.router, prefix="/api")
-    with TestClient(app) as client:
+    with loopback_client(router_app(traceability_router.router)) as client:
         yield client
 
 

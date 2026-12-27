@@ -1,0 +1,16 @@
+{
+ "uk-cyber-essentials:CE.1": [
+  "Every device sits behind a firewall.",
+  "Prüfung abgeschlossen, 確認済み."
+ ],
+ "uk-cyber-essentials:CE.2": [
+  "Default passwords are changed."
+ ],
+ "uk-cyber-essentials:CE.3": [
+  "Updates are installed within 14 days."
+ ],
+ "uk-cyber-essentials:CE.4": [
+  "Accounts are removed when people leave."
+ ],
+ "uk-cyber-essentials:CE.5": []
+}

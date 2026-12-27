@@ -4,11 +4,12 @@
 The changelog-presence gate (verify-changelog.yml / release.yml) proves a
 ``## [X.Y.Z]`` block EXISTS and is non-trivial; nothing checks it is
 COMPLETE. This advisory closes that narrow gap at release-prep time: when
-the workspace version X.Y.Z is bumped but not yet tagged, it lists every
-commit landed since the previous release tag whose PR number (the
-``(#NNN)`` suffix every merge-queue squash subject carries) is not
-mentioned anywhere in the ``[X.Y.Z]`` CHANGELOG block — the shape of a
-shipped-but-undocumented change.
+the workspace version is bumped but not yet tagged, it lists every commit
+landed since the previous final release whose PR number (the ``(#NNN)``
+suffix every merge-queue squash subject carries) is not mentioned anywhere
+in the CHANGELOG block of that version, the shape of a
+shipped-but-undocumented change. Candidates share one block with their
+final release, so the tag of a candidate is not where the comparison starts.
 
 PURELY ADVISORY (elite-practice scan #18): always exits 0 on findings —
 a hand-curated CHANGELOG legitimately folds several PRs into one bullet
@@ -35,6 +36,10 @@ try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - py<3.11 unsupported anyway
     sys.exit("python >= 3.11 required (tomllib)")
+
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_version
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    base = (_git("describe", "--tags", "--abbrev=0", "HEAD") or "").strip()
+    base = (_git("describe", "--tags", "--abbrev=0", "--exclude", release_version.CANDIDATE_TAGS, "HEAD") or "").strip()
     if not base:
         print(
             "WARN: no reachable release tag (shallow clone or no tags) — skipping the advisory diff",

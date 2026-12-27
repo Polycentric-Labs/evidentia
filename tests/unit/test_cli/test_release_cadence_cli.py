@@ -162,7 +162,9 @@ def test_tenant_alias_and_default_refusal_before_store(monkeypatch, tmp_path, te
     assert calls == []
 
 
-def test_complete_partial_response_exits_one_without_losing_result(monkeypatch):
+@pytest.mark.parametrize("persist", [False, True])
+@pytest.mark.parametrize("allowed", [False, True])
+def test_incomplete_poll_exits_four_without_losing_result(monkeypatch, tmp_path, persist, allowed):
     from evidentia_collectors.release_cadence import _traversal
     from evidentia_core.release_cadence._limits import ReleaseFailure
 
@@ -170,13 +172,33 @@ def test_complete_partial_response_exits_one_without_losing_result(monkeypatch):
         raise ReleaseFailure("connection_failure")
 
     monkeypatch.setattr(_traversal.HttpAttempt, "fetch", unavailable)
-    result = RUNNER.invoke(collect.app, ARGS)
-    assert result.exit_code == 1
+    options = ["--persist", "--evidence-store", str(tmp_path)] if persist else []
+    result = RUNNER.invoke(collect.app, [*ARGS, *options, *(["--allow-incomplete"] if allowed else [])])
+    assert result.exit_code == (0 if allowed else 4), result.output
     value = json.loads(result.stdout_bytes)
     assert value["collection_state"] == "unavailable"
     assert value["terminal_reason"] == "connection_failure"
     assert value["persistence"]["attempted_calls"] == 0
-    assert not result.stderr_bytes
+    assert result.stderr.splitlines() == [
+        "This collection is incomplete: connection_failure",
+        *(["No release record was saved."] if persist else []),
+        *([] if allowed else ["Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead."]),
+    ]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("options", [[], ["--allow-incomplete"]])
+def test_a_save_that_fails_after_a_complete_poll_is_an_operational_failure(monkeypatch, tmp_path, options):
+    fixtures = Path(__file__).parents[2] / "fixtures" / "release_cadence"
+    pages(monkeypatch, json.loads((fixtures / "page-1.json").read_bytes())[:1])
+    store = tmp_path / "store"
+    store.write_text("a file where the store should be", encoding="utf-8")
+    result = RUNNER.invoke(collect.app, [*ARGS, "--persist", "--evidence-store", str(store), *options])
+    assert result.exit_code == 1, result.output
+    value = json.loads(result.stdout_bytes)
+    assert value["collection_state"] == "complete"
+    assert value["persistence"]["state"] == "not_started"
+    assert value["reasons"] == ["store_unavailable"]
 
 
 def test_tenant_claim_selects_exact_suffixed_store(monkeypatch, tmp_path):

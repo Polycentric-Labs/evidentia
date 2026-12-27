@@ -1,0 +1,39 @@
+{
+ "contract_end_date": "2027-12-31",
+ "contract_start_date": "2026-01-01",
+ "criticality_tier": "critical",
+ "evidence_refs": [
+  {
+   "artifact_id": "example-artifact",
+   "collected_at": "2026-08-17T12:00:01.123456Z",
+   "file_path": "reports/example.pdf",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "sigstore_bundle_path": "reports/example.pdf.sigstore.json",
+   "title": "Example report"
+  }
+ ],
+ "fourth_parties": [
+  {
+   "disclosed_at": "2026-02-01",
+   "name": "Example Subprocessor",
+   "relationship": "Hosting",
+   "type": "cloud_provider"
+  }
+ ],
+ "last_due_diligence_review": "2026-06-01",
+ "name": "Example Vendor 1",
+ "next_review_due": "2027-06-01",
+ "notes": "Prüfung abgeschlossen, 確認済み.",
+ "region": "Example region",
+ "regulatory_classification": [
+  "custody",
+  "clearing",
+  "model",
+  "data_processor",
+  "critical_third_party"
+ ],
+ "relationship_owner": "owner@example.com",
+ "residual_risk_score": 12,
+ "type": "saas"
+}

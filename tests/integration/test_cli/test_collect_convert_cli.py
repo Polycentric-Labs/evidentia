@@ -17,7 +17,9 @@ from evidentia_core.models.finding import (
     Finding,
     SecurityFinding,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
+
+RECORD = json.dumps({"run_id": "earlier-run", "is_complete": True})
 
 
 @pytest.fixture()
@@ -83,6 +85,53 @@ def test_convert_writes_ocsf_bundle(runner: CliRunner, tmp_path: Path) -> None:
     # unmapped["evidentia"] for lossless ingestion -- the metadata.product
     # name is fixed to "Evidentia", but source_system rides in the block.
     assert bundle[0]["unmapped"]["evidentia"]["source_system"] == "aws-config"
+
+
+def _convert(runner: CliRunner, source: Path, output: Path) -> Result:
+    return runner.invoke(app, ["collect", "convert", "--input", str(source), "--output", str(output)])
+
+
+def test_convert_removes_the_record_of_the_findings_it_replaces(runner: CliRunner, tmp_path: Path) -> None:
+    """The bundle does not say whether its run was complete, so an old record would answer for it."""
+    findings_in = _findings_json_fixture(tmp_path)
+    out = tmp_path / "ocsf-bundle.json"
+    out.write_text("[]", encoding="utf-8")
+    (tmp_path / "ocsf-bundle.json.manifest.json").write_text(RECORD, encoding="utf-8")
+    result = _convert(runner, findings_in, out)
+    assert result.exit_code == 0, result.output
+    assert len(json.loads(out.read_text(encoding="utf-8"))) == 2
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["findings.json", "ocsf-bundle.json"]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_convert_in_place_keeps_the_record_of_the_run(runner: CliRunner, tmp_path: Path, linked: bool) -> None:
+    findings = _findings_json_fixture(tmp_path)
+    record = tmp_path / "findings.json.manifest.json"
+    record.write_text(RECORD, encoding="utf-8")
+    out = findings
+    if linked:
+        out = tmp_path / "latest.json"
+        out.symlink_to(findings)
+    result = _convert(runner, findings, out)
+    assert result.exit_code == 0, result.output
+    assert [entry["class_uid"] for entry in json.loads(findings.read_text(encoding="utf-8"))] == [2003, 2003]
+    assert record.read_text(encoding="utf-8") == RECORD
+
+
+def test_convert_never_removes_its_own_input(runner: CliRunner, tmp_path: Path) -> None:
+    source = _findings_json_fixture(tmp_path).rename(tmp_path / "out.json.manifest.json")
+    before = source.read_bytes()
+    result = _convert(runner, source, tmp_path / "out.json")
+    assert result.exit_code == 0, result.output
+    assert source.read_bytes() == before
+
+
+def test_an_output_that_cannot_be_written_is_one_line_and_exit_one(runner: CliRunner, tmp_path: Path) -> None:
+    result = _convert(runner, _findings_json_fixture(tmp_path), tmp_path / "missing" / "out.json")
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "could not write findings to" in " ".join(result.output.split())
+    assert not (tmp_path / "missing").exists()
 
 
 def test_convert_rejects_unsupported_format(runner: CliRunner, tmp_path: Path) -> None:

@@ -1,0 +1,21 @@
+{
+  "id": "9dfe3129-be8a-4620-8637-21938af05dc8",
+  "name": "Example Model 4",
+  "purpose": "An invented model.",
+  "methodology": "llm",
+  "vendor_or_internal": "vendor",
+  "vendor_id": "example-vendor",
+  "tier": "tier_1",
+  "owner": "owner@example.com",
+  "inputs": [],
+  "outputs": [],
+  "last_validation_date": null,
+  "validation_findings": [],
+  "next_validation_due": null,
+  "retirement_plan": null,
+  "notes": null,
+  "evidence_refs": [],
+  "created_at": "2026-08-17T12:00:14.123456Z",
+  "updated_at": "2026-08-17T12:00:16.123456Z",
+  "evidentia_version": "0.11.2"
+}

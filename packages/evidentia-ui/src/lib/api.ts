@@ -369,6 +369,8 @@ export interface GapReportMeta {
   mtime_iso: string;
   size_bytes: number;
   organization: string;
+  /** Null without a system name, and for a report that an earlier version stored. */
+  system_name: string | null;
   frameworks_analyzed: string[];
   total_gaps: number;
   critical_gaps: number;

@@ -15,16 +15,14 @@ from __future__ import annotations
 
 import pytest
 from evidentia_api.routers import risks as risks_router
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 
 @pytest.fixture
 def client() -> TestClient:
-    """Local FastAPI app mounting only the risks router under /api."""
-    app = FastAPI()
-    app.include_router(risks_router.router, prefix="/api")
-    return TestClient(app)
+    """Local client over an app mounting only the risks router under /api."""
+    return loopback_client(router_app(risks_router.router))
 
 
 def _scenarios() -> list[dict[str, object]]:

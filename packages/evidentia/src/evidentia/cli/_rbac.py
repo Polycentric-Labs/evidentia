@@ -3,8 +3,8 @@
 Mirrors :func:`evidentia_api.rbac_dependency.require_role` at the CLI
 layer. The two enforcement paths share a single decision function
 (:func:`evidentia_core.rbac.check_permission`), one policy schema, and
-identical action taxonomy so an operator's YAML policy applies
-uniformly across CLI + API surfaces.
+identical action taxonomy, so a role means the same on both. A command
+without this decorator runs whatever the policy says.
 
 Usage::
 

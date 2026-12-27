@@ -5,7 +5,7 @@
 
 Evidentia's [Model Context Protocol](https://modelcontextprotocol.io/) server exposes **15 tools** to MCP-aware AI clients (Claude Desktop, Claude Code, ChatGPT Desktop, custom clients). Tools are listed in registration order.
 
-> **Append-only contract.** Per [`docs/api-stability.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md) (NORMATIVE), the MCP tool surface is **append-only** within a major version: new tools may be added, but existing tool names, parameters, and return shapes are not removed or changed incompatibly before the next major release.
+> **Append-only contract.** Per [`docs/api-stability.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md) (NORMATIVE), the MCP tool surface is **append-only**: new tools may be added, and until a major version existing tools are not renamed or removed and their input schemas only grow. Results are not part of the promise yet, apart from the models that section 1 of that document freezes.
 
 Start the server with `evidentia mcp serve` (requires the `evidentia[mcp]` extra).
 

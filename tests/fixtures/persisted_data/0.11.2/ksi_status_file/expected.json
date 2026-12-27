@@ -1,0 +1,152 @@
+{
+ "ksi-status.yaml": {
+  "certification_package_overview_uri": "https://example.com/fedramp/cpo.json",
+  "document_version": "1.0.0",
+  "indicators": {
+   "KSI-CED-RAT": {
+    "assessment": [
+     "An assessor sampled the records."
+    ],
+    "evidence": [
+     {
+      "description": "Example evidence",
+      "evidence_type": "Log",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Report",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Screenshot",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Configuration",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Policy",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Procedure",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Audit Record",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     }
+    ],
+    "implementation": [
+     "Prüfung abgeschlossen, 確認済み."
+    ],
+    "persistence_cycles": [
+     {
+      "cadence_slug": "fedramp-conmon-scans",
+      "note": "Example note"
+     },
+     {
+      "cadence_slug": "occ-2026-13a-model-risk"
+     }
+    ],
+    "status": "Partially Implemented",
+    "tests": [
+     "example-test"
+    ],
+    "validation": [
+     "The dashboard is reviewed every month."
+    ]
+   },
+   "KSI-CMT-LMC": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Implemented"
+   },
+   "KSI-CMT-RMV": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Partially Implemented"
+   },
+   "KSI-CMT-RVP": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Not Implemented"
+   }
+  },
+  "source": "Example team"
+ },
+ "whole-catalog.yaml": {
+  "indicators": [
+   "KSI-CED-RAT",
+   "KSI-CMT-LMC",
+   "KSI-CMT-RMV",
+   "KSI-CMT-RVP",
+   "KSI-CMT-VTD",
+   "KSI-CNA-DFP",
+   "KSI-CNA-EIS",
+   "KSI-CNA-IBP",
+   "KSI-CNA-MAT",
+   "KSI-CNA-OFA",
+   "KSI-CNA-RNT",
+   "KSI-CNA-RVP",
+   "KSI-CNA-ULN",
+   "KSI-IAM-AAM",
+   "KSI-IAM-APM",
+   "KSI-IAM-ELP",
+   "KSI-IAM-JIT",
+   "KSI-IAM-SNU",
+   "KSI-IAM-SUS",
+   "KSI-INR-AAR",
+   "KSI-INR-RIR",
+   "KSI-INR-RPI",
+   "KSI-MLA-ALA",
+   "KSI-MLA-EVC",
+   "KSI-MLA-LET",
+   "KSI-MLA-OSM",
+   "KSI-MLA-RVL",
+   "KSI-PIY-GIV",
+   "KSI-PIY-RES",
+   "KSI-PIY-RIS",
+   "KSI-PIY-RSD",
+   "KSI-PIY-RVD",
+   "KSI-RPL-ABO",
+   "KSI-RPL-ARP",
+   "KSI-RPL-RRO",
+   "KSI-RPL-TRC",
+   "KSI-SCR-MIT",
+   "KSI-SCR-MON",
+   "KSI-SVC-ACM",
+   "KSI-SVC-ASM",
+   "KSI-SVC-EIS",
+   "KSI-SVC-PRR",
+   "KSI-SVC-RUD",
+   "KSI-SVC-SIN",
+   "KSI-SVC-VCM",
+   "KSI-SVC-VRI"
+  ]
+ }
+}

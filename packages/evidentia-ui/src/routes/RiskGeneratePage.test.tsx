@@ -41,6 +41,7 @@ const REPORTS = {
     {
       key: "meridian-fintech-v2:baseline",
       organization: "Meridian Financial",
+      system_name: null,
       total_gaps: 311,
       frameworks_analyzed: ["nist-800-53-rev5-moderate", "soc2-tsc"],
       mtime_iso: "2026-04-19T14:47:33.594669Z",

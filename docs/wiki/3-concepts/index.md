@@ -16,9 +16,9 @@ Explanation + the "why" behind Evidentia's design. Read these if you're extendin
 
 - **[Frozen surfaces and stability](frozen-surfaces-and-stability.md)** — public-API contract; append-only MCP tool surface; semantic-versioning policy.
 
-- **[RBAC and multi-tenancy](rbac-and-multi-tenancy.md)** — multi-tenant primitives from v0.9.7 (data + decision layer); v0.11+ CLI/REST wiring direction.
+- **[RBAC and multi-tenancy](rbac-and-multi-tenancy.md)**: roles and policy files; who gets in without one; multi-tenant policies in the CLI and the API, and what they do not separate.
 
-- **[Web console security](web-console-security.md)** — the standing security model for `evidentia serve`: the inherited controls and their default postures, the anonymous-by-default disclosure, what each console exposes, and the hardening checklist for a shared deployment.
+- **[Web console security](web-console-security.md)**: the standing security model for `evidentia serve`: the inherited controls and their default postures, who gets in by default, what each console exposes, and the hardening checklist for a shared deployment.
 
 ## Recommended reading order
 

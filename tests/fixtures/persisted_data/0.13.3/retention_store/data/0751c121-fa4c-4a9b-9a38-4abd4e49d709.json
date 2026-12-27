@@ -1,0 +1,14 @@
+{
+  "id": "0751c121-fa4c-4a9b-9a38-4abd4e49d709",
+  "classification": "hipaa",
+  "retention_period_days": 1825,
+  "lifecycle_stage": "active",
+  "legal_hold": false,
+  "lock_until": "2031-08-16",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:16.123456Z",
+  "updated_at": "2026-08-17T12:00:18.123456Z",
+  "evidentia_version": "0.13.3"
+}

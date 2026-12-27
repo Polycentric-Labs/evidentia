@@ -77,9 +77,9 @@ progress toward reducing default passwords across the manufacturer's products.
 **How Evidentia aligns.** **Not applicable in the strong sense: Evidentia ships
 no default credentials.** There is no bundled admin account, no seeded
 password, and no "first-run" credential anywhere in the installable packages.
-The local REST API / web console is unauthenticated-by-design for
-single-operator localhost use and is documented as such — it does not create a
-default login that an operator must remember to change.
+Without a token, the REST API / web console lets in programs on its own machine,
+for single-operator use, and refuses everybody else. It does not create a default
+login that an operator must remember to change.
 
 Where the codebase *mentions* credentials, it is consuming the operator's own:
 
@@ -111,23 +111,19 @@ entire classes of vulnerability across the manufacturer's products.
 heavily, favoring *class-eliminating* controls over per-instance fixes wherever
 the tooling allows (and saying so honestly where it does not yet):
 
-- **Static analysis — CodeQL `security-extended` + a Models-as-Data barrier
-  extension.** The advanced CodeQL setup runs the `security-extended` query
-  suite across Python, JavaScript/TypeScript, and GitHub Actions. It ships a
-  Models-as-Data `barrierModel` extension
-  (`.github/codeql/path-injection-barriers.model.yml`, loaded via the config's
-  `dataExtensions:` key) declaring `evidentia_core.security.paths.validate_within`
-  and `resolve_catalog_path` as `py/path-injection` barriers. **Honest scope:**
-  the stock `py/path-injection` query does not yet consume Models-as-Data
-  `barrierModel` (it uses the QL `PathInjection::Sanitizer` classes), so the
-  extension is a forward-looking hook and this specific CWE-22 false-positive
-  class is currently **dismissal-managed** (per-instance dismissals with written
-  reasons, e.g. `#170`/`#171`) rather than eliminated at the analysis layer. The
-  earlier project-authored `.qll` sanitizer pack was removed in v0.10.17 — it
-  never loaded (the `packs:` config key takes only published registry specs, and
-  an external library pack cannot inject a barrier into a stock query). Evidence:
+- **Static analysis: CodeQL `security-extended`, with a path check that it
+  understands.** The advanced CodeQL setup runs the `security-extended` query
+  suite across Python, JavaScript/TypeScript, and GitHub Actions. The REST API,
+  most stores and the MCP server's `--allow-root` check a path from outside with
+  one function, `evidentia_core.security.paths.validate_within`. Since v0.14.0
+  it has the form that the stock `py/path-injection` query knows as a check
+  (`os.path.realpath`, then `str.startswith`). The query clears a path that went
+  through it and reports one that did not. Before, the query knew neither the
+  function nor a project-authored model of it, so alerts of this CWE-22 class
+  were dismissed one by one with written reasons. A ruleset on `main` blocks a
+  pull request that adds an alert of high or critical severity. Evidence:
   `.github/workflows/codeql.yml`, `.github/codeql/codeql-config.yml`,
-  `.github/codeql/path-injection-barriers.model.yml`.
+  `docs/enterprise-grade-accepted-findings.md`.
 - **SSRF guard (CWE-918), secure-by-default + anti-DNS-rebinding.** A single
   reusable outbound-request chokepoint (`enforce_public_host`) refuses any host
   that resolves to a private / loopback / link-local / reserved address,

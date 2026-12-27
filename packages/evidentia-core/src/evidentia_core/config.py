@@ -30,12 +30,15 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from evidentia_core.schema_version import without_format_number
 
 logger = logging.getLogger(__name__)
 
@@ -98,26 +101,30 @@ class EvidentiaConfig(BaseModel):
 
     @field_validator("frameworks", mode="before")
     @classmethod
-    def _coerce_frameworks(cls, v: Any) -> list[str]:
-        """Accept the v0.2.0 legacy shape ``frameworks: {default: [...]}``.
+    def _coerce_frameworks(cls, v: Any) -> Any:
+        """Accept plain text, and the v0.2.0 legacy shape ``frameworks: {default: [...]}``.
 
-        Emits a deprecation warning so users know to flatten to top-level
-        ``frameworks: [...]`` in v0.3.0+.
+        The legacy shape emits a deprecation warning so users know to flatten
+        to top-level ``frameworks: [...]`` in v0.3.0+.
         """
         if isinstance(v, dict) and "default" in v:
             import warnings
 
             warnings.warn(
                 "Legacy `frameworks.default` key in evidentia.yaml is "
-                "deprecated; flatten to top-level `frameworks: [...]`. "
-                "v0.5.0 will drop this alias.",
+                "deprecated; flatten to top-level `frameworks: [...]` "
+                "(docs/deprecation-calendar.md gives the release that removes it)",
                 DeprecationWarning,
                 stacklevel=2,
             )
-            return list(v.get("default", []))
+            v = v["default"]
         if v is None:
             return []
-        return list(v)
+        if isinstance(v, str):
+            # As with --frameworks. list() would take the name apart into letters.
+            return v.split(",")
+        # Pydantic refuses the rest, a number for example, in words.
+        return list(v) if isinstance(v, Iterable) else v
 
     @model_validator(mode="after")
     def _warn_on_large_framework_set(self) -> EvidentiaConfig:
@@ -181,6 +188,7 @@ def _parse_config_file(path: Path, *, expand_env: bool) -> EvidentiaConfig:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must contain a YAML mapping at the top level")
+    raw = without_format_number(raw, str(path))
     if expand_env:
         raw = _expand_env_vars(raw)
     cfg = EvidentiaConfig.model_validate(raw)

@@ -1,8 +1,8 @@
 """Greenbone GMP report XML ingestion collector (v0.13 V13-05).
 
 Reads a Greenbone Community Edition (OpenVAS) GMP report export (the
-``<report>`` XML document ``gvm-cli`` or the Greenbone web UI write on
-export) from a file or an in-memory XML string and returns
+``<report>`` XML document that the Greenbone web UI writes on download)
+from a file or an in-memory XML string and returns
 ``(list[SecurityFinding], CollectionManifest, EvidenceArtifact)``. The
 artifact feeds ``evidentia conmon series`` via ``metadata["cadence_slug"]``.
 
@@ -18,6 +18,8 @@ Public surface::
     from evidentia_collectors.greenbone import collect_greenbone_file
 
     findings, manifest, artifact = collect_greenbone_file("report.xml")
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Introspect blind spots (documentation, not consumed programmatically)::
 

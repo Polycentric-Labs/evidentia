@@ -9,20 +9,28 @@ classifies entries into five buckets:
 - **severity_increased** / **severity_decreased**: both reports, rank differs
 - **unchanged**: both reports, same rank
 
+A gap is closed only if the head report analyzed its framework. The frameworks
+that head leaves out are listed in ``frameworks_missing_from_head``, and their
+gaps are in no bucket.
+
 Usage from CLI::
 
+    from evidentia_core.exit_codes import ExitCode
     from evidentia_core.gap_diff import compute_gap_diff, render_markdown
 
     diff = compute_gap_diff(base_report, head_report)
     print(render_markdown(diff))
     if diff.summary.is_regression:
-        sys.exit(1)
+        sys.exit(ExitCode.GATE_FAILED)
+    if diff.frameworks_missing_from_head:
+        sys.exit(ExitCode.INCOMPLETE)
 """
 
 from __future__ import annotations
 
 import logging
 
+from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.models.gap import (
     ControlGap,
     GapAnalysisReport,
@@ -38,17 +46,28 @@ from evidentia_core.models.gap_diff import (
 logger = logging.getLogger(__name__)
 
 
-def _gap_key(gap: ControlGap) -> tuple[str, str]:
+def _current_framework_ids(*reports: GapAnalysisReport) -> dict[str, str]:
+    """Map each framework id in the reports to the id it has today.
+
+    A stored report keeps the id a framework had at the time of the
+    analysis, and a renamed framework is still the same framework.
+    """
+    ids = {framework for report in reports for framework in report.frameworks_analyzed}
+    ids.update(gap.framework for report in reports for gap in report.gaps)
+    return {framework: resolve_framework_id_alias(framework) for framework in ids}
+
+
+def _gap_key(gap: ControlGap, framework_ids: dict[str, str]) -> tuple[str, str]:
     """Canonical identity key for a gap across reports.
 
-    Framework + control_id is the right level — ``gap.id`` is a UUID
+    Framework + control_id is the right level: ``gap.id`` is a UUID
     that changes between reports even when they describe the same gap.
     Using normalized form so ``AC-2(1)`` in base and ``ac-2.1`` in head
     match correctly.
     """
     from evidentia_core.models.catalog import _normalize_control_id
 
-    return (gap.framework, _normalize_control_id(gap.control_id))
+    return (framework_ids[gap.framework], _normalize_control_id(gap.control_id))
 
 
 def _is_open(gap: ControlGap) -> bool:
@@ -92,21 +111,29 @@ def compute_gap_diff(
         third, closed fourth, unchanged last.
     """
     # Index both sides by (framework, control_id) normalized key
-    base_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in base.gaps if _is_open(g)}
-    head_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g): g for g in head.gaps if _is_open(g)}
+    framework_ids = _current_framework_ids(base, head)
+    base_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g, framework_ids): g for g in base.gaps if _is_open(g)}
+    head_by_key: dict[tuple[str, str], ControlGap] = {_gap_key(g, framework_ids): g for g in head.gaps if _is_open(g)}
+
+    analyzed_by_head = {framework_ids[framework] for framework in head.frameworks_analyzed}
+    missing_from_head = sorted({framework_ids[framework] for framework in base.frameworks_analyzed} - analyzed_by_head)
 
     all_keys = set(base_by_key) | set(head_by_key)
     entries: list[GapDiffEntry] = []
 
     for key in all_keys:
+        framework, _ = key
         base_gap = base_by_key.get(key)
         head_gap = head_by_key.get(key)
 
         if base_gap is not None and head_gap is None:
+            if framework in missing_from_head:
+                # Nobody looked, which is not the same as fixed.
+                continue
             # Gap fixed.
             entries.append(
                 GapDiffEntry(
-                    framework=base_gap.framework,
+                    framework=framework,
                     control_id=base_gap.control_id,
                     control_title=base_gap.control_title,
                     status="closed",
@@ -122,7 +149,7 @@ def compute_gap_diff(
             # Regression — new gap.
             entries.append(
                 GapDiffEntry(
-                    framework=head_gap.framework,
+                    framework=framework,
                     control_id=head_gap.control_id,
                     control_title=head_gap.control_title,
                     status="opened",
@@ -146,7 +173,7 @@ def compute_gap_diff(
                 status = "unchanged"
             entries.append(
                 GapDiffEntry(
-                    framework=head_gap.framework,
+                    framework=framework,
                     control_id=head_gap.control_id,
                     control_title=head_gap.control_title,
                     status=status,
@@ -184,7 +211,7 @@ def compute_gap_diff(
         unchanged=sum(1 for e in entries if e.status == "unchanged"),
     )
 
-    frameworks = sorted(set(base.frameworks_analyzed) | set(head.frameworks_analyzed))
+    frameworks = sorted({framework_ids[fw] for fw in (*base.frameworks_analyzed, *head.frameworks_analyzed)})
 
     logger.info(
         "Gap diff: +%d opened, -%d closed, ▲%d sev-up, ▼%d sev-down, %d unchanged",
@@ -201,6 +228,7 @@ def compute_gap_diff(
         head_organization=head.organization,
         head_inventory_source=head.inventory_source,
         frameworks_analyzed=frameworks,
+        frameworks_missing_from_head=missing_from_head,
         summary=summary,
         entries=entries,
     )
@@ -219,18 +247,30 @@ def render_markdown(diff: GapDiff) -> str:
     the rest drills into specifics.
     """
     s = diff.summary
-    verdict = (
-        "❌ **Compliance regression detected**"
-        if s.is_regression
-        else ("✅ **No compliance regression**" if s.total_changes > 0 else "No changes")
-    )
+    missing = diff.frameworks_missing_from_head
+    if s.is_regression:
+        verdict = "❌ **Compliance regression detected**"
+    elif missing:
+        verdict = "🟡 **Comparison incomplete**"
+    elif s.total_changes > 0:
+        verdict = "✅ **No compliance regression**"
+    else:
+        verdict = "No changes"
     lines: list[str] = [
         "# Evidentia gap diff",
         "",
         verdict,
         "",
-        f"**Frameworks analyzed:** {', '.join(diff.frameworks_analyzed)}",
+        f"**Frameworks analyzed:** {', '.join(fw for fw in diff.frameworks_analyzed if fw not in missing)}",
         "",
+    ]
+    if missing:
+        lines += [
+            f"**Not compared:** {', '.join(missing)}. Gaps of a framework that the head report "
+            "leaves out count neither as open nor as closed.",
+            "",
+        ]
+    lines += [
         "## Summary",
         "",
         "| Status | Count |",
@@ -288,9 +328,16 @@ def render_github_annotations(diff: GapDiff) -> str:
     Each opened gap and each severity-increase becomes a ``::error::`` or
     ``::warning::`` line, which GitHub surfaces inline in the Actions tab
     and on the Checks page. Closed gaps emit ``::notice::`` for positive
-    acknowledgment.
+    acknowledgment. A framework that the head report leaves out is a warning.
     """
     lines: list[str] = []
+    # These come first because GitHub shows only ten warnings per step.
+    for framework in diff.frameworks_missing_from_head:
+        lines.append(
+            f"::warning title=Framework not compared: {framework}::"
+            f"The base report covers {framework} and the head report does not. "
+            "Its gaps count neither as open nor as closed."
+        )
     for e in diff.opened_entries:
         lines.append(
             f"::error title=New gap: {e.control_id}::"

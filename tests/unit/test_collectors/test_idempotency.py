@@ -261,8 +261,10 @@ def _github_handler() -> Any:
         if "/contents/" in req.url.path:
             if req.url.path.endswith(".github/CODEOWNERS"):
                 return httpx.Response(200, json={"path": ".github/CODEOWNERS"})
-            return httpx.Response(404)
-        return httpx.Response(404)
+            return httpx.Response(404, json={"message": "Not Found"})
+        if req.url.path.endswith("/rules/branches/main"):
+            return httpx.Response(200, json=[{"type": "deletion", "ruleset_id": 1}])
+        return httpx.Response(404, json={"message": "Not Found"})
 
     return handler
 
@@ -316,17 +318,7 @@ def test_dependabot_collector_is_idempotent() -> None:
 
     def run_once() -> list[SecurityFinding]:
         client = MagicMock()
-        # Return the alert on the first page, then empty so the
-        # pagination loop terminates.
-        call_count = {"n": 0}
-
-        def request(_method: str, _path: str, **_kwargs: Any) -> Any:
-            call_count["n"] += 1
-            if call_count["n"] == 1:
-                return [_dependabot_alert()]
-            return []
-
-        client.request.side_effect = request
+        client.request_page.return_value = ([_dependabot_alert()], None)
         coll = DependabotCollector(owner="acme", repo="platform", client=client)
         return coll.collect()
 
@@ -562,7 +554,7 @@ def test_drata_collector_is_idempotent() -> None:
 
     # Drata's collector accepts vendor data via the same shape pattern,
     # paginated via cursor. Mirror Vanta's mock with the Drata-specific
-    # response envelope: ``{"data": [...], "meta": {"next_cursor": ...}}``.
+    # response envelope: ``{"data": [...], "pagination": {"cursor": ...}}``.
     vendors = [
         {
             "id": "drata-low-1",
@@ -587,7 +579,7 @@ def test_drata_collector_is_idempotent() -> None:
         response.status_code = 200
         response.json.return_value = {
             "data": vendors,
-            "meta": {"next_cursor": None, "has_more": False},
+            "pagination": {"cursor": None},
         }
         response.raise_for_status = MagicMock()
         return response

@@ -1,11 +1,11 @@
 """Every mutating REST operation carries a role gate (v0.13.0 review H4, decision D8).
 
-The default policy maps every identity to admin, so the gates are inert
-for existing deployments. Under an operator policy the gates follow the
-reader / writer / admin model the governance, retention and catalog
-routers already use: ``admin`` for hard deletes and the project
-configuration, ``write`` for creates, updates, outbound pushes, store
-writes and paid LLM paths, ``read`` for compute-only operations.
+The gates follow the reader / writer / admin model the governance,
+retention and catalog routers already use: ``admin`` for hard deletes and
+the project configuration, ``write`` for creates, updates, outbound
+pushes, store writes and paid LLM paths, ``read`` for compute-only
+operations. ``tests/unit/test_api/test_roles.py`` covers which role a
+caller gets.
 """
 
 from __future__ import annotations

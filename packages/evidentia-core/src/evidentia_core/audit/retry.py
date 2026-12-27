@@ -8,9 +8,10 @@ Design principles:
 
 - **Bounded by attempts, not time.** Unbounded retry loops are a
   denial-of-service vector against source systems. Default cap is 5.
-- **Exponential backoff with full jitter.** tenacity's
-  ``wait_exponential_jitter`` applies full jitter per the AWS
-  Architecture Blog guidance.
+- **Exponential backoff with jitter.** The first wait is
+  ``initial_backoff`` seconds, and it doubles after every attempt. Up to
+  one second of jitter is added, and no wait is longer than
+  ``max_backoff``.
 - **Structured logging on every retry.** Every retry emits a
   configurable :class:`~evidentia_core.audit.events.EventAction` event.
   Defaults to
@@ -47,7 +48,8 @@ from tenacity import (
     retry_if_exception,
     retry_if_exception_type,
     stop_after_attempt,
-    wait_exponential_jitter,
+    wait_exponential,
+    wait_random,
 )
 
 from evidentia_core.audit.events import EventAction, EventOutcome
@@ -71,6 +73,14 @@ def _effective_backoff(initial_backoff: float, max_backoff: float) -> tuple[floa
     return (initial_backoff, max_backoff)
 
 
+def _backoff(initial: float, longest: float) -> Callable[[RetryCallState], float]:
+    """Return the wait before the next attempt, see the module docstring."""
+    # wait_exponential_jitter does the same, but its ``initial`` is deprecated since
+    # tenacity 9.2, and older versions do not know the new name.
+    doubled = wait_exponential(multiplier=initial, max=longest) + wait_random(0, 1)
+    return lambda state: min(doubled(state), longest)
+
+
 def build_retrying(
     *,
     function_name: str,
@@ -82,6 +92,7 @@ def build_retrying(
         TimeoutError,
     ),
     retry_predicate: Callable[[BaseException], bool] | None = None,
+    wait_hint: Callable[[BaseException], float | None] | None = None,
     event_action: EventAction = EventAction.COLLECT_RETRY,
 ) -> Retrying:
     """Return a configured :class:`tenacity.Retrying` instance.
@@ -96,14 +107,25 @@ def build_retrying(
     so a caller can decide whether to retry from runtime state carried on
     the exception (for example an HTTP status code) rather than from the
     exception's type alone.
+
+    ``wait_hint`` reads from the exception how many seconds the source asked
+    its callers to wait, for example until a rate limit resets. The next
+    attempt then waits at least that long, within ``max_backoff``.
     """
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
+    backoff = _backoff(initial, mx)
+
+    def wait(state: RetryCallState) -> float:
+        failure = state.outcome.exception() if state.outcome else None
+        asked = wait_hint(failure) if wait_hint and failure else None
+        return max(backoff(state), min(asked or 0.0, mx))
+
     retry_condition = (
         retry_if_exception(retry_predicate) if retry_predicate is not None else retry_if_exception_type(retry_on)
     )
     return Retrying(
         stop=stop_after_attempt(max_attempts),
-        wait=wait_exponential_jitter(initial=initial, max=mx),
+        wait=wait,
         retry=retry_condition,
         before_sleep=_log_retry_event(function_name, max_attempts, event_action),
         reraise=True,
@@ -126,7 +148,7 @@ def build_async_retrying(
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
     return AsyncRetrying(
         stop=stop_after_attempt(max_attempts),
-        wait=wait_exponential_jitter(initial=initial, max=mx),
+        wait=_backoff(initial, mx),
         retry=retry_if_exception_type(retry_on),
         before_sleep=_log_retry_event(function_name, max_attempts, event_action),
         reraise=True,

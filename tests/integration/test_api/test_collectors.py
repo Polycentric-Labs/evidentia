@@ -7,7 +7,12 @@ and error-code mapping.
 
 from __future__ import annotations
 
+import importlib.metadata
+import sys
+import types
+
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -33,10 +38,33 @@ class TestCollectorsStatus:
         assert payload["github"]["token_configured"] is False
         assert payload["github"]["token_source"] is None
 
+    @pytest.mark.parametrize(("version", "installed"), [("4.8.1", True), ("5.0.0rc5", False), ("5.4.0", False)])
+    def test_a_driver_that_the_snowflake_collector_refuses_is_not_installed(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, version: str, installed: bool
+    ) -> None:
+        version_of = importlib.metadata.version
+        for name in ("snowflake", "snowflake.connector"):
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        monkeypatch.setattr(sys.modules["snowflake"], "connector", sys.modules["snowflake.connector"], raising=False)
+        monkeypatch.setattr(
+            importlib.metadata,
+            "version",
+            lambda name: version if name == "snowflake-connector-python" else version_of(name),
+        )
+        assert api_client.get("/api/collectors/status").json()["snowflake"]["installed"] is installed
+
+    @pytest.mark.parametrize(("collector", "library"), [("snowflake", "snowflake.connector"), ("aws", "boto3")])
+    def test_a_collector_without_its_library_is_not_installed(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, collector: str, library: str
+    ) -> None:
+        monkeypatch.setitem(sys.modules, library, None)
+        assert api_client.get("/api/collectors/status").json()[collector]["installed"] is False
+
 
 class TestGithubCollectEndpoint:
-    def test_rejects_malformed_repo(self, api_client: TestClient) -> None:
-        r = api_client.post("/api/collectors/github/collect", json={"repo": "notaformat"})
+    @pytest.mark.parametrize("repo", ["notaformat", "acme/x/../../../user", "acme/platform/../other", "acme/..", "/a"])
+    def test_rejects_malformed_repo(self, api_client: TestClient, repo: str) -> None:
+        r = api_client.post("/api/collectors/github/collect", json={"repo": repo})
         # 400 (not 422) — runtime body-content validation; structured
         # detail shape (F-V08-DAST-3 status normalization; 2026-07-06
         # error-shape convergence).
@@ -382,6 +410,23 @@ class TestOcsfCollectEndpoint:
         detail = r.json()["detail"]
         assert detail["error"] == "invalid_body"
         assert "ocsf" in detail["message"].lower()
+
+    @pytest.mark.parametrize("mode", ["content", "url"])
+    def test_content_that_is_nested_too_deeply_returns_400(self, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+        """Python reads JSON that it cannot write out again, and nothing limits the document behind a URL."""
+        from evidentia_api.routers.collectors import ocsf_collect
+        from evidentia_collectors import ocsf
+        from evidentia_collectors.ocsf.collector import _convert_ocsf_payload
+
+        nested: list[object] = []
+        for _ in range(200_000):
+            nested = [nested]
+        monkeypatch.setattr(ocsf, "collect_ocsf_url", lambda url, **_: _convert_ocsf_payload("[" * 200_000, source=url))
+        # A request cannot carry this content on every version of Python, so the route is called directly.
+        with pytest.raises(HTTPException) as refused:
+            ocsf_collect({"content": nested} if mode == "content" else {"url": "https://example.org/ocsf.json"})
+        assert refused.value.status_code == 400
+        assert refused.value.detail == {"error": "invalid_body", "message": "The OCSF JSON is nested too deeply."}
 
     def test_url_mode_rejects_http(self, api_client: TestClient) -> None:
         r = api_client.post(

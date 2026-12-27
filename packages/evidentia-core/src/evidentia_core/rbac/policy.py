@@ -10,13 +10,12 @@ Action taxonomy (initial v0.9.5 set; expandable as new surfaces
 land):
 
 - ``read``: list / show / view operations. Required role:
-  ``reader`` (everyone can read).
-- ``write``: create / update / delete operations on user-owned
-  records (POA&M items, milestones, AI registrations). Required
-  role: ``editor``.
-- ``admin``: operations that touch global config (RBAC policy
-  itself, framework catalogs, system-level secrets). Required
-  role: ``admin``.
+  ``reader``.
+- ``write``: create / update operations on user-owned records
+  (POA&M items, milestones, AI registrations). Required role:
+  ``editor``. Deleting such a record is ``admin``.
+- ``admin``: deleting records, removing an imported catalog,
+  saving the project configuration. Required role: ``admin``.
 
 Policy file format (YAML)::
 
@@ -26,11 +25,14 @@ Policy file format (YAML)::
       bob@example.com: editor
       reviewer@example.com: reader
     default_role: reader  # role for identities not listed; "deny"
-                          # means unlisted identities get no access
+                          # means that they have none
 
-The ``default_role`` is required to be explicit so operators
-cannot accidentally ship a policy file that grants admin to
-unknown identities.
+A file that leaves out ``default_role`` denies every identity it does
+not list. Giving everybody a role is something the file has to say.
+
+A policy holds only where somebody asks it. The API asks about every
+request for data. The CLI asks in the commands that carry
+``require_role_cli``, and the others run whatever the policy says.
 """
 
 from __future__ import annotations
@@ -92,17 +94,16 @@ ACTION_MIN_ROLE: dict[str, Role] = {
 
 
 class RBACPolicy(EvidentiaModel):
-    """Identity → role mapping with explicit default.
+    """Identity → role mapping, and one role for everybody else.
 
     Loaded from a YAML/JSON file via :func:`load_policy_from_file`
-    or constructed in-memory for tests. The default policy (when
-    no file is loaded) is the permissive single-tenant policy
-    embodied by :data:`DEFAULT_POLICY` (all identities get admin).
+    or constructed in-memory for tests.
 
     Operators opting into RBAC point ``EVIDENTIA_RBAC_POLICY_FILE``
-    at their YAML and the resulting policy is loaded + used in
-    place of the default. Policy files are immutable for the
-    lifetime of the process; reloading requires a restart.
+    at their YAML. Policy files are immutable for the lifetime of
+    the process; reloading requires a restart. Without a file the
+    CLI uses :data:`DEFAULT_POLICY`, and the API decides by the kind
+    of caller.
     """
 
     identities: dict[str, Role] = Field(
@@ -115,12 +116,11 @@ class RBACPolicy(EvidentiaModel):
         ),
     )
     default_role: Role = Field(
-        default=Role.ADMIN,
+        default=Role.DENY,
         description=(
-            "Role assigned to identities NOT in the ``identities`` "
-            "map. Default :class:`Role.ADMIN` preserves v0.9.4 "
-            "single-tenant behavior. Operators wanting deny-by-"
-            "default set this to :class:`Role.DENY`."
+            "Role of an identity NOT in the ``identities`` map, and "
+            "of a caller without an identity. Default "
+            ":class:`Role.DENY`."
         ),
     )
 
@@ -142,11 +142,9 @@ class RBACPolicy(EvidentiaModel):
         return Role(raw) if not isinstance(raw, Role) else raw
 
 
-#: Default permissive policy: everyone is admin. Mirrors the v0.9.4
-#: behavior of "no RBAC enforcement applied." Operators wanting RBAC
-#: load a policy via :func:`load_policy_from_file` and pass it to
-#: :func:`check_permission` (or wire via the FastAPI
-#: :func:`require_role` dependency factory).
+#: What the CLI uses without a policy file: everyone is admin, because
+#: the user who runs the CLI already owns the files that it touches. The
+#: API serves other people too and never falls back to this policy.
 DEFAULT_POLICY = RBACPolicy(
     identities={},
     default_role=Role.ADMIN,
@@ -169,8 +167,9 @@ def check_permission(
             ``KeyError`` for unknown actions — fail-loud so
             misuse surfaces at call site, not silently as a
             403 in production.
-        policy: Optional explicit policy. Default uses
-            :data:`DEFAULT_POLICY` (permissive).
+        policy: The policy to decide by. When omitted, it is the
+            permissive :data:`DEFAULT_POLICY` of the CLI, so a
+            server must always pass one.
 
     Returns:
         ``True`` if ``policy.role_for(identity)`` outranks or
@@ -178,7 +177,7 @@ def check_permission(
         Anonymous identity + deny-by-default policy → always
         False.
     """
-    effective_policy = policy or DEFAULT_POLICY
+    effective_policy = DEFAULT_POLICY if policy is None else policy
     role = effective_policy.role_for(identity)
     if role == Role.DENY:
         return False

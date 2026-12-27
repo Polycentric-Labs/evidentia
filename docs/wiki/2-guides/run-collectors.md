@@ -55,9 +55,11 @@ overrides, this profile fixes the public GitHub destination and refuses redirect
 - **Ingest or convert OCSF** — pull third-party OCSF findings *in* (`collect ocsf`)
   or push Evidentia findings *out* to an OCSF bundle (`collect convert`).
 
-Every credentialed collector is **read-only by design**. The SQL adapters even run
-a write-privilege probe on first connect and emit an `EVIDENTIA-WRITE-PRIV-DETECTED`
-finding (mapped to NIST AC-6) if they find more access than they should have.
+The credentialed collectors only read from the source system, with one exception.
+The SQL adapters run a write-privilege probe on first connect and emit an
+`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if they find more
+access than they should have. For PostgreSQL and MySQL, that probe creates a
+temporary table.
 
 ## The credential model (read this first)
 
@@ -133,9 +135,9 @@ SaaS/vendor-risk collectors, set the provider's token env var (`OKTA_API_TOKEN`,
 
 ## Step 3 — Run a collector
 
-Run one provider and write the findings JSON to a file with `--output` (or omit it
-to print to stdout). A plain `evidentia collect ...` line works the same in any
-shell:
+Run one provider and write the findings JSON to a file with `--output`. Without it,
+a provider such as `github` prints only a summary. A plain `evidentia collect ...`
+line works the same in any shell:
 
 ```bash
 evidentia collect github --repo octocat/Hello-World --output findings.json
@@ -185,20 +187,21 @@ evidentia collect registry --registry cmvp --request-file cmvp-request.json --ou
 ```
 
 The reviewed CMVP package includes that certificate detail but has no supported
-publisher cutoff. Its freshness remains unknown, so the command exits 1 while
+publisher cutoff. Its freshness remains unknown, so the command exits 4 while
 still writing the complete result. FedRAMP and FCC use their recorded publisher
 cutoffs; stale packages cannot establish current absence. The runtime never
 refreshes a package automatically.
 
 Exit 0 means complete found/not_found evidence with current_observation or a
-non-stale dated_snapshot. Exit 1 also covers ambiguous, partial, unavailable,
-stale or unknown-freshness results and operational failures. The packaged FedRAMP
-and FCC snapshots carry their capture dates (2026-09-10 and 2026-09-09); a found and
-complete snapshot lookup older than seven days exits 1 with freshness `stale` until
-the snapshots are refreshed through the reviewed source procedure. Exit 2 means invalid
-input; exit 77 means read authorization was denied. Without `--output`, stdout
-contains full JSON only and fixed diagnostics go to stderr. Input must be a named
-regular JSON file of at most 65536 bytes.
+non-stale dated_snapshot. Exit 4 means that the result does not settle the lookup:
+it is ambiguous, partial, unavailable, stale or of unknown freshness.
+`--allow-incomplete` turns that into 0. The packaged FedRAMP and FCC snapshots carry
+their capture dates (2026-09-10 and 2026-09-09); a found and complete snapshot lookup
+older than seven days exits 4 with freshness `stale` until the snapshots are
+refreshed through the reviewed source procedure. Exit 1 means that the operation
+failed, exit 2 that the input is invalid, and exit 77 that read authorization was
+denied. Without `--output`, stdout contains full JSON only and fixed diagnostics go
+to stderr. Input must be a named regular JSON file of at most 65536 bytes.
 
 The **Collect > Public registries** screen uses the same selectors and finite
 forms. It requires fresh API read authentication before an actual request,
@@ -266,7 +269,10 @@ through 10,000 (default 10,000), and `--max-pages` accepts 1 through 100 (defaul
 100). Event timestamps retain source precision and the result distinguishes the
 requested window from the first and last observed events. A limit that stops
 collection leaves partial evidence after an accepted page, or unavailable
-evidence before one. A terminal page exactly at a cap can still complete.
+evidence before one. A terminal page exactly at a cap can still complete. When
+`--max-items` or `--max-pages` stopped the run and accepts a higher value, stderr
+names the option. A whole run also stops at 40,000 entries, and no option raises
+that: request fewer capabilities per run instead.
 
 DLP configuration comes from a local UTF-8 JSON file of at most 4 MiB. It needs
 no token when `dlp-export` is the only selected capability. The default format is
@@ -296,13 +302,14 @@ denied or incomplete evidence is not a compliance pass. Directory roles are
 activated-role inventory without memberships or PIM assignments; retention
 labels show configuration without item application or immutability proof.
 
-The CLI writes the full valid result before exiting: 0 for complete, 1 for
-partial or unavailable, 2 for invalid input, and 77 for an existing read-role
-denial. Operational or output failure also exits 1. `--output` uses atomic
-replacement after input/output identity and feasibility checks; symlink output
-leaves are refused. Without it, stdout contains only JSON and notices use stderr.
-Keep the envelope as collection evidence. Consumers requiring a findings array
-must explicitly extract `findings` after reviewing completeness.
+The CLI writes the full valid result before exiting: 0 for complete, 4 for
+partial or unavailable. `--allow-incomplete` turns that 4 into 0. An operational
+or output failure exits 1, invalid input exits 2, and an existing read-role
+denial exits 77. `--output` uses atomic replacement after input/output identity
+and feasibility checks; symlink output leaves are refused. Without it, stdout
+contains only JSON and notices use stderr. Keep the envelope as collection
+evidence. Consumers requiring a findings array must explicitly extract
+`findings` after reviewing completeness.
 
 The API accepts the same request fields at
 `POST /api/collectors/entra-m365/collect`, with inline `dlp_content` rather than a
@@ -363,9 +370,10 @@ evidentia collect retention --request-file request.json --output result.json
 
 The request must be a named regular JSON file of at most 65536 bytes. Stdin, links and request/output
 aliases are refused. Output is reserved before any collection and replaced atomically after the full
-result validates. Omit `--output` for stdout. Complete results exit 0; partial/unavailable evidence and
-operational failures exit 1; invalid input exits 2; read-role denial exits 77. An exit of 1 may still
-produce valid, useful partial evidence, so inspect resource and component diagnostics.
+result validates. Omit `--output` for stdout. Complete results exit 0; partial/unavailable evidence
+exits 4, or 0 with `--allow-incomplete`; operational failures exit 1; invalid input exits 2; read-role
+denial exits 77. Partial evidence is still valid and can be useful, so inspect resource and component
+diagnostics.
 
 The API equivalent is `POST /api/collectors/retention/collect` with the same JSON object. Configured
 authentication and read RBAC precede body parsing and provider access. Valid results return HTTP 200
@@ -450,9 +458,10 @@ evidentia collect enterprise-retention --request-file request.json --output resu
 Input is a named regular JSON file of at most 65536 bytes. The CLI checks read permission
 before opening it, checks the profile's local grant, and reserves output before collection.
 It validates the complete result and original selection before atomic replacement. Omit
-`--output` for full JSON on stdout. Complete exits 0; partial/unavailable results and operational
-failures exit 1; invalid input exits 2; read-role or profile denial exits 77. A partial result can
-retain useful evidence, so inspect the resource and source-read diagnostics.
+`--output` for full JSON on stdout. Complete exits 0; partial/unavailable results exit 4, or 0 with
+`--allow-incomplete`; operational failures exit 1; invalid input exits 2; read-role or profile
+denial exits 77. A partial result can retain useful evidence, so inspect the resource and
+source-read diagnostics.
 
 The API uses `POST /api/collectors/enterprise-retention/collect` with the same request object.
 Authentication and read RBAC precede body reads; exact profile authorization precedes provider
@@ -572,14 +581,15 @@ text directly to preserve native fractional precision.
 | Source state | Clock meaning | CLI exit / API status |
 | --- | --- | --- |
 | `complete` | `computed`, `unresolved_events` or `reversed_order` | 0 / 200 |
-| `incomplete` or `unavailable` | `incomplete_source`; admitted candidates retained | 1 / 200 |
+| `incomplete` or `unavailable` | `incomplete_source`; admitted candidates retained | 4 / 200 |
 
 The CLI writes the full validated JSON before returning a source-state exit code.
-Input or output failure does not replace an existing destination with a partial
-result. Invalid input returns 2; authorization/profile refusal returns 77;
-operational or broken-feature failure returns 1. Request/profile files must be
-bounded regular files, at most 16 KiB/64 KiB. Output cannot alias either input.
-Symlinks, reparse points, multiple hard links and changed identities are refused.
+`--allow-incomplete` turns the 4 into 0. Input or output failure does not
+replace an existing destination with a partial result. Invalid input returns 2;
+authorization/profile refusal returns 77; operational or broken-feature failure
+returns 1. Request/profile files must be bounded regular files, at most
+16 KiB/64 KiB. Output cannot alias either input. Symlinks, reparse points,
+multiple hard links and changed identities are refused.
 
 The API is `POST /api/collectors/incident-clock`. Authentication and read RBAC
 precede body and profile reads. Invalid request JSON returns 400, oversize bodies
@@ -629,7 +639,8 @@ Four blind spots are documented on the collector: the pre-minted token has no
 refresh path; 2-Step Verification is reported as enrolled/enforced booleans,
 not the method in use; login activity is bounded by Google's roughly 180-day
 retention window; and `--max-users` / `--max-login-events` truncate very large
-tenants (the affected finding records `truncated`).
+tenants (the affected finding records `truncated`, and the command exits 4 and
+names the option to raise).
 
 The SQL adapter takes `--adapter`, a password-free `--connection-uri`, and reads
 the password from `--password-env`:
@@ -645,6 +656,105 @@ as the connection URI:
 evidentia collect sql --adapter sqlite --connection-uri /var/lib/app/data.db --output sqlite-findings.json
 ```
 
+## When a run is incomplete
+
+A collection can end normally and still have missed something. A permission was
+not there, a page did not load, or a limit stopped the run. The findings file
+cannot show that, because a list with a gap looks like any other list. The run
+record and the exit code can.
+
+### What the run record says
+
+With `--output findings.json`, the command writes a second file next to the first:
+`findings.json.manifest.json`. Start with these fields:
+
+| Field | What it tells you |
+|---|---|
+| `is_complete` | `true` only when the run read everything it set out to read |
+| `incomplete_reason` | What is missing, and why |
+| `truncated`, `truncated_by` | Whether a limit stopped the run while the source had more, and which limit |
+| `errors` | Reads that failed |
+| `warnings` | What else to know before you rely on the findings: text that was shortened, results that a filter in the source left out, or something this collector never reads. A warning does not make the run incomplete |
+| `validation` | How the collector itself was checked. `fixture` means against recorded answers, not against the live service |
+
+What makes a run incomplete depends on the collector. The two scanner imports
+have a page that lists their cases:
+[Nessus](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/vuln-scan-collectors.md#what-makes-a-nessus-run-incomplete)
+and
+[Greenbone](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/vuln-scan-collectors.md#what-makes-a-greenbone-run-incomplete).
+
+Keep the two files together. Findings without a record, for example from an
+older version, do not tell you whether they are complete. The command first writes
+both files under temporary names in the same folder, so it needs write access to
+the folder and not only to the file.
+
+A record describes one run. When a `collect` command replaces a file, it also
+removes the record that an earlier run left next to it, even if the new file gets
+no record of its own. If the file cannot be replaced, the command exits with 1 and
+leaves the earlier findings and their record in place. This holds for one run at a
+time. While two jobs write to the same path, a reader can find the findings of one
+next to the record of the other, so give concurrent jobs their own output paths.
+
+### Exit code 4 and `--allow-incomplete`
+
+An incomplete run still saves its findings and its record. It then prints the
+reason to stderr and exits with 4:
+
+```text
+This collection is incomplete: branch protection: [HTTP 404] GET /repos/octocat/Hello-World/branches/master/protection: not found, or the token may not read it
+Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead.
+```
+
+Exit code 1 means that the command itself failed. After a 4, read the reason and
+close the gap: grant the permission, or raise the limit. If the command has an
+option for that limit, and the option accepts a higher value, the output names it
+(`Raise --max-findings to read more.`). Then run the command again. The new run
+replaces both files.
+
+Some gaps are known and accepted. `--allow-incomplete` turns the 4 into 0, so that a
+scheduled job can go on. The reason is still printed and recorded.
+
+The warnings of the run record go to stderr as well, also when the run is complete
+and also without `--output`. They do not change the exit code:
+
+```text
+Warning: not read by this collector: control tests, ongoing monitoring events
+```
+
+When a warning says that text was shortened, it names the option that sets the
+limit, such as `--plugin-output-max-chars` of `collect nessus`.
+
+### The REST API
+
+The collector routes that return a list of findings answer with status 200 in both
+cases. Two headers tell them apart:
+
+| Header | Value |
+|---|---|
+| `X-Evidentia-Collection-Complete` | `true` or `false` |
+| `X-Evidentia-Collection-Reason` | Sent only with `false`: the reason, in at most 512 ASCII characters. A longer one ends with `... (shortened)` |
+
+Add `?include_manifest=true` to the URL to get
+`{"findings": [...], "manifest": {...}}` instead of the list. `manifest` is the
+whole run record.
+
+### Commands without a separate record
+
+- `entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry`
+  and `release-cadence` return one result that already says whether it is
+  complete. They write no second file, but they do exit with 4.
+- `ocsf` reads its whole input or fails, so it never exits with 4. Its route sends
+  neither header.
+- `scap` returns one result too. It exits with 4 when the assessment you selected
+  holds no evaluated outcome, for example because every rule is `notchecked`. The
+  manifest inside the result says `is_complete: true` even then, because the whole
+  file was read. The reason is on stderr and in the diagnostics.
+- `convert` does not carry the record over to a new file. Keep the one that belongs
+  to the findings you converted. After a conversion in place the record stays,
+  because it still describes the same run.
+- If `--output` is a pipe or a device, there is no place for a second file. The
+  command says so on stderr.
+
 ## Step 4 — Fold findings into a gap analysis
 
 The payoff: pass a findings file to `evidentia gap analyze` with
@@ -654,6 +764,11 @@ back-matter with a SHA-256 digest for chain-of-custody:
 ```bash
 evidentia gap analyze --inventory my-controls.yaml --frameworks nist-800-53-rev5-moderate --findings findings.json --format oscal-ar --output assessment-results.json
 ```
+
+The run record next to the findings file goes into the document as well. The
+document then says whether its evidence is complete, and the command exits 4 when
+it is not
+([details](run-gap-analysis.md#whether-the-evidence-is-complete)).
 
 See [Run a gap analysis](run-gap-analysis.md) for the full workflow.
 
@@ -693,16 +808,21 @@ The Entra/M365 and Storage retention tabs retain the full result alongside the f
 Collectors make credentialed, network-egressing calls, so the console refuses to
 run them on an **unauthenticated** deployment. The page reads the backend's
 `auth_configured` flag and, when it is false, shows a red **"Collectors disabled"**
-banner and disables every credentialed **Run** button. To enable them, configure
-API authentication by pointing `EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file and
-restarting `evidentia serve`. This mirrors the always-visible security-posture
-banner — it is a §4(c) safeguard so that *anyone* who can reach the local API
-cannot silently drive credentialed external calls.
+banner and disables every credentialed **Run** button. To enable them, point
+`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and open
+the console through a proxy that adds the token, because the console sends none
+itself ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
+
+The guard sits in the browser. On the server, a program on the same machine can
+start most collectors without a token; `evidentia serve --loopback-role deny`
+stops that. With a policy file, its `default_role` decides instead. Requests from
+anywhere else are refused.
 
 Local parsing stays available without a configured AuthProvider: **Convert**,
 **OCSF ingest** with inline content, the Nessus and Greenbone export tabs, and
-**Entra/M365** with only DLP export selected. Configured read-role checks still
-apply. The **OCSF ingest** *URL* mode *is* networked, so it is
+**Entra/M365** with only DLP export selected. The role still counts: the Nessus
+and Greenbone tabs need `editor`, because they can save evidence, and the others
+need `reader`. The **OCSF ingest** *URL* mode *is* networked, so it is
 auth-gated like the credentialed collectors.
 
 ### Collectors tab
@@ -763,7 +883,7 @@ produce identical findings.
 ## Got stuck?
 
 - **Console Run buttons are greyed out / "Collectors disabled" banner**: the
-  deployment is unauthenticated. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
+  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
   `evidentia serve`, and front the console with a reverse proxy that injects the
   bearer header (the console sends none itself; see the serve guide). Local-only Convert and OCSF *inline* ingest stay enabled
   regardless.

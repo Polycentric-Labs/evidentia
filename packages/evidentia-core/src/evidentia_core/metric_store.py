@@ -26,6 +26,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.metrics import Metric
 from evidentia_core.models.common import utc_now
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -82,6 +83,7 @@ def save_metric(metric: Metric, *, override: Path | None = None) -> Path:
         out_path = validate_within(candidate, store_dir)
     except PathTraversalError as e:
         raise InvalidMetricIdError(f"Invalid metric ID: path-traversal violation: {metric.id!r}") from e
+    refuse_to_replace_newer(out_path)
     tmp_path = store_dir / f"{metric.id}.json.tmp"
     tmp_path.write_text(payload, encoding="utf-8")
     os.replace(tmp_path, out_path)

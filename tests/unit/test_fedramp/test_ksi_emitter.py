@@ -179,6 +179,21 @@ class TestPersistenceCycles:
         with pytest.raises(ValueError, match="unknown CONMON cadence slug"):
             build_sdr_document(_status({"KSI-CED-RAT": entry}), last_updated=LAST_UPDATED)
 
+    def test_former_slug_finds_the_state_anchor_of_the_renamed_cadence(self) -> None:
+        entry = {
+            "implementation": ["Measure."],
+            "persistence_cycles": [{"cadence_slug": "occ-2026-13a-model-risk"}],
+        }
+        with pytest.warns(DeprecationWarning, match="occ-2026-13a-model-risk"):
+            doc = build_sdr_document(
+                _status({"KSI-CED-RAT": entry}),
+                last_updated=LAST_UPDATED,
+                last_completed={"occ-2026-13-model-risk": date(2026, 1, 7)},
+            )
+        statement = doc["keySecurityIndicators"][0]["ksiImplementation"][1]
+        assert "occ-2026-13-model-risk" in statement
+        assert "last completed 2026-01-07, next due 2027-01-07" in statement
+
 
 class TestValidateSdrDocument:
     def test_validator_bites_on_missing_required_field(self) -> None:

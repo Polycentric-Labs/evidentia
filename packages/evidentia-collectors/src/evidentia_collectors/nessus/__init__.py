@@ -19,6 +19,8 @@ Public surface::
     from evidentia_collectors.nessus import collect_nessus_file
 
     findings, manifest, artifact = collect_nessus_file("scan.nessus")
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Introspect blind spots (documentation, not consumed programmatically)::
 

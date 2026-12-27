@@ -1,0 +1,564 @@
+{
+ "018895a6-ff20-4b6b-be6e-f79ef6b576d2": {
+  "ato_reference": {
+   "ato_date": "2026-01-15",
+   "ato_letter_uri": "https://example.com/ato",
+   "authorizing_official": "Example Official",
+   "expiry_date": "2029-01-15",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "system_name": "Example System"
+  },
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example assistant",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "unacceptable",
+   "rationale": [
+    "Operator self-flagged is_prohibited_practice=True; Article 5 prohibitions apply (UNACCEPTABLE).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:01.123456Z",
+  "deployment_status": "in_development",
+  "descriptor": {
+   "affects_natural_persons": true,
+   "annex_iii_domain": "employment",
+   "decision_role": "automated",
+   "generates_synthetic_content": true,
+   "interacts_with_natural_persons": true,
+   "is_prohibited_practice": true,
+   "name": "Example assistant",
+   "purpose": "An invented system. Prüfung abgeschlossen, 確認済み."
+  },
+  "fips_199_categorization": {
+   "availability_impact": "high",
+   "confidentiality_impact": "low",
+   "integrity_impact": "moderate",
+   "overall": "high",
+   "rationale": "Prüfung abgeschlossen, 確認済み."
+  },
+  "last_assessed_at": "2026-07-01T08:00:00Z",
+  "linked_controls": [
+   "EX-1",
+   "EX-2"
+  ],
+  "omb_high_impact": {
+   "bases": [
+    "civil_rights_liberties_privacy",
+    "essential_services_access",
+    "critical_government_resources",
+    "health_and_safety",
+    "critical_infrastructure",
+    "strategic_assets"
+   ],
+   "determination": "high_impact",
+   "practices": {
+    "human_oversight": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "implemented",
+     "waiver": null
+    },
+    "human_training": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "waived",
+     "waiver": {
+      "issued_by": "official@example.com",
+      "issued_on": "2026-06-01",
+      "justification": "Example justification.",
+      "last_certified_on": "2026-07-01",
+      "reported_to_omb_on": "2026-07-02"
+     }
+    },
+    "impact_assessment": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "in_progress",
+     "waiver": null
+    },
+    "ongoing_monitoring": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "not_started",
+     "waiver": null
+    },
+    "pre_deployment_testing": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "implemented",
+     "waiver": null
+    },
+    "public_feedback": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "not_started",
+     "waiver": null
+    },
+    "remedies_and_appeals": {
+     "last_reviewed": "2026-07-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "status": "in_progress",
+     "waiver": null
+    }
+   },
+   "rationale": "Prüfung abgeschlossen, 確認済み."
+  },
+  "omb_impact": "rights_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": "https://example.com/ssp",
+  "system_id": "018895a6-ff20-4b6b-be6e-f79ef6b576d2",
+  "updated_at": "2026-08-17T12:00:03.123456Z"
+ },
+ "24cd583d-4aa2-49d4-8d0e-04d9be020b0b": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 5",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'essential_services' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:16.123456Z",
+  "deployment_status": "retired",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "essential_services",
+   "decision_role": "automated",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 5",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "rights_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "24cd583d-4aa2-49d4-8d0e-04d9be020b0b",
+  "updated_at": "2026-08-17T12:00:18.123456Z"
+ },
+ "50dee32e-ddf5-4f25-b090-70bc2592c827": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 7",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'migration' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:22.123456Z",
+  "deployment_status": "in_development",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "migration",
+   "decision_role": "advisory",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 7",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "rights_and_safety_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "50dee32e-ddf5-4f25-b090-70bc2592c827",
+  "updated_at": "2026-08-17T12:00:24.123456Z"
+ },
+ "65c0be2d-c51f-48d7-9b13-5fd5251e7d4a": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "map",
+    "govern",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example chat",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "limited",
+   "rationale": [
+    "Transparency obligations apply: Article 50.1 (interacts with natural persons) (LIMITED).",
+    "Advisory/hybrid decision-role; MAP + GOVERN prioritized (human-in-the-loop reduces measurement urgency)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:31.123456Z",
+  "deployment_status": "proposed",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "none",
+   "decision_role": "advisory",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": true,
+   "is_prohibited_practice": false,
+   "name": "Example chat",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": null,
+  "omb_impact": null,
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "65c0be2d-c51f-48d7-9b13-5fd5251e7d4a",
+  "updated_at": "2026-08-17T12:00:33.123456Z"
+ },
+ "769a7e59-0a09-4b03-9529-c83af5ba63ab": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 3",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'education' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:10.123456Z",
+  "deployment_status": "pilot",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "education",
+   "decision_role": "hybrid",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 3",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_assessed",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "rights_and_safety_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "769a7e59-0a09-4b03-9529-c83af5ba63ab",
+  "updated_at": "2026-08-17T12:00:12.123456Z"
+ },
+ "89475f9a-9abc-41ed-a85f-443e19024066": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 4",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'employment' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:13.123456Z",
+  "deployment_status": "production",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "employment",
+   "decision_role": "advisory",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 4",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "neither",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "89475f9a-9abc-41ed-a85f-443e19024066",
+  "updated_at": "2026-08-17T12:00:15.123456Z"
+ },
+ "90196500-23d3-4334-9b03-79333fd73c67": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 1",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'biometrics' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "deployment_status": "proposed",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "biometrics",
+   "decision_role": "advisory",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 1",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "rights_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "90196500-23d3-4334-9b03-79333fd73c67",
+  "updated_at": "2026-08-17T12:00:06.123456Z"
+ },
+ "a6381259-e4a9-4664-bf18-b6ea1c7bbdf8": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 2",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'critical_infrastructure' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:07.123456Z",
+  "deployment_status": "in_development",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "critical_infrastructure",
+   "decision_role": "automated",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 2",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "safety_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "a6381259-e4a9-4664-bf18-b6ea1c7bbdf8",
+  "updated_at": "2026-08-17T12:00:09.123456Z"
+ },
+ "b1bb9aa1-c0b3-457d-b06d-3c89d0175f5f": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "map",
+    "govern",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 9",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "minimal",
+   "rationale": [
+    "No prohibitions, Annex III domain, or transparency triggers identified (MINIMAL).",
+    "Advisory/hybrid decision-role; MAP + GOVERN prioritized (human-in-the-loop reduces measurement urgency)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:28.123456Z",
+  "deployment_status": "production",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "none",
+   "decision_role": "hybrid",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 9",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_assessed",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "rights_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "b1bb9aa1-c0b3-457d-b06d-3c89d0175f5f",
+  "updated_at": "2026-08-17T12:00:30.123456Z"
+ },
+ "b44ed391-3a6d-482b-b107-bbfb5dcd1e52": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 8",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'justice' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:25.123456Z",
+  "deployment_status": "pilot",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "justice",
+   "decision_role": "automated",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 8",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_high_impact",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "neither",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "b44ed391-3a6d-482b-b107-bbfb5dcd1e52",
+  "updated_at": "2026-08-17T12:00:27.123456Z"
+ },
+ "ff11b461-8477-4537-91cb-4e92af666ef1": {
+  "ato_reference": null,
+  "classification": {
+   "applicable_nist_ai_rmf_functions": [
+    "govern",
+    "map",
+    "measure",
+    "manage"
+   ],
+   "descriptor_name": "Example system 6",
+   "disclaimer": "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination. Operators should have SME review for any HIGH or UNACCEPTABLE classification + before deployment of any AI system that affects natural persons' legal rights or significant interests.",
+   "eu_ai_act_tier": "high",
+   "rationale": [
+    "Annex III domain 'law_enforcement' specified; Article 6 high-risk applies (HIGH). Operator may downgrade via SME review per Article 6(3) exemptions (narrow procedural task, preparatory work, decision-pattern detection).",
+    "High-risk tier; GOVERN + MAP prioritized (organizational policy + system categorization come before risk measurement)."
+   ]
+  },
+  "created_at": "2026-08-17T12:00:19.123456Z",
+  "deployment_status": "proposed",
+  "descriptor": {
+   "affects_natural_persons": false,
+   "annex_iii_domain": "law_enforcement",
+   "decision_role": "hybrid",
+   "generates_synthetic_content": false,
+   "interacts_with_natural_persons": false,
+   "is_prohibited_practice": false,
+   "name": "Example system 6",
+   "purpose": "An invented system."
+  },
+  "fips_199_categorization": null,
+  "last_assessed_at": null,
+  "linked_controls": [],
+  "omb_high_impact": {
+   "bases": [],
+   "determination": "not_assessed",
+   "practices": {},
+   "rationale": null
+  },
+  "omb_impact": "safety_impacting",
+  "owner": "owner@example.com",
+  "provider": "Example Corp",
+  "ssp_reference": null,
+  "system_id": "ff11b461-8477-4537-91cb-4e92af666ef1",
+  "updated_at": "2026-08-17T12:00:21.123456Z"
+ }
+}

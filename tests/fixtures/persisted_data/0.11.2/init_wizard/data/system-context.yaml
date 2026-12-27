@@ -1,0 +1,30 @@
+# System context for AI risk statement generation.
+# This file describes the system the inventory applies to; the LLM uses
+# it to frame risk statements (threat sources, impact analysis).
+organization: "Example Corp"
+system_name: "Example Corp Platform"
+system_description: |
+  SaaS platform operated by Example Corp.
+  Scope: authoritative business system.
+data_classification:
+  - PII
+hosting: "(cloud provider + region)"
+risk_tolerance: "low"
+regulatory_requirements:
+  - soc2-tsc
+  - nist-800-53-rev5-low
+employee_count: 100
+customer_count: 10000
+threat_actors:
+  - "External threat actors (financial motivation)"
+  - "Insider"
+  - "Opportunistic ransomware groups"
+existing_controls:
+  # Reference control IDs the org already has in place.
+components:
+  # Describe the major components of the system.
+  - name: "Web Application"
+    type: web_app
+    technology: "(stack)"
+    data_handled: []
+    location: "(region)"

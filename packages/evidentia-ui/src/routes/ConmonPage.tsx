@@ -349,6 +349,11 @@ function CheckPanel() {
                 as of {check.data.today} ({check.data.window_days}-day window)
               </span>
             </div>
+            <UnusedEvidence
+              leftOut={check.data.left_out_slugs}
+              unreadable={check.data.unreadable_records}
+              files={check.data.unreadable_files}
+            />
             {check.data.unknown_slugs.length > 0 && (
               <p className="text-xs muted">
                 Unknown slugs: {check.data.unknown_slugs.join(", ")}
@@ -482,6 +487,51 @@ function HealthPanel() {
   );
 }
 
+/** The command line stops after as many file names. */
+const UNREADABLE_SHOWN = 20;
+
+/**
+ * Names the stored evidence that an answer leaves out. Without it, an empty
+ * "overdue" count would read as an all-clear. Renders nothing when all evidence
+ * was used.
+ */
+function UnusedEvidence({
+  leftOut = [],
+  unreadable,
+  files = [],
+}: {
+  leftOut?: string[];
+  unreadable: number;
+  files?: string[];
+}) {
+  if (leftOut.length === 0 && unreadable === 0) return null;
+  const more = files.length - UNREADABLE_SHOWN;
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>Not everything was checked</AlertTitle>
+      <AlertDescription>
+        {unreadable > 0 && (
+          <p>
+            {unreadable === 1
+              ? "1 evidence record could not be read: "
+              : `${unreadable} evidence records could not be read: `}
+            {files.slice(0, UNREADABLE_SHOWN).join(", ")}
+            {more > 0 && ` and ${more} more`}
+          </p>
+        )}
+        {leftOut.length > 0 && (
+          <p>
+            None of the stored evidence counts for {leftOut.join(", ")}.
+            Evidence counts when its record can be read, its run is complete,
+            and its date comes from the run itself and is not after the day of
+            the check.
+          </p>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** Show only the date part of an ISO datetime string (e.g. "2026-06-01"). */
 function formatDateTime(value: string): string {
   return value.split("T")[0] ?? value;
@@ -492,11 +542,13 @@ function formatDateTime(value: string): string {
  * `continuous` gets the default (positive) tone; `insufficient` and `unknown`
  * are both a plain neutral tone since neither says the cadence failed.
  */
-function seriesVerdictVariant(
-  verdict: ConmonSeriesResponse["series"]["verdict"],
-): "default" | "destructive" | "secondary" {
-  if (verdict === "gapped") return "destructive";
-  if (verdict === "continuous") return "default";
+function seriesVerdictVariant({
+  series,
+  unreadable_records: unreadable,
+}: ConmonSeriesResponse): "default" | "destructive" | "secondary" {
+  if (series.verdict === "gapped") return "destructive";
+  // Without all of its evidence, a continuous series is not an all-clear.
+  if (series.verdict === "continuous" && unreadable === 0) return "default";
   return "secondary";
 }
 
@@ -530,6 +582,7 @@ function SeriesPanel() {
   const canSubmit = Boolean(slug.trim()) && !series.isPending;
   const observations = series.data?.series.observations ?? [];
   const gaps = series.data?.series.gaps ?? [];
+  const unreadable = series.data?.unreadable_records ?? 0;
 
   return (
     <Card>
@@ -628,11 +681,15 @@ function SeriesPanel() {
         {series.isSuccess && (
           <div className="stack-3" aria-label="Series result">
             <div className="row gap-2 wrap">
-              <Badge variant={seriesVerdictVariant(series.data.series.verdict)}>
+              <Badge variant={seriesVerdictVariant(series.data)}>
                 {series.data.series.verdict}
               </Badge>
             </div>
             <p className="text-sm">{series.data.description}</p>
+            <UnusedEvidence
+              unreadable={unreadable}
+              files={series.data.unreadable_files}
+            />
 
             <div className="table-wrap">
               <table className="tbl">
@@ -655,13 +712,21 @@ function SeriesPanel() {
                           {obs.lineage_id.slice(0, 8)}
                         </code>
                       </td>
-                      <td>{obs.version}</td>
+                      <td>
+                        {obs.version}
+                        {obs.newer_version_unreadable && "*"}
+                      </td>
                       <td>{obs.source_system}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {observations.some((obs) => obs.newer_version_unreadable) && (
+              <p className="text-xs muted">
+                * not the current version, which could not be read
+              </p>
+            )}
 
             {gaps.length > 0 ? (
               <div className="table-wrap">
@@ -697,7 +762,11 @@ function SeriesPanel() {
                 </table>
               </div>
             ) : (
-              <p className="text-sm muted">No gaps in the window.</p>
+              <p className="text-sm muted">
+                {unreadable > 0
+                  ? "No gaps in the window by the records that could be read."
+                  : "No gaps in the window."}
+              </p>
             )}
           </div>
         )}

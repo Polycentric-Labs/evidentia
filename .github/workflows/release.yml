@@ -66,30 +66,42 @@ concurrency:
 
 jobs:
   # Accidental-publish hardening (v0.10.12 Wave 0b; v0.10.17 preflight). The trigger
-  # set is tags:['v*'] + workflow_dispatch, so a v-prefixed tag — a typo, an rcN, a
-  # fork mirror — OR a manual preflight dispatch would otherwise reach the publish
-  # jobs. This guard makes publishing structurally conditional on (a) a real tag
-  # PUSH (github.event_name == 'push', NOT a workflow_dispatch — including a dispatch
-  # selected on a v* tag ref), (b) the canonical repo, AND (c) a strict vX.Y.Z semver
-  # tag. The publish jobs re-assert event_name == 'push' in their own `if:` so no
-  # single edit to this guard can re-open a dispatch publish path.
+  # set is tags:['v*'] + workflow_dispatch, so a mistyped v* tag, a tag on a fork
+  # mirror or a manual preflight dispatch would otherwise reach the publish jobs.
+  # This guard makes publishing structurally conditional on (a) a real tag PUSH
+  # (github.event_name == 'push', NOT a workflow_dispatch, including a dispatch
+  # selected on a v* tag ref), (b) the canonical repo, AND (c) a tag that is exactly
+  # vX.Y.Z, a final release, or vX.Y.ZrcN with N from 1, a release candidate. The
+  # publish jobs re-assert event_name == 'push' in their own `if:` so no single edit
+  # to this guard can re-open a dispatch publish path.
+  #
+  # `prerelease` is true for a candidate. The jobs below then leave alone what names
+  # the current release: the `:latest` image tag and the latest Release.
   tag-guard:
-    name: Validate publish trigger (canonical repo + semver tag)
+    name: Validate publish trigger (canonical repo + version tag)
     runs-on: ubuntu-latest
     outputs:
       publishable: ${{ steps.check.outputs.publishable }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
-      - name: Check repository + strict semver tag
+      - name: Check repository + version tag
         id: check
+        env:
+          LC_ALL: C  # [0-9] is ten characters in this locale and more in others
         run: |
+          # =~ looks at the whole string. grep looks at each line and accepts a good first one.
+          version_tag='^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(rc[1-9][0-9]*)?$'
           publishable=false
-          if [ "${{ github.event_name }}" = "push" ] \
-             && [ "${{ github.repository }}" = "Polycentric-Labs/evidentia" ] \
-             && printf '%s' "$GITHUB_REF" | grep -Eq '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          prerelease=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] \
+             && [ "$GITHUB_REPOSITORY" = "Polycentric-Labs/evidentia" ] \
+             && [[ "$GITHUB_REF" =~ $version_tag ]]; then
             publishable=true
+            if [ -n "${BASH_REMATCH[4]}" ]; then prerelease=true; fi
           fi
           echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
-          echo "event=${{ github.event_name }} repository=${{ github.repository }} ref=$GITHUB_REF -> publishable=$publishable"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "event=$GITHUB_EVENT_NAME repository=$GITHUB_REPOSITORY ref=$GITHUB_REF -> publishable=$publishable prerelease=$prerelease"
 
   # Tag-time pre-publish gate (v0.10.8 A1). Runs the full SSOT gate suite
   # (scripts/run_gate_suite.py --scope full) on the exact tagged commit. `build`
@@ -102,6 +114,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+
+      # First, because it takes a second and everything after it builds or publishes
+      # under this version.
+      - name: Check that the tag, the packages and the changelog name one version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            python3 scripts/check_release_tag.py "$GITHUB_REF_NAME"
+          else
+            # A preflight has no tag, so it compares the other two.
+            python3 scripts/check_release_tag.py
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
@@ -321,8 +344,8 @@ jobs:
       # for everything (--generate-hashes). The evidentia-* hashes are therefore
       # the LOCAL wheel bytes — the container installs the exact wheels this job
       # is about to publish, with no PyPI-propagation dependency. pip-compile runs
-      # inside the literal image base (python:3.13-slim, NOT 3.14 — litellm
-      # requires-python <3.14) for interpreter parity with the --require-hashes
+      # inside the literal image base (python:3.13-slim, the same as the
+      # Dockerfile's builder) for interpreter parity with the --require-hashes
       # install. --find-links is supplied on the Dockerfile install command (NOT
       # emitted here), so requirements.txt carries no machine-specific path.
       - name: Regenerate hash-pinned requirements.txt from LOCAL wheels
@@ -343,10 +366,21 @@ jobs:
           # Keep the committed .in's deliberate urllib3 security floor (the
           # regen would otherwise silently drop it; the osv-scan below is the
           # backstop, the floor is the defense-in-depth minimum).
-          # filelock>=4.3.0: the same security floor as container-build.yml's
-          # regeneration step (four repository-only filelock advisories that
-          # osv-scanner does not report; see that step's comment).
+          # filelock>=4.3.0 is a security floor for the same reason; see the
+          # comment on container-build.yml's regeneration step. Review dates:
+          # entries container-urllib3 and container-filelock in
+          # scripts/version_limits.yaml.
           printf 'evidentia[gui]==%s\nurllib3>=2.7.0\nfilelock>=4.3.0\n' "${VERSION}" > docker/requirements.in
+          # A candidate names the packages behind evidentia[gui] as well. Their ranges
+          # begin at this candidate and admit the next one, and not every resolver takes
+          # a pre-release that is only named in the metadata of another package. The
+          # version decides here and not the tag guard, because a preflight has no tag.
+          # Never add --pre: it would allow a pre-release of every third-party package.
+          if [[ "${VERSION}" == *rc* ]]; then
+            for package in ai api collectors core eval integrations; do
+              echo "evidentia-${package}==${VERSION}" >> docker/requirements.in
+            done
+          fi
           attempts=0
           max_attempts=3
           until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
@@ -374,6 +408,9 @@ jobs:
             echo "::error::docker/requirements.txt carries no evidentia==${VERSION} pin after regeneration"
             exit 1
           fi
+          # A Release asset, so that the dependency set of a final release can be compared
+          # with the set that its last candidate was tested with.
+          cp docker/requirements.txt evidentia-container-requirements.txt
 
       - name: Install osv-scanner (v2.4.0, checksum-verified)
         run: |
@@ -433,7 +470,8 @@ jobs:
           test "$image_platform" = 'linux/amd64'
           out=$(docker run --rm evidentia:rc version)
           echo "$out"
-          echo "$out" | grep -q "${STEPS_VERSION_OUTPUTS_SEMVER}" \
+          # The whole line, because 0.14.0 is also the beginning of 0.14.0rc1.
+          grep -Fxq "Evidentia v${STEPS_VERSION_OUTPUTS_SEMVER}" <<< "$out" \
             || { echo "::error::image version does not match ${STEPS_VERSION_OUTPUTS_SEMVER}"; exit 1; }
         env:
           STEPS_VERSION_OUTPUTS_SEMVER: ${{ steps.version.outputs.semver }}
@@ -513,6 +551,9 @@ jobs:
           print("API smoke passed: offline loopback health and exact release version")
           PY
 
+      - name: Smoke test access from outside the container
+        run: python scripts/check_container_access.py evidentia:rc
+
       # Save the EXACT validated image for publish-container to load + push.
       # No post-publish rebuild -> what was smoke-tested is what ships.
       - name: Save validated image as an artifact
@@ -523,9 +564,9 @@ jobs:
           echo "Saved image: $(du -h evidentia-image.tar.gz | cut -f1)"
 
       # release-dist: wheels + sdists (dist/) at the same layout publish-pypi's
-      # provenance + publish steps expect, plus the root-level SBOM. download
-      # with path:. in the publish jobs restores dist/ + the SBOM in place.
-      - name: Upload release-dist (wheels + sdists + SBOM)
+      # provenance + publish steps expect, plus the SBOM and the image requirements
+      # at the root. download with path:. in the publish jobs restores all of it.
+      - name: Upload release-dist (wheels + sdists + SBOM + image requirements)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           # On a preflight dispatch, suffix the name so the artifact can't be mistaken
@@ -536,6 +577,7 @@ jobs:
           path: |
             dist/
             evidentia-sbom.cdx.json
+            evidentia-container-requirements.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -599,7 +641,7 @@ jobs:
           ls -la dist/
           uvx twine check dist/*
 
-      # SLSA L3 build provenance over the wheels + sdists + SBOM. The subject
+      # SLSA build provenance over the wheels + sdists + SBOM. The subject
       # files were downloaded above into the same layout the previous single-job
       # design produced (dist/ subdir + root-level SBOM).
       - name: Generate SLSA build provenance attestation
@@ -694,7 +736,7 @@ jobs:
           name: release-image
           path: .
 
-      - name: Download release-dist (for the SBOM Release asset)
+      - name: Download release-dist (for the SBOM + requirements Release assets)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: release-dist
@@ -713,28 +755,37 @@ jobs:
           test "$image_platform" = 'linux/amd64'
           docker image ls evidentia:rc
 
-      # Tag + push the loaded image under both refs (same digest), then read the
-      # registry manifest digest back for cosign + attestation.
+      # Tag + push the loaded image, then read the registry manifest digest back for
+      # cosign + attestation. `:latest` is what a pull without a tag gets, so only a
+      # final release moves it. A candidate has its own tag and nothing else.
       - name: Tag + push to ghcr.io
         id: push
         run: |
           REPO=ghcr.io/polycentric-labs/evidentia
           TAG="${STEPS_VERSION_OUTPUTS_TAG}"
-          docker tag evidentia:rc "${REPO}:${TAG}"
-          docker tag evidentia:rc "${REPO}:latest"
-          docker push "${REPO}:${TAG}"
-          docker push "${REPO}:latest"
+          case "${PRERELEASE}" in
+            false) refs=("${REPO}:${TAG}" "${REPO}:latest") ;;
+            true) refs=("${REPO}:${TAG}") ;;
+            *)
+              echo "::error::The tag guard did not say whether ${TAG} is a candidate (prerelease='${PRERELEASE}')"
+              exit 1
+              ;;
+          esac
+          for ref in "${refs[@]}"; do docker tag evidentia:rc "$ref"; done
+          for ref in "${refs[@]}"; do docker push "$ref"; done
           DIGEST=$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{.Manifest.Digest}}')
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "Pushed ${REPO}:${TAG} + :latest @ ${DIGEST}"
+          echo "Pushed ${refs[*]} @ ${DIGEST}"
         env:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          # v2.6.5 fixes GHSA-fx35-mq7g-6g98 (all 2.x <= 2.6.4). Stay on 2.x.
-          cosign-release: 'v2.6.5'
+          # v2.6.6 fixes GHSA-m887-h3mp-ww97 and GHSA-vv3j-mww7-7h5p (all 2.x <= 2.6.5).
+          # Both are flaws in verifying old-format attestations, not in signing. Stay on 2.x.
+          cosign-release: 'v2.6.6'
 
       - name: Sign image with cosign (keyless OIDC)
         env:
@@ -754,7 +805,8 @@ jobs:
       # Build the full Release body: the CHANGELOG [X.Y.Z] block (+ the PEP 740
       # verify stanza the script appends) followed by the container stanza. The
       # Release is created ONCE below, so the body is complete on first creation
-      # (no append_body, no double-stanza-on-rerun).
+      # (no append_body, no double-stanza-on-rerun). The body of a candidate begins
+      # with a note that says what it is and how to install it.
       - name: Assemble Release body
         run: |
           version="${STEPS_VERSION_OUTPUTS_SEMVER}"
@@ -799,6 +851,35 @@ jobs:
           See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
           for every recipe and what its output means.
           STANZA
+          if [ "${PRERELEASE}" = "true" ]; then
+            sed "s|__VERSION__|${version}|g" > candidate-note.md <<'NOTE'
+          **This is a release candidate, published for testing. It is not the current release.**
+          `pip install evidentia` and an image pull without a tag still give the latest final release.
+
+          To install the candidate, name all of its packages at the exact version, so that none
+          of them comes from a later candidate or from the final release. With pip:
+
+          ```bash
+          pip install evidentia==__VERSION__ evidentia-core==__VERSION__ evidentia-ai==__VERSION__ evidentia-collectors==__VERSION__ evidentia-eval==__VERSION__ evidentia-integrations==__VERSION__
+          ```
+
+          With uv:
+
+          ```bash
+          uv pip install evidentia==__VERSION__ evidentia-core==__VERSION__ evidentia-ai==__VERSION__ evidentia-collectors==__VERSION__ evidentia-eval==__VERSION__ evidentia-integrations==__VERSION__
+          ```
+
+          For the web UI and the MCP server as well, write `"evidentia[gui,mcp]==__VERSION__"` in place
+          of `evidentia==__VERSION__` and add `evidentia-api==__VERSION__` and `evidentia-mcp==__VERSION__`.
+
+          Do not add `--pre` or `--prerelease allow`. Either one also allows pre-releases of
+          every other package.
+
+          NOTE
+            # The push step gave a candidate no :latest tag, so its page does not list one.
+            grep -vxF -e '- `ghcr.io/polycentric-labs/evidentia:latest`' release-body.md > candidate-body.md
+            cat candidate-note.md candidate-body.md > release-body.md
+          fi
           # __TAG__/__DIGEST__ are the only substitutions. The quoted heredoc
           # kept the backticks literal, and the YAML literal block already
           # stripped the base indent so the stanza is flush-left.
@@ -809,12 +890,35 @@ jobs:
           STEPS_VERSION_OUTPUTS_SEMVER: ${{ steps.version.outputs.semver }}
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
 
       - name: Create the GitHub Release (wheels + container, full body)
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5 # zizmor: ignore[superfluous-actions]
+        if: ${{ needs.tag-guard.outputs.prerelease == 'false' }}
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6 # zizmor: ignore[superfluous-actions]
         with:
           body_path: release-body.md
           files: |
             evidentia-sbom.cdx.json
             evidentia.intoto.jsonl
+            evidentia-container-requirements.txt
           fail_on_unmatched_files: false
+
+      # Not with the action above: it publishes a pre-release first and uploads the
+      # files afterwards, and Immutable Releases refuses files after publication. gh
+      # uploads them to a draft and publishes that.
+      - name: Create the GitHub pre-release (candidate)
+        if: ${{ needs.tag-guard.outputs.prerelease == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --latest=false \
+            --title "$TAG" \
+            --notes-file release-body.md \
+            evidentia-sbom.cdx.json \
+            evidentia.intoto.jsonl \
+            evidentia-container-requirements.txt

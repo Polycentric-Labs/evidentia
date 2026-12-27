@@ -1,0 +1,44 @@
+{
+ "cimd-registry-migrated.json": {
+  "clients": {
+   "example-client": {
+    "client_id": "example-client",
+    "client_name": "Example Client",
+    "policy_uri": "https://example.com/policy",
+    "redirect_uris": [
+     "https://example.com/callback"
+    ],
+    "scope": "conmon_check_state conmon_health conmon_list_cadences conmon_next_due conmon_series get_control list_frameworks",
+    "tos_uri": "https://example.com/terms"
+   },
+   "example-denied": {
+    "client_id": "example-denied",
+    "client_name": "Example without grants",
+    "policy_uri": null,
+    "redirect_uris": [],
+    "scope": "conmon_check_state conmon_health conmon_list_cadences conmon_next_due conmon_series",
+    "tos_uri": null
+   }
+  },
+  "version": 1
+ },
+ "cimd-registry.json": {
+  "clients": {
+   "example-client": {
+    "client_id": "example-client",
+    "client_name": "Example Client",
+    "policy_uri": "https://example.com/policy",
+    "redirect_uris": [
+     "https://example.com/callback"
+    ],
+    "scope": "list_frameworks get_control",
+    "tos_uri": "https://example.com/terms"
+   },
+   "example-denied": {
+    "client_id": "example-denied",
+    "client_name": "Example without grants"
+   }
+  },
+  "version": 1
+ }
+}

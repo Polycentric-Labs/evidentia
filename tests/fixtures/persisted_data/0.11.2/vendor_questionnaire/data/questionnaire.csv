@@ -1,0 +1,37 @@
+# Vendor DD Questionnaire
+# Title,Evidentia Generic Vendor Due-Diligence Questionnaire — Example Vendor 1
+# Questionnaire ID,4b648c1b-d633-4985-9f6b-8ddfda0fb1b8
+# Format,evidentia-generic
+# Generated at,2026-08-17T12:00:02.123456+00:00
+# Vendor ID,e5643972-1a1c-48c5-8af8-ea25f914ff93
+# Vendor name,Example Vendor 1
+# Vendor type,saas
+# Criticality tier,critical
+# Relationship owner,owner@example.com
+# Contract start,2026-01-01
+# Contract end,2027-12-31
+# Region,Example region
+# Regulatory classification,"custody, clearing, model, data_processor, critical_third_party"
+# 4th parties,1: Example Subprocessor
+
+id,domain,question_text,response_options,notes,vendor_response
+EVG-GOV-01,Governance,Provide a copy of your most recent Information Security Policy or attestation that one is in place + reviewed within the last 12 months.,,Acceptable evidence: policy PDF; auditor attestation letter; SOC 2 Type II Section IV control reference.,"Answer 1. Prüfung abgeschlossen, 確認済み."
+EVG-GOV-02,Governance,Identify your Chief Information Security Officer (or equivalent role) and confirm whether the role reports directly to executive leadership.,,,Yes
+EVG-GOV-03,Governance,"Has your organization undergone an independent third-party security audit (SOC 2 Type II, ISO 27001, FedRAMP, or equivalent) in the last 12 months?",Yes | No | Not Applicable,"If Yes, provide the report or attestation letter and indicate the audit period covered.",Yes
+EVG-AC-01,Access Control,Is multi-factor authentication enforced for all administrative + privileged accounts that access systems handling our data?,Yes — all admin accounts | Partial — describe scope | No,,Yes
+EVG-AC-02,Access Control,Describe your access-review cadence for privileged accounts (frequency + reviewer + revocation SLA).,,,Yes
+EVG-AC-03,Access Control,Are role-based access controls (RBAC) or attribute-based access controls (ABAC) enforced on systems handling customer data?,Yes — RBAC | Yes — ABAC | Yes — both | No,,Yes
+EVG-DH-01,Data Handling,"What categories of our data does your organization process, store, or transmit? (Personal Identifiable Information / Payment Card Industry / Protected Health Information / Confidential Business / Other)",PII | PCI | PHI | Confidential Business | Other (describe) | None,Multi-select — list all that apply.,Yes
+EVG-DH-02,Data Handling,Is data encrypted at rest using AES-256 (or stronger) and in transit using TLS 1.2 (or stronger)?,Yes — both | Encryption at rest only | Encryption in transit only | No,,Yes
+EVG-DH-03,Data Handling,Describe your data retention + secure-disposal policy. State the maximum retention period for our data + the disposal method (cryptographic erasure / NIST 800-88 sanitization / physical destruction).,,,Yes
+EVG-DH-04,Data Handling,"In which geographic regions is our data stored or processed? Provide region identifiers (e.g., AWS us-east-1, Azure North Europe) for each.",,Drives regulator-facing data-residency analysis. Critical for cross-border-transfer compliance.,Yes
+EVG-IR-01,Incident Response,Do you maintain a documented Incident Response Plan and test it at least annually?,Yes — tested in last 12 months | Yes — older than 12 months | Documented but not tested | No,,Yes
+EVG-IR-02,Incident Response,What is your contractual notification SLA for security incidents materially affecting our data? (Provide hours or business days.),,Many regulated industries require ≤72-hour notification (GDPR Art. 33 + variants).,Yes
+EVG-IR-03,Incident Response,"Have you experienced a security incident in the last 24 months that required notification to customers or regulators? If yes, summarize remediation + lessons learned.",,Recent-incident disclosure; not disqualifying — operators want to see organizational learning.,Yes
+EVG-BC-01,Business Continuity,What is your Recovery Time Objective (RTO) and Recovery Point Objective (RPO) for the systems handling our data?,,,Yes
+EVG-BC-02,Business Continuity,"Do you maintain a documented Business Continuity Plan + Disaster Recovery Plan, and how often are they exercised?",Yes — exercised in last 12 months | Yes — older than 12 months | Documented but not exercised | No,,Yes
+EVG-FP-01,4th-Party Risk,"List all subcontractors / sub-processors / cloud providers that have access to or process our data, with their service category + geographic location.",,Required for FFIEC + OCC 2013-29 vendor-of-vendor concentration-risk analysis. Operator will reconcile with their internal disclosure expectations.,Yes
+EVG-FP-02,4th-Party Risk,Do you flow down equivalent data-protection contractual terms to your sub-processors that we have with you?,Yes — flow-down clauses in standard contract | Partial — describe | No,,Yes
+EVG-PERS-01,Personnel Security,Do all employees + contractors with access to our data undergo background checks before onboarding + receive annual security awareness training?,Yes — both | Background checks only | Training only | Neither,,Yes
+EVG-INS-01,Insurance + Liability,What is the coverage limit of your cyber-liability insurance policy + does the policy cover incidents affecting customer data?,,Provide policy summary or attestation; full policy text NOT required.,Yes
+EVG-COMP-01,Compliance,"Identify all regulatory + industry frameworks your organization complies with that are relevant to the services you provide us (e.g., SOC 2, ISO 27001, HIPAA, PCI DSS, GDPR, FFIEC, NYDFS 500).",,,Yes

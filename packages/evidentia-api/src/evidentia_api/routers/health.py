@@ -13,6 +13,9 @@ import sys
 from fastapi import APIRouter, Request
 
 from evidentia_api import __version__ as api_version
+from evidentia_api.auth_middleware import is_auth_configured
+from evidentia_api.caller import CallerKind, get_caller
+from evidentia_api.roles import local_role
 from evidentia_api.schemas import HealthResponse, VersionResponse
 
 router = APIRouter()
@@ -20,16 +23,21 @@ router = APIRouter()
 
 @router.get("/health", response_model=HealthResponse)
 async def health(request: Request) -> HealthResponse:
-    """Simple liveness probe — returns 200 when the server is serving requests.
+    """Liveness probe: returns 200 when the server is serving requests.
 
-    Also reports ``auth_configured`` (whether an AuthProvider is wired on
-    ``app.state``) so the web console can gate credentialed actions and show an
-    unsecured-deployment notice on an anonymous deployment. Stays unauthenticated
-    (in ``UNAUTHENTICATED_PATHS``); ``auth_configured`` is not a secret — an
-    anonymous caller already learns the API is unauthenticated by reaching it.
+    Anybody may ask, because the path is in ``UNAUTHENTICATED_PATHS``. The other
+    two fields are for the web console. ``auth_configured`` tells it whether to
+    offer credentialed actions, which gives away no more than the 401 of any
+    data route does. ``loopback_role`` tells a local caller what it may do
+    without a credential. Everybody else gets null, whatever the setting is.
     """
-    auth_configured = getattr(request.app.state, "auth_provider", None) is not None
-    return HealthResponse(status="ok", version=api_version, auth_configured=auth_configured)
+    local = get_caller(request).kind is CallerKind.LOCAL
+    return HealthResponse(
+        status="ok",
+        version=api_version,
+        auth_configured=is_auth_configured(request.app),
+        loopback_role=local_role(request.app) if local else None,
+    )
 
 
 @router.get("/version", response_model=VersionResponse)

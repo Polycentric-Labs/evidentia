@@ -1,0 +1,205 @@
+{
+  "framework_id": "occ-sr-26-2",
+  "framework_name": "Example copy of a bundled framework",
+  "version": "2.0",
+  "source": "https://example.com/copy",
+  "controls": [
+    {
+      "id": "EX-1",
+      "title": "Example control 1",
+      "description": "An invented control. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+      "family": "Access control",
+      "class": "technical",
+      "control_class": "SP800-53",
+      "priority": "P1",
+      "baseline_impact": [
+        "low",
+        "high"
+      ],
+      "enhancements": [
+        {
+          "id": "EX-1(1)",
+          "title": "Example enhancement",
+          "description": "An invented detail."
+        }
+      ],
+      "related_controls": [
+        "EX-2"
+      ],
+      "assessment_objectives": [
+        "The list of accounts is complete."
+      ],
+      "objective": "Know who has access.",
+      "risk_tier": "high",
+      "applies_to_annex_iii": "all",
+      "guidance": "Ask the owner of each system.",
+      "examples": [
+        "A list that the owner signs."
+      ],
+      "parameters": {
+        "ex-1_prm_1": "every quarter"
+      },
+      "ordering": 1,
+      "tier": "C",
+      "license_required": true,
+      "license_url": "https://example.com/license",
+      "placeholder": true,
+      "properties": {
+        "baseline": "moderate"
+      },
+      "source_rows": [
+        {
+          "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "sheet": "Example sheet",
+          "row": 1,
+          "source_id": 1.5,
+          "source_id_format": "0.0",
+          "interpreted_id": "EX-1",
+          "kind": "aggregate",
+          "values": {
+            "text": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+            "number": 1.5,
+            "flag": true,
+            "nothing": null
+          },
+          "resolved_values": {
+            "text": "Merged cell"
+          },
+          "provenance": {
+            "tool": "example-converter"
+          }
+        },
+        {
+          "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "sheet": "Example sheet",
+          "row": 2,
+          "source_id": 1.5,
+          "source_id_format": "0.0",
+          "interpreted_id": "EX-1",
+          "kind": "clause",
+          "values": {
+            "text": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+            "number": 1.5,
+            "flag": true,
+            "nothing": null
+          },
+          "resolved_values": {
+            "text": "Merged cell"
+          },
+          "provenance": {
+            "tool": "example-converter"
+          }
+        },
+        {
+          "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "sheet": "Example sheet",
+          "row": 3,
+          "source_id": 1.5,
+          "source_id_format": "0.0",
+          "interpreted_id": "EX-1",
+          "kind": "fragment",
+          "values": {
+            "text": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+            "number": 1.5,
+            "flag": true,
+            "nothing": null
+          },
+          "resolved_values": {
+            "text": "Merged cell"
+          },
+          "provenance": {
+            "tool": "example-converter"
+          }
+        }
+      ]
+    },
+    {
+      "id": "EX-2",
+      "title": "EX-2",
+      "description": "An invented control."
+    },
+    {
+      "id": "EX-3",
+      "title": "EX-3",
+      "description": "An invented control."
+    },
+    {
+      "id": "EX-9",
+      "title": "Withdrawn control",
+      "description": "",
+      "withdrawn": true
+    }
+  ],
+  "families": [
+    "Access control"
+  ],
+  "family_hierarchy": {
+    "Access control": [
+      "Accounts"
+    ]
+  },
+  "tier": "C",
+  "v0_9_3_note": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+  "annex_iii_risk_categories": [
+    "employment"
+  ],
+  "license_required": true,
+  "license_terms": "Example terms of the publisher",
+  "license_url": "https://example.com/license",
+  "placeholder": true,
+  "status": "superseded",
+  "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+  "verified_on": "2026-08-01",
+  "superseded_by": "example-baseline",
+  "audit_contexts": {
+    "US-TX": {
+      "authority": "Example authority",
+      "version": "1.0",
+      "source_url": "https://example.com/source",
+      "verified_on": "2026-08-01",
+      "valid_through": "2027-08-01",
+      "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+    }
+  },
+  "publication_notices": [
+    {
+      "id": "example-approved-future",
+      "title": "Example revision",
+      "status": "approved-future",
+      "source_url": "https://example.com/notice",
+      "approved_on": "2026-01-01",
+      "published_on": "2026-02-01",
+      "order_effective_on": "2026-03-01",
+      "effective_on": "2026-04-01",
+      "inactive_on": "2028-04-01",
+      "superseded_by": "example-3.0",
+      "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+    },
+    {
+      "id": "example-approved-superseded",
+      "title": "Example revision",
+      "status": "approved-superseded",
+      "source_url": "https://example.com/notice",
+      "approved_on": "2026-01-01",
+      "published_on": "2026-02-01",
+      "order_effective_on": "2026-03-01",
+      "effective_on": "2026-04-01",
+      "inactive_on": "2028-04-01",
+      "superseded_by": "example-3.0",
+      "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+    },
+    {
+      "id": "example-pending",
+      "title": "Example revision",
+      "status": "pending",
+      "source_url": "https://example.com/notice",
+      "approved_on": "2026-01-01",
+      "published_on": "2026-02-01",
+      "order_effective_on": "2026-03-01",
+      "effective_on": "2026-04-01",
+      "inactive_on": "2028-04-01",
+      "superseded_by": "example-3.0",
+      "notes": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+    }
+  ]
+}

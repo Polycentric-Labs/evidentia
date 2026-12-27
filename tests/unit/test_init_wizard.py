@@ -6,9 +6,15 @@ the framework-recommender decision tree.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from typing import get_args
+
 import pytest
 import yaml
+from evidentia_core.gap_analyzer import load_inventory
 from evidentia_core.init_wizard import (
+    Preset,
     generate_evidentia_yaml,
     generate_my_controls_yaml,
     generate_system_context_yaml,
@@ -130,6 +136,20 @@ class TestGenerateMyControlsYaml:
                     "not_applicable",
                 }
 
+    @pytest.mark.parametrize("preset", get_args(Preset))
+    @pytest.mark.parametrize("suffix", [".yaml", ".json"])
+    def test_the_loader_reads_every_preset(self, preset: Preset, suffix: str, tmp_path: Path) -> None:
+        """``empty`` leaves ``controls:`` with only a comment under it, which YAML reads as null."""
+        text = generate_my_controls_yaml(preset=preset, organization="Smoke")
+        written = yaml.safe_load(text)
+        path = tmp_path / f"my-controls{suffix}"
+        path.write_text(text if suffix == ".yaml" else json.dumps(written), encoding="utf-8")
+
+        inventory = load_inventory(path)
+
+        assert inventory.organization == "Smoke"
+        assert [control.id for control in inventory.controls] == [item["id"] for item in written["controls"] or []]
+
     def test_rejects_unknown_preset(self) -> None:
         with pytest.raises(ValueError, match="Unknown preset"):
             generate_my_controls_yaml(preset="bogus")  # type: ignore[arg-type]
@@ -179,6 +199,19 @@ class TestGenerateSystemContextYaml:
         data = yaml.safe_load(text)
         assert "Line one" in data["system_description"]
         assert "Line two" in data["system_description"]
+
+    def test_the_loader_reads_the_generated_file(self, tmp_path: Path) -> None:
+        """A key with only a comment under it means the default, not null."""
+        from evidentia_ai.risk_statements.templates import SystemContext
+
+        path = tmp_path / "system-context.yaml"
+        path.write_text(generate_system_context_yaml(organization="Acme"), encoding="utf-8")
+
+        context = SystemContext.from_yaml(path)
+
+        assert context.organization == "Acme"
+        assert context.existing_controls == []
+        assert context.regulatory_requirements == []
 
 
 # ── recommend_frameworks ──────────────────────────────────────────────────

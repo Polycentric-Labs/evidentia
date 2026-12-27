@@ -12,12 +12,17 @@ Public surface::
         org_url="https://your-org.okta.com",
         api_token=os.environ["OKTA_API_TOKEN"],
     )
-    findings = collector.collect()
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager::
 
     with OktaCollector(org_url=..., api_token=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 The API token is sourced from the ``OKTA_API_TOKEN`` env var per
 the secret-handling protocol. The token MUST be a read-only

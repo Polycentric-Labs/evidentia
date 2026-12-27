@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "clients": {
+    "example-client": {
+      "client_id": "example-client",
+      "client_name": "Example Client",
+      "scope": "conmon_check_state conmon_health conmon_list_cadences conmon_next_due conmon_series get_control list_frameworks",
+      "redirect_uris": [
+        "https://example.com/callback"
+      ],
+      "policy_uri": "https://example.com/policy",
+      "tos_uri": "https://example.com/terms"
+    },
+    "example-denied": {
+      "client_id": "example-denied",
+      "client_name": "Example without grants",
+      "scope": "conmon_check_state conmon_health conmon_list_cadences conmon_next_due conmon_series",
+      "redirect_uris": [],
+      "policy_uri": null,
+      "tos_uri": null
+    }
+  }
+}

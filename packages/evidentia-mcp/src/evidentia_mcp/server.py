@@ -44,11 +44,13 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from evidentia_core.catalogs.registry import FrameworkRegistry
-from evidentia_core.gap_analyzer.analyzer import GapAnalyzer
+from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
+from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
+from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
 from evidentia_core.security.paths import validate_within
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -116,6 +118,20 @@ def _native_tool_refusal(error: BaseException) -> str | None:
         return None
 
 
+def _analyze_gaps(inventory: ControlInventory, frameworks: list[str], *, show_efficiency: bool) -> GapAnalysisReport:
+    """Run the analysis behind both gap tools.
+
+    The SDK passes on the text of a ``ToolError`` only, so a framework that
+    cannot be used has to become one for the client to learn the reason.
+    """
+    if not frameworks:
+        raise ToolError("Name at least one framework. Against none, every inventory has full coverage.")
+    try:
+        return GapAnalyzer().analyze(inventory=inventory, frameworks=frameworks, show_efficiency=show_efficiency)
+    except UnusableFrameworkError as exc:
+        raise ToolError(str(exc)) from exc
+
+
 class EvidentiaMCPServer(MCPServer[Any]):
     """Route SDK dispatch through the typed authorization and signing chain."""
 
@@ -133,7 +149,16 @@ class EvidentiaMCPServer(MCPServer[Any]):
         context: Context[Any, Any] | None = None,
     ) -> CallToolResult | InputRequiredResult:
         """Forward the original context through every installed wrapper."""
-        return await self._evidentia_dispatch(name, arguments, context)
+        try:
+            return await self._evidentia_dispatch(name, arguments, context)
+        except ToolError as error:
+            cause: BaseException | None = error
+            while cause is not None:
+                if (refusal := newer_format_refusal(cause, public=True)) is not None:
+                    # Only a ToolError that a tool raises itself reaches the client with its text.
+                    raise ToolError(f"Error executing tool {name}: {refusal}") from cause
+                cause = cause.__cause__
+            raise
 
 
 def build_server(
@@ -419,6 +444,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 fetch remote inventories.
             frameworks: List of catalog IDs to assess against
                 (e.g., ``["nist-800-53-rev5-moderate", "soc2-tsc"]``).
+                Only catalogs of the category ``control`` can be
+                analyzed; ``list_frameworks`` shows the category.
             show_efficiency: Whether to include cross-framework
                 efficiency metrics in the report. Default True.
 
@@ -430,11 +457,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
 
         Raises:
             FileNotFoundError: inventory_path does not exist.
-            ValueError: a framework id is not recognised by the
-                bundled catalog registry. Or — when the server
-                was started with ``--allow-root`` — the inventory
-                path resolves outside the bound directory
-                (``PathTraversalError``, a ``ValueError`` subclass).
+            ToolError: a framework cannot be used: it is unknown, or
+                its catalog is damaged or has no controls to compare.
+                The message names the framework and the reason.
+            ValueError: the server was started with ``--allow-root``
+                and the inventory path resolves outside the bound
+                directory (``PathTraversalError``, a ``ValueError``
+                subclass).
         """
         # v0.8.2 F-V81-S1: when --allow-root is set, gate the
         # input path against it via validate_within. When unset
@@ -447,13 +476,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"Inventory file not found: {path}")
-        inventory = load_inventory(path)
-        analyzer = GapAnalyzer()
-        report = analyzer.analyze(
-            inventory=inventory,
-            frameworks=frameworks,
-            show_efficiency=show_efficiency,
-        )
+        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
         return report.model_dump(mode="json")
 
     @server.tool()
@@ -621,6 +644,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         from evidentia_core.conmon import (
             derive_status,
             get_cadence,
+            migrate_deprecated_slugs,
             next_due,
         )
 
@@ -637,12 +661,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             raise ValueError(f"Could not parse state file {path}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ValueError(f"State file {path} must contain a mapping at top level")
+        refuse_newer_format(raw, str(path))
 
         today = _date.today()
         overdue: list[dict[str, str]] = []
         due_soon: list[dict[str, str]] = []
         current: list[dict[str, str]] = []
-        for slug, anchor_str in raw.items():
+        for slug, anchor_str in migrate_deprecated_slugs(raw).items():
             cadence = get_cadence(slug)
             if cadence is None:
                 continue  # unknown slugs surface in CLI, not here
@@ -744,7 +769,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 (default) uses the cadence-appropriate default.
 
         Returns:
-            ``{"series": <CadenceSeries as a dict>, "description": <str>}``.
+            ``{"series": <CadenceSeries as a dict>, "description": <str>,
+            "unreadable_records": <int>, "unreadable_files": [<str>, ...]}``.
+            The last two count and name the stored records, as
+            ``<lineage_id>/v<N>.json``, that may belong to the cadence and
+            could not be read. A ``continuous`` verdict is an all-clear
+            only when there are none.
 
         Raises:
             ValueError: ``slug`` is not a registered cadence, ``since``/
@@ -757,16 +787,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         from datetime import datetime as _datetime
         from datetime import time as _time
 
-        from evidentia_core.conmon import get_cadence
+        from evidentia_core.conmon import get_cadence, read_series_evidence
         from evidentia_core.conmon.series import (
-            CADENCE_SLUG_METADATA_KEY,
             assert_series,
             default_window,
         )
-        from evidentia_core.evidence_store import (
-            get_evidence_store_dir,
-            iter_artifacts,
-        )
+        from evidentia_core.evidence_store import get_evidence_store_dir
 
         cadence = get_cadence(slug)
         if cadence is None:
@@ -802,22 +828,20 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             store = None
         resolved_store = get_evidence_store_dir(store)
 
-        artifacts = iter_artifacts(
-            resolved_store,
-            since=window_start,
-            until=window_end,
-            metadata={CADENCE_SLUG_METADATA_KEY: slug},
-        )
+        evidence = read_series_evidence(resolved_store, slug, window_start=window_start, window_end=window_end)
         series = assert_series(
             slug,
-            artifacts,
+            evidence.artifacts,
             window_start=window_start,
             window_end=window_end,
             tolerance_days=tolerance_days,
+            unreadable_files=evidence.unreadable_files,
         )
         return {
             "series": series.model_dump(mode="json"),
             "description": series.describe(),
+            "unreadable_records": len(series.unreadable_files),
+            "unreadable_files": series.unreadable_files,
         }
 
     # v0.10.2 Phase 1 — MCP tool surface expansion. These four
@@ -845,7 +869,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         Args:
             inventory_path: Filesystem path to a control inventory
                 file (JSON / YAML / CSV — the loader auto-detects).
-            frameworks: List of catalog IDs to assess against.
+            frameworks: List of catalog IDs to assess against. Only
+                catalogs of the category ``control`` can be analyzed.
             show_efficiency: Whether to compute cross-framework
                 efficiency metrics (consumed by the underlying gap
                 analyzer; not rendered in the SARIF output).
@@ -858,8 +883,10 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
 
         Raises:
             FileNotFoundError: ``inventory_path`` does not exist.
-            ValueError: framework id is not recognised (or the path
-                resolves outside the bound ``--allow-root``).
+            ToolError: a framework cannot be used, for the reasons
+                that ``gap_analyze`` lists.
+            ValueError: the path resolves outside the bound
+                ``--allow-root``.
         """
         from evidentia_core.gap_analyzer.sarif import gap_report_to_sarif
 
@@ -870,12 +897,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"Inventory file not found: {path}")
-        inventory = load_inventory(path)
-        report = GapAnalyzer().analyze(
-            inventory=inventory,
-            frameworks=frameworks,
-            show_efficiency=show_efficiency,
-        )
+        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
         return gap_report_to_sarif(report)
 
     @server.tool()
@@ -910,7 +932,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 unsupported ``class_uid``, or resolves outside the
                 bound ``--allow-root`` directory.
         """
-        from evidentia_collectors.ocsf import collect_ocsf_file
+        from evidentia_collectors.ocsf import OCSFIngestError, collect_ocsf_file
 
         candidate = Path(input_path).expanduser()
         if resolved_allow_root is not None:
@@ -919,7 +941,11 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"OCSF input file not found: {path}")
-        findings = collect_ocsf_file(path)
+        try:
+            findings = collect_ocsf_file(path)
+        except OCSFIngestError as exc:
+            # The SDK would hide the text of an OCSFIngestError from the client.
+            raise ToolError(str(exc)) from exc
         return [f.model_dump(mode="json") for f in findings]
 
     @server.tool()
@@ -1032,7 +1058,13 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             ``dsse_signature_valid`` (bool or None when not checked),
             ``dsse_signer_key_id`` (SHA-256 hex of the signing key's
             SPKI), ``dsse_algorithm`` (``"ed25519"`` or
-            ``"rsa-pss-sha256"``).
+            ``"rsa-pss-sha256"``), ``collection_completeness``
+            (whether the embedded evidence is all that the collection
+            runs set out to read: ``value`` is ``complete``,
+            ``incomplete`` or ``not-recorded``, ``remarks`` gives the
+            reason, and ``problems`` lists where the document states
+            something else, which fails it; None without collector
+            evidence or when a digest does not fit).
 
         Raises:
             FileNotFoundError: ``ar_path`` does not exist (or
@@ -1090,6 +1122,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         # MCP consumers rely on for the pass/fail summary.
         report_dict: dict[str, Any] = dataclasses.asdict(report)
         report_dict["ar_path"] = str(report.ar_path)
+        report_dict["status"] = report.status
         report_dict["overall_valid"] = report.overall_valid
         report_dict["digests_valid"] = report.digests_valid
         report_dict["has_verification_surface"] = report.has_verification_surface

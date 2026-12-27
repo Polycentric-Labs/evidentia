@@ -3,16 +3,17 @@
 
 Evidentia v0.10.7 Phase E4. Reads the declarative manifest
 ``scripts/version_tracked_files.yaml`` (the SAME file
-``scripts/bump_version.py`` drives its replacements from) and enforces two
+``scripts/bump_version.py`` drives its replacements from) and enforces these
 invariants against the working tree / HEAD:
 
-  1. COVERAGE — every ``tracked`` file actually holds the CURRENT project
-     version where the entry's ``kind`` expects it. Catches a file that was
+  1. COVERAGE: every ``tracked`` file actually holds the version its entry
+     follows, where the entry's ``kind`` expects it. Catches a file that was
      supposed to be bumped but was skipped (e.g. the README container tag
      drifting to a stale ``v0.10.6`` while everything else moved to 0.10.7).
+     A release date has to be the one in that version's changelog heading.
 
   2. NEVER-SKIP — grep EVERY git-tracked file for a project-version literal
-     (the ``0.7.x``..``0.99.x`` family, optionally ``v``-prefixed). Any file
+     (``release_version.LITERAL_RE``, optionally ``v``-prefixed). Any file
      that contains such a literal yet is in NEITHER ``tracked`` NOR
      ``frozen`` is a HARD FAIL: a new version reference appeared that nobody
      classified, so the next bump would silently skip it.
@@ -20,8 +21,8 @@ invariants against the working tree / HEAD:
   3. ANCHORS — for each ``anchors`` overlay entry, assert that every anchored
      line (a line in ``path`` containing the literal ``line_contains``
      substring) carries EXACTLY ONE in-family project-version literal and that
-     the single literal EQUALS the CURRENT version. This re-arms a LIVE
-     "current version" line that lives inside a file which is ``frozen``
+     the single literal EQUALS the version the entry follows. This re-arms a
+     LIVE "current version" line that lives inside a file which is ``frozen``
      WHOLESALE (the frozen membership exempts the whole file from never-skip,
      so a drifted live line would otherwise go uncaught). Anchors are ALWAYS
      coverage-required, with misconfiguration guards (malformed entry, path
@@ -31,9 +32,15 @@ invariants against the working tree / HEAD:
      version or a third-party >=0.7 dependency version) would let the gate pass
      a stale live token while the bumper silently corrupts the second literal.
 
-The "current version" source of truth is
-``packages/evidentia-core/pyproject.toml``'s ``version`` field — the same
-detector the bumper uses.
+  4. FOLLOWS: every ``tracked`` and ``anchors`` entry declares which of the
+     two versions it follows. The *current build* is the ``version`` field in
+     ``packages/evidentia-core/pyproject.toml``. The *latest final release* is
+     the newest final block in ``CHANGELOG.md``. They differ only while a
+     release candidate is out, and then a reader's line stays at the latter.
+
+  5. CHANGELOG: the newest release block is the current build, no earlier
+     candidate keeps a block of its own, and every heading down to the latest
+     final release has a version and a date that the release tools can read.
 
 The per-``kind`` COVERAGE patterns are obtained from
 ``bump_version.replacements_for_kind`` (the regex half of each
@@ -41,10 +48,9 @@ The per-``kind`` COVERAGE patterns are obtained from
 gate and the bumper can never use divergent patterns.
 
 Exit codes:
-    0 — PASS (coverage holds + no unclassified literal + anchors current)
-    1 — FAIL (a tracked file is stale, an unclassified literal exists, OR an
-        anchored line is stale / misconfigured)
-    2 — usage / IO error
+    0: PASS (every check holds)
+    1: FAIL (at least one check failed)
+    2: usage / IO error
 
 Usage:
     python scripts/check_version_consistency.py
@@ -62,32 +68,30 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+# The checks also load these scripts by path, which leaves scripts/ off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_version
+
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
 BUMP_VERSION_PATH = SCRIPTS_DIR / "bump_version.py"
 
-# The project-version family. Evidentia ships ``0.7.x`` .. ``0.x`` (pre-1.0),
-# optionally written ``vX.Y.Z`` (tag form) and occasionally with a 4th
-# hot-fix segment (``X.Y.Z.W``). The leading ``(?<![\w.])`` / trailing
-# ``(?![\w])`` guards stop matches inside longer numbers or identifiers.
-# The minor is restricted to >= 7 so the swarm of small third-party
-# dependency versions (``0.1.x`` .. ``0.6.x``) does NOT inflate the gate;
-# in-range coincidental dep versions live in ``frozen`` trees (lockfiles,
-# src docstrings) anyway.
-PROJECT_VERSION_RE = re.compile(r"(?<![\w.])v?0\.(?:[7-9]|[1-9][0-9])\.\d+(?:\.\d+)?(?![\w])")
+# What counts as a project version in arbitrary text. release_version.py explains the range.
+PROJECT_VERSION_RE = release_version.LITERAL_RE
 
 # COVERAGE is hard-asserted only for kinds whose literal is ALWAYS present
 # at the current version. The others are advisory:
 #   - workspace_pins  : a file may legitimately carry no workspace pins
-#                       (evidentia-core depends on no sibling).
+#                       (evidentia-core depends on no sibling), so
+#                       check_sibling_pins_at_current reads the pins themselves.
 #   - pip_extra_pin   : docker/requirements.in tracks the last *published*
 #                       release (lags the in-prep bump by design); the
 #                       Dockerfile carries no such literal at all.
-#   - cff_date        : a date, not the version.
 _COVERAGE_REQUIRED_KINDS = {
     "python_version",
     "json_version",
     "cff_version",
+    "cff_date",
     "readme_container_tag",
 }
 
@@ -122,26 +126,43 @@ def _load_bump_module() -> Any:
     return module
 
 
-def coverage_pattern(bump: Any, kind: str, current: str) -> re.Pattern[str] | None:
-    """Return the regex that matches the CURRENT version literal for ``kind``.
+def _followed(entry: dict[str, str], current: str, latest_final: str | None) -> tuple[str, str]:
+    """Return the version a manifest entry must hold, and its name for a message."""
+    if entry.get("follows") != "latest_final":
+        return current, "the current build"
+    if latest_final is None:
+        raise ValueError(f"{entry['path']} follows the latest final release, which the caller has to name")
+    return latest_final, "the latest final release"
 
-    Reuses the bumper's own pattern (the regex half of the first
-    (regex, replacement) pair produced for current->current) so the gate and
-    the bumper never diverge. Returns None when the kind produces no pattern
-    (e.g. workspace_pins with an empty allowlist).
+
+def coverage_pattern(bump: Any, kind: str, expected: str) -> re.Pattern[str] | None:
+    """Return the regex that matches the literal ``expected`` for ``kind``.
+
+    ``expected`` is a version, or for ``cff_date`` a date. Reuses the first
+    (regex, replacement) pair that the bumper has for expected->expected, so
+    the gate and the bumper never diverge. Returns None when the kind produces
+    no pattern (e.g. workspace_pins with an empty allowlist).
     """
-    pairs = bump.replacements_for_kind(
-        kind, current, current, packages=bump.workspace_packages(), bump_date="0000-00-00"
-    )
+    pairs = bump.replacements_for_kind(kind, expected, expected, packages=bump.workspace_packages(), bump_date=expected)
     if not pairs:
         return None
-    return re.compile(pairs[0][0])
+    pattern, replacement = pairs[0]
+    # The bumper replaces any date, so only the text that it writes names the right one.
+    return re.compile(re.escape(replacement) if kind == "cff_date" else pattern)
 
 
-def check_coverage(bump: Any, manifest: dict[str, list[dict[str, str]]], current: str) -> list[str]:
-    """Verify every tracked file holds the current version where expected.
+def check_coverage(
+    bump: Any,
+    manifest: dict[str, list[dict[str, str]]],
+    current: str,
+    latest_final: str | None = None,
+    changelog_text: str = "",
+) -> list[str]:
+    """Verify every tracked file holds the version it follows, where expected.
 
-    Returns a list of human-readable failure strings (empty == pass).
+    ``latest_final`` may be left out only when no entry follows it. The dates
+    come from the headings in ``changelog_text``. Returns a list of
+    human-readable failure strings (empty == pass).
     """
     failures: list[str] = []
     all_tracked = bump.tracked_files()
@@ -150,7 +171,17 @@ def check_coverage(bump: Any, manifest: dict[str, list[dict[str, str]]], current
         kind = entry["kind"]
         if kind not in _COVERAGE_REQUIRED_KINDS:
             continue
-        pattern = coverage_pattern(bump, kind, current)
+        version, label = _followed(entry, current, latest_final)
+        expected = version
+        if kind == "cff_date":
+            date = release_version.block_date(changelog_text, version)
+            if date is None:
+                failures.append(
+                    f"CHANGELOG.md has no heading ## [{version}] - YYYY-MM-DD, and {spec} has to hold the date in it"
+                )
+                continue
+            expected, label = date, f"the date of {version} in CHANGELOG.md"
+        pattern = coverage_pattern(bump, kind, expected)
         if pattern is None:
             continue
         matched_files = bump.expand_manifest_path(spec, all_tracked)
@@ -169,8 +200,8 @@ def check_coverage(bump: Any, manifest: dict[str, list[dict[str, str]]], current
             if not pattern.search(text):
                 failures.append(
                     f"stale tracked file {p.as_posix()} (kind={kind}): does not "
-                    f"contain the current version {current} where expected — run "
-                    f"`python scripts/bump_version.py --to {current}` or fix it"
+                    f"contain {expected}, {label}, where expected; correct it by "
+                    f"hand (a bump never reruns at the same version)"
                 )
     return failures
 
@@ -208,14 +239,16 @@ def check_never_skip(bump: Any, manifest: dict[str, list[dict[str, str]]]) -> li
     return failures
 
 
-def check_anchors(bump: Any, manifest: dict[str, list[dict[str, str]]], current: str) -> list[str]:
-    """Assert every anchored line holds EXACTLY ONE current-version literal.
+def check_anchors(
+    bump: Any, manifest: dict[str, list[dict[str, str]]], current: str, latest_final: str | None = None
+) -> list[str]:
+    """Assert every anchored line holds EXACTLY ONE literal, the version it follows.
 
     For each ``anchors`` entry, every line in ``path`` containing the literal
     ``line_contains`` substring is an "anchored line". The EXACTLY-ONE-live-
     literal contract requires that line to carry EXACTLY ONE in-family
-    project-version literal (matched by ``bump.ANCHOR_VERSION_RE``) and that the
-    single literal EQUAL ``current`` (optionally ``v``-prefixed). A stale
+    project-version literal (matched by :data:`PROJECT_VERSION_RE`) and that the
+    single literal EQUAL the followed version (optionally ``v``-prefixed). A stale
     anchored line is a HARD FAIL — this is the safeguard the file's wholesale
     ``frozen`` membership defeats.
 
@@ -248,6 +281,7 @@ def check_anchors(bump: Any, manifest: dict[str, list[dict[str, str]]], current:
         except SystemExit as exc:
             failures.append(str(exc))
             continue
+        expected, _ = _followed(entry, current, latest_final)
         matched_files = bump.expand_manifest_path(spec, all_tracked)
         if not matched_files:
             failures.append(
@@ -278,7 +312,7 @@ def check_anchors(bump: Any, manifest: dict[str, list[dict[str, str]]], current:
                 )
                 continue
             for ln in marked:
-                found_all = bump.ANCHOR_VERSION_RE.findall(ln)
+                found_all = PROJECT_VERSION_RE.findall(ln)
                 if len(found_all) == 0:
                     failures.append(
                         f"anchor line in {posix} containing '{marker}' carries "
@@ -294,18 +328,76 @@ def check_anchors(bump: Any, manifest: dict[str, list[dict[str, str]]], current:
                         f"version is anchored"
                     )
                     continue
-                # Exactly one literal — it MUST equal current (not merely be
-                # present somewhere on the line). Strip an optional leading ``v``
-                # from the matched token and compare its numeric body.
-                m = bump.ANCHOR_VERSION_RE.search(ln)
-                found = m.group(0) if m else "?"
-                numeric = found[1:] if found.startswith("v") else found
-                if numeric != current:
+                # The one literal MUST equal the followed version, not merely
+                # be present somewhere on the line.
+                prefix, version = found_all[0]
+                found = prefix + version
+                if version != expected:
                     failures.append(
                         f"anchor stale in {posix}: line containing '{marker}' "
-                        f"shows {found} not {current}; run "
-                        f"scripts/bump_version.py"
+                        f"shows {found} not {expected}; correct that line by hand"
                     )
+    return failures
+
+
+def check_follows(manifest: dict[str, list[dict[str, str]]]) -> list[str]:
+    """Every ``tracked`` and ``anchors`` entry MUST say which version it follows.
+
+    There is no default to fall back on. An entry that guessed wrong would send
+    readers to a candidate, or leave a package behind the build.
+    """
+    failures: list[str] = []
+    for section in ("tracked", "anchors"):
+        for entry in manifest.get(section) or []:
+            if entry.get("follows") not in ("current_build", "latest_final"):
+                failures.append(
+                    f"{section} entry {entry.get('path', '<no-path>')!r} does not say which "
+                    f"version it follows; set 'follows' to 'current_build' or 'latest_final' "
+                    f"in scripts/version_tracked_files.yaml"
+                )
+    return failures
+
+
+def check_changelog_order(current: str, changelog_text: str) -> list[str]:
+    """Assert that CHANGELOG.md and the build agree about the newest release.
+
+    A version has one cumulative block. While candidates are out it carries the
+    newest candidate's name, and the final release renames it. The convention is
+    written down in docs/release-checklist.md.
+    """
+    build = release_version.parse(current)
+    if not release_version.in_scan_range(build):
+        return [
+            f"LITERAL_RE in scripts/release_version.py does not cover {current}, so the "
+            f"never-skip, anchor and frontend checks cannot see it; widen its range"
+        ]
+    failures = [
+        f"CHANGELOG.md has the heading {heading!r}, which the release tools do not read as a "
+        f"release, so its notes get lost; write it as ## [X.Y.Z] - YYYY-MM-DD, or "
+        f"## [X.Y.ZrcN] - YYYY-MM-DD for a candidate"
+        for heading in release_version.stray_headings(changelog_text)
+    ]
+    blocks = release_version.block_versions(changelog_text)
+    if not blocks:
+        return [*failures, "CHANGELOG.md has no release block (## [X.Y.Z] - YYYY-MM-DD)"]
+    if blocks[0] != current:
+        return [
+            *failures,
+            f"the newest release block in CHANGELOG.md is {blocks[0]}, not {current}, the "
+            f"current build; the block of the current build comes first, directly after "
+            f"## [Unreleased]",
+        ]
+    failures += [
+        f"CHANGELOG.md still has a block for {version}; move its text into the block for "
+        f"{current} and delete it, because a version has one cumulative block"
+        for version in blocks[1:]
+        if "rc" in version
+    ]
+    if build.is_prerelease and release_version.latest_final(changelog_text) > build:
+        failures.append(
+            f"{current} is a candidate for a version that is not newer than the latest "
+            f"final release, {release_version.latest_final(changelog_text)}"
+        )
     return failures
 
 
@@ -375,11 +467,11 @@ def check_requires_python_in_sync(bump: Any) -> list[str]:
     """Assert the root + every ``packages/*/pyproject.toml`` declare an
     IDENTICAL ``requires-python`` string.
 
-    The root cap (litellm's ``<3.14`` transitive ceiling) is sufficient for
+    The root cap (it follows litellm's own ceiling) is sufficient for
     uv workspace RESOLUTION alone (uv workspaces take the intersection of all
     members' ``requires-python``), but the 8 member packages still publish
     their own wheel metadata to PyPI — an open-ended member spec would tell a
-    downstream 3.14 consumer "compatible" right up until the litellm wall at
+    consumer on a newer Python "compatible" right up until the litellm wall at
     install-resolve time. Members are capped to match the root for honest
     published metadata (see root ``pyproject.toml`` for the full rationale).
     This check guards that cap against drift: any member whose
@@ -427,47 +519,8 @@ def check_requires_python_in_sync(bump: Any) -> list[str]:
     return failures
 
 
-# A PEP 508 requirement naming a workspace sibling, with its version operator
-# and lower bound captured. The optional ``[extras]`` bracket mirrors the one
-# ``bump_version.bump_pin_range`` admits.
-#
-# Deliberately LOOSER than the house style. A gate that only recognises the
-# shape the codebase happens to use today fails OPEN the moment someone writes
-# a legal variant: ``evidentia-core[worm-s3] >=0.10.0`` (one space) is valid
-# PEP 508, still unsatisfiable against a 0.12.0 base, and would sail past a
-# tighter pattern. So whitespace is optional either side of the operator,
-# ``==``/``~=``/``>`` are recognised alongside ``>=``, and the trailing comma
-# is not required (a bare lower bound with no upper bound still pins).
-# PEP 503 name normalisation is applied by ``_sibling_name_alternation``,
-# which swaps each separator for ``[-_.]`` so ``evidentia_core`` is caught
-# too: pip treats it as the same project, so the gate must as well.
-_SIBLING_PIN_RE_TMPL = (
-    r"^(?P<name>(?:{alt}))(?:\[[^\]]+\])?\s*(?P<op>>=|==|~=|>)\s*"
-    r"(?P<low>\d+\.\d+(?:\.\d+)*)"
-)
-
-
-def _sibling_name_alternation(siblings: list[str]) -> str:
-    """Regex alternation matching each sibling under PEP 503 name equivalence.
-
-    ``-``, ``_`` and ``.`` are interchangeable in a distribution name, so
-    ``evidentia_core`` and ``evidentia-core`` are the same project to pip and
-    must be the same project to this gate. Longest-first ordering is belt and
-    braces: the pattern already requires an operator directly after the name,
-    so ``evidentia`` cannot swallow ``evidentia-core``.
-    """
-    parts = []
-    for name in sorted(siblings, key=len, reverse=True):
-        # Split on the separators FIRST, then escape each literal piece. Doing
-        # it the other way round is a trap: ``re.escape`` backslash-escapes the
-        # ``-``, so substituting into the escaped string yields ``\[-_.]``,
-        # where the stray backslash turns the class into a literal ``[``.
-        parts.append("[-_.]".join(re.escape(piece) for piece in re.split(r"[-_.]", name)))
-    return "|".join(parts)
-
-
 def check_sibling_pins_at_current(bump: Any, current: str) -> list[str]:
-    """Assert every intra-workspace pin's LOWER bound equals the current version.
+    """Assert that every pin between the packages has the range of the current version.
 
     This is the distance-independent companion to
     ``bump_version.bump_pin_range``. That function builds its search regex from
@@ -485,10 +538,12 @@ def check_sibling_pins_at_current(bump: Any, current: str) -> list[str]:
     because every gate in the battery was, like the bumper, looking only one
     minor back.
 
-    So this check ignores ranges entirely and asserts the one property that
-    holds no matter how far a pin has drifted: a sibling pin's lower bound is
-    the current project version. Scans ``[project.dependencies]`` and every
-    ``[project.optional-dependencies]`` group across the root and all members.
+    So this check searches for no pattern. ``bump_version.wrong_sibling_pins``
+    parses every requirement, and one that names a workspace package has to
+    have exactly the range that a bump to the current version writes, however
+    it is spelled and however far it has drifted. The check reads
+    ``[project.dependencies]`` and every ``[project.optional-dependencies]``
+    group across the root and all members.
 
     Returns a list of human-readable failure strings (empty == pass).
     """
@@ -500,49 +555,19 @@ def check_sibling_pins_at_current(bump: Any, current: str) -> list[str]:
             "inter-package pins; fix the root pyproject.toml"
         ]
 
-    pin_re = re.compile(
-        _SIBLING_PIN_RE_TMPL.format(alt=_sibling_name_alternation(siblings)),
-        re.IGNORECASE,
-    )
-
-    # ``expand_manifest_path`` yields REPO-RELATIVE paths; keep the root entry
-    # in the same shape so reporting and reading are uniform.
-    all_tracked = bump.tracked_files()
-    paths = [
-        Path("pyproject.toml"),
-        *sorted(bump.expand_manifest_path("packages/*/pyproject.toml", all_tracked)),
-    ]
-
-    for p in paths:
+    version = release_version.parse(current)
+    for p in bump.package_files(bump.tracked_files()):
         posix = p.as_posix()
         try:
-            data = tomllib.loads((REPO_ROOT / p).read_text(encoding="utf-8"))
+            wrong = bump.wrong_sibling_pins((REPO_ROOT / p).read_text(encoding="utf-8"), siblings, version)
         except (OSError, tomllib.TOMLDecodeError) as exc:
             failures.append(f"cannot read/parse {posix}: {exc}")
             continue
-        project = data.get("project", {})
-
-        groups: list[tuple[str, Any]] = [("dependencies", project.get("dependencies") or [])]
-        for group_name, reqs in (project.get("optional-dependencies") or {}).items():
-            groups.append((f"optional-dependencies.{group_name}", reqs))
-
-        for where, reqs in groups:
-            if not isinstance(reqs, list):
-                continue
-            for req in reqs:
-                if not isinstance(req, str):
-                    continue
-                m = pin_re.match(req.strip())
-                if m is None:
-                    continue
-                if m.group("low") != current:
-                    failures.append(
-                        f"{posix} [{where}]: {req!r} pins sibling "
-                        f"{m.group('name')} at >={m.group('low')}, but the "
-                        f"project is at {current}. A sibling pin's lower bound "
-                        "must be the current version, or the published extra "
-                        "is unsatisfiable against its own base dependency."
-                    )
+        failures += [
+            f"{posix} {pin}: a pin between the packages has to be {bump.pin_range(version)} while the "
+            f"project is at {current}. Another range can make a release that nobody can install."
+            for pin in wrong
+        ]
     return failures
 
 
@@ -554,10 +579,17 @@ def main(argv: list[str] | None = None) -> int:
     bump = _load_bump_module()
     manifest = bump.load_manifest()
     current = bump.detect_current_version()
+    changelog_text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    try:
+        latest_final = str(release_version.latest_final(changelog_text))
+    except ValueError as exc:
+        sys.exit(f"CHANGELOG.md: {exc}")
 
-    coverage_failures = check_coverage(bump, manifest, current)
+    coverage_failures = check_coverage(bump, manifest, current, latest_final, changelog_text)
     never_skip_failures = check_never_skip(bump, manifest)
-    anchor_failures = check_anchors(bump, manifest, current)
+    anchor_failures = check_anchors(bump, manifest, current, latest_final)
+    follows_failures = check_follows(manifest)
+    changelog_failures = check_changelog_order(current, changelog_text)
     decisions_failures = check_decisions_documented(manifest)
     frontend_failures = check_frontend_no_hardcoded_version(bump)
     requires_python_failures = check_requires_python_in_sync(bump)
@@ -566,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
         coverage_failures
         + never_skip_failures
         + anchor_failures
+        + follows_failures
+        + changelog_failures
         + decisions_failures
         + frontend_failures
         + requires_python_failures
@@ -575,10 +609,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         report = {
             "current_version": current,
+            "latest_final": latest_final,
             "ok": not all_failures,
             "coverage_failures": coverage_failures,
             "never_skip_failures": never_skip_failures,
             "anchor_failures": anchor_failures,
+            "follows_failures": follows_failures,
+            "changelog_failures": changelog_failures,
             "decisions_failures": decisions_failures,
             "frontend_failures": frontend_failures,
             "requires_python_failures": requires_python_failures,
@@ -588,6 +625,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if not all_failures else 1
 
     print(f"check_version_consistency: current project version = {current}")
+    print(f"  latest final release = {latest_final}")
     print(
         f"  manifest: {len(manifest['tracked'])} tracked entr(ies), "
         f"{len(manifest['frozen'])} frozen entr(ies), "
@@ -600,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
         for f in coverage_failures:
             print(f"  - {f}")
     else:
-        print("  coverage: PASS — every tracked file holds the current version.")
+        print("  coverage: PASS. Every tracked file holds the version, or the release date, that it follows.")
 
     if never_skip_failures:
         print()
@@ -617,6 +655,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {f}")
     else:
         print("  anchors: PASS — every anchored live-version line is current.")
+
+    if follows_failures:
+        print()
+        print(f"FOLLOWS FAILURES ({len(follows_failures)}):")
+        for f in follows_failures:
+            print(f"  - {f}")
+    else:
+        print("  follows: PASS. Every tracked and anchored entry says which version it follows.")
+
+    if changelog_failures:
+        print()
+        print(f"CHANGELOG FAILURES ({len(changelog_failures)}):")
+        for f in changelog_failures:
+            print(f"  - {f}")
+    else:
+        print("  changelog: PASS. The newest release block is the current build.")
 
     if decisions_failures:
         print()
@@ -648,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
         for f in sibling_pin_failures:
             print(f"  - {f}")
     else:
-        print("  sibling pins: PASS. Every intra-workspace pin's lower bound is the current version.")
+        print("  sibling pins: PASS. Every pin between the packages has the range of the current version.")
 
     print()
     if all_failures:

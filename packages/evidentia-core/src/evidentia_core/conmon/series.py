@@ -18,8 +18,9 @@ Artifacts declare the cadence they satisfy through
 ``EvidenceArtifact.metadata["cadence_slug"]`` (:data:`CADENCE_SLUG_METADATA_KEY`),
 the same convention ``KsiPersistenceCycle.cadence_slug`` uses for KSI evidence.
 Pure functions apart from :func:`series_to_finding`'s run-id mint; no I/O. The
-`evidentia conmon series` leaf and ``POST /api/conmon/series`` read the store
-with :func:`evidentia_core.evidence_store.iter_artifacts` and hand the artifacts
+`evidentia conmon series` leaf, ``POST /api/conmon/series`` and the MCP tool
+``conmon_series`` read the store with
+:func:`evidentia_core.conmon.evidence.read_series_evidence` and hand the result
 to :func:`assert_series`.
 """
 
@@ -29,6 +30,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
 from itertools import pairwise
+from uuid import UUID
 
 from pydantic import Field
 
@@ -76,6 +78,9 @@ MONTH_BASED_TOLERANCE_DAYS = 5
 """Grace for month-based cadences, where month-end drift alone moves the
 spacing by up to three days (31 January to 28 February to 31 March)."""
 
+_FILES_NAMED = 20
+"""A finding names this many unreadable records in its text; its raw data lists all."""
+
 _EVIDENCE_NOT_COMPLIANCE = (
     "A gap-free dated series is evidence of cadence and nothing more; the counts "
     "are what the evidence store holds, not what was performed."
@@ -105,6 +110,10 @@ class SeriesObservation(EvidentiaModel):
     lineage_id: str
     version: int = Field(ge=1)
     source_system: str
+    newer_version_unreadable: bool = Field(
+        default=False,
+        description="True when a newer version of the record is stored but could not be read.",
+    )
 
 
 class SeriesGap(EvidentiaModel):
@@ -141,6 +150,29 @@ class CadenceSeries(EvidentiaModel):
             "took from its own clock (metadata.timestamp_source is collection_time)."
         ),
     )
+    unreadable_files: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Stored records that may belong to the cadence and could not be read, as "
+            "'<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them."
+        ),
+    )
+
+    def _unread_evidence(self) -> str:
+        """Say what the verdict had to do without. Empty when everything could be read."""
+        if not self.unreadable_files:
+            return ""
+        lost = len(self.unreadable_files)
+        text = (
+            f" {lost} stored {'record' if lost == 1 else 'records'} that may belong to this cadence "
+            "could not be read, so the verdict rests on incomplete evidence."
+        )
+        older = sum(observation.newer_version_unreadable for observation in self.observations)
+        if older == 1:
+            text += " 1 observation comes from an older version of such a record, not from the current one."
+        elif older:
+            text += f" {older} observations come from older versions of such records, not from the current ones."
+        return text
 
     def describe(self) -> str:
         """One paragraph for humans. The template never asserts compliance."""
@@ -167,7 +199,7 @@ class CadenceSeries(EvidentiaModel):
             )
         else:
             body = " Every interval holds an observation within tolerance."
-        return f"{head}{body} Verdict: {verdict.value}. {_EVIDENCE_NOT_COMPLIANCE}"
+        return f"{head}{body} Verdict: {verdict.value}.{self._unread_evidence()} {_EVIDENCE_NOT_COMPLIANCE}"
 
 
 def _utc(value: datetime) -> datetime:
@@ -221,6 +253,14 @@ def latest_versions(artifacts: Iterable[EvidenceArtifact]) -> list[EvidenceArtif
     return list(latest.values())
 
 
+def _lineage_folder(lineage_id: str) -> str:
+    """Return the folder of a lineage in the evidence store, whichever way its UUID is written."""
+    try:
+        return str(UUID(lineage_id))
+    except ValueError:
+        return lineage_id
+
+
 def is_countable_observation(artifact: EvidenceArtifact) -> bool:
     """False when the importer marked the run incomplete or dated it from its own clock.
 
@@ -246,6 +286,7 @@ def assert_series(
     window_start: datetime,
     window_end: datetime,
     tolerance_days: int | None = None,
+    unreadable_files: Iterable[str] = (),
 ) -> CadenceSeries:
     """Build the dated series for ``slug`` inside the window and judge it.
 
@@ -259,6 +300,11 @@ def assert_series(
     cadence kind (:func:`default_tolerance_days`). Both window edges are
     assessed: a long silence before the first observation or after the last
     one is a gap flagged ``boundary``.
+
+    ``unreadable_files`` names the current records that could not be read
+    (:func:`evidentia_core.conmon.evidence.read_series_evidence`). They do not
+    change the verdict. The series carries them, and an observation whose
+    newer version is among them says so.
     """
     start = _utc(window_start)
     end = _utc(window_end)
@@ -272,6 +318,8 @@ def assert_series(
     ]
     counted = [artifact for artifact in in_window if is_countable_observation(artifact)]
     excluded = len(in_window) - len(counted)
+    unreadable = list(unreadable_files)
+    superseded = {name.partition("/")[0] for name in unreadable}
     observations = sorted(
         (
             SeriesObservation(
@@ -279,6 +327,7 @@ def assert_series(
                 lineage_id=artifact.effective_lineage_id,
                 version=artifact.version,
                 source_system=artifact.source_system,
+                newer_version_unreadable=_lineage_folder(artifact.effective_lineage_id) in superseded,
             )
             for artifact in counted
         ),
@@ -293,6 +342,7 @@ def assert_series(
             observations=observations,
             verdict=SeriesVerdict.UNKNOWN,
             excluded_observations=excluded,
+            unreadable_files=unreadable,
         )
     tolerance = tolerance_days if tolerance_days is not None else default_tolerance_days(cadence)
     if tolerance < 0:
@@ -306,6 +356,7 @@ def assert_series(
         "tolerance_days": tolerance,
         "observations": observations,
         "excluded_observations": excluded,
+        "unreadable_files": unreadable,
     }
     if len(observations) < 2:
         return CadenceSeries(**base, verdict=SeriesVerdict.INSUFFICIENT)
@@ -326,16 +377,19 @@ def assert_series(
 
 
 def series_to_finding(series: CadenceSeries, *, run_id: str | None = None) -> SecurityFinding | None:
-    """Emit a finding for a gapped or insufficient series; None otherwise.
+    """Emit a finding for a series that is not an all-clear; None otherwise.
 
     The id is deterministic in ``(slug, window)`` so a re-run over the same
     window upserts rather than duplicates. A gapped series is a failed cadence
-    check (``compliance_status=FAIL``, medium severity); an insufficient one is
-    ``UNKNOWN`` at low severity. The description repeats the evidence-not-
+    check (``compliance_status=FAIL``, medium severity). An insufficient one is
+    ``UNKNOWN`` at low severity, and so is a continuous one while a record that
+    may belong to it could not be read. The description repeats the evidence-not-
     compliance rule so the finding cannot be read as a compliance verdict.
     """
     verdict = SeriesVerdict(series.verdict)
-    if verdict in (SeriesVerdict.CONTINUOUS, SeriesVerdict.UNKNOWN):
+    if verdict is SeriesVerdict.UNKNOWN:
+        return None
+    if verdict is SeriesVerdict.CONTINUOUS and not series.unreadable_files:
         return None
     cadence = get_cadence(series.slug)
     window = f"{series.window_start.date().isoformat()}:{series.window_end.date().isoformat()}"
@@ -346,9 +400,17 @@ def series_to_finding(series: CadenceSeries, *, run_id: str | None = None) -> Se
             f"{widest.allowed_days} ({series.slug})"
         )
         severity, status = Severity.MEDIUM, ComplianceStatus.FAIL
-    else:
+    elif verdict is SeriesVerdict.INSUFFICIENT:
         title = f"Cadence series too short to assess ({series.slug})"
         severity, status = Severity.LOW, ComplianceStatus.UNKNOWN
+    else:
+        title = f"Cadence evidence could not be read ({series.slug})"
+        severity, status = Severity.LOW, ComplianceStatus.UNKNOWN
+    description = series.describe()
+    if series.unreadable_files:
+        more = len(series.unreadable_files) - _FILES_NAMED
+        named = ", ".join(series.unreadable_files[:_FILES_NAMED])
+        description += f" Could not be read: {named}{f' and {more} more' if more > 0 else ''}."
     context = CollectionContext(
         collector_id=CADENCE_SOURCE_SYSTEM,
         collector_version=current_version(),
@@ -358,7 +420,7 @@ def series_to_finding(series: CadenceSeries, *, run_id: str | None = None) -> Se
     )
     return SecurityFinding(
         title=title,
-        description=series.describe(),
+        description=description,
         severity=severity,
         compliance_status=status,
         source_system=CADENCE_SOURCE_SYSTEM,

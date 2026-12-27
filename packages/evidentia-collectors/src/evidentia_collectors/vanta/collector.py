@@ -66,6 +66,8 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._vendor_risk import Ratings, read_ratings, warn_about_unread
 from evidentia_collectors.vanta.mapping import (
     VENDOR_HIGH_RISK_MAPPINGS,
     VENDOR_INVENTORY_MAPPINGS,
@@ -98,6 +100,29 @@ DEFAULT_PAGE_SIZE = 100
 # 30s default leaves headroom for slow regions without making
 # transient failures hang.
 DEFAULT_TIMEOUT_SECONDS = 30.0
+
+# Where a vendor record may state a risk level. Vanta documents the first two
+# fields. The others are names that reshaped or exported records use.
+_RISK_LEVEL_FIELDS = (
+    "inherentRiskLevel",
+    "residualRiskLevel",
+    "riskTier",
+    "risk_tier",
+    "riskLevel",
+    "risk_level",
+    "riskRating",
+    "risk_rating",
+    "riskClass",
+    "risk_class",
+    "severity",
+    "tier",
+    "risk",
+)
+_RISK_BLOCKS = ("riskAssessment", "risk_assessment", "assessment", "risk_summary", "riskSummary")
+_RISK_BLOCK_FIELDS = ("tier", "level", "severity", "rating", "class")
+
+_HIGH_RISK_LEVELS = frozenset({"HIGH", "CRITICAL", "SEVERE"})
+_RISK_LEVELS = _HIGH_RISK_LEVELS | {"MEDIUM", "LOW"}
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -184,7 +209,9 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "fields, the collector keeps producing inventory "
             "evidence but specific field-derived signals (e.g., "
             "Vanta's risk-tier flag → high-risk-finding upgrade) "
-            "may not trigger until the parser is updated."
+            "may not trigger until the parser is updated. The run "
+            "then carries a warning with the number of vendors "
+            "whose risk level it could not read."
         ),
     },
 ]
@@ -254,55 +281,47 @@ class VantaCollector(BaseSaaSCollector):
         )
         self._max_vendors = max_vendors
 
-    def _paginate(self, path: str, **params: Any) -> list[dict[str, Any]]:
-        """Pull a paginated endpoint to its natural end (or hard cap).
+    def _paginate(self, path: str, record: RunRecord, out: list[Any], **params: Any) -> None:
+        """Pull a paginated endpoint into ``out``, to its natural end or the hard cap.
 
-        Vanta uses cursor-based pagination — responses carry a
-        ``page_info`` object with ``has_next_page`` + ``end_cursor``.
-        We follow ``end_cursor`` until either the API runs out OR
-        the hard cap is hit.
-
-        Defensive: missing pagination metadata is treated as
-        end-of-results rather than an error.
+        Vanta uses cursor-based pagination: ``results`` holds the list in
+        ``data`` and, in ``pageInfo``, ``hasNextPage`` and ``endCursor``.
+        A response without ``pageInfo`` is the last page. A flat list in
+        ``results`` with ``pageInfo`` beside it is accepted too. Stopping
+        for any other reason goes into ``record``, and an error leaves the
+        pages before it in ``out``.
         """
-        out: list[dict[str, Any]] = []
         cursor: str | None = None
-        page_count = 0
         while True:
-            page_count += 1
             page_params = dict(params)
             page_params.setdefault("pageSize", DEFAULT_PAGE_SIZE)
             if cursor:
-                page_params["cursor"] = cursor
+                page_params["pageCursor"] = cursor
             data = self._get(path, **page_params)
-            results = data.get("results", [])
+            results = data.get("results")
+            if isinstance(results, dict):
+                data, results = results, results.get("data")
             if not isinstance(results, list):
-                raise VantaQueryError(
-                    f"Vanta API: expected `results` to be a list on GET {path}; got {type(results).__name__}"
-                )
-            out.extend(r for r in results if isinstance(r, dict))
-            if len(out) >= self._max_vendors:
-                # Hard cap reached; truncate + stop.
-                out = out[: self._max_vendors]
-                break
+                record.error(f"vendors: GET {path} answered without a vendor list this collector knows")
+                return
+            out.extend(results)
             page_info = data.get("pageInfo") or data.get("page_info") or {}
-            if not isinstance(page_info, dict):
-                break
-            has_next = bool(page_info.get("hasNextPage") or page_info.get("has_next_page"))
+            known = isinstance(page_info, dict)
+            has_next = known and bool(page_info.get("hasNextPage") or page_info.get("has_next_page"))
+            if record.reached("max_vendors", self._max_vendors, len(out), more=has_next, what="vendors"):
+                del out[self._max_vendors :]
+                return
+            if not known:
+                record.error("vendors: Vanta sent paging details in an unknown form, so any next page was not read")
+                return
             if not has_next:
-                break
+                return
             next_cursor = page_info.get("endCursor") or page_info.get("end_cursor")
-            if not next_cursor or not isinstance(next_cursor, str):
-                # No usable cursor → stop. Safer than infinite loop.
-                break
-            if cursor is not None and next_cursor == cursor:
-                # Stuck-cursor guard (v0.7.9 P0.4 Continuous H-1):
-                # if the API returns the SAME endCursor twice in a
-                # row with hasNextPage=true, we'd otherwise loop
-                # until max_vendors. Break instead.
-                break
+            if not next_cursor or not isinstance(next_cursor, str) or next_cursor == cursor:
+                # Following a missing or repeated cursor would loop forever.
+                record.error("vendors: Vanta offered a next page without a usable cursor, so it was not read")
+                return
             cursor = next_cursor
-        return out
 
     # ── public collect API ─────────────────────────────────────────
 
@@ -337,31 +356,30 @@ class VantaCollector(BaseSaaSCollector):
             evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
         )
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
-        scanned = 0
+        record = RunRecord()
+        record.warn("not read by this collector: control tests, ongoing monitoring events")
+        rows: list[Any] = []
         try:
-            vendors = self._paginate("/v1/vendors")
-            scanned = len(vendors)
-            for v in vendors:
-                findings.extend(self._vendor_to_findings(v, context))
-        except VantaAuthError:
-            # Auth failures are fatal — no point continuing.
+            self._paginate("/v1/vendors", record, rows)
+        except (VantaAuthError, VantaConnectionError, VantaQueryError) as exc:
+            # A token that is refused at once is fatal. Later on, an error only
+            # ends the list: the vendors read before it stay.
+            fatal = isinstance(exc, VantaAuthError) and not rows
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message="Vanta authentication failed",
-                evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
-            )
-            raise
-        except (VantaConnectionError, VantaQueryError) as exc:
-            errors.append(f"vendors: {exc}")
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=f"Vanta vendor collection failed: {exc!r}",
+                message=("Vanta authentication failed" if fatal else f"Vanta vendor collection failed: {exc!r}"),
                 evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
                 error={"type": type(exc).__name__, "message": str(exc)},
             )
+            if fatal:
+                raise
+            record.error(f"vendors: {exc}")
+        vendors = record.objects(rows, "vendors")
+        scanned = len(vendors)
+        for v in vendors:
+            findings.extend(self._vendor_to_findings(v, context))
+        warn_about_unread([(self._vendor_name(v), self._ratings(v)) for v in vendors], record)
 
         manifest = CollectionManifest(
             run_id=run_id,
@@ -380,13 +398,7 @@ class VantaCollector(BaseSaaSCollector):
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                "control_tests",  # P0.4 follow-up slice
-                "ongoing_monitoring_events",  # P0.4 follow-up slice
-            ],
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         # v0.7.12 P3 closure of v0.7.9 M-3: drop over-defensive
@@ -395,7 +407,7 @@ class VantaCollector(BaseSaaSCollector):
         # worth surfacing rather than silently swallowing.
         _log.info(
             action=EventAction.COLLECT_COMPLETED,
-            outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.UNKNOWN),
+            outcome=(EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.UNKNOWN),
             message=(f"Vanta collection finished: {len(findings)} finding(s) across {scanned} vendor(s)"),
             evidentia={
                 "run_id": run_id,
@@ -409,6 +421,10 @@ class VantaCollector(BaseSaaSCollector):
 
     # ── per-vendor mapping ─────────────────────────────────────────
 
+    @staticmethod
+    def _vendor_name(vendor: dict[str, Any]) -> str:
+        return str(vendor.get("name") or vendor.get("displayName") or vendor.get("vendorName") or "unknown")
+
     def _vendor_to_findings(self, vendor: dict[str, Any], context: CollectionContext) -> list[SecurityFinding]:
         """Project a Vanta vendor JSON dict into one or more findings.
 
@@ -420,7 +436,7 @@ class VantaCollector(BaseSaaSCollector):
         # Defensive extraction — id + name are well-known; everything
         # else flows through to metadata.
         vendor_id = str(vendor.get("id") or vendor.get("vendorId") or "unknown")
-        vendor_name = str(vendor.get("name") or vendor.get("displayName") or vendor.get("vendorName") or "unknown")
+        vendor_name = self._vendor_name(vendor)
         out: list[SecurityFinding] = [
             SecurityFinding(
                 title=f"Vanta vendor inventoried: {vendor_name}",
@@ -484,56 +500,15 @@ class VantaCollector(BaseSaaSCollector):
             )
         return out
 
-    @staticmethod
-    def _is_high_risk(vendor: dict[str, Any]) -> bool:
-        """Best-effort high-risk detection across documented + de-facto
-        Vanta vendor-record field shapes.
+    @classmethod
+    def _is_high_risk(cls, vendor: dict[str, Any]) -> bool:
+        """Say whether any risk rating in the record is a high one."""
+        return not _HIGH_RISK_LEVELS.isdisjoint(cls._ratings(vendor).values())
 
-        Defensive: returns False on any unrecognised shape rather
-        than raising. Operators relying on the high-risk signal
-        should verify against their Vanta UI; the BLIND_SPOTS list
-        documents the field-shape uncertainty.
+    @staticmethod
+    def _ratings(vendor: dict[str, Any]) -> Ratings:
+        """Return every risk rating in the record.
+
+        ``UNSCORED`` gives no level: Vanta sends it when nobody rated the vendor.
         """
-        # Walk a defensive set of field names — Vanta's API
-        # publication has used different names across versions
-        # (`riskTier`, `risk_tier`, `riskLevel`, `risk_level`) and
-        # SI partners reshaping records via the API may use other
-        # common synonyms.
-        #
-        # v0.7.13 P3 L-2: extended the documented surface to also
-        # cover `severity`, `tier`, `risk` (bare), `riskRating`,
-        # `risk_rating`, `riskClass`, `risk_class`. Each accepts the
-        # same canonical HIGH-tier values.
-        for key in (
-            "riskTier",
-            "risk_tier",
-            "riskLevel",
-            "risk_level",
-            "riskRating",
-            "risk_rating",
-            "riskClass",
-            "risk_class",
-            "severity",
-            "tier",
-            "risk",
-        ):
-            value = vendor.get(key)
-            if isinstance(value, str) and value.upper() in ("HIGH", "CRITICAL", "SEVERE"):
-                return True
-        # Some Vanta exports nest risk under a `riskAssessment` block.
-        # v0.7.13 P3 L-2: also probe `assessment` / `risk_summary`
-        # nested blocks under the same set of inner keys.
-        for outer in (
-            "riskAssessment",
-            "risk_assessment",
-            "assessment",
-            "risk_summary",
-            "riskSummary",
-        ):
-            block = vendor.get(outer)
-            if isinstance(block, dict):
-                for key in ("tier", "level", "severity", "rating", "class"):
-                    value = block.get(key)
-                    if isinstance(value, str) and value.upper() in ("HIGH", "CRITICAL", "SEVERE"):
-                        return True
-        return False
+        return read_ratings(vendor, (*_RISK_LEVEL_FIELDS, *_RISK_BLOCKS), _RISK_BLOCK_FIELDS, _RISK_LEVELS)

@@ -36,6 +36,8 @@ Usage::
         region="us-east-1",
     )
     findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 """
 
 from __future__ import annotations
@@ -67,6 +69,8 @@ from evidentia_core.models.finding import (
     FindingStatus,
     SecurityFinding,
 )
+
+from evidentia_collectors._run_record import RunRecord, listed
 
 if TYPE_CHECKING:  # pragma: no cover
     pass
@@ -303,6 +307,10 @@ class AccessAnalyzerCollector:
     :meth:`collect_v2` for the enterprise-grade path that returns a
     ``(findings, manifest)`` tuple with coverage counts and blind-spot
     disclosures.
+
+    The credentials need ``access-analyzer:ListFindings`` and
+    ``access-analyzer:GetAnalyzer``. Without the second one the run cannot
+    tell whether the analyzer still works, and the manifest warns about it.
     """
 
     def __init__(
@@ -394,6 +402,33 @@ class AccessAnalyzerCollector:
         result: dict[str, Any] = client.list_findings(**kwargs)
         return result
 
+    @with_retry(max_attempts=3, retry_on=(ConnectionError, TimeoutError))
+    def _call_get_analyzer(self) -> dict[str, Any]:
+        """Retryable wrapper around the GetAnalyzer API, which wants the name and not the ARN."""
+        name = self.analyzer_arn.rsplit("/", 1)[-1]
+        result: dict[str, Any] = self._client("accessanalyzer").get_analyzer(analyzerName=name)["analyzer"]
+        return result
+
+    def _analyzer_is_active(self, record: RunRecord) -> bool:
+        """Read the state of the analyzer. A disabled one still lists its old findings."""
+        try:
+            analyzer = self._call_get_analyzer()
+            status = analyzer["status"]
+        except Exception as e:
+            record.warn(
+                f"access-analyzer: whether the analyzer is active is unknown, because GetAnalyzer failed "
+                f"({type(e).__name__}: {e})"
+            )
+            return False
+        if status == "ACTIVE":
+            return True
+        reason = (analyzer.get("statusReason") or {}).get("code")
+        record.error(
+            f"access-analyzer: the analyzer is {status}{f' ({reason})' if reason else ''}, "
+            f"and only an ACTIVE one looks for new findings"
+        )
+        return False
+
     # ── collection orchestration ────────────────────────────────────
 
     def collect(self, *, include_archived: bool = False, dry_run: bool = False) -> list[SecurityFinding]:
@@ -439,7 +474,9 @@ class AccessAnalyzerCollector:
         )
 
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
+        record = RunRecord()
+        for blind_spot in BLIND_SPOTS:
+            record.warn(f"{blind_spot['id']}: {blind_spot['title']}")
         page_count = 0
 
         with _log.scope(
@@ -462,6 +499,8 @@ class AccessAnalyzerCollector:
                 types=[EventType.START],
             )
 
+            active = self._analyzer_is_active(record)
+            not_analyzed: dict[str, str] = {}
             next_token: str | None = None
             try:
                 while True:
@@ -472,13 +511,17 @@ class AccessAnalyzerCollector:
                     page_count += 1
                     for raw_finding in page.get("findings", []):
                         if isinstance(raw_finding, dict):
-                            findings.append(self._finding_from_raw(raw_finding, context))
+                            finding = self._finding_from_raw(raw_finding, context)
+                            findings.append(finding)
+                            if raw_finding.get("error") and raw_finding.get("status") != "RESOLVED":
+                                resource = finding.resource_id or f"finding {finding.source_finding_id}"
+                                not_analyzed[resource] = f"{resource} ({raw_finding['error']})"
 
                     next_token = page.get("nextToken")
                     if not next_token:
                         break
             except (ConnectionError, TimeoutError) as e:
-                errors.append(f"access-analyzer: transient error: {e}")
+                record.error(f"access-analyzer: transient error: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -486,7 +529,7 @@ class AccessAnalyzerCollector:
                     error={"type": type(e).__name__, "message": str(e)},
                 )
             except Exception as e:
-                errors.append(f"access-analyzer: {type(e).__name__}: {e}")
+                record.error(f"access-analyzer: {type(e).__name__}: {e}")
                 _log.error(
                     action=EventAction.COLLECT_FAILED,
                     outcome=EventOutcome.FAILURE,
@@ -494,8 +537,14 @@ class AccessAnalyzerCollector:
                     error={"type": type(e).__name__, "message": str(e)},
                 )
 
+            if not_analyzed:
+                record.error(
+                    f"access-analyzer: {len(not_analyzed)} resource(s) could not be analyzed, so who has access to "
+                    f"them is unknown: {listed(list(not_analyzed.values()))}"
+                )
+
             empty_categories: list[str] = []
-            if not findings and not errors:
+            if active and not findings and not record.errors:
                 empty_categories.append("aws-access-analyzer-active")
                 _log.info(
                     action=EventAction.MANIFEST_EMPTY_SET_ATTESTED,
@@ -523,22 +572,16 @@ class AccessAnalyzerCollector:
                     ),
                 ],
                 total_findings=len(findings),
-                is_complete=not errors,
-                incomplete_reason=("; ".join(errors) if errors else None),
                 empty_categories=empty_categories,
-                # Blind-spot disclosures as manifest warnings. The
-                # OSCAL exporter also picks these up for back-matter
-                # embedding (Q7=Yes).
-                warnings=[f"{bs['id']}: {bs['title']}" for bs in BLIND_SPOTS],
-                errors=errors,
+                **record.manifest_fields(COLLECTOR_ID),
             )
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
+                outcome=EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.FAILURE,
                 message=(
                     f"Access Analyzer completed: {len(findings)} findings "
-                    f"across {page_count} page(s), {len(errors)} errors"
+                    f"across {page_count} page(s), {len(record.errors)} errors"
                 ),
                 category=[EventCategory.IAM],
                 types=[EventType.END],
@@ -561,10 +604,14 @@ class AccessAnalyzerCollector:
         finding_type = str(raw.get("findingType") or "ExternalAccess")
         status = str(raw.get("status") or "ACTIVE").upper()
         is_public = bool(raw.get("isPublic", False))
+        # An error finding stands for a resource that AWS could not analyze.
+        error = str(raw.get("error") or "")
 
         # Severity heuristic: public > cross-account external >
         # unused-permission > unused-role/credential
-        if is_public:
+        if error:
+            severity = Severity.LOW
+        elif is_public:
             severity = Severity.HIGH
         elif finding_type.lower().startswith("external"):
             severity = Severity.MEDIUM
@@ -590,6 +637,14 @@ class AccessAnalyzerCollector:
             f"({resource_type or 'unknown-type'}); status={status}; "
             f"analyzer={self.analyzer_arn}."
         )[:2000]
+        if error:
+            title = f"Not analyzed ({error}): {resource or finding_id}"[:200]
+            description = (
+                f"AWS IAM Access Analyzer could not analyze resource "
+                f"{resource or '(none)'} ({resource_type or 'unknown-type'}): "
+                f"{error}. Who has access to it is not known. "
+                f"status={status}; analyzer={self.analyzer_arn}."
+            )[:2000]
 
         return SecurityFinding(
             title=title,
@@ -598,8 +653,9 @@ class AccessAnalyzerCollector:
             status=status_enum,
             # v0.10.0: every Access Analyzer finding is an access-control
             # concern (external access, unused credentials, or an overly
-            # permissive policy) — a failed check.
-            compliance_status=ComplianceStatus.FAIL,
+            # permissive policy), so it is a failed check. An error finding
+            # says nothing about access, so it neither passes nor fails.
+            compliance_status=ComplianceStatus.UNKNOWN if error else ComplianceStatus.FAIL,
             source_system="aws-access-analyzer",
             source_finding_id=finding_id,
             resource_type=resource_type or None,

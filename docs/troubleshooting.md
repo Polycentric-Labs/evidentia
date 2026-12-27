@@ -53,10 +53,11 @@ evidentia --version         # ❌ errors
 **Symptom**: any `evidentia ...` invocation fails immediately with a
 Python-version error.
 
-**Why**: Evidentia requires Python ≥ 3.12. The `pyproject.toml` for
-every published wheel pins `requires-python = ">=3.12"`, so `pip
-install` will refuse to install on 3.11 or older — but if you're
-running from source against a wrong-version venv, the error fires at
+**Why**: Evidentia requires Python 3.12 or later. Every published wheel
+declares its range in `requires-python`, so `pip install` refuses 3.11
+and older, and also a Python that is newer than the last supported one
+(see [Prerequisites](wiki/1-getting-started/installation.md#prerequisites)).
+If you run from source against a wrong-version venv, the error fires at
 import time.
 
 **Fix**: install Python 3.12+ and recreate the virtualenv. On
@@ -134,27 +135,33 @@ proxy allowlist. The first sign call caches the TUF metadata locally
 under `~/.local/share/python-tuf/`, so subsequent sign operations
 work even with intermittent connectivity.
 
-### `evidentia oscal verify` returns `FAIL` on a signature-free AR
+### `evidentia oscal verify` reports `NOT VERIFIED` and exits 5
 
-**Symptom**: running `evidentia oscal verify <ar.json>` against an
-Assessment Results document with no embedded evidence and no
-signature returns `FAIL` with messaging like "No embedded evidence
-resources (digests skipped). No GPG signature checked. No Sigstore
-signature checked."
+**Symptom**: `evidentia oscal verify ar.json` prints `NOT VERIFIED` and
+"Nothing was checked, so this says nothing about the document."
 
-**Why**: the verifier ran 3 checks, all skipped because there was
-nothing to verify and no `--require-signature` was supplied. The
-`FAIL` verdict is misleading — the right verdict is `PASS (no
-verification surface)` when no signature was required.
+**Why**: the document has no embedded evidence and no signature file
+beside it, or every check was skipped. Before v0.14.0 the same document
+printed `PASS` and exited 0, although nothing had been checked then
+either.
 
-**Fix**: this is fixed in v0.7.5. If you're on v0.7.4 or earlier,
-either supply `--require-signature` so the FAIL is intentional, or
-upgrade to v0.7.5+:
+**Fix**: give the command something to check. Embed the evidence when
+you export the document, sign it, or do both:
 
 ```bash
-evidentia oscal verify --require-signature ar.json   # FAIL is correct
-evidentia oscal verify ar.json                       # v0.7.5+: PASS
+evidentia gap analyze \
+  --inventory my-controls.yaml \
+  --frameworks nist-800-53-rev5-moderate \
+  --findings findings.json \
+  --format oscal-ar \
+  --output ar.json \
+  --sign-with-gpg YOUR_KEY_ID
+evidentia oscal verify ar.json --require-signature
 ```
+
+If the output has a "Skipped checks" list, it names each check that did
+not run and the reason. With `--require-signature` a document without a
+valid signature is a failure, exit code 3.
 
 ---
 
@@ -202,6 +209,43 @@ docker run -p 8080:8000 evidentia:v0.7.5    # host 8080 -> container 8000
 # then open http://127.0.0.1:8080
 ```
 
+### A container answers `401`, or its console shows no data
+
+**Symptom**: the page opens, but every console reports an error, and API
+requests from your own computer get a `401`.
+
+**Why**: since v0.14.0 the API lets in only its own machine unless a token
+is configured. For a container, that is the container itself. A request
+through a published port comes from outside, even from the same computer.
+
+**Fix**: it depends on who needs to get in.
+
+- **Scripts**: configure a token file and send
+  `Authorization: Bearer <token>`. The threat model has a complete
+  [`docker run` command](threat-model.md#the-container).
+- **Browsers**: put a proxy in front that signs people in and adds the
+  token, because the console sends none itself. See
+  [Several people behind nginx](air-gapped.md#several-people-behind-nginx).
+- **Only you, on Linux**: let the container use the loopback address of
+  the computer. A browser there needs no token.
+
+  ```bash
+  docker run --rm --network host ghcr.io/polycentric-labs/evidentia:latest \
+      serve --host 127.0.0.1
+  ```
+
+### A pod restarts because the token file `is a symbolic link`
+
+**Symptom**: on Kubernetes the server stops right after it starts, and
+its log has `AuthProvider token-file at ... is a symbolic link`.
+
+**Why**: the token comes from a Secret that is mounted as a whole volume.
+Kubernetes puts symbolic links into such a volume, and the server refuses
+a token file that is one.
+
+**Fix**: mount the token as a single file with `subPath`. The installation
+page has [a complete Deployment](wiki/1-getting-started/installation.md#kubernetes).
+
 ### Healthcheck reports `unhealthy` even though the API responds
 
 **Symptom**: `docker ps` shows the container as `(unhealthy)`, but
@@ -241,7 +285,7 @@ gotcha:
 
 - Prepare the local server and model files before disconnecting.
 - Select its model with `EVIDENTIA_LLM_MODEL`. Use `OLLAMA_API_BASE` for Ollama, `OPENAI_API_BASE` or `OPENAI_BASE_URL` for OpenAI-compatible routes, or `HOSTED_VLLM_API_BASE` for vLLM prefixes. Include the server's API root, such as `/v1`, where required.
-- `EVIDENTIA_LLM_API_BASE` only affects diagnostic/status code. Check for conflicting explicit bases and, for Ollama, a conflicting global LiteLLM base.
+- `EVIDENTIA_LLM_API_BASE` does not configure completions. If the server address is missing or not local, `evidentia doctor --check-air-gap` names the variable to set. Check for conflicting explicit bases and, for Ollama, a conflicting global LiteLLM base.
 - Configure the final local address if the server returns a redirect. Environment proxies are ignored by the offline transport.
 - Migrate in-process vLLM use to a separately running local server for v0.13. See the [deferred qualification work](ROADMAP.md#offline-in-process-inference-follow-up).
 - Keep routing stable, restrict the server's own network access, and enforce host/container network isolation. Doctor output is a configuration diagnostic, not proof that every dependency stays offline.

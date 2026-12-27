@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.securityscorecard import (
     SecurityScorecardAuthError,
     SecurityScorecardCollector,
@@ -450,4 +451,4 @@ def test_resolve_portfolio_id_rejects_unsafe_api_response() -> None:
     mock_client = _make_client([bad_portfolio_response])
     collector = SecurityScorecardCollector(api_token="ssc_test", client=mock_client)
     with pytest.raises(SecurityScorecardInvalidPortfolioIdError):
-        collector._resolve_portfolio_id()
+        collector._resolve_portfolio_id(RunRecord())

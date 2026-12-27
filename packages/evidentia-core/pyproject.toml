@@ -6,8 +6,8 @@ readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# Ceiling tracks the workspace root cap (litellm <3.14) — see root pyproject.toml for the full rationale + removal trigger; kept in sync by check_version_consistency.py.
-requires-python = ">=3.12,<3.15"
+# The upper bound equals the one in the root pyproject.toml, where a comment gives the reason and the removal trigger. check_version_consistency.py keeps them equal.
+requires-python = ">=3.12,<3.16"
 keywords = ["grc", "compliance", "oscal", "nist", "soc2", "risk", "gap-analysis", "pydantic"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
@@ -96,8 +97,11 @@ worm-gcs = [
 # had pinned the full-extras dev lock at cryptography 46.0.7 (the
 # GHSA-537c-gmf6-5ccf allowlist removal trigger) and blocked the
 # CVE-2026-69247/69248/69249 fixes (cryptography >=49/50).
+# The marker: 0.10.0 declares requires_python <3.15, so on Python 3.15 pip would
+# refuse the whole install. There the extra is empty, and the mapping module says
+# why (evidentia_core._python_support holds the same version).
 ocsf = [
-    "py-ocsf-models>=0.9.0,<0.11.0",
+    "py-ocsf-models>=0.9.0,<0.11.0 ; python_version < '3.15'",
 ]
 
 [project.urls]

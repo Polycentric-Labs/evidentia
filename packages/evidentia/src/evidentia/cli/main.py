@@ -9,10 +9,19 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
+import yaml
+from evidentia_core.config import EvidentiaConfig, find_config_file, load_config
+from evidentia_core.exit_codes import ExitCode
+from evidentia_core.rbac import Role
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
+from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+from typer.core import TyperGroup
 
 from evidentia.cli import ai_gov as ai_gov_cmd
 from evidentia.cli import catalog as catalog_cmd
@@ -33,8 +42,24 @@ from evidentia.cli import risk as risk_cmd
 from evidentia.cli import tprm as tprm_cmd
 from evidentia.cli import traceability as traceability_cmd
 
+
+class _RootGroup(TyperGroup):
+    """The command tree, with a message in place of a traceback for data of a later version."""
+
+    def invoke(self, ctx: Any) -> Any:  # Typer does not export the class of this context.
+        try:
+            return super().invoke(ctx)
+        except Exception as error:
+            refusal = newer_format_refusal(error)
+            if refusal is None:
+                raise
+            typer.echo(f"Error: {refusal}", err=True)
+            raise typer.Exit(code=ExitCode.ERROR) from None
+
+
 app = typer.Typer(
     name="evidentia",
+    cls=_RootGroup,
     help=("Evidentia: open-source GRC tool for gap analysis, risk statements, and compliance automation."),
     no_args_is_help=True,
     rich_markup_mode="rich",
@@ -164,6 +189,25 @@ app.command(name="init", help="Initialize a new Evidentia project.")(init_cmd.in
 console = Console()
 
 
+def _load_config_or_exit(path: Path | None) -> EvidentiaConfig:
+    """Read evidentia.yaml, or say what is wrong with it and exit 1."""
+    path = path or find_config_file()
+    try:
+        return load_config(path)
+    except NewerFormatError:
+        raise
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        reason = str(exc)
+        if isinstance(exc, ValidationError):
+            # Without the values: ${VAR} has been replaced by then, maybe with a secret.
+            reason = "\n".join(
+                f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+                for error in exc.errors(include_input=False, include_url=False)
+            )
+        typer.echo(f"Error: cannot read the configuration file {path}\n{reason}", err=True)
+        raise typer.Exit(code=ExitCode.ERROR) from exc
+
+
 @app.callback()
 def _global_options(
     ctx: typer.Context,
@@ -251,13 +295,17 @@ def _global_options(
     # subcommand via ctx.obj. Subcommands consult it through
     # `evidentia_core.config.get_default()` with the precedence rule
     # CLI flag > env var > yaml > built-in default.
-    from pathlib import Path
-
-    from evidentia_core.config import load_config
-
-    explicit_path = Path(config.name) if config is not None else None
-    cfg = load_config(explicit_path)
-    ctx.obj = {"config": cfg, "offline": offline, "json_logs": json_logs}
+    config_refused = False
+    try:
+        cfg = _load_config_or_exit(Path(config.name) if config is not None else None)
+    except NewerFormatError as refusal:
+        # These commands can do without the file, and they help to sort out an old installation.
+        if ctx.invoked_subcommand not in ("version", "doctor", "init"):
+            raise
+        typer.echo(f"Warning: {refusal}", err=True)
+        cfg = EvidentiaConfig()
+        config_refused = True
+    ctx.obj = {"config": cfg, "config_refused": config_refused, "offline": offline, "json_logs": json_logs}
     if cfg.source_path is not None:
         logging.getLogger("evidentia.config").debug("Loaded config from %s", cfg.source_path)
 
@@ -291,6 +339,7 @@ def version() -> None:
 
 @app.command()
 def doctor(
+    ctx: typer.Context,
     check_air_gap: bool = typer.Option(
         False,
         "--check-air-gap",
@@ -300,7 +349,12 @@ def doctor(
         ),
     ),
 ) -> None:
-    """Run a diagnostic check of the Evidentia installation."""
+    """Run a diagnostic check of the Evidentia installation.
+
+    With --check-air-gap, exits 3 when a subsystem is configured in a way
+    that may leave the network. Exit 0 covers the inspected configuration
+    only: a row marked NOT CHECKED stays open.
+    """
     from evidentia_core.catalogs.registry import FrameworkRegistry
 
     table = Table(title="Evidentia Diagnostics")
@@ -378,66 +432,47 @@ def doctor(
 
     if check_air_gap:
         console.print()
-        _render_air_gap_report()
+        if _render_air_gap_report(config_refused=ctx.obj["config_refused"]):
+            raise typer.Exit(code=ExitCode.GATE_FAILED)
 
 
-def _render_air_gap_report() -> None:
-    """Print a per-subsystem air-gap posture table.
+def _render_air_gap_report(config_refused: bool = False) -> list[str]:
+    """Print a per-subsystem air-gap posture table; return the subsystems to review.
 
     The rows describe selected configuration, not live network behavior or
     every effective completion option. A positive row does not establish
     isolation. Raw model and endpoint values are omitted from diagnostics.
+    ``config_refused`` says that the configuration file is from a later
+    version. It may name a hosted model, so the LLM client needs a review then.
     """
     import os
     from importlib.util import find_spec
 
     from evidentia_core.config import load_config
-    from evidentia_core.network_guard import (
-        LOCAL_LLM_PREFIXES,
-        is_loopback_or_private,
-    )
+    from evidentia_core.network_guard import inspect_llm_endpoint
 
-    cfg = load_config()
+    try:
+        cfg = None if config_refused else load_config()
+    except NewerFormatError as refusal:
+        # The report reads the file in the folder even if --config named another one.
+        typer.echo(f"Warning: {refusal}", err=True)
+        cfg, config_refused = None, True
 
+    to_review: list[str] = []
     table = Table(title="Air-gap Posture Report")
     table.add_column("Subsystem", style="cyan")
     table.add_column("Posture", style="green")
     table.add_column("Detail")
 
-    # 1. LLM client — inspect configured model + EVIDENTIA_LLM_API_BASE env
-    model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg.llm else None) or "gpt-4o"
-    api_base = os.environ.get("EVIDENTIA_LLM_API_BASE") or os.environ.get("OPENAI_API_BASE")
-    if any(model.lower().startswith(p) for p in LOCAL_LLM_PREFIXES):
-        table.add_row(
-            "LLM client",
-            "CONFIG ONLY",
-            "A local model prefix is configured; completion routing is checked when a call runs.",
-        )
-    elif api_base:
-        from urllib.parse import urlparse
-
-        try:
-            host = urlparse(api_base).hostname or ""
-        except ValueError:
-            host = ""
-        if is_loopback_or_private(host):
-            table.add_row(
-                "LLM client",
-                "CONFIG ONLY",
-                "A local/private endpoint is configured; effective completion options are not fully checked.",
-            )
-        else:
-            table.add_row(
-                "LLM client",
-                "REVIEW CONFIG",
-                "The diagnostic endpoint is not local/private. Configure a supported local inference server.",
-            )
-    else:
-        table.add_row(
-            "LLM client",
-            "REVIEW CONFIG",
-            "No local endpoint was found in diagnostic configuration. Configure a supported local inference server.",
-        )
+    # 1. LLM client: the configured model and the server its provider would use
+    model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg and cfg.llm else None) or "gpt-4o"
+    local, detail = inspect_llm_endpoint(model)
+    if config_refused and not os.environ.get("EVIDENTIA_LLM_MODEL"):
+        local = False
+        detail = "The configuration file is from a later version, so the configured model is not known."
+    if not local:
+        to_review.append("LLM client")
+    table.add_row("LLM client", "CONFIG ONLY" if local else "REVIEW CONFIG", detail)
 
     # 2. Catalog loader — v0.4.0 only loads from bundled + user data dirs,
     # no URL-based imports yet. Reserved for v0.5.0 when --from-url lands.
@@ -476,6 +511,9 @@ def _render_air_gap_report() -> None:
         "\n[dim]This report describes selected configuration only. Use --offline guards "
         "and host/container network isolation; verify actual workload behavior separately.[/dim]"
     )
+    if to_review:
+        console.print(f"[red]Review needed:[/red] {', '.join(to_review)}")
+    return to_review
 
 
 @app.command()
@@ -486,9 +524,9 @@ def serve(
         "--host",
         help=(
             "Host to bind the web UI to. Default 127.0.0.1 (localhost-only). "
-            "Binding to 0.0.0.0 exposes the UI on your network; the API has no "
-            "auth gating unless you set --auth-token-file, so only do this if "
-            "you know what you're doing."
+            "Binding to 0.0.0.0 makes the server reachable from your network. "
+            "Without --auth-token-file it refuses every API request that comes "
+            "from another machine."
         ),
     ),
     port: int = typer.Option(
@@ -537,14 +575,24 @@ def serve(
         dir_okay=False,
         readable=True,
         help=(
-            "v0.8.1 P3.3: path to a file containing the bearer token "
-            "for the LocalTokenAuthProvider. When set, every /api/* "
-            "route requires `Authorization: Bearer <token>` from the "
-            "file. Liveness probes (/api/health, /api/version, "
+            "Path to a file containing the bearer token. When set, every "
+            "/api/* route requires `Authorization: Bearer <token>` from "
+            "the file. Liveness probes (/api/health, /api/version, "
             "/api/openapi.json, /api/docs, /api/redoc) bypass auth "
             "for Kubernetes / load-balancer readiness checks. When "
-            "omitted (default), no auth gating fires — preserves "
-            "v0.8.0 backward compat for localhost-only deployments."
+            "omitted (default), only callers on the same machine get in, "
+            "with the role that --loopback-role sets."
+        ),
+    ),
+    loopback_role: Role | None = typer.Option(
+        None,
+        "--loopback-role",
+        help=(
+            "Role of a caller on the same machine while there is no "
+            "--auth-token-file and no RBAC policy file. Default: "
+            "EVIDENTIA_API_LOOPBACK_ROLE, else editor, which reads and "
+            "writes but cannot delete records or change the server "
+            "configuration."
         ),
     ),
 ) -> None:
@@ -571,16 +619,21 @@ def serve(
     # Propagate the global --offline flag into the serve subprocess env.
     offline = bool(ctx.obj.get("offline", False)) if ctx.obj else False
 
-    exit_code = serve_impl(
-        host=host,
-        port=port,
-        offline=offline,
-        dev=dev,
-        open_browser=not no_browser,
-        reload=reload,
-        security_headers=security_headers,
-        auth_token_file=str(auth_token_file) if auth_token_file else None,
-    )
+    try:
+        exit_code = serve_impl(
+            host=host,
+            port=port,
+            offline=offline,
+            dev=dev,
+            open_browser=not no_browser,
+            reload=reload,
+            security_headers=security_headers,
+            auth_token_file=str(auth_token_file) if auth_token_file else None,
+            loopback_role=loopback_role.value if loopback_role else None,
+        )
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+        raise typer.Exit(code=1) from None
     if exit_code != 0:
         raise typer.Exit(code=exit_code)
 

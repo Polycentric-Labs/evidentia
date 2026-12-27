@@ -1,0 +1,727 @@
+{
+ "catalogs": {
+  "example-baseline": {
+   "annex_iii_risk_categories": null,
+   "audit_contexts": {},
+   "category": "control",
+   "controls": [
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Access control",
+     "id": "EX-1",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 1"
+    },
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Access control",
+     "id": "EX-2",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 2"
+    },
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Access control",
+     "id": "EX-3",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 3"
+    },
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Logging",
+     "id": "EX-4",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 4"
+    },
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Logging",
+     "id": "EX-5",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 5"
+    },
+    {
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "family": "Logging",
+     "id": "EX-6",
+     "priority": "P1",
+     "related_controls": [
+      "EX-1"
+     ],
+     "title": "Example control 6"
+    }
+   ],
+   "families": [
+    "Access control",
+    "Logging"
+   ],
+   "family_hierarchy": null,
+   "framework_id": "example-baseline",
+   "framework_name": "Example Baseline",
+   "license_required": false,
+   "license_terms": null,
+   "license_url": null,
+   "notes": null,
+   "placeholder": false,
+   "publication_notices": [],
+   "source": "https://example.com/baseline",
+   "status": null,
+   "superseded_by": null,
+   "tier": null,
+   "v0_9_3_note": null,
+   "verified_on": null,
+   "version": "1.0"
+  },
+  "example-current": {
+   "annex_iii_risk_categories": null,
+   "audit_contexts": {},
+   "category": "control",
+   "controls": [
+    {
+     "description": "Example heading",
+     "id": "EX-1",
+     "title": "Example heading"
+    }
+   ],
+   "families": [],
+   "family_hierarchy": null,
+   "framework_id": "example-current",
+   "framework_name": "Example headings",
+   "license_required": false,
+   "license_terms": null,
+   "license_url": null,
+   "notes": null,
+   "placeholder": false,
+   "publication_notices": [],
+   "source": "https://example.com",
+   "status": "current",
+   "superseded_by": null,
+   "tier": null,
+   "v0_9_3_note": null,
+   "verified_on": null,
+   "version": "1.0"
+  },
+  "example-historical": {
+   "annex_iii_risk_categories": null,
+   "audit_contexts": {},
+   "category": "control",
+   "controls": [
+    {
+     "description": "Example heading",
+     "id": "EX-1",
+     "title": "Example heading"
+    }
+   ],
+   "families": [],
+   "family_hierarchy": null,
+   "framework_id": "example-historical",
+   "framework_name": "Example headings",
+   "license_required": false,
+   "license_terms": null,
+   "license_url": null,
+   "notes": null,
+   "placeholder": false,
+   "publication_notices": [],
+   "source": "https://example.com",
+   "status": "historical",
+   "superseded_by": null,
+   "tier": null,
+   "v0_9_3_note": null,
+   "verified_on": null,
+   "version": "1.0"
+  },
+  "example-obligations": {
+   "category": "obligation",
+   "framework_id": "example-obligations",
+   "framework_name": "Example catalog",
+   "license_required": true,
+   "license_terms": "Example terms",
+   "license_url": "https://example.com/license",
+   "obligations": [
+    {
+     "applies_to": [
+      "controller"
+     ],
+     "category": "notice",
+     "citation": "Example Code 1",
+     "description": "An invented obligation. Prüfung abgeschlossen, 確認済み.",
+     "id": "EXAMPLE-1",
+     "placeholder": true,
+     "references": [
+      "https://example.com/obligation"
+     ],
+     "title": "Example obligation"
+    }
+   ],
+   "placeholder": true,
+   "regime": {
+    "amendments": [
+     "Example amendment"
+    ],
+    "applicability_record_threshold": 100000,
+    "applicability_revenue_share_from_data": 0.5,
+    "applicability_revenue_threshold_usd": 25000000,
+    "breach_notification_threshold_days": 30,
+    "breach_notification_to_subjects": true,
+    "cure_period_days": 60,
+    "data_minimization_required": true,
+    "dpia_required": true,
+    "effective_date": "2026-01-01",
+    "jurisdiction": "Example state",
+    "notes": "Prüfung abgeschlossen, 確認済み.",
+    "private_right_of_action": true,
+    "regulator": "Example regulator",
+    "subject_rights": [
+     "access",
+     "delete",
+     "correct",
+     "portability",
+     "opt-out-sale",
+     "opt-out-sharing",
+     "opt-out-profiling",
+     "limit-sensitive",
+     "appeal",
+     "restrict-processing",
+     "object",
+     "non-discrimination"
+    ]
+   },
+   "source": "https://example.com/example-obligations",
+   "tier": "C",
+   "version": "1.0"
+  },
+  "example-oscal": {
+   "controls": [
+    {
+     "assessment_objectives": [
+      "The list is complete."
+     ],
+     "baseline_impact": [],
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "enhancements": [
+      {
+       "assessment_objectives": [],
+       "baseline_impact": [],
+       "description": "A detail.",
+       "enhancements": [],
+       "family": "Access control",
+       "id": "EX-1.1",
+       "parameters": {},
+       "priority": null,
+       "related_controls": [],
+       "title": "Example enhancement",
+       "withdrawn": false
+      }
+     ],
+     "family": "Access control",
+     "id": "EX-1",
+     "parameters": {
+      "ex-1_prm_1": ""
+     },
+     "priority": null,
+     "related_controls": [],
+     "title": "Example control 1",
+     "withdrawn": false
+    }
+   ],
+   "families": [
+    "Access control"
+   ],
+   "framework_id": "catalog",
+   "framework_name": "Example OSCAL catalog",
+   "source": "OSCAL: catalog.json",
+   "version": "1.0"
+  },
+  "example-retired": {
+   "annex_iii_risk_categories": null,
+   "audit_contexts": {},
+   "category": "control",
+   "controls": [
+    {
+     "description": "Example heading",
+     "id": "EX-1",
+     "title": "Example heading"
+    }
+   ],
+   "families": [],
+   "family_hierarchy": null,
+   "framework_id": "example-retired",
+   "framework_name": "Example headings",
+   "license_required": false,
+   "license_terms": null,
+   "license_url": null,
+   "notes": null,
+   "placeholder": false,
+   "publication_notices": [],
+   "source": "https://example.com",
+   "status": "retired",
+   "superseded_by": null,
+   "tier": null,
+   "v0_9_3_note": null,
+   "verified_on": null,
+   "version": "1.0"
+  },
+  "example-superseded": {
+   "annex_iii_risk_categories": null,
+   "audit_contexts": {},
+   "category": "control",
+   "controls": [
+    {
+     "description": "Example heading",
+     "id": "EX-1",
+     "title": "Example heading"
+    }
+   ],
+   "families": [],
+   "family_hierarchy": null,
+   "framework_id": "example-superseded",
+   "framework_name": "Example headings",
+   "license_required": false,
+   "license_terms": null,
+   "license_url": null,
+   "notes": null,
+   "placeholder": false,
+   "publication_notices": [],
+   "source": "https://example.com",
+   "status": "superseded",
+   "superseded_by": null,
+   "tier": null,
+   "v0_9_3_note": null,
+   "verified_on": null,
+   "version": "1.0"
+  },
+  "example-techniques": {
+   "category": "technique",
+   "framework_id": "example-techniques",
+   "framework_name": "Example catalog",
+   "license_required": true,
+   "license_terms": "Example terms",
+   "license_url": "https://example.com/license",
+   "placeholder": true,
+   "source": "https://example.com/example-techniques",
+   "tactics": [
+    "Initial Access"
+   ],
+   "techniques": [
+    {
+     "data_sources": [
+      "Example log"
+     ],
+     "deprecated": true,
+     "description": "An invented technique. Prüfung abgeschlossen, 確認済み.",
+     "detection": "Read the example log.",
+     "id": "T0001.001",
+     "is_subtechnique": true,
+     "kill_chain_phases": [
+      "Initial Access"
+     ],
+     "mitigations": [
+      "M0001"
+     ],
+     "name": "Example technique",
+     "parent_technique_id": "T0001",
+     "platforms": [
+      "Example platform"
+     ],
+     "references": [
+      "https://example.com/technique"
+     ],
+     "tactic_ids": [
+      "TA0001"
+     ],
+     "tactic_names": [
+      "Initial Access"
+     ]
+    }
+   ],
+   "tier": "A",
+   "version": "1.0"
+  },
+  "example-vulnerabilities": {
+   "category": "vulnerability",
+   "framework_id": "example-vulnerabilities",
+   "framework_name": "Example catalog",
+   "license_required": true,
+   "license_terms": "Example terms",
+   "license_url": "https://example.com/license",
+   "placeholder": true,
+   "source": "https://example.com/example-vulnerabilities",
+   "tier": "B",
+   "version": "1.0",
+   "vulnerabilities": [
+    {
+     "cve_id": "CVE-2026-0001",
+     "cvss_v3_score": 9.8,
+     "cvss_v4_score": 9.3,
+     "cwe_ids": [
+      "CWE-287"
+     ],
+     "date_added": "2026-07-02",
+     "date_published": "2026-07-01",
+     "description": "An invented vulnerability. Prüfung abgeschlossen, 確認済み.",
+     "due_date": "2026-07-23",
+     "known_ransomware_use": true,
+     "product": "Example product",
+     "references": [
+      "https://example.com/vulnerability"
+     ],
+     "required_action": "Install the update.",
+     "vendor": "Example Corp",
+     "vulnerability_name": "Example weakness"
+    }
+   ]
+  },
+  "occ-sr-26-2": {
+   "annex_iii_risk_categories": [
+    "employment"
+   ],
+   "audit_contexts": {
+    "US-TX": {
+     "authority": "Example authority",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "source_url": "https://example.com/source",
+     "valid_through": "2027-08-01",
+     "verified_on": "2026-08-01",
+     "version": "1.0"
+    }
+   },
+   "category": "control",
+   "controls": [
+    {
+     "applies_to_annex_iii": "all",
+     "assessment_objectives": [
+      "The list of accounts is complete."
+     ],
+     "baseline_impact": [
+      "low",
+      "high"
+     ],
+     "class_": "technical",
+     "control_class": "SP800-53",
+     "description": "An invented control. Prüfung abgeschlossen, 確認済み.",
+     "enhancements": [
+      {
+       "description": "An invented detail.",
+       "id": "EX-1(1)",
+       "title": "Example enhancement"
+      }
+     ],
+     "examples": [
+      "A list that the owner signs."
+     ],
+     "family": "Access control",
+     "guidance": "Ask the owner of each system.",
+     "id": "EX-1",
+     "license_required": true,
+     "license_url": "https://example.com/license",
+     "objective": "Know who has access.",
+     "ordering": 1,
+     "parameters": {
+      "ex-1_prm_1": "every quarter"
+     },
+     "placeholder": true,
+     "priority": "P1",
+     "properties": {
+      "baseline": "moderate"
+     },
+     "related_controls": [
+      "EX-2"
+     ],
+     "risk_tier": "high",
+     "source_rows": [
+      {
+       "interpreted_id": "EX-1",
+       "kind": "aggregate",
+       "provenance": {
+        "tool": "example-converter"
+       },
+       "resolved_values": {
+        "text": "Merged cell"
+       },
+       "row": 1,
+       "sheet": "Example sheet",
+       "source_id": 1.5,
+       "source_id_format": "0.0",
+       "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+       "values": {
+        "flag": true,
+        "nothing": null,
+        "number": 1.5,
+        "text": "Prüfung abgeschlossen, 確認済み."
+       }
+      },
+      {
+       "interpreted_id": "EX-1",
+       "kind": "clause",
+       "provenance": {
+        "tool": "example-converter"
+       },
+       "resolved_values": {
+        "text": "Merged cell"
+       },
+       "row": 2,
+       "sheet": "Example sheet",
+       "source_id": 1.5,
+       "source_id_format": "0.0",
+       "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+       "values": {
+        "flag": true,
+        "nothing": null,
+        "number": 1.5,
+        "text": "Prüfung abgeschlossen, 確認済み."
+       }
+      },
+      {
+       "interpreted_id": "EX-1",
+       "kind": "fragment",
+       "provenance": {
+        "tool": "example-converter"
+       },
+       "resolved_values": {
+        "text": "Merged cell"
+       },
+       "row": 3,
+       "sheet": "Example sheet",
+       "source_id": 1.5,
+       "source_id_format": "0.0",
+       "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+       "values": {
+        "flag": true,
+        "nothing": null,
+        "number": 1.5,
+        "text": "Prüfung abgeschlossen, 確認済み."
+       }
+      }
+     ],
+     "tier": "C",
+     "title": "Example control 1"
+    },
+    {
+     "description": "An invented control.",
+     "id": "EX-2",
+     "title": "EX-2"
+    },
+    {
+     "description": "An invented control.",
+     "id": "EX-3",
+     "title": "EX-3"
+    },
+    {
+     "description": "",
+     "id": "EX-9",
+     "title": "Withdrawn control",
+     "withdrawn": true
+    }
+   ],
+   "families": [
+    "Access control"
+   ],
+   "family_hierarchy": {
+    "Access control": [
+     "Accounts"
+    ]
+   },
+   "framework_id": "occ-sr-26-2",
+   "framework_name": "Example copy of a bundled framework",
+   "license_required": true,
+   "license_terms": "Example terms of the publisher",
+   "license_url": "https://example.com/license",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "placeholder": true,
+   "publication_notices": [
+    {
+     "approved_on": "2026-01-01",
+     "effective_on": "2026-04-01",
+     "id": "example-approved-future",
+     "inactive_on": "2028-04-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "order_effective_on": "2026-03-01",
+     "published_on": "2026-02-01",
+     "source_url": "https://example.com/notice",
+     "status": "approved-future",
+     "superseded_by": "example-3.0",
+     "title": "Example revision"
+    },
+    {
+     "approved_on": "2026-01-01",
+     "effective_on": "2026-04-01",
+     "id": "example-approved-superseded",
+     "inactive_on": "2028-04-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "order_effective_on": "2026-03-01",
+     "published_on": "2026-02-01",
+     "source_url": "https://example.com/notice",
+     "status": "approved-superseded",
+     "superseded_by": "example-3.0",
+     "title": "Example revision"
+    },
+    {
+     "approved_on": "2026-01-01",
+     "effective_on": "2026-04-01",
+     "id": "example-pending",
+     "inactive_on": "2028-04-01",
+     "notes": "Prüfung abgeschlossen, 確認済み.",
+     "order_effective_on": "2026-03-01",
+     "published_on": "2026-02-01",
+     "source_url": "https://example.com/notice",
+     "status": "pending",
+     "superseded_by": "example-3.0",
+     "title": "Example revision"
+    }
+   ],
+   "source": "https://example.com/copy",
+   "status": "superseded",
+   "superseded_by": "example-baseline",
+   "tier": "C",
+   "v0_9_3_note": "Prüfung abgeschlossen, 確認済み.",
+   "verified_on": "2026-08-01",
+   "version": "2.0"
+  }
+ },
+ "frameworks": [
+  {
+   "category": "control",
+   "id": "example-baseline",
+   "license": "Example terms",
+   "license_required": false,
+   "name": "Example Baseline",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "https://example.com/baseline",
+   "text_depth": "full",
+   "tier": "B",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "occ-sr-26-2",
+   "license": "Example terms of the publisher",
+   "license_required": true,
+   "license_url": "https://example.com/license",
+   "name": "Example copy of a bundled framework",
+   "notes": "Prüfung abgeschlossen, 確認済み.",
+   "placeholder": true,
+   "refresh": "manual",
+   "source_url": "https://example.com/copy",
+   "status": "superseded",
+   "superseded_by": "example-baseline",
+   "text_depth": "partial",
+   "tier": "C",
+   "verified_on": "2026-08-01",
+   "version": "2.0"
+  },
+  {
+   "category": "control",
+   "id": "example-techniques",
+   "license_required": false,
+   "name": "Example catalog",
+   "placeholder": true,
+   "refresh": "manual",
+   "text_depth": "headings",
+   "tier": "A",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-vulnerabilities",
+   "license_required": false,
+   "name": "Example catalog",
+   "placeholder": true,
+   "refresh": "manual",
+   "text_depth": "full",
+   "tier": "B",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-obligations",
+   "license_required": false,
+   "name": "Example catalog",
+   "placeholder": true,
+   "refresh": "manual",
+   "text_depth": "headings",
+   "tier": "C",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-oscal",
+   "license_required": false,
+   "name": "example-oscal",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "OSCAL: catalog.json",
+   "text_depth": "full",
+   "tier": "D",
+   "version": "unknown"
+  },
+  {
+   "category": "control",
+   "id": "example-current",
+   "license_required": false,
+   "name": "Example headings",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "https://example.com",
+   "status": "current",
+   "text_depth": "headings",
+   "tier": "C",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-superseded",
+   "license_required": false,
+   "name": "Example headings",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "https://example.com",
+   "status": "superseded",
+   "text_depth": "headings",
+   "tier": "C",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-retired",
+   "license_required": false,
+   "name": "Example headings",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "https://example.com",
+   "status": "retired",
+   "text_depth": "headings",
+   "tier": "C",
+   "version": "1.0"
+  },
+  {
+   "category": "control",
+   "id": "example-historical",
+   "license_required": false,
+   "name": "Example headings",
+   "placeholder": false,
+   "refresh": "manual",
+   "source_url": "https://example.com",
+   "status": "historical",
+   "text_depth": "headings",
+   "tier": "C",
+   "version": "1.0"
+  }
+ ],
+ "version": 1
+}

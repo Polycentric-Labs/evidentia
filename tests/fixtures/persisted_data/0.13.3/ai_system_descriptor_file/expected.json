@@ -1,0 +1,12 @@
+[
+ {
+  "affects_natural_persons": true,
+  "annex_iii_domain": "employment",
+  "decision_role": "automated",
+  "generates_synthetic_content": true,
+  "interacts_with_natural_persons": true,
+  "is_prohibited_practice": true,
+  "name": "Example assistant",
+  "purpose": "An invented system. Prüfung abgeschlossen, 確認済み."
+ }
+]

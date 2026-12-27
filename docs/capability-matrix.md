@@ -6,6 +6,13 @@
 > through Step 4 and either fixed in-line (CRITICAL) or deferred to
 > v0.7.1 (HIGH-priority but design-decision-laden).
 >
+> Each snapshot describes the release in its heading and stays as it was
+> written. What several of them say about access is out of date: since
+> v0.14.0 the REST API refuses callers from the network without a token,
+> and only authenticated callers are admins there by default. The token
+> makes its holder one, unless a policy file gives it a lower role
+> ([threat model](threat-model.md#serve-posture-who-gets-in-t3)).
+>
 > Cross-link to: [enterprise-grade.md](enterprise-grade.md) (the quality
 > bar), [positioning-and-value.md](positioning-and-value.md) (where this
 > sits in the market), [testing-playbook.md](testing-playbook.md) (the
@@ -791,8 +798,8 @@ existing public-surface behavior changed.
 - **CONMON YAML state-file parse-error probe**: `--last-
   completed-file` with malformed dates → exit 1 with ISO-8601
   format hint; YAML root not a dict → exit 1 with "must be a
-  YAML mapping" hint; unknown cadence slugs → warning (not
-  error) so operators can keep deprecated entries during
+  YAML mapping" hint; unknown cadence slugs → warning and exit
+  code 4, not a parse error, so operators can keep deprecated entries during
   transitions. Tested in `TestConmonCheck::test_invalid_yaml_errors`
   + `test_yaml_root_not_dict_errors` + `test_unknown_slug_warned_not_errored`.
 - **CONMON calendar-arithmetic leap-year probe**:
@@ -1306,7 +1313,7 @@ v0.7.16 — no functional changes in v0.8.0):
 | Governance primitives (Three Lines of Defense + Effective Challenge + KRI/KPI/KGI + Open FAIR) | Carry-forward |
 | Audit chain-of-custody + WORM backends (S3 + Azure + GCS) | Carry-forward |
 | GDPR Article 17 purge flow | Carry-forward |
-| Sigstore-signed AR + cosign-signed container + SLSA L3 provenance | Carry-forward (release.yml unchanged) |
+| Sigstore-signed AR + cosign-signed container + SLSA build provenance | Carry-forward (release.yml unchanged) |
 
 **Adversarial probing (DAST per v4 G11)**:
 

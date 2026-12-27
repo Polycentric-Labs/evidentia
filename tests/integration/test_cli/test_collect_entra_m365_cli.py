@@ -103,17 +103,22 @@ class TestLocalCollection:
         assert value["manifest"]["is_complete"] is True
         assert result.stderr == ""
 
+    @pytest.mark.parametrize(("options", "exit_code"), [([], 4), (["--allow-incomplete"], 0)])
     @pytest.mark.parametrize("to_file", [False, True])
-    def test_missing_export_is_a_full_unavailable_result(self, tmp_path: Path, to_file: bool) -> None:
+    def test_missing_export_is_a_full_unavailable_result(
+        self, tmp_path: Path, to_file: bool, options: list[str], exit_code: int
+    ) -> None:
         output = tmp_path / "result.json"
-        result = CliRunner().invoke(app, [*_BASE, *(["--output", str(output)] if to_file else [])])
-        assert result.exit_code == 1, result.output
+        result = CliRunner().invoke(app, [*_BASE, *options, *(["--output", str(output)] if to_file else [])])
+        assert result.exit_code == exit_code, result.output
         value = json.loads(output.read_text(encoding="utf-8") if to_file else result.stdout)
         assert value["status"] == "unavailable"
         assert value["findings"] == []
         assert len(value["capabilities"]) == 9
         assert value["manifest"]["is_complete"] is False
         assert "incomplete" in result.stderr.lower()
+        assert value["manifest"]["incomplete_reason"] in result.stderr
+        assert "Raise" not in result.stderr
         if to_file:
             assert result.stdout == ""
 
@@ -412,6 +417,107 @@ def test_output_failures_preserve_original_and_own_descriptor(tmp_path, monkeypa
             os.fstat(descriptor)
     if failure == "reserve":
         assert constructor.call_count == 0
+
+
+def export(entries):
+    """Return a DLP export in which the first entry is a policy and the others are its rules."""
+    common = {"Mode": "Enable", "Workload": "Exchange", "IsValid": True}
+    policy = {"Guid": "policy", "Name": "Synthetic", "DistributionStatus": "Success", "Enabled": True, **common}
+    rule = {"Policy": "policy", "ParentPolicyName": "Synthetic", "Disabled": False, **common}
+    rules = [{"Guid": f"rule-{number}", **rule} for number in range(1, entries)]
+    return json.dumps({**EMPTY, "policies": [policy], "rules": rules}).encode("utf-8")
+
+
+def incomplete(reason, *advice):
+    return [
+        f"This collection is incomplete: {reason}",
+        *advice,
+        "Inspect the capability diagnostics in the result.",
+        "Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead.",
+    ]
+
+
+@pytest.fixture
+def endless_graph(monkeypatch):
+    """Let Graph answer every request with an empty page that names a next one."""
+    from evidentia_collectors.entra_m365 import _client
+
+    def read_page(reader, url, read, state):
+        read.mode = "application"
+        read.note_attempt()
+        following = f"{_client.GRAPH_ORIGIN}{_client.ROUTES[read.name]}?$skiptoken={read.pages}"
+        return json.dumps({"value": [], "@odata.nextLink": following}).encode("utf-8")
+
+    monkeypatch.setattr(_client.EntraM365GraphReader, "_read_page", read_page)
+
+
+@pytest.mark.usefixtures("no_graph")
+@pytest.mark.parametrize(
+    ("entries", "limit", "advice"),
+    [(3, 2, ["Raise --max-items to read more."]), (10_001, 10_000, [])],
+    ids=["below the highest value", "at the highest value"],
+)
+def test_an_item_limit_names_its_option_while_that_can_be_raised(tmp_path, entries, limit, advice):
+    source = tmp_path / "input.json"
+    source.write_bytes(export(entries))
+    result = invoke(source, extra=["--max-items", str(limit)])
+    assert result.exit_code == 4
+    assert json.loads(result.stdout)["capabilities"][6]["matched_filter"] == limit
+    assert result.stderr.splitlines() == incomplete("dlp-export:item_limit", *advice)
+
+
+@pytest.mark.usefixtures("no_graph")
+def test_the_fixed_limit_of_a_whole_run_names_no_option(tmp_path, monkeypatch):
+    from evidentia_collectors.entra_m365 import _contracts
+
+    monkeypatch.setattr(_contracts, "RUN_ITEM_LIMIT", 2)
+    source = tmp_path / "input.json"
+    source.write_bytes(export(3))
+    result = invoke(source, extra=["--max-items", "9"])
+    assert result.exit_code == 4
+    assert json.loads(result.stdout)["capabilities"][6]["matched_filter"] == 2
+    assert result.stderr.splitlines() == incomplete("dlp-export:item_limit")
+
+
+@pytest.mark.usefixtures("endless_graph")
+@pytest.mark.parametrize(("limit", "advice"), [(99, ["Raise --max-pages to read more."]), (100, [])])
+def test_a_page_limit_names_its_option_while_that_can_be_raised(limit, advice):
+    arguments = ["collect", "entra-m365", "--tenant-label", "fixture", "--capability", "managed-devices"]
+    result = CliRunner().invoke(app, [*arguments, "--max-pages", str(limit)])
+    assert result.exit_code == 4
+    assert result.stderr.splitlines() == incomplete("managed-devices:page_limit", *advice)
+
+
+@pytest.mark.usefixtures("endless_graph")
+def test_two_limits_name_both_options(tmp_path):
+    source = tmp_path / "input.json"
+    source.write_bytes(export(2))
+    result = invoke(source, extra=["--capability", "managed-devices", "--max-items", "1", "--max-pages", "1"])
+    assert result.exit_code == 4
+    assert result.stderr.splitlines() == incomplete(
+        "managed-devices:page_limit; dlp-export:item_limit", "Raise --max-items and --max-pages to read more."
+    )
+
+
+@pytest.mark.usefixtures("no_graph")
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("published", [True, False])
+def test_the_record_of_an_earlier_run_goes_only_together_with_its_result(tmp_path, monkeypatch, complete, published):
+    source, output = tmp_path / "input.json", tmp_path / "result.json"
+    record = tmp_path / "result.json.manifest.json"
+    source.write_bytes(BODY)
+    output.write_bytes(b"earlier result")
+    record.write_bytes(b'{"run_id": "earlier-run", "is_complete": true}')
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if not published:
+        monkeypatch.setattr(cli.os, "replace", Mock(side_effect=OSError("SYNTHETIC_PRIVATE_FAILURE")))
+    result = invoke(source if complete else None, output)
+    assert result.exit_code == ((0 if complete else 4) if published else 1), result.output
+    if published:
+        assert json.loads(output.read_bytes())["status"] == ("complete" if complete else "unavailable")
+        assert set(tmp_path.iterdir()) == before.keys() - {record}
+    else:
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 @pytest.mark.usefixtures("no_graph")

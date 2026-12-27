@@ -17,12 +17,14 @@ Public submodules + subpackages of `evidentia_api` (import directly, e.g. `from 
 
 - `evidentia_api.app`
 - `evidentia_api.auth_middleware`
+- `evidentia_api.caller`
 - `evidentia_api.cli`
 - `evidentia_api.deprecation`
 - `evidentia_api.deps`
 - `evidentia_api.errors`
 - `evidentia_api.rate_limit`
 - `evidentia_api.rbac_dependency`
+- `evidentia_api.roles`
 - `evidentia_api.routers`
 - `evidentia_api.schemas`
 - `evidentia_api.security_headers`

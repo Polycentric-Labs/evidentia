@@ -1,0 +1,8 @@
+# Sample control inventory — replace with your organization's controls.
+# Each entry's `id` should match a control ID in one of the frameworks
+# you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
+#
+# Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
+organization: "Example Corp"
+controls:
+  # Add your controls here. Run `evidentia catalog show <framework>` to see available IDs.

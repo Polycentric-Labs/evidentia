@@ -1,12 +1,12 @@
 """Databricks evidence collector for Evidentia (v0.7.8 P0.1).
 
 Read-only collector that surfaces compliance-relevant evidence from a
-Databricks workspace + Unity Catalog: Personal Access Token (PAT)
-inventory (AC-2 / IA-5), workspace audit logs via Unity Catalog
-system tables (AU-2 / AU-3), table + column lineage (SI-7), cluster
-compliance (CM-2 / CM-3 / SI-2), workspace network policies (SC-7),
-service-principal usage (AC-2 / AC-3), and secret-scope inventory
-(SC-12).
+Databricks workspace: Personal Access Token (PAT) inventory (AC-2 /
+IA-5), cluster compliance (CM-2 / CM-3 / SI-2), service-principal usage
+(AC-2 / AC-3), and secret-scope inventory (SC-12).
+
+Workspace audit logs, table lineage and network policies are not read.
+Every manifest says so in a warning.
 
 Public surface::
 
@@ -25,6 +25,10 @@ Or via context manager (recommended; releases the SDK client cleanly)::
     with DatabricksCollector(host="...") as c:
         findings, manifest = c.collect_v2()
 
+A list that Databricks refuses does not stop the run. The manifest then
+says ``is_complete=False`` and ``incomplete_reason`` names the list, so
+check it before relying on the findings.
+
 Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
 
 - The collector NEVER takes a token in code. The Databricks SDK's
@@ -40,17 +44,8 @@ Required principal privileges:
 - Workspace API:
   - ``can_use`` on the workspace itself (any user has this)
   - ``token_management`` permission (or workspace admin) to read
-    token inventory; falls back to "current user only" if missing
-- Account API (for cross-workspace evidence):
-  - ``account admin`` role (only for cluster-policy + network-config
-    collection at account level)
-- Unity Catalog system tables (for audit-log + lineage evidence):
-  - ``USE CATALOG`` on ``system``
-  - ``SELECT`` on ``system.access.audit``,
-    ``system.access.column_lineage``, ``system.access.table_lineage``
-  - These are normally available to UC metastore admins; for
-    non-admin principals, request the grant via
-    ``GRANT USE CATALOG ON CATALOG system TO <principal>;``
+    the token inventory; without it Databricks refuses the call, and
+    the run is incomplete
 
 Driver: ``databricks-sdk>=0.30``. Install via the ``[databricks]``
 extra::

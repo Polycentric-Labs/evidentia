@@ -63,6 +63,8 @@ def _tenant(value: object) -> str:
 
 
 def _signature(policy: object) -> tuple[object, ...]:
+    if policy is None:
+        return ("none",)
     if type(policy) is RBACPolicy:
         return _single(policy)
     values = _fields(policy, TenantRBACPolicy, {"tenants", "default_tenant", "cross_tenant_admin_role"})
@@ -82,10 +84,10 @@ def _signature(policy: object) -> tuple[object, ...]:
 
 
 def _record_policy(app: FastAPI, policy: object, state: str) -> None:
-    """Called only at the existing app-owned policy-load branch."""
+    """Called only at the existing app-owned policy-load branch. ``policy`` is None without a policy file."""
     signature = None
     try:
-        if type(state) is str and state in {"default", "loaded"}:
+        if type(state) is str and state == ("default" if policy is None else "loaded"):
             signature = _signature(policy)
     except Exception:
         signature = None
@@ -141,7 +143,8 @@ def capture_authority(request: Request) -> ReleaseAuthority:
         if (
             _BINDINGS.get(app) is not binding
             or getattr(app.state, "_release_cadence_policy_binding", None) is not binding
-            or getattr(app.state, "rbac_policy", None) is not binding.policy
+            or not hasattr(app.state, "rbac_policy")
+            or app.state.rbac_policy is not binding.policy
             or type(getattr(app.state, "release_cadence_policy_provenance", None)) is not str
             or app.state.release_cadence_policy_provenance != binding.state
             or getattr(app.state, "auth_provider", None) is not provider
@@ -151,7 +154,9 @@ def capture_authority(request: Request) -> ReleaseAuthority:
             or _signature(binding.policy) != binding.signature
         ):
             raise ReleaseFailure("authority_unavailable")
-        if type(binding.policy) is TenantRBACPolicy:
+        if binding.policy is None:
+            allowed = True  # The credential is the operator's own, so its holder is an admin.
+        elif type(binding.policy) is TenantRBACPolicy:
             allowed = check_permission_multi_tenant(principal, action, policy=binding.policy)
         elif type(binding.policy) is RBACPolicy:
             allowed = check_permission(principal, action, policy=binding.policy)

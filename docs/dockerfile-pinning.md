@@ -268,10 +268,10 @@ file. This was a deliberate trade-off rather than an oversight.
 **Regeneration**: `scripts/bump_version.py --regenerate-requirements
 --to A.B.C` updates the pin in `requirements.in` + invokes
 `pip-compile`. Run inside the pinned base-image
-(`python:3.13-slim@sha256:...`; 3.13 today: the stack supports 3.14 since
-v0.12.1 (`requires-python <3.15`), but the base moves only as a deliberate
-migration once DHI 3.14 coverage is confirmed; see the Dockerfile comment
-and the dependabot.yml docker ignore rule) so platform-specific
+(`python:3.13-slim@sha256:...`; the container stays on 3.13: the packages
+support newer Python versions, but the base moves only as a deliberate
+migration once DHI coverage of the new version is confirmed; see the
+Dockerfile comment and the dependabot.yml docker ignore rule) so platform-specific
 transitives (uvloop, etc.) resolve correctly:
 
 ```bash
@@ -326,7 +326,7 @@ For Evidentia today the trade-off lands on exact-version because:
    `bump_version.py`, the file rots within days.
 3. **Container image already carries an end-to-end signature.** The
    image is cosign-signed (keyless OIDC) at
-   `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` and carries a SLSA L3 build
+   `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` and carries a SLSA build
    provenance attestation against its `sha256:` digest. Operators
    verifying the image digest are already confirming that the
    `pip install` produced the expected bytes inside this specific

@@ -64,26 +64,28 @@ from evidentia_core.conmon import (
     default_window,
     derive_status,
     get_cadence,
-    latest_observations,
     list_cadences,
     load_state_file,
     make_alert_handler,
     mark_completed,
-    merge_evidence_anchors,
     migrate_deprecated_slugs,
     next_due,
+    read_cadence_evidence,
+    read_series_evidence,
     resolve_secret,
     run_daemon,
     series_to_finding,
     series_verdicts,
 )
 from evidentia_core.conmon.series import (
-    CADENCE_SLUG_METADATA_KEY,
     DEFAULT_LOOKBACK_DAYS,
+    SeriesVerdict,
 )
-from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
+from evidentia_core.evidence_store import get_evidence_store_dir
+from evidentia_core.exit_codes import ExitCode, most_important
 from evidentia_core.network_guard import OfflineViolationError
 from evidentia_core.release_cadence._limits import _start_invocation
+from evidentia_core.schema_version import NewerFormatError, without_format_number
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -94,19 +96,58 @@ app = typer.Typer(help="Continuous Monitoring cycle calendar (v0.9.0 P3).")
 console = Console()
 _log = get_logger("evidentia.cli.conmon")
 
+# The text output names this many unreadable records; --json always lists all.
+_UNREADABLE_SHOWN = 20
+
 
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
-    """Parse an ISO-8601 date or exit cleanly. Mirrors cli/poam.py."""
+def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.ERROR) -> date | None:
+    """Parse an ISO-8601 date or exit cleanly. Mirrors cli/poam.py.
+
+    The commands a CI job gates on pass ``ExitCode.USAGE``: there a mistyped
+    date must not look like a broken run.
+    """
     if value is None:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
-        raise typer.Exit(code=1) from exc
+        raise typer.Exit(code=exit_code) from exc
+
+
+def _cycle_exit_code(*, checked: int, overdue: int, not_checked: bool) -> ExitCode:
+    """What a cycle check tells its caller. A cycle that is only due soon is fine."""
+    return most_important(
+        [
+            ExitCode.GATE_FAILED if overdue else ExitCode.OK,
+            ExitCode.INCOMPLETE if not_checked else ExitCode.OK,
+            ExitCode.OK if checked else ExitCode.NOT_VERIFIED,
+        ]
+    )
+
+
+def _quoted(names: list[str]) -> str:
+    """List names that come from a file. Any markup or control character in them is printed as text."""
+    return ", ".join(escape(repr(name)) for name in names)
+
+
+def _warn_about_unused_evidence(*, left_out: list[str], unreadable: list[str]) -> None:
+    """Name what the evidence store could not add, so that a missing cycle does not pass for a good one."""
+    if unreadable:
+        more = len(unreadable) - _UNREADABLE_SHOWN
+        console.print(
+            f"[yellow]Warning:[/yellow] {len(unreadable)} evidence record(s) could not be read and were not "
+            f"checked: {_quoted(unreadable[:_UNREADABLE_SHOWN])}{f' and {more} more' if more > 0 else ''}"
+        )
+    if left_out:
+        console.print(
+            f"[yellow]Warning:[/yellow] {len(left_out)} cadence(s) not checked, because none of their stored "
+            f"evidence counts: {_quoted(left_out)}. Evidence counts when its record can be read, its run is "
+            "complete, and its date comes from the run itself and is not after the day of the check."
+        )
 
 
 def _load_last_completed_map(
@@ -128,7 +169,7 @@ def _load_last_completed_map(
 
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml_mod.YAMLError as exc:
+    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
         console.print(f"[red]Error:[/red] could not parse {path}: {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -137,6 +178,11 @@ def _load_last_completed_map(
             f"[red]Error:[/red] {path} must be a YAML mapping of slug → ISO-8601 date; got {type(raw).__name__}"
         )
         raise typer.Exit(code=1)
+    try:
+        raw = without_format_number(raw, str(path))
+    except NewerFormatError as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
 
     out: dict[str, date] = {}
     for slug, value in raw.items():
@@ -281,7 +327,7 @@ def conmon_check(
             "completed dates per cycle. Canonical flag (v0.9.6 "
             "P1.4 normalized name; matches `conmon watch`, "
             "`conmon health`, and `conmon mark-completed`). "
-            "Unknown slugs are warned (not errored)."
+            "Unknown slugs are warned about and not checked."
         ),
     ),
     last_completed_file: Path | None = typer.Option(
@@ -292,9 +338,9 @@ def conmon_check(
         dir_okay=False,
         readable=True,
         help=(
-            "DEPRECATED v0.9.6: use --state-file. This name is "
-            "retained for a 6-month deprecation window; removal "
-            "target = v1.0. Emits a DeprecationWarning when set."
+            "DEPRECATED since v0.9.6: use --state-file. The old name "
+            "works until v1.0, which removes it. Emits a "
+            "DeprecationWarning when set."
         ),
     ),
     today_override: str | None = typer.Option(
@@ -338,6 +384,12 @@ def conmon_check(
     Pure-current cycles (next_due_date > today + window_days) do
     NOT emit audit events — the absence of events is itself an
     auditor signal (no attention needed).
+
+    Exits 0 when no tracked cycle is overdue (a due-soon cycle still
+    has time), 3 when one is, and 5 when no cycle is tracked. 4 means
+    that something was not checked: an unknown slug, an evidence record
+    that cannot be read, or a cadence whose stored evidence does not
+    count. An unreadable state file exits 1, a bad argument 2.
     """
     # v0.9.6 P1.4: resolve which flag the operator supplied.
     # Both-set is a user-error; neither-set is also a user-error.
@@ -365,20 +417,21 @@ def conmon_check(
         console.print("[red]Error:[/red] --state-file is required (or --evidence-store).")
         raise typer.Exit(code=2)
 
-    today_parsed = _parse_date_or_exit(today_override, "--today")
+    today_parsed = _parse_date_or_exit(today_override, "--today", exit_code=ExitCode.USAGE)
     today: date = today_parsed if today_parsed is not None else date.today()
 
     last_completed_map = _load_last_completed_map(resolved_state_file) if resolved_state_file is not None else {}
     verdicts: dict[str, str] = {}
+    left_out: list[str] = []
+    unreadable: list[str] = []
     if evidence_store is not None:
-        artifacts = [
-            artifact
-            for artifact in iter_artifacts(get_evidence_store_dir(evidence_store))
-            if CADENCE_SLUG_METADATA_KEY in artifact.metadata
-        ]
-        last_completed_map = merge_evidence_anchors(last_completed_map, latest_observations(artifacts, as_of=today))
+        # The override only: evidence is dated in UTC, and the local date can be a day behind.
+        evidence = read_cadence_evidence(get_evidence_store_dir(evidence_store), last_completed_map, as_of=today_parsed)
+        last_completed_map = evidence.anchors
+        left_out, unreadable = evidence.left_out_slugs, evidence.unreadable_files
         verdicts = {
-            slug: verdict.value for slug, verdict in series_verdicts(artifacts, last_completed_map, today=today).items()
+            slug: verdict.value
+            for slug, verdict in series_verdicts(evidence.artifacts, last_completed_map, today=today_parsed).items()
         }
 
     overdue: list[dict[str, str]] = []
@@ -435,6 +488,11 @@ def conmon_check(
                 },
             )
 
+    checked = len(last_completed_map) - len(unknown)
+    exit_code = _cycle_exit_code(
+        checked=checked, overdue=len(overdue), not_checked=bool(unknown or left_out or unreadable)
+    )
+
     if output_json:
         typer.echo(
             json.dumps(
@@ -444,22 +502,31 @@ def conmon_check(
                     "overdue": overdue,
                     "due_soon": due_soon,
                     "unknown_slugs": unknown,
+                    "left_out_slugs": left_out,
+                    "unreadable_records": len(unreadable),
+                    "unreadable_files": unreadable,
                 },
                 indent=2,
             )
         )
-        return
+        raise typer.Exit(code=exit_code)
 
     if unknown:
         console.print(
-            f"[yellow]Warning:[/yellow] {len(unknown)} unknown cadence slug(s) in the file: {', '.join(unknown)}"
+            f"[yellow]Warning:[/yellow] {len(unknown)} unknown cadence slug(s), not checked: {_quoted(unknown)}"
         )
+    _warn_about_unused_evidence(left_out=left_out, unreadable=unreadable)
 
-    if not overdue and not due_soon:
-        console.print(
-            f"[green]No CONMON cycles overdue or due within {window_days} day(s)[/green] as of {today.isoformat()}."
+    if not checked:
+        console.print("[yellow]Nothing was checked:[/yellow] no known cadence has a completion date to check.")
+    elif not overdue and not due_soon:
+        # The all-clear is only for a check that covered everything.
+        verdict = (
+            f"[green]No CONMON cycles overdue or due within {window_days} day(s)[/green]"
+            if exit_code is ExitCode.OK
+            else f"None of the {checked} cycle(s) that were checked is overdue or due within {window_days} day(s)"
         )
-        return
+        console.print(f"{verdict} as of {today.isoformat()}.")
 
     if overdue:
         table = Table(
@@ -506,6 +573,8 @@ def conmon_check(
                 *([row["series"]] if evidence_store is not None else []),
             )
         console.print(table)
+
+    raise typer.Exit(code=exit_code)
 
 
 # ── watch (v0.9.3 P1.1 — poll daemon) ─────────────────────────────
@@ -814,7 +883,8 @@ def conmon_watch(
 
     Graceful shutdown: SIGINT (Ctrl+C) and SIGTERM trigger the
     shutdown event. The daemon finishes the current poll cycle,
-    fires CONMON_DAEMON_STOPPED, and exits 0.
+    fires CONMON_DAEMON_STOPPED, and exits 0. An overdue cycle does
+    not end the daemon; `conmon check` is the command to gate on.
 
     **SIGINT race window** (v0.9.5 F-V93-S6 documentation): a
     very narrow window exists between the `_handle_signal`
@@ -865,7 +935,7 @@ def conmon_watch(
     if channels:
         if alert_dedup_file is None:
             console.print("[red]Error:[/red] --alert-dedup-file required when any --smtp-* or --webhook-* flag is set")
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=ExitCode.USAGE)
         deduper = AlertDeduper.from_hours(
             alert_dedup_file,
             alert_suppression_hours,
@@ -1046,6 +1116,7 @@ def conmon_ksi(
         build_sdr_document,
         frr_coverage,
         ksi_coverage,
+        removed_requirements,
         validate_sdr_document,
     )
     from evidentia_core.models.fedramp_ksi import KsiStatusDocument
@@ -1131,6 +1202,14 @@ def conmon_ksi(
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=2) from exc
+
+    if removed := removed_requirements(status):
+        console.print(
+            f"[yellow]Warning:[/yellow] FedRAMP has removed {len(removed)} "
+            f"rule(s) that {escape(str(status_file))} addresses: {', '.join(removed)}. "
+            f"The SDR still contains your statements, but they do not count "
+            f"toward coverage. Delete the entries once you no longer need them."
+        )
 
     errors = validate_sdr_document(document)
     if errors:
@@ -1251,26 +1330,35 @@ def conmon_health(
     (current + due_soon / total). Emits
     :attr:`EventAction.CONMON_HEALTH_REPORT_GENERATED` so the
     audit log captures the snapshot.
+
+    Exits like `conmon check`: 0 when no cycle is overdue, 3 when one
+    is, 4 when something was not checked, 5 when no cycle is tracked, 1
+    for an unreadable state file, 2 for a bad argument.
     """
-    today_parsed = _parse_date_or_exit(today_override, "--today")
+    today_parsed = _parse_date_or_exit(today_override, "--today", exit_code=ExitCode.USAGE)
     today: date = today_parsed if today_parsed is not None else date.today()
 
     if state_file is None and evidence_store is None:
         console.print("[red]Error:[/red] --state-file is required (or --evidence-store).")
         raise typer.Exit(code=2)
-    state = load_state_file(state_file) if state_file is not None else {}
+    try:
+        state = load_state_file(state_file) if state_file is not None else {}
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=ExitCode.ERROR) from exc
+    left_out: list[str] = []
+    unreadable: list[str] = []
     if evidence_store is not None:
-        artifacts = [
-            artifact
-            for artifact in iter_artifacts(get_evidence_store_dir(evidence_store))
-            if CADENCE_SLUG_METADATA_KEY in artifact.metadata
-        ]
-        state = merge_evidence_anchors(state, latest_observations(artifacts, as_of=today))
+        # The override only: evidence is dated in UTC, and the local date can be a day behind.
+        evidence = read_cadence_evidence(get_evidence_store_dir(evidence_store), state, as_of=today_parsed)
+        state, left_out, unreadable = evidence.anchors, evidence.left_out_slugs, evidence.unreadable_files
     report = compute_health(
         state=state,
         today=today,
         window_days=window_days,
         framework_filter=framework,
+        left_out_slugs=left_out,
+        unreadable_files=unreadable,
     )
 
     _log.info(
@@ -1295,17 +1383,24 @@ def conmon_health(
         },
     )
 
+    exit_code = _cycle_exit_code(
+        checked=report.total_cycles,
+        overdue=report.total_overdue,
+        not_checked=bool(report.unknown_slugs or report.left_out_slugs or report.unreadable_files),
+    )
+
     if output_json:
         typer.echo(json.dumps(report.to_dict(), indent=2))
-        return
+        raise typer.Exit(code=exit_code)
 
     if not report.frameworks:
-        console.print("[yellow]No tracked cycles produced a health report.[/yellow]")
+        console.print("[yellow]Nothing was checked:[/yellow] no tracked cycles produced a health report.")
         if report.unknown_slugs:
             console.print(
-                f"  [dim]({len(report.unknown_slugs)} unknown slug(s): {', '.join(report.unknown_slugs)})[/dim]"
+                f"  [dim]({len(report.unknown_slugs)} unknown slug(s): {_quoted(report.unknown_slugs)})[/dim]"
             )
-        return
+        _warn_about_unused_evidence(left_out=report.left_out_slugs, unreadable=report.unreadable_files)
+        raise typer.Exit(code=exit_code)
 
     table = Table(
         title=(f"CONMON health as of {today.isoformat()} (window={window_days}d)"),
@@ -1338,7 +1433,10 @@ def conmon_health(
         f"{report.overall_health_score:.0%}[/{overall_style}]"
     )
     if report.unknown_slugs:
-        console.print(f"[dim]Unknown slugs ({len(report.unknown_slugs)}): {', '.join(report.unknown_slugs)}[/dim]")
+        console.print(f"[dim]Unknown slugs ({len(report.unknown_slugs)}): {_quoted(report.unknown_slugs)}[/dim]")
+    _warn_about_unused_evidence(left_out=report.left_out_slugs, unreadable=report.unreadable_files)
+
+    raise typer.Exit(code=exit_code)
 
 
 # ── dedup-list (v0.9.4 P2.2) ──────────────────────────────────────
@@ -1439,6 +1537,15 @@ def conmon_dedup_list(
 # ── series (v0.13, V13-01: cadence evidence series) ──────────────
 
 
+# No entry for UNKNOWN: an unknown slug ends as a usage error before the store
+# is read.
+_SERIES_EXIT_CODES = {
+    SeriesVerdict.CONTINUOUS: ExitCode.OK,
+    SeriesVerdict.GAPPED: ExitCode.GATE_FAILED,
+    SeriesVerdict.INSUFFICIENT: ExitCode.INCOMPLETE,
+}
+
+
 @app.command("series")
 def conmon_series(
     slug: str = typer.Argument(..., help="Cadence slug (e.g., 'pci-dss-11-6-1-weekly')."),
@@ -1501,24 +1608,31 @@ def conmon_series(
         "--emit-findings",
         help=(
             "Write a JSON array to this path holding the SecurityFinding "
-            "a gapped or insufficient series produces "
-            "(evidentia_core.conmon.series.series_to_finding), or an "
-            "empty array for a continuous series."
+            "of a series that is gapped, insufficient, or continuous without "
+            "all of its evidence, because a record could not be read "
+            "(evidentia_core.conmon.series.series_to_finding). The array is "
+            "empty for every other continuous series."
         ),
     ),
 ) -> None:
     """Assert the cadence evidence series for SLUG over a window.
 
     Reads artifacts linked to SLUG via ``metadata.cadence_slug`` from the
-    evidence store (:func:`evidentia_core.evidence_store.iter_artifacts`)
+    evidence store
+    (:func:`evidentia_core.conmon.evidence.read_series_evidence`)
     inside the resolved window, then asserts the dated series
     (:func:`evidentia_core.conmon.series.assert_series`). The verdict is
     one of ``continuous``, ``gapped``, ``insufficient``, or ``unknown``.
 
     A gap-free series is evidence of cadence and nothing more: the
     reported counts are what the evidence store holds, not what was
-    performed. Unknown cadence slugs and an invalid window
-    (``--until`` before ``--since``) both exit 2.
+    performed.
+
+    Exits 0 for ``continuous``, 3 for ``gapped`` and 4 for
+    ``insufficient``. ``continuous`` exits 4 as well when a stored record
+    that may belong to the cadence could not be read; the output names
+    each such record. An unknown cadence slug, a malformed date and an
+    invalid window (``--until`` before ``--since``) exit 2.
     """
     cadence = get_cadence(slug)
     if cadence is None:
@@ -1528,8 +1642,8 @@ def conmon_series(
         )
         raise typer.Exit(code=2)
 
-    since_parsed = _parse_date_or_exit(since, "--since")
-    until_parsed = _parse_date_or_exit(until, "--until")
+    since_parsed = _parse_date_or_exit(since, "--since", exit_code=ExitCode.USAGE)
+    until_parsed = _parse_date_or_exit(until, "--until", exit_code=ExitCode.USAGE)
 
     default_start, default_end = default_window(lookback_days=lookback_days)
     start_date = since_parsed if since_parsed is not None else default_start.date()
@@ -1542,19 +1656,16 @@ def conmon_series(
     window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
     window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
-    store = get_evidence_store_dir(evidence_store)
-    artifacts = iter_artifacts(
-        store,
-        since=window_start,
-        until=window_end,
-        metadata={CADENCE_SLUG_METADATA_KEY: slug},
+    evidence = read_series_evidence(
+        get_evidence_store_dir(evidence_store), slug, window_start=window_start, window_end=window_end
     )
     series = assert_series(
         slug,
-        artifacts,
+        evidence.artifacts,
         window_start=window_start,
         window_end=window_end,
         tolerance_days=tolerance_days,
+        unreadable_files=evidence.unreadable_files,
     )
 
     if emit_findings is not None:
@@ -1562,24 +1673,31 @@ def conmon_series(
         payload = [finding.model_dump(mode="json")] if finding is not None else []
         emit_findings.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
+    exit_code = most_important(
+        [
+            _SERIES_EXIT_CODES[SeriesVerdict(series.verdict)],
+            ExitCode.INCOMPLETE if series.unreadable_files else ExitCode.OK,
+        ]
+    )
+
     if output_json:
         typer.echo(
             json.dumps(
                 {
                     "series": series.model_dump(mode="json"),
                     "description": series.describe(),
+                    "unreadable_records": len(series.unreadable_files),
+                    "unreadable_files": series.unreadable_files,
                 },
                 indent=2,
             )
         )
-        return
+        raise typer.Exit(code=exit_code)
 
-    verdict_style = {
-        "continuous": "green",
-        "gapped": "red",
-        "insufficient": "yellow",
-        "unknown": "red",
-    }.get(series.verdict, "white")
+    _warn_about_unused_evidence(left_out=[], unreadable=series.unreadable_files)
+
+    # Green is for an all-clear, which a continuous series without all of its evidence is not.
+    verdict_style = {ExitCode.OK: "green", ExitCode.GATE_FAILED: "red"}.get(exit_code, "yellow")
     console.print(
         f"[bold]{series.slug}[/bold]  window "
         f"{series.window_start.date().isoformat()} .. "
@@ -1597,9 +1715,11 @@ def conmon_series(
             obs_table.add_row(
                 obs.collected_at.isoformat(),
                 obs.lineage_id,
-                str(obs.version),
+                f"{obs.version}{'*' if obs.newer_version_unreadable else ''}",
                 obs.source_system,
             )
+        if any(obs.newer_version_unreadable for obs in series.observations):
+            obs_table.caption = "* not the current version, which could not be read"
         console.print(obs_table)
     else:
         console.print("[dim]No observations in the window.[/dim]")
@@ -1625,6 +1745,8 @@ def conmon_series(
     if emit_findings is not None:
         console.print(f"[dim]Wrote finding array to {emit_findings}[/dim]")
 
+    raise typer.Exit(code=exit_code)
+
 
 @app.command("release-series")
 @require_role_cli("read")
@@ -1638,7 +1760,13 @@ def conmon_release_series(
     tolerance_days: int = typer.Option(..., "--tolerance-days", min=0, max=3660),
     evidence_store: Path | None = typer.Option(None, "--evidence-store", help="Operator-owned local evidence base."),
 ) -> None:
-    """Evaluate recorded upstream publication spacing without a provider call."""
+    """Evaluate recorded upstream publication spacing without a provider call.
+
+    Exits 0 for a ``continuous`` series, 3 for ``gapped`` and 4 for
+    ``insufficient``. Records that contradict each other (``conflict``) or
+    cannot be read (``unavailable``) exit 1, an invalid argument 2, and a
+    denied role 77.
+    """
     try:
         clock = _start_invocation()
     except Exception:

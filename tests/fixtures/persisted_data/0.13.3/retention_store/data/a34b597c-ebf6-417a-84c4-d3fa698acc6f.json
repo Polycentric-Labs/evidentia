@@ -1,0 +1,14 @@
+{
+  "id": "a34b597c-ebf6-417a-84c4-d3fa698acc6f",
+  "classification": "sec-17a-4",
+  "retention_period_days": 365,
+  "lifecycle_stage": "active",
+  "legal_hold": false,
+  "lock_until": "2027-08-17",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "updated_at": "2026-08-17T12:00:06.123456Z",
+  "evidentia_version": "0.13.3"
+}

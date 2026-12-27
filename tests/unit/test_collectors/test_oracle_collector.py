@@ -16,7 +16,7 @@ from evidentia_collectors.sql.oracle import (
     OracleCollector,
     OracleCollectorError,
 )
-from evidentia_core.models.finding import FindingStatus, Severity
+from evidentia_core.models.finding import ComplianceStatus, FindingStatus, Severity
 
 # ── Mock connection infrastructure ──────────────────────────────────
 
@@ -333,9 +333,11 @@ def test_network_encryption_finding_unset() -> None:
     coll = OracleCollector(connection=conn)
     findings = coll.collect()
     netenc = [f for f in findings if "network encryption" in f.title]
+    assert len(netenc) == 1
     f = netenc[0]
     assert f.status == FindingStatus.ACTIVE
-    assert f.severity == Severity.MEDIUM
+    assert f.compliance_status == ComplianceStatus.UNKNOWN
+    assert f.severity == Severity.LOW
 
 
 # ── End-to-end manifest ─────────────────────────────────────────────

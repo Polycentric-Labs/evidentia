@@ -12,14 +12,17 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from evidentia_core.models.traceability import (
     ControlThreatMapping,
     TraceabilityMatrix,
 )
+from evidentia_core.oscal import identifiers
 from evidentia_core.oscal.traceability_exporter import (
     traceability_matrix_to_oscal_profile,
 )
@@ -152,6 +155,60 @@ class TestTraceabilityProfileEmitter:
         ka = sorted(a["profile"]["back-matter"]["resources"], key=lambda r: r["uuid"])
         kb = sorted(b["profile"]["back-matter"]["resources"], key=lambda r: r["uuid"])
         assert ka == kb
+
+
+#: What the published releases derive for ``_sample_matrix``.
+_KNOWN_THREAT_UUIDS = {
+    "Valid Accounts": "d844570b-d3cc-529c-8a9a-c0eb55b71c76",
+    "Account Manipulation": "fa28063f-53bf-554e-838a-528059bcd916",
+    "Cross-site Scripting": "b7800334-56a5-53a9-aeb0-d383a0cdd292",
+}
+_KNOWN_MAPPING_IDS = {
+    ("ac-2", "T1078"): "urn:uuid:a5bdfced-3b8c-52f1-9d9f-990bd9624479",
+    ("ac-2", "T1098"): "urn:uuid:d131697a-8a3a-557c-8320-d8654a0834d3",
+    ("si-2", "CWE-79"): "urn:uuid:17ac40f1-1bc2-5f28-b3c4-923cd4e01b84",
+}
+
+
+def _derived_ids(module: ModuleType) -> tuple[dict[str, str], dict[tuple[str, str], str], set[str]]:
+    """Threat UUIDs, mapping ids and property namespaces that ``module`` emits."""
+    profile = module.traceability_matrix_to_oscal_profile(_sample_matrix())["profile"]
+    resources = profile["back-matter"]["resources"]
+    namespaces = {p["ns"] for p in profile["metadata"]["props"]} | {p["ns"] for r in resources for p in r["props"]}
+    mappings = {}
+    for alter in profile["modify"]["alters"]:
+        for add in alter["adds"]:
+            values = {p["name"]: p["value"] for p in add["props"]}
+            mappings[(alter["control-id"], values["threat-id"])] = values["mapping-id"]
+            namespaces |= {p["ns"] for p in add["props"]}
+    return {r["title"]: r["uuid"] for r in resources}, mappings, namespaces
+
+
+class TestDerivedUuidsArePinned:
+    """Signed profiles refer to these UUIDs, so they may not change."""
+
+    def test_known_values(self) -> None:
+        from evidentia_core.oscal import traceability_exporter
+
+        threats, mappings, _ = _derived_ids(traceability_exporter)
+        assert threats == _KNOWN_THREAT_UUIDS
+        assert mappings == _KNOWN_MAPPING_IDS
+
+    def test_moving_the_namespace_does_not_move_them(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Execute a second copy of the exporter with the pair swapped, which is
+        # the change a later release makes. The imported module stays untouched.
+        pair = identifiers.TRACEABILITY_PROPERTY_NS
+        swapped = identifiers.IdentifierPair(emitted=pair.also_accepted, also_accepted=pair.emitted)
+        monkeypatch.setattr(identifiers, "TRACEABILITY_PROPERTY_NS", swapped)
+        spec = importlib.util.find_spec("evidentia_core.oscal.traceability_exporter")
+        assert spec is not None and spec.loader is not None
+        moved = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(moved)
+
+        threats, mappings, namespaces = _derived_ids(moved)
+        assert namespaces == {"https://evidentiagrc.com/ns/oscal/traceability"}
+        assert threats == _KNOWN_THREAT_UUIDS
+        assert mappings == _KNOWN_MAPPING_IDS
 
 
 class TestTraceabilityProfileVerifies:

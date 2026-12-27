@@ -1,0 +1,50 @@
+# Fails when a review date in scripts/version_limits.yaml has passed.
+#
+# The pull request jobs run the same script without --enforce-dates, where a
+# date only prints a warning: a date that passes overnight must not stop an
+# unrelated change. So the dates are enforced here, once a week, and in the
+# release gate (scripts/run_gate_suite.py, scope `full`).
+#
+# A red run is the reminder. Look at the limit again, then either remove it with
+# its entry, or write down why it stays and give it a new date.
+name: version limits watch
+
+on:
+  schedule:
+    - cron: "47 9 * * 4"   # Thursdays 09:47 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-limits-watch
+  cancel-in-progress: false
+
+jobs:
+  dates:
+    name: review dates of the version limits
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.17"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync workspace
+        env:
+          EVIDENTIA_SKIP_FRONTEND_BUILD: "1"
+        run: uv sync --locked --all-packages
+
+      - name: Check the limits and their review dates
+        run: uv run --no-sync python scripts/check_version_limits.py --enforce-dates

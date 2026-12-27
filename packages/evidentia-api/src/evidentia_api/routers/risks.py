@@ -23,6 +23,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
+from importlib import import_module
 from pathlib import Path
 
 from evidentia_core.gap_store import (
@@ -41,6 +42,7 @@ from evidentia_core.risk_quant.open_fair import (
     compute_lef,
     compute_loss_magnitude,
 )
+from evidentia_core.schema_version import newer_format_refusal
 from evidentia_core.security.paths import PathTraversalError, validate_within
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -57,11 +59,11 @@ router = APIRouter()
 # mirrors the CLI ``risk quantify --method`` allow-list.
 _QUANTIFY_METHODS: tuple[str, ...] = ("open-fair", "fair-mc")
 
-# Upper bound on Monte Carlo iterations for the OPEN endpoint. The CLI
-# defaults to 10,000 (FAIR-U recommended convergence point) with no
-# hard cap, but the API surface is unauthenticated local-compute — a
-# bound keeps a single request from monopolizing CPU. 1,000,000 is well
-# above any sane convergence need while staying sub-second per scenario.
+# Upper bound on Monte Carlo iterations. The CLI defaults to 10,000
+# (FAIR-U recommended convergence point) with no hard cap, because it uses
+# its own user's CPU. Here a bound keeps a single request from monopolizing
+# the server. 1,000,000 is well above any sane convergence need while
+# staying sub-second per scenario.
 _MAX_ITERATIONS = 1_000_000
 
 
@@ -120,8 +122,10 @@ async def _stream_risk_generation(
     """Produce SSE-compatible JSON strings for each generation phase."""
     # Deferred import: RiskStatementGenerator pulls in LiteLLM which is
     # expensive to load on cold-start. The import only fires on the first
-    # /api/risk/generate call.
+    # /api/risk/generate call, and in a thread, so that other requests are
+    # answered meanwhile.
     try:
+        await asyncio.to_thread(import_module, "evidentia_ai.risk_statements.generator")
         from evidentia_ai.risk_statements.generator import (
             RiskStatementGenerator,
         )
@@ -162,15 +166,10 @@ async def _stream_risk_generation(
         # the client, and a pydantic error carries an excerpt of the file's
         # values. Log the detail server-side and send a fixed message.
         _warn_malformed_context(context_path, e)
-        yield json.dumps(
-            {
-                "phase": "error",
-                "detail": (
-                    "system_context YAML could not be parsed as a SystemContext; "
-                    "see the server log for the parser message."
-                ),
-            }
-        )
+        problem = "could not be parsed as a SystemContext; see the server log for the parser message."
+        if newer_format_refusal(e) is not None:
+            problem = "has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
+        yield json.dumps({"phase": "error", "detail": f"system_context YAML {problem}"})
         return
 
     generated = 0
@@ -260,7 +259,8 @@ async def _stream_risk_generation(
         }
     ),
 )
-async def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
+# Not async: FastAPI then runs it in a thread, and a large report does not hold up other requests.
+def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
     """Generate risk statements for selected gaps, streaming progress via SSE.
 
     The 400 / 404 documented above are raised by the ``context_path``
@@ -302,10 +302,8 @@ async def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
 # ── Open FAIR risk quantification (v0.10.12) ───────────────────────
 #
 # HTTP mirror of the ``evidentia risk quantify`` CLI verb. Pure local
-# math (Open FAIR / Monte Carlo) — no credentials, no network, no
-# state mutation. Left OPEN (no require_role) like the other read-style
-# computational endpoints; the app-layer AuthProvider middleware still
-# applies when a token file is configured.
+# math (Open FAIR / Monte Carlo): no credentials, no network, no state
+# mutation, so ``read`` is enough.
 
 
 class RiskQuantifyRequest(BaseModel):

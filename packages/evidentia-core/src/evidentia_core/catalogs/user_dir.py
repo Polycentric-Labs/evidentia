@@ -51,6 +51,8 @@ from evidentia_core.models.open_corpora import (
     NativeSourceError,
     native_operation,
 )
+from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
+from evidentia_core.security.paths import PathTraversalError, validate_within
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,10 @@ _BSI_ID = "bsi-grundschutz-plus-plus"
 _BSI_PROFILE = "bsi-grundschutz-plus-plus-367d7750"
 _BSI_FILES = ("Grundschutz++-resolved_catalog.json", "LICENSE.txt", "README.md", "source-index.json", "catalog.json")
 _LOCK_NAME = "frameworks.yaml.lock"
+
+# The server reads and imports catalogs in several threads. A reader refuses a manifest that changes under
+# it, and Windows does not replace a file that is open. Whoever reads or replaces it holds this lock.
+_manifest_lock = threading.RLock()
 
 
 class CatalogStorageError(ValueError):
@@ -83,6 +89,15 @@ class CatalogStorageError(ValueError):
             raise ValueError("catalog_storage_failed")
         self.code = code
         super().__init__(code)
+
+
+class NewerManifestError(CatalogStorageError, NewerFormatError):
+    """A manifest of a later version: the code for a transaction, the reason as the text."""
+
+    def __init__(self, refusal: NewerFormatError) -> None:
+        super().__init__("catalog_manifest_invalid")
+        self.args = refusal.args
+        self.public = refusal.public
 
 
 def _configured_user_dir(override: Path | None) -> Path:
@@ -333,6 +348,12 @@ def _bounded_read(path: Path, limit: int, budget: NativeBudget, *, absent: bool 
     return _read_native_catalog(path, limit, budget)
 
 
+def _read_manifest(directory: Path, budget: NativeBudget) -> FrameworkManifest:
+    with _manifest_lock:
+        raw = _bounded_read(directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True)
+    return _parse_manifest(raw, budget)
+
+
 class _ManifestLoader(yaml.SafeLoader):
     """Bounded YAML without duplicate keys or shared object aliases."""
 
@@ -381,6 +402,10 @@ def _parse_manifest(raw: bytes | None, budget: NativeBudget) -> FrameworkManifes
             data = {}
         if type(data) is not dict:
             raise CatalogStorageError("catalog_manifest_invalid")
+        try:
+            refuse_newer_format(data, "The catalog manifest frameworks.yaml", field="version")
+        except NewerFormatError as refusal:
+            raise NewerManifestError(refusal) from None
         data.setdefault("version", 1)
         data.setdefault("frameworks", [])
         if type(data["frameworks"]) is not list or len(data["frameworks"]) > _ENTRY_LIMIT:
@@ -1233,7 +1258,8 @@ class CatalogManifestTransaction:
                             phase = "replace"
                             ledger["replace_outcome"] = "raised"
                             try:
-                                os.replace(temporary, output)
+                                with _manifest_lock:
+                                    os.replace(temporary, output)
                             except BaseException as error:
                                 primary = error
                                 ledger["failure_phase"] = phase
@@ -1476,9 +1502,7 @@ def load_user_manifest(override: Path | None = None) -> FrameworkManifest:
             directory = _read_directory(_configured_user_dir(override), budget=budget)
         except FileNotFoundError:
             return FrameworkManifest(version=1, frameworks=[])
-        return _parse_manifest(
-            _bounded_read(directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True), budget
-        )
+        return _read_manifest(directory, budget)
 
 
 def save_user_manifest(manifest: FrameworkManifest, override: Path | None = None) -> Path:
@@ -1511,9 +1535,7 @@ def load_registered_native_catalog(
                 user_directory = _read_directory(_configured_user_dir(user_dir_override), budget=budget)
             except FileNotFoundError:
                 return None
-            manifest = _parse_manifest(
-                _bounded_read(user_directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True), budget
-            )
+            manifest = _read_manifest(user_directory, budget)
             entry = manifest.get(framework_id)
             if entry is None or entry.native_registration is None:
                 return None
@@ -1588,6 +1610,8 @@ def load_registered_native_catalog(
                 raise NativeSourceError("catalog_generation_changed")
             budget.check()
             return catalog
+        except NewerFormatError:
+            raise
         except CatalogStorageError as error:
             raise NativeSourceError() from error
         except OSError as error:
@@ -1597,6 +1621,18 @@ def load_registered_native_catalog(
                 raise
             budget.check()
             raise NativeSourceError() from error
+
+
+def find_user_entry(manifest: FrameworkManifest, framework_id: str) -> FrameworkManifestEntry | None:
+    """The catalog that the user imported for a framework, or ``None``.
+
+    An import from before the framework id was renamed is stored under the
+    old id. It counts for the new id unless that one was imported as well.
+    """
+    from evidentia_core.catalogs.loader import _FRAMEWORK_ID_ALIASES
+
+    old_ids = [old for old, new in _FRAMEWORK_ID_ALIASES.items() if new == framework_id]
+    return next((entry for name in (framework_id, *old_ids) if (entry := manifest.get(name)) is not None), None)
 
 
 def resolve_catalog_path(
@@ -1615,30 +1651,18 @@ def resolve_catalog_path(
     # User manifest wins if the framework is declared there
     if user_manifest is None:
         user_manifest = load_user_manifest(user_dir_override)
-    user_entry = user_manifest.get(framework_id)
+    user_entry = find_user_entry(user_manifest, framework_id)
     if user_entry is not None:
         user_dir = get_user_catalog_dir(user_dir_override)
-        path = user_dir / user_entry.path
-        # Defense-in-depth path containment (CWE-22): a user-manifest path must
-        # resolve INSIDE the user catalog dir. The API import endpoint only ever
-        # writes a validated ``{framework_id}.json`` (no separators, no ``..``),
-        # but a hand-edited manifest could carry an escaping path — assert
-        # containment so a traversal can never reach the file loader.
-        #
-        # Resolve ONCE and RETURN the resolved, containment-checked path (not the
-        # raw join). Returning the value the ``is_relative_to`` guard actually
-        # checked is what lets CodeQL's built-in ``py/path-injection`` barrier
-        # recognize the guard — previously the check ran on ``path.resolve()``
-        # but the *unchecked* ``path`` was returned, so the loader's
-        # ``read_text`` was flagged (alert #164). The returned value is the
-        # containment-checked path; CodeQL's py/path-injection does not
-        # recognize the guard (it ignores the MaD barrier model), so the
-        # finding is a dismissed false positive.
-        resolved = path.resolve()
-        if not resolved.is_relative_to(user_dir.resolve()):
+        # The API writes only ``{framework_id}.json``, but the manifest can be edited by
+        # hand, so its path has to stay within the folder (CWE-22). The loader gets the
+        # path that was checked, not the one from the manifest.
+        try:
+            resolved = validate_within(user_dir / user_entry.path, user_dir)
+        except PathTraversalError as exc:
             raise ValueError(
                 f"User catalog path for {framework_id!r} escapes the user catalog directory; refusing to load."
-            )
+            ) from exc
         # %r (repr) escapes control chars in user-controlled framework_id
         # + path — closes CodeQL py/log-injection alert #81 (CWE-117)
         # per v0.7.8 P0.5 S2. framework_id comes from CLI/API arg;

@@ -100,6 +100,21 @@ def digest_json(data: Any) -> str:
     return digest_bytes(canonical_json_bytes(data))
 
 
+def repeated_name(pairs: list[tuple[str, Any]]) -> str | None:
+    """Return a name that occurs more than once in a JSON object, or ``None``.
+
+    ``pairs`` is what ``json.loads`` hands to its ``object_pairs_hook``. The
+    parsed object keeps one value for each name, so a digest taken from it says
+    nothing about the others.
+    """
+    seen: set[str] = set()
+    for name, _ in pairs:
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
+
+
 def format_digest(hex_digest: str) -> str:
     """Return the OSCAL prop-value form of a digest: ``"sha256:<hex>"``."""
     return f"{DIGEST_ALGO}:{hex_digest}"

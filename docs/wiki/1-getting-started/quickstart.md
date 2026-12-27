@@ -173,5 +173,4 @@ provenance and not the signature. For the reason and the full recipes, see
 ## Got stuck?
 
 - Common issues + fixes: [`6-project/faq.md`](../6-project/faq.md)
-- Open a discussion: [github.com/Polycentric-Labs/evidentia/discussions](https://github.com/Polycentric-Labs/evidentia/discussions)
-- Report a bug: [github.com/Polycentric-Labs/evidentia/issues/new](https://github.com/Polycentric-Labs/evidentia/issues/new)
+- Ask a question or report a bug: [github.com/Polycentric-Labs/evidentia/issues/new/choose](https://github.com/Polycentric-Labs/evidentia/issues/new/choose)

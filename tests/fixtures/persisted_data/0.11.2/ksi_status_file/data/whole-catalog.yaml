@@ -1,0 +1,50 @@
+certification_package_overview_uri: https://example.com/fedramp/cpo.json
+document_version: 1.0.0
+source: Example team
+indicators:
+  KSI-CED-RAT: &entry {implementation: [Done.]}
+  KSI-CMT-LMC: *entry
+  KSI-CMT-RMV: *entry
+  KSI-CMT-RVP: *entry
+  KSI-CMT-VTD: *entry
+  KSI-CNA-DFP: *entry
+  KSI-CNA-EIS: *entry
+  KSI-CNA-IBP: *entry
+  KSI-CNA-MAT: *entry
+  KSI-CNA-OFA: *entry
+  KSI-CNA-RNT: *entry
+  KSI-CNA-RVP: *entry
+  KSI-CNA-ULN: *entry
+  KSI-IAM-AAM: *entry
+  KSI-IAM-APM: *entry
+  KSI-IAM-ELP: *entry
+  KSI-IAM-JIT: *entry
+  KSI-IAM-SNU: *entry
+  KSI-IAM-SUS: *entry
+  KSI-INR-AAR: *entry
+  KSI-INR-RIR: *entry
+  KSI-INR-RPI: *entry
+  KSI-MLA-ALA: *entry
+  KSI-MLA-EVC: *entry
+  KSI-MLA-LET: *entry
+  KSI-MLA-OSM: *entry
+  KSI-MLA-RVL: *entry
+  KSI-PIY-GIV: *entry
+  KSI-PIY-RES: *entry
+  KSI-PIY-RIS: *entry
+  KSI-PIY-RSD: *entry
+  KSI-PIY-RVD: *entry
+  KSI-RPL-ABO: *entry
+  KSI-RPL-ARP: *entry
+  KSI-RPL-RRO: *entry
+  KSI-RPL-TRC: *entry
+  KSI-SCR-MIT: *entry
+  KSI-SCR-MON: *entry
+  KSI-SVC-ACM: *entry
+  KSI-SVC-ASM: *entry
+  KSI-SVC-EIS: *entry
+  KSI-SVC-PRR: *entry
+  KSI-SVC-RUD: *entry
+  KSI-SVC-SIN: *entry
+  KSI-SVC-VCM: *entry
+  KSI-SVC-VRI: *entry

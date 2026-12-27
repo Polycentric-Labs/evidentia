@@ -12,7 +12,9 @@
  * Invocation:
  *   uv run playwright test --config tests/dast/playwright.config.ts
  *
- * Expects `evidentia serve` running on http://127.0.0.1:8000.
+ * Expects `evidentia serve --no-browser --loopback-role admin` running on
+ * http://127.0.0.1:8000. The default role of a local caller is editor, which
+ * cannot delete records or save the configuration.
  */
 
 import { defineConfig, devices } from '@playwright/test';

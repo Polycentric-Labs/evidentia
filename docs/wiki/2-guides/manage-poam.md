@@ -179,8 +179,13 @@ evidentia poam calendar --window-days=14
 
 Overdue milestones always appear regardless of the window; `--window-days`
 (default 7) controls the "due soon" look-ahead. Use `--today=YYYY-MM-DD` for
-deterministic snapshots in CI, and `--json` for machine-readable output. For
-recurring assessment and reporting cadences, see the
+deterministic snapshots in CI, and `--json` for machine-readable output.
+
+A CI step can branch on the exit code: 0 when no milestone is overdue, 3 when one
+is, 4 when a record in the store could not be read, and 5 when the store holds no
+milestone, so there was nothing to check.
+
+For recurring assessment and reporting cadences, see the
 [CONMON deployment](conmon-deployment.md) guide.
 
 ## Managing POA&M in the web console

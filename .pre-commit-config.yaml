@@ -38,6 +38,8 @@ repos:
         # `<br>`); keep markdown out of this hook.
         exclude: '\.md$'
       - id: end-of-file-fixer
+        # Recorded stores keep the bytes that a released version wrote.
+        exclude: '^tests/fixtures/persisted_data/[0-9]'
       - id: check-yaml
         args: ['--allow-multiple-documents']
         # The 82-catalog YAML files use anchors and aliases that
@@ -59,11 +61,12 @@ repos:
   # `ruff-pre-commit` ships both `ruff-check` (lint) and `ruff-format`
   # (format) hooks. They share the project's `[tool.ruff]` config in
   # the root pyproject.toml so editor + CI + hook all behave identically.
-  # Keep `rev` on the ruff version uv.lock pins (0.16.5 at the time of
-  # writing): formatter output changes between ruff releases, and a stale
-  # rev would undo the repo-wide format applied in the v0.13 cycle.
+  # Keep `rev` on the ruff version uv.lock pins: formatter output changes
+  # between ruff releases, and a stale rev would undo the repo-wide format
+  # applied in the v0.13 cycle. No bot moves the revs in this file. Review
+  # date: entry pre-commit-hooks in scripts/version_limits.yaml.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.5
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: ['--fix']

@@ -1,0 +1,11 @@
+tenants:
+  example-tenant:
+    identities:
+      editor@example.com: editor
+    default_role: reader
+  other-tenant:
+    identities:
+      admin@example.com: admin
+    default_role: deny
+default_tenant: example-tenant
+cross_tenant_admin_role: admin

@@ -1,0 +1,31 @@
+# Sample control inventory — replace with your organization's controls.
+# Each entry's `id` should match a control ID in one of the frameworks
+# you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
+#
+# Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
+organization: "Example Corp"
+controls:
+  - id: 3.1.1
+    title: "Limit System Access"
+    status: implemented
+    implementation_notes: "RBAC deployed; privileged access via jump host."
+
+  - id: 3.1.2
+    title: "Limit System Access to Authorized Transactions"
+    status: partially_implemented
+    implementation_notes: "Function-based access on engineering systems; finance systems pending migration."
+
+  - id: 3.3.1
+    title: "Create and Retain System Audit Logs"
+    status: implemented
+    implementation_notes: "CloudWatch + S3 retention 7 years."
+
+  - id: 3.4.1
+    title: "Establish and Maintain Baseline Configurations"
+    status: partially_implemented
+    implementation_notes: "AWS Config rules enforced in production; dev environments pending."
+
+  - id: 3.13.8
+    title: "Implement Cryptographic Mechanisms"
+    status: implemented
+    implementation_notes: "TLS 1.2+ everywhere; S3 SSE-KMS with customer-managed keys."

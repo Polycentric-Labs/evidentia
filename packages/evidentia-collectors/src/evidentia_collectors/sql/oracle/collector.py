@@ -13,6 +13,7 @@ surface walkthrough + credential handling.
 from __future__ import annotations
 
 import contextlib
+import re
 import urllib.parse
 from typing import Any
 
@@ -38,6 +39,8 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors.sql._settings import judge_settings
 from evidentia_collectors.sql.oracle.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -121,11 +124,11 @@ BLIND_SPOTS: list[dict[str, str]] = [
         "title": ("Native Network Encryption is configured per-server"),
         "description": (
             "sqlnet.encryption_server / encryption_client parameters "
-            "are set in sqlnet.ora at OS level — not always "
-            "queryable via V$PARAMETER. The collector best-effort "
-            "queries V$PARAMETER but operators with non-default "
-            "sqlnet.ora placement should provide out-of-band "
-            "evidence of in-transit encryption posture."
+            "are set in sqlnet.ora at OS level. V$PARAMETER lists "
+            "initialization parameters, so they normally do not "
+            "appear there, and the check is then not determined. "
+            "Operators should provide the server's sqlnet.ora as "
+            "out-of-band evidence of in-transit encryption posture."
         ),
     },
 ]
@@ -170,6 +173,7 @@ class OracleCollector:
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
         self._cached_user: str | None = None
+        self._record = RunRecord()
         self._cached_db: str | None = None
         self._cached_version: str | None = None
 
@@ -308,14 +312,16 @@ class OracleCollector:
                 cur.execute("SELECT COUNT(*) FROM session_roles WHERE role = 'DBA'")
                 row = cur.fetchone()
                 is_dba = bool((row[0] or 0) > 0) if row else False
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_roles: {e}")
                 is_dba = False
 
             try:
                 cur.execute("SELECT COUNT(*) FROM session_privs WHERE privilege = 'SYSDBA'")
                 row = cur.fetchone()
                 is_sysdba = bool((row[0] or 0) > 0) if row else False
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_privs: {e}")
                 is_sysdba = False
 
             any_table_grants: list[str] = []
@@ -327,7 +333,8 @@ class OracleCollector:
                     "'CREATE ANY TABLE', 'DROP ANY TABLE')"
                 )
                 any_table_grants = [str(r[0]) for r in cur.fetchall()]
-            except Exception:
+            except Exception as e:
+                self._record.error(f"write privilege: could not read session_privs: {e}")
                 any_table_grants = []
 
             return is_dba, is_sysdba, any_table_grants
@@ -354,6 +361,8 @@ class OracleCollector:
     ) -> tuple[list[SecurityFinding], CollectionManifest]:
         run_id = new_run_id()
         started_at = utc_now()
+        # The connection probe below records what it could not read.
+        record = self._record = RunRecord()
 
         try:
             probe = self.test_connection()
@@ -363,7 +372,6 @@ class OracleCollector:
             raise OracleConnectionError(f"Could not establish + probe Oracle connection: {e}") from e
 
         context = self._build_context(run_id)
-        errors: list[str] = []
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -402,7 +410,7 @@ class OracleCollector:
                 try:
                     findings.extend(sub_check(conn, context))
                 except OracleQueryError as e:
-                    errors.append(str(e))
+                    record.error(str(e))
                     _log.warning(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -410,7 +418,7 @@ class OracleCollector:
                         error={"type": "OracleQueryError", "message": str(e)},
                     )
                 except Exception as e:
-                    errors.append(f"{sub_check.__name__}: unexpected error: {e}")
+                    record.error(f"{sub_check.__name__}: unexpected error: {e}")
                     _log.error(
                         action=EventAction.COLLECT_FAILED,
                         outcome=EventOutcome.FAILURE,
@@ -420,13 +428,13 @@ class OracleCollector:
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE),
+                outcome=(EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE),
                 message=(f"Oracle collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
                 evidentia={
                     "findings_count": len(findings),
-                    "errors_count": len(errors),
+                    "errors_count": len(record.errors),
                 },
             )
 
@@ -450,9 +458,7 @@ class OracleCollector:
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -656,16 +662,23 @@ class OracleCollector:
         finally:
             cur.close()
 
+    def _has_unified_auditing(self) -> bool:
+        """Unified auditing exists from release 12 on. An unknown release counts as new enough."""
+        release = re.search(r"Release (\d+)", self._cached_version or "")
+        return release is None or int(release[1]) >= 12
+
     def _audit_log_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
         cur = conn.cursor()
         try:
-            unified_count = 0
-            try:
-                cur.execute("SELECT COUNT(*) FROM AUDIT_UNIFIED_ENABLED_POLICIES")
-                row = cur.fetchone()
-                unified_count = int(row[0]) if row else 0
-            except Exception:
-                unified_count = 0
+            unified_count: int | None = 0
+            if self._has_unified_auditing():
+                try:
+                    cur.execute("SELECT COUNT(*) FROM AUDIT_UNIFIED_ENABLED_POLICIES")
+                    row = cur.fetchone()
+                    unified_count = int(row[0]) if row else 0
+                except Exception as e:
+                    self._record.error(f"unified audit policies: could not read AUDIT_UNIFIED_ENABLED_POLICIES: {e}")
+                    unified_count = None
 
             audit_trail_param = ""
             try:
@@ -675,27 +688,36 @@ class OracleCollector:
             except Exception as e:
                 raise OracleQueryError(f"Could not query v$parameter audit_trail: {e}") from e
 
-            unified_active = unified_count > 0
+            unified_active = bool(unified_count)
             traditional_active = audit_trail_param.upper() not in {"NONE", "FALSE"}
             audit_active = unified_active or traditional_active
+            undetermined = unified_count is None and not audit_active
+            shown = "unknown" if unified_count is None else unified_count
             return [
                 SecurityFinding(
-                    title=(f"Oracle Audit: Unified={unified_count} policies, audit_trail={audit_trail_param}"),
+                    title=(f"Oracle Audit: Unified={shown} policies, audit_trail={audit_trail_param}"),
                     description=(
                         f"AUDIT_UNIFIED_ENABLED_POLICIES count = "
-                        f"{unified_count}; v$parameter.audit_trail = "
+                        f"{shown}; v$parameter.audit_trail = "
                         f"{audit_trail_param}. AU-2 Event Logging — "
                         "production deployments should enable Unified "
                         "Audit policies (12c+) or set audit_trail to "
                         "DB or OS. Mixed-mode deployments require "
                         "out-of-band reconciliation."
                     ),
-                    severity=(Severity.INFORMATIONAL if audit_active else Severity.HIGH),
+                    severity=(
+                        Severity.INFORMATIONAL if audit_active else Severity.LOW if undetermined else Severity.HIGH
+                    ),
                     status=(FindingStatus.RESOLVED if audit_active else FindingStatus.ACTIVE),
-                    # v0.10.0: audit-disabled fails the AU-2 check;
-                    # any active audit trail (Unified or Traditional)
-                    # passes.
-                    compliance_status=ComplianceStatus.PASS if audit_active else ComplianceStatus.FAIL,
+                    # Audit-disabled fails the AU-2 check; any active audit
+                    # trail (Unified or Traditional) passes.
+                    compliance_status=(
+                        ComplianceStatus.PASS
+                        if audit_active
+                        else ComplianceStatus.UNKNOWN
+                        if undetermined
+                        else ComplianceStatus.FAIL
+                    ),
                     source_system="oracle",
                     source_finding_id=f"audit-config:{self._cached_db}",
                     resource_type="Oracle::Database",
@@ -714,15 +736,19 @@ class OracleCollector:
     def _tde_encryption_findings(self, conn: Any, context: CollectionContext) -> list[SecurityFinding]:
         cur = conn.cursor()
         try:
-            wallet_status = ""
+            # A failed read says nothing about the wallet: Oracle answers
+            # ORA-00942 for a view that the login may not see, too.
+            wallet_status = "UNAVAILABLE"
+            wallet_read = False
             try:
                 cur.execute("SELECT status FROM v$encryption_wallet WHERE ROWNUM = 1")
                 row = cur.fetchone()
-                wallet_status = str(row[0] or "UNKNOWN") if row else "UNKNOWN"
-            except Exception:
-                # v$encryption_wallet requires Advanced Security Option;
-                # absence means unlicensed or feature-disabled
-                wallet_status = "UNAVAILABLE"
+                if row and row[0]:
+                    wallet_status, wallet_read = str(row[0]), True
+                else:
+                    self._record.error("encryption wallet: v$encryption_wallet returned no status")
+            except Exception as e:
+                self._record.error(f"encryption wallet: could not read v$encryption_wallet: {e}")
 
             encrypted_tablespaces = 0
             try:
@@ -733,24 +759,32 @@ class OracleCollector:
                 raise OracleQueryError(f"Could not query dba_tablespaces: {e}") from e
 
             tde_active = wallet_status.upper() == "OPEN" or encrypted_tablespaces > 0
+            # v0.10.0: TDE inactive fails the SC-28 check;
+            # an open wallet or encrypted tablespaces pass.
+            verdict = judge_settings(
+                ["TDE inactive"] if wallet_read and not tde_active else [],
+                [] if wallet_read or tde_active else ["v$encryption_wallet"],
+                severity=Severity.MEDIUM,
+            )
+            undetermined = verdict.compliance_status == ComplianceStatus.UNKNOWN
             return [
                 SecurityFinding(
-                    title=(f"Oracle TDE: wallet={wallet_status}, {encrypted_tablespaces} encrypted tablespaces"),
+                    title=(
+                        f"Oracle TDE: wallet={wallet_status}, {encrypted_tablespaces} encrypted tablespaces"
+                        + (", not determined" if undetermined else "")
+                    ),
                     description=(
                         f"v$encryption_wallet.status = {wallet_status}; "
                         f"{encrypted_tablespaces} tablespaces have "
                         "encrypted = 'YES'. SC-28 Protection of "
                         "Information at Rest — TDE requires Oracle "
                         "Advanced Security Option (separately "
-                        "licensed). UNAVAILABLE wallet status often "
-                        "indicates the option is unlicensed or "
-                        "the wallet is unconfigured."
+                        "licensed). UNAVAILABLE means that the wallet "
+                        "status could not be read."
                     ),
-                    severity=(Severity.INFORMATIONAL if tde_active else Severity.MEDIUM),
-                    status=(FindingStatus.RESOLVED if tde_active else FindingStatus.ACTIVE),
-                    # v0.10.0: TDE inactive fails the SC-28 check;
-                    # an open wallet or encrypted tablespaces pass.
-                    compliance_status=ComplianceStatus.PASS if tde_active else ComplianceStatus.FAIL,
+                    severity=verdict.severity,
+                    status=verdict.status,
+                    compliance_status=verdict.compliance_status,
                     source_system="oracle",
                     source_finding_id=f"tde-state:{self._cached_db}",
                     resource_type="Oracle::Database",
@@ -778,26 +812,56 @@ class OracleCollector:
             settings: dict[str, str] = {str(r[0]): str(r[1] or "") for r in rows}
             server_setting = settings.get("sqlnet.encryption_server", "").upper()
             encryption_required = server_setting in {"REQUIRED", "REQUESTED"}
+            if server_setting:
+                shown = f"V$PARAMETER shows sqlnet.encryption_server = {server_setting}. "
+            else:
+                # The normal case: the setting is in sqlnet.ora, and
+                # V$PARAMETER lists initialization parameters.
+                shown = (
+                    "V$PARAMETER was asked for sqlnet.encryption_server and "
+                    "does not show it. The setting is in sqlnet.ora on the "
+                    "database server, which this collector does not read. "
+                    "If it is not there either, the default is ACCEPTED: "
+                    "traffic is encrypted only when the client asks for it. "
+                )
+                self._record.warn(
+                    "network encryption: V$PARAMETER does not show sqlnet.encryption_server; "
+                    "the setting is in sqlnet.ora on the server, which this collector does not read"
+                )
             return [
                 SecurityFinding(
-                    title=(f"Oracle network encryption: sqlnet.encryption_server={server_setting or 'UNSET'}"),
+                    title=(
+                        f"Oracle network encryption: sqlnet.encryption_server={server_setting}"
+                        if server_setting
+                        else "Oracle network encryption: not determined"
+                    ),
                     description=(
-                        f"sqlnet.encryption_server = "
-                        f"{server_setting or 'UNSET (default REJECTED)'}. "
-                        "SC-12 Cryptographic Key Establishment — "
+                        shown + "SC-12 Cryptographic Key Establishment: "
                         "encryption_server should be REQUIRED for "
-                        "untrusted-network deployments. UNSET / "
-                        "REJECTED means clear-text traffic is "
-                        "permitted. See BLIND_SPOT "
+                        "untrusted-network deployments. ACCEPTED and "
+                        "REJECTED permit clear-text traffic. See "
+                        "BLIND_SPOT "
                         "EVIDENTIA-ORACLE-NETWORK-ENCRYPTION-CLIENT "
                         "for parameter-availability caveats."
                     ),
-                    severity=(Severity.INFORMATIONAL if encryption_required else Severity.MEDIUM),
+                    severity=(
+                        Severity.INFORMATIONAL
+                        if encryption_required
+                        else Severity.MEDIUM
+                        if server_setting
+                        else Severity.LOW
+                    ),
                     status=(FindingStatus.RESOLVED if encryption_required else FindingStatus.ACTIVE),
-                    # v0.10.0: cleartext network (encryption_server
-                    # UNSET/REJECTED) fails the SC-12 check; REQUIRED
-                    # or REQUESTED passes.
-                    compliance_status=ComplianceStatus.PASS if encryption_required else ComplianceStatus.FAIL,
+                    # A server that permits clear text (ACCEPTED or
+                    # REJECTED) fails the SC-12 check; REQUIRED or
+                    # REQUESTED passes.
+                    compliance_status=(
+                        ComplianceStatus.PASS
+                        if encryption_required
+                        else ComplianceStatus.FAIL
+                        if server_setting
+                        else ComplianceStatus.UNKNOWN
+                    ),
                     source_system="oracle",
                     source_finding_id=(f"network-encryption:{self._cached_db}"),
                     resource_type="Oracle::Database",

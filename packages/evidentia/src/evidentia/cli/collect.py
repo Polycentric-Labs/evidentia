@@ -1,19 +1,22 @@
-"""`evidentia collect` — evidence-collection CLI commands.
+"""`evidentia collect`: evidence-collection CLI commands.
 
-v0.5.0 ships two collectors:
+Most commands print a summary table and, with ``--output``, write a list of
+:class:`SecurityFinding` objects as JSON together with the run record of the
+same run (see ``_collection_io``). The other commands print or write a result
+document that contains its own record.
 
-- ``collect aws`` — AWS Config + Security Hub findings
-- ``collect github --repo owner/repo`` — branch protection + CODEOWNERS
-
-Each command writes a list of :class:`SecurityFinding` objects as JSON
-to ``--output`` (default: stdout) and prints a summary table.
+A run that finished but missed some of the requested evidence still writes its
+result, says on stderr what is missing, and exits 4. ``--allow-incomplete``
+turns only that 4 into 0. :class:`~evidentia_core.exit_codes.ExitCode` lists
+the other codes.
 
 Credentials:
 
-- **AWS**: standard boto3 chain — env vars, ``~/.aws/credentials``,
-  or instance profile.
+- **AWS**: the standard boto3 chain, that is env vars,
+  ``~/.aws/credentials`` or an instance profile.
 - **GitHub**: ``GITHUB_TOKEN`` env var (personal access token or
   workflow token). Public repos also work unauthenticated, rate-limited.
+- **The others**: environment variables, which each command's help names.
 """
 
 from __future__ import annotations
@@ -23,18 +26,36 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import TracebackType
-from typing import BinaryIO, Self
+from typing import TYPE_CHECKING, BinaryIO, Self
 
 import typer
+from evidentia_core.audit.provenance import CollectionManifest
+from evidentia_core.exit_codes import ExitCode
 from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.release_cadence._limits import _start_invocation
+from evidentia_core.schema_version import NewerFormatError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
+from evidentia.cli._collection_io import (
+    ALLOW_INCOMPLETE_OPTION,
+    OutputError,
+    exit_incomplete,
+    report_incomplete,
+    report_warnings,
+    say_incomplete,
+    say_raisable,
+    without_earlier_record,
+    write_findings,
+)
 from evidentia.cli._rbac import require_role_cli
+
+if TYPE_CHECKING:
+    from evidentia_collectors.entra_m365 import EntraM365CollectRequest, EntraM365CollectResult
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -62,9 +83,21 @@ SSRF_BLOCK_OPTION = typer.Option(
     ),
 )
 
+FINDINGS_OUTPUT_OPTION = typer.Option(
+    None,
+    "--output",
+    "-o",
+    help=(
+        "Where to write the findings JSON. The run record, which says whether the "
+        "run is complete, goes next to it with .manifest.json appended to the name. "
+        "Without this option only a summary is printed."
+    ),
+)
+
 
 @app.command("aws")
 def collect_aws(
+    ctx: typer.Context,
     region: str | None = typer.Option(
         None,
         "--region",
@@ -87,12 +120,14 @@ def collect_aws(
         "--include-security-hub/--no-security-hub",
         help="Pull Security Hub active findings.",
     ),
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
+    max_findings: int = typer.Option(
+        1000,
+        "--max-findings",
+        min=1,
+        help="Read at most this many Security Hub findings. Default: 1000. If there are more, the run is incomplete.",
     ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect evidence from AWS Config + Security Hub."""
     try:
@@ -115,15 +150,19 @@ def collect_aws(
         f"[dim]Collecting from account [bold]{identity['account']}[/bold] "
         f"in region [bold]{collector.region}[/bold]...[/dim]"
     )
-    findings = collector.collect_all(
+    findings, manifest = collector.collect_all_v2(
         include_config=include_config,
         include_security_hub=include_security_hub,
+        max_findings=max_findings,
     )
-    _write_findings(findings, output, title=f"AWS findings ({collector.region})")
+    _finish(
+        ctx, findings, manifest, output, title=f"AWS findings ({collector.region})", allow_incomplete=allow_incomplete
+    )
 
 
 @app.command("github")
 def collect_github(
+    ctx: typer.Context,
     repo: str = typer.Option(
         ...,
         "--repo",
@@ -144,12 +183,8 @@ def collect_github(
         help=("GitHub API base URL. Default https://api.github.com. Override for GitHub Enterprise."),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect evidence from a GitHub repository."""
     try:
@@ -177,16 +212,17 @@ def collect_github(
             base_url=base_url,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except (GitHubCollectorError, GitHubApiError) as e:
         console.print(f"[red]GitHub collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(findings, output, title=f"GitHub findings ({repo})")
+    _finish(ctx, findings, manifest, output, title=f"GitHub findings ({repo})", allow_incomplete=allow_incomplete)
 
 
 @app.command("okta")
 def collect_okta(
+    ctx: typer.Context,
     org_url: str = typer.Option(
         ...,
         "--org-url",
@@ -201,15 +237,21 @@ def collect_okta(
     max_users: int = typer.Option(
         10_000,
         "--max-users",
+        min=1,
         help=("Hard cap on user enumeration. Default: 10000. Increase only if your org is genuinely larger."),
     ),
-    block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
+    max_mfa_users: int | None = typer.Option(
         None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
+        "--max-mfa-users",
+        min=1,
+        help=(
+            "Check the MFA factors of at most this many active users. Each user takes one request. "
+            "Default: all of them. If there are more, the run is incomplete."
+        ),
     ),
+    block_private_ips: bool = SSRF_BLOCK_OPTION,
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect evidence from an Okta org (read-only).
 
@@ -236,18 +278,20 @@ def collect_okta(
             api_token=api_token,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
+            max_mfa_users=max_mfa_users,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except OktaCollectorError as e:
         console.print(f"[red]Okta collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(findings, output, title=f"Okta findings ({org_url})")
+    _finish(ctx, findings, manifest, output, title=f"Okta findings ({org_url})", allow_incomplete=allow_incomplete)
 
 
 @app.command("google-workspace")
 def collect_google_workspace(
+    ctx: typer.Context,
     token_env: str = typer.Option(
         "GOOGLE_WORKSPACE_ACCESS_TOKEN",
         "--token-env",
@@ -304,12 +348,8 @@ def collect_google_workspace(
         help="Google Workspace Admin SDK base URL. Override for testing.",
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect evidence from a Google Workspace tenant (read-only).
 
@@ -357,20 +397,24 @@ def collect_google_workspace(
             max_login_events=max_login_events,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except GoogleWorkspaceCollectorError as e:
         console.print(f"[red]Google Workspace collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
+    _finish(
+        ctx,
         findings,
+        manifest,
         output,
         title=f"Google Workspace findings ({customer})",
+        allow_incomplete=allow_incomplete,
     )
 
 
 @app.command("sql")
 def collect_sql(
+    ctx: typer.Context,
     adapter: str = typer.Option(
         ...,
         "--adapter",
@@ -398,12 +442,8 @@ def collect_sql(
         ),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a SQL database (read-only).
 
@@ -450,12 +490,19 @@ def collect_sql(
                 password=password,
                 block_private_ips=block_private_ips,
             ) as collector:
-                findings = collector.collect()
+                findings, manifest = collector.collect_v2()
         except PostgresCollectorError as e:
             console.print(f"[red]Postgres collection failed:[/red] {e}")
             raise typer.Exit(code=1) from e
 
-        _write_findings(findings, output, title=f"Postgres findings ({connection_uri})")
+        _finish(
+            ctx,
+            findings,
+            manifest,
+            output,
+            title=f"Postgres findings ({connection_uri})",
+            allow_incomplete=allow_incomplete,
+        )
         return
 
     if adapter == "mysql":
@@ -487,12 +534,19 @@ def collect_sql(
                 password=password,
                 block_private_ips=block_private_ips,
             ) as collector:
-                findings = collector.collect()
+                findings, manifest = collector.collect_v2()
         except MySQLCollectorError as e:
             console.print(f"[red]MySQL collection failed:[/red] {e}")
             raise typer.Exit(code=1) from e
 
-        _write_findings(findings, output, title=f"MySQL findings ({connection_uri})")
+        _finish(
+            ctx,
+            findings,
+            manifest,
+            output,
+            title=f"MySQL findings ({connection_uri})",
+            allow_incomplete=allow_incomplete,
+        )
         return
 
     if adapter == "sqlite":
@@ -515,12 +569,19 @@ def collect_sql(
                 database_path=connection_uri,
                 safe_root=safe_root,
             ) as collector:
-                findings = collector.collect()
+                findings, manifest = collector.collect_v2()
         except SQLiteCollectorError as e:
             console.print(f"[red]SQLite collection failed:[/red] {e}")
             raise typer.Exit(code=1) from e
 
-        _write_findings(findings, output, title=f"SQLite findings ({connection_uri})")
+        _finish(
+            ctx,
+            findings,
+            manifest,
+            output,
+            title=f"SQLite findings ({connection_uri})",
+            allow_incomplete=allow_incomplete,
+        )
         return
 
     if adapter == "mssql":
@@ -552,12 +613,19 @@ def collect_sql(
                 password=password,
                 block_private_ips=block_private_ips,
             ) as collector:
-                findings = collector.collect()
+                findings, manifest = collector.collect_v2()
         except MSSQLCollectorError as e:
             console.print(f"[red]MSSQL collection failed:[/red] {e}")
             raise typer.Exit(code=1) from e
 
-        _write_findings(findings, output, title=f"MSSQL findings ({connection_uri})")
+        _finish(
+            ctx,
+            findings,
+            manifest,
+            output,
+            title=f"MSSQL findings ({connection_uri})",
+            allow_incomplete=allow_incomplete,
+        )
         return
 
     if adapter == "oracle":
@@ -588,12 +656,19 @@ def collect_sql(
                 password=password,
                 block_private_ips=block_private_ips,
             ) as collector:
-                findings = collector.collect()
+                findings, manifest = collector.collect_v2()
         except OracleCollectorError as e:
             console.print(f"[red]Oracle collection failed:[/red] {e}")
             raise typer.Exit(code=1) from e
 
-        _write_findings(findings, output, title=f"Oracle findings ({connection_uri})")
+        _finish(
+            ctx,
+            findings,
+            manifest,
+            output,
+            title=f"Oracle findings ({connection_uri})",
+            allow_incomplete=allow_incomplete,
+        )
         return
 
     console.print(
@@ -606,6 +681,7 @@ def collect_sql(
 
 @app.command("databricks")
 def collect_databricks(
+    ctx: typer.Context,
     workspace_url: str = typer.Option(
         ...,
         "--workspace-url",
@@ -621,12 +697,8 @@ def collect_databricks(
         ),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a Databricks workspace (read-only).
 
@@ -671,20 +743,24 @@ def collect_databricks(
             host=workspace_url,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DatabricksCollectorError as e:
         console.print(f"[red]Databricks collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
+    _finish(
+        ctx,
         findings,
+        manifest,
         output,
         title=f"Databricks findings ({workspace_url})",
+        allow_incomplete=allow_incomplete,
     )
 
 
 @app.command("snowflake")
 def collect_snowflake(
+    ctx: typer.Context,
     account: str = typer.Option(
         ...,
         "--account",
@@ -748,13 +824,15 @@ def collect_snowflake(
         "--login-history-window-days",
         help=("How many days back to scan in LOGIN_HISTORY. Defaults to 90 (industry-standard window)."),
     ),
-    block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
+    login_history_max_rows: int = typer.Option(
+        10_000,
+        "--login-history-max-rows",
+        min=1,
+        help="Read at most this many LOGIN_HISTORY rows, newest first. Default: 10000.",
     ),
+    block_private_ips: bool = SSRF_BLOCK_OPTION,
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a Snowflake account (read-only).
 
@@ -833,22 +911,20 @@ def collect_snowflake(
             warehouse=warehouse,
             role=role,
             login_history_window_days=login_history_window_days,
+            login_history_max_rows=login_history_max_rows,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SnowflakeCollectorError as e:
         console.print(f"[red]Snowflake collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
-        findings,
-        output,
-        title=f"Snowflake findings ({account})",
-    )
+    _finish(ctx, findings, manifest, output, title=f"Snowflake findings ({account})", allow_incomplete=allow_incomplete)
 
 
 @app.command("vanta")
 def collect_vanta(
+    ctx: typer.Context,
     token_env: str = typer.Option(
         "VANTA_API_TOKEN",
         "--token-env",
@@ -875,12 +951,8 @@ def collect_vanta(
         help=("Hard cap on vendor enumeration. Default 2000 — covers typical orgs without unbounded pagination."),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a Vanta TPRM workspace (read-only).
 
@@ -944,20 +1016,17 @@ def collect_vanta(
             max_vendors=max_vendors,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except VantaCollectorError as e:
         console.print(f"[red]Vanta collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
-        findings,
-        output,
-        title=f"Vanta findings ({base_url})",
-    )
+    _finish(ctx, findings, manifest, output, title=f"Vanta findings ({base_url})", allow_incomplete=allow_incomplete)
 
 
 @app.command("drata")
 def collect_drata(
+    ctx: typer.Context,
     token_env: str = typer.Option(
         "DRATA_API_TOKEN",
         "--token-env",
@@ -981,12 +1050,8 @@ def collect_drata(
         help=("Hard cap on vendor enumeration. Default 2000 — covers typical orgs without unbounded pagination."),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a Drata workspace (read-only).
 
@@ -1039,20 +1104,17 @@ def collect_drata(
             max_vendors=max_vendors,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except DrataCollectorError as e:
         console.print(f"[red]Drata collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
-        findings,
-        output,
-        title=f"Drata findings ({base_url})",
-    )
+    _finish(ctx, findings, manifest, output, title=f"Drata findings ({base_url})", allow_incomplete=allow_incomplete)
 
 
 @app.command("bitsight")
 def collect_bitsight(
+    ctx: typer.Context,
     token_env: str = typer.Option(
         "BITSIGHT_API_TOKEN",
         "--token-env",
@@ -1087,12 +1149,8 @@ def collect_bitsight(
         ),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a BitSight portfolio (read-only).
 
@@ -1147,20 +1205,17 @@ def collect_bitsight(
             low_rating_threshold=rating_threshold,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except BitSightCollectorError as e:
         console.print(f"[red]BitSight collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
-        findings,
-        output,
-        title=f"BitSight findings ({base_url})",
-    )
+    _finish(ctx, findings, manifest, output, title=f"BitSight findings ({base_url})", allow_incomplete=allow_incomplete)
 
 
 @app.command("securityscorecard")
 def collect_securityscorecard(
+    ctx: typer.Context,
     portfolio_id: str | None = typer.Option(
         None,
         "--portfolio-id",
@@ -1203,12 +1258,8 @@ def collect_securityscorecard(
         ),
     ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the findings JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a SecurityScorecard portfolio (read-only).
 
@@ -1265,15 +1316,18 @@ def collect_securityscorecard(
             low_score_threshold=score_threshold,
             block_private_ips=block_private_ips,
         ) as collector:
-            findings = collector.collect()
+            findings, manifest = collector.collect_v2()
     except SecurityScorecardCollectorError as e:
         console.print(f"[red]SecurityScorecard collection failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(
+    _finish(
+        ctx,
         findings,
+        manifest,
         output,
         title=f"SecurityScorecard findings ({base_url})",
+        allow_incomplete=allow_incomplete,
     )
 
 
@@ -1295,7 +1349,7 @@ def collect_ocsf(
         None,
         "--output",
         "-o",
-        help="Where to write the converted SecurityFinding JSON. Default: stdout.",
+        help="Where to write the converted SecurityFinding JSON. Without this option only a summary is printed.",
     ),
     url_timeout: float = typer.Option(
         10.0,
@@ -1367,6 +1421,7 @@ def collect_ocsf(
 
 @app.command("nessus")
 def collect_nessus(
+    ctx: typer.Context,
     file: Path = typer.Option(
         ...,
         "--file",
@@ -1406,12 +1461,8 @@ def collect_nessus(
         min=0,
         help="Cap on plugin_output length embedded in each finding's raw_data. Default 4000.",
     ),
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the converted SecurityFinding JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Ingest a Nessus v2 (.nessus) XML scan export (v0.13 V13-05).
 
@@ -1456,7 +1507,7 @@ def collect_nessus(
         console.print(f"[red]Nessus ingestion failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(findings, output, title="Nessus scan")
+    _write_findings(findings, output, title="Nessus scan", manifest=manifest, options=_options(ctx))
 
     completeness = "complete" if manifest.is_complete else "incomplete"
     if save_evidence_flag:
@@ -1475,9 +1526,13 @@ def collect_nessus(
     else:
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
 
+    if not manifest.is_complete:
+        exit_incomplete(allow_incomplete)
+
 
 @app.command("greenbone")
 def collect_greenbone(
+    ctx: typer.Context,
     file: Path = typer.Option(
         ...,
         "--file",
@@ -1517,12 +1572,8 @@ def collect_greenbone(
         min=0,
         help="Cap on each finding's description length. Default 4000.",
     ),
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        "-o",
-        help="Where to write the converted SecurityFinding JSON. Default: stdout.",
-    ),
+    output: Path | None = FINDINGS_OUTPUT_OPTION,
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Ingest a Greenbone Community Edition GMP report XML export (v0.13 V13-05).
 
@@ -1569,7 +1620,7 @@ def collect_greenbone(
         console.print(f"[red]Greenbone ingestion failed:[/red] {e}")
         raise typer.Exit(code=1) from e
 
-    _write_findings(findings, output, title="Greenbone scan")
+    _write_findings(findings, output, title="Greenbone scan", manifest=manifest, options=_options(ctx))
 
     completeness = "complete" if manifest.is_complete else "incomplete"
     if save_evidence_flag:
@@ -1587,6 +1638,9 @@ def collect_greenbone(
         )
     else:
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
+
+    if not manifest.is_complete:
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("convert")
@@ -1658,7 +1712,12 @@ def collect_convert(
 
     payload = json.dumps(ocsf_bundle, indent=2, default=str)
     if output is not None:
-        output.write_text(payload, encoding="utf-8")
+        try:
+            # Converted in place, these are still the findings that the run record next to them describes.
+            write_findings(output, payload, None, keep_record=output.exists() and output.samefile(input_path))
+        except (OSError, OutputError) as exc:
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
+            raise typer.Exit(ExitCode.ERROR) from exc
         console.print(f"[green]Wrote {len(ocsf_bundle)} OCSF Compliance Finding(s) to[/green] {output}")
     else:
         console.print(payload)
@@ -1689,28 +1748,69 @@ def collect_convert(
 # ── rendering ────────────────────────────────────────────────────────────
 
 
+def _finish(
+    ctx: typer.Context,
+    findings: Iterable[SecurityFinding],
+    manifest: CollectionManifest,
+    output: Path | None,
+    *,
+    title: str,
+    allow_incomplete: bool,
+) -> None:
+    """Write and summarize what a run collected, and exit 4 if it missed something."""
+    _write_findings(findings, output, title=title, manifest=manifest, options=_options(ctx))
+    if not manifest.is_complete:
+        exit_incomplete(allow_incomplete)
+
+
+def _options(ctx: typer.Context) -> dict[str, str]:
+    """Map each parameter of the running command to its option, such as max_users to --max-users.
+
+    A limit is left out when it already has the highest value that its option
+    accepts, because nobody can raise it.
+    """
+    options = {}
+    for parameter in ctx.command.params:
+        highest = getattr(parameter.type, "max", None)
+        if parameter.name and (highest is None or ctx.params.get(parameter.name) != highest):
+            options[parameter.name] = parameter.opts[0]
+    return options
+
+
 def _write_findings(
     findings: Iterable[SecurityFinding],
     output: Path | None,
     *,
     title: str,
+    manifest: CollectionManifest | None = None,
+    options: Mapping[str, str] | None = None,
 ) -> None:
     findings_list = list(findings)
     payload = [f.model_dump(mode="json") for f in findings_list]
 
-    if output is not None:
-        try:
-            output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        except OSError as exc:
-            # A directory, a missing parent or a device name: one line, exit 1
-            # (v0.13.0 review, probe finding D4).
-            console.print(f"[red]Error:[/red] could not write findings to {output}: {exc.__class__.__name__}")
-            raise typer.Exit(code=1) from exc
-        console.print(f"[green]Wrote {len(findings_list)} findings to[/green] {output}")
-    elif not findings_list:
-        console.print("[yellow]No findings.[/yellow]")
+    try:
+        if output is not None:
+            record = write_findings(output, json.dumps(payload, indent=2), manifest)
+            console.print(f"[green]Wrote {len(findings_list)} findings to[/green] {escape(str(output))}")
+            if record is not None:
+                console.print(f"[green]Wrote the run record to[/green] {escape(str(record))}")
+            elif manifest is not None:
+                typer.echo(f"No run record was written, because {output} is not a regular file.", err=True)
+        elif not findings_list:
+            console.print("[yellow]No findings.[/yellow]")
 
-    _render_summary(findings_list, title=title)
+        _render_summary(findings_list, title=title)
+    except OutputError as exc:
+        # A directory, a missing parent or a full disk: one line, exit 1
+        # (v0.13.0 review, probe finding D4).
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        raise typer.Exit(ExitCode.ERROR) from exc
+    finally:
+        # Also after a failed write, when nothing on disk holds the warnings and the reasons.
+        if manifest is not None:
+            report_warnings(manifest, options or {})
+            if not manifest.is_complete:
+                report_incomplete(manifest, options or {})
 
 
 def _render_summary(findings: list[SecurityFinding], *, title: str) -> None:
@@ -1830,7 +1930,8 @@ class _EntraOutput:
             current = self.output.stat()
             if (current.st_dev, current.st_ino) == self.source_identity:
                 raise _EntraInputFailure("input_output_alias")
-        os.replace(self.temporary, self.output)
+        with without_earlier_record(self.output):
+            os.replace(self.temporary, self.output)
         self.temporary = None
 
     def __exit__(
@@ -1860,6 +1961,21 @@ def _entra_integer(value: str) -> int:
     return int(value)
 
 
+def _entra_raisable(request: EntraM365CollectRequest, result: EntraM365CollectResult) -> list[str]:
+    """Return the options whose limit stopped the run and can still be raised."""
+    from evidentia_collectors.entra_m365._contracts import RUN_ITEM_LIMIT
+
+    met = {diagnostic.code for capability in result.capabilities for diagnostic in capability.diagnostics}
+    # The fixed limit of a whole run leaves the same code as --max-items, and no option raises that one.
+    run_limit_met = sum(capability.scanned for capability in result.capabilities) >= RUN_ITEM_LIMIT
+    options = []
+    if "item_limit" in met and request.max_items < 10_000 and not run_limit_met:
+        options.append("--max-items")
+    if "page_limit" in met and request.max_pages < 100:
+        options.append("--max-pages")
+    return options
+
+
 @app.command("entra-m365")
 @require_role_cli("read")
 def entra_m365(
@@ -1881,6 +1997,7 @@ def entra_m365(
     output: Path | None = typer.Option(
         None, "--output", "-o", help="Atomically write full result JSON; omitted means stdout."
     ),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect Entra/M365 observations with explicit completeness and provenance.
 
@@ -1933,6 +2050,8 @@ def entra_m365(
             )
             content = (result.model_dump_json(indent=2, warnings="error") + "\n").encode("utf-8")
             destination.publish(content)
+    except NewerFormatError:
+        raise
     except (_EntraInputFailure, EntraM365InputError):
         typer.echo("Invalid Entra/M365 collection input.", err=True)
         raise typer.Exit(2) from None
@@ -1940,8 +2059,10 @@ def entra_m365(
         typer.echo("Entra/M365 collection or result output failed.", err=True)
         raise typer.Exit(1) from None
     if result.status != "complete":
-        typer.echo("Collection incomplete; inspect capability diagnostics in the result.", err=True)
-        raise typer.Exit(1)
+        say_incomplete("; ".join(result.manifest.errors))
+        say_raisable(_entra_raisable(request, result))
+        typer.echo("Inspect the capability diagnostics in the result.", err=True)
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("retention")
@@ -1956,6 +2077,7 @@ def collect_retention(
     output: str | None = typer.Option(
         None, "--output", metavar="PATH", help="Atomically write full result JSON; omitted means stdout."
     ),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Read retention configuration for explicitly selected storage resources.
 
@@ -2031,8 +2153,9 @@ def collect_retention(
         typer.echo("Storage retention collection or result output failed.", err=True)
         raise typer.Exit(1) from None
     if result.status != "complete":
-        typer.echo("Collection incomplete; inspect resource and component diagnostics in the result.", err=True)
-        raise typer.Exit(1)
+        say_incomplete("; ".join(result.manifest.errors))
+        typer.echo("Inspect the resource and component diagnostics in the result.", err=True)
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("enterprise-retention")
@@ -2047,6 +2170,7 @@ def collect_enterprise_retention(
     output: str | None = typer.Option(
         None, "--output", metavar="PATH", help="Atomically write full result JSON; omitted means stdout."
     ),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Read configuration for explicitly selected enterprise resources.
 
@@ -2096,6 +2220,8 @@ def collect_enterprise_retention(
         profile_file = os.environ.get("EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE")
         registry = load_profile_registry(Path(profile_file)) if profile_file else ProfileRegistry()
         profile = authorize_cli_profile(registry, provider=request.root.provider, alias=request.root.profile_alias)
+    except NewerFormatError:
+        raise
     except ProfileUnavailable:
         typer.echo("The selected collection profile is unavailable.", err=True)
         raise typer.Exit(77) from None
@@ -2134,8 +2260,11 @@ def collect_enterprise_retention(
         typer.echo("Enterprise retention collection or result output failed.", err=True)
         raise typer.Exit(1) from None
     if result.root.status != "complete":
-        typer.echo("Collection incomplete; inspect resource and source-read diagnostics in the result.", err=True)
-        raise typer.Exit(1)
+        diagnosed = (result.root, *result.root.resources, *result.root.source_reads)
+        codes = dict.fromkeys(diagnostic.code for item in diagnosed for diagnostic in item.diagnostics)
+        say_incomplete("; ".join(codes) or result.root.status)
+        typer.echo("Inspect the resource and source-read diagnostics in the result.", err=True)
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("registry")
@@ -2153,12 +2282,16 @@ def collect_registry(
     output: str | None = typer.Option(
         None, "--output", metavar="PATH", help="Atomically write full result JSON; omitted means stdout."
     ),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Look up one selected public registry identity with explicit source limits.
 
     The request selects a typed target. Credentials are configured separately;
     snapshots are dated and SSL Labs remains live-disabled. No request can
     change transport, trust, source paths or collection bounds.
+
+    Exit 4 means that the result does not settle the lookup: it is partial,
+    unavailable, ambiguous, stale, or of unknown freshness.
     """
     try:
         from evidentia_collectors.registries import RegistryCollector, RegistryInputError, RegistryLookupResult
@@ -2203,13 +2336,19 @@ def collect_registry(
     except Exception:
         typer.echo("Registry collection or result output failed.", err=True)
         raise typer.Exit(1) from None
-    if (
-        result.freshness not in {"current_observation", "dated_snapshot"}
-        or result.collection_status != "complete"
-        or result.lookup_outcome not in {"found", "not_found"}
-    ):
+    unsettled = [
+        f"{name}:{value}"
+        for name, value, settled in (
+            ("lookup_outcome", result.lookup_outcome, {"found", "not_found"}),
+            ("collection_status", result.collection_status, {"complete"}),
+            ("freshness", result.freshness, {"current_observation", "dated_snapshot"}),
+        )
+        if value not in settled
+    ]
+    if unsettled:
+        say_incomplete("; ".join([*unsettled, *result.manifest.errors]))
         typer.echo("Inspect the result's outcome, collection scope, freshness and diagnostics.", err=True)
-        raise typer.Exit(1)
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("incident-clock")
@@ -2233,6 +2372,7 @@ def collect_incident_clock(
     output: str | None = typer.Option(
         None, "--output", metavar="PATH", help="Atomically write full result JSON; omitted means stdout."
     ),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Observe one authorized incident workflow and its exact elapsed time.
 
@@ -2300,6 +2440,8 @@ def collect_incident_clock(
         profile_source = read_profile_file(Path(location))
         store = ProfileStore(parse_strict_json(profile_source.content, max_bytes=PROFILE_BYTE_LIMIT))
         selection = authorize_cli_selection(store, selected)
+    except NewerFormatError:
+        raise
     except Exception:
         typer.echo("The selected collection profile is unavailable.", err=True)
         raise typer.Exit(77) from None
@@ -2324,8 +2466,9 @@ def collect_incident_clock(
         typer.echo("Incident clock collection or result output failed.", err=True)
         raise typer.Exit(1) from None
     if not complete:
+        say_incomplete("; ".join(observed.manifest.errors))
         typer.echo("Inspect the result's source completeness and diagnostics.", err=True)
-        raise typer.Exit(1)
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("scap")
@@ -2349,14 +2492,19 @@ def collect_scap(
         None, "--output", metavar="PATH", help="Write prepared JSON to a local file; omitted means stdout."
     ),
     output_view: str = typer.Option("result", "--output-view", help="Output result or artifact JSON."),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
-    """Import one local SCAP results document with explicit profile selection."""
+    """Import one local SCAP results document with explicit profile selection.
+
+    An assessment without a single evaluated outcome is published too, but the
+    command then exits 4, or 0 with --allow-incomplete.
+    """
     try:
         from ._scap_io import run_scap
     except Exception:
         typer.echo("SCAP collection could not be loaded.", err=True)
         raise typer.Exit(1) from None
-    run_scap(
+    missing = run_scap(
         source=source,
         source_profile=source_profile,
         assessment_index=assessment_index,
@@ -2366,6 +2514,9 @@ def collect_scap(
         output=output,
         output_view=output_view,
     )
+    if missing:
+        say_incomplete("; ".join(missing))
+        exit_incomplete(allow_incomplete)
 
 
 @app.command("release-cadence")
@@ -2376,6 +2527,7 @@ def collect_release_cadence(
     channel: str = typer.Option(..., "--channel", help="full_releases or all_published."),
     persist: bool = typer.Option(False, "--persist", help="Explicitly save verified local release records."),
     evidence_store: Path | None = typer.Option(None, "--evidence-store", help="Operator-owned local evidence base."),
+    allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Observe upstream releases; publication is not evidence of patch installation."""
     try:
@@ -2395,4 +2547,5 @@ def collect_release_cadence(
         channel=channel,
         persist=persist,
         evidence_store=evidence_store,
+        allow_incomplete=allow_incomplete,
     )

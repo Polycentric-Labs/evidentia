@@ -33,18 +33,18 @@ architectural patterns — observed in peer projects and emerging standards
 | Surface | Detail |
 |---|---|
 | **OSCAL 1.2.1** | First-class emit: catalog, profile, assessment-results, POA&M, CONMON state. Import: catalog, profile, component-definition (ingest-only). SCR notification is RFC-0007 flat JSON, not an OSCAL model |
-| **Supply chain** | CycloneDX 1.7 SBOM; Sigstore/Rekor + PEP 740 attestations; cosign-signed container; SLSA L3 build provenance |
-| **MCP server** | 14 tools (`list_frameworks`, `get_control`, `gap_analyze`, `gap_diff`, `gap_analyze_sarif`, `collect_ocsf`, `tprm_vendor_list`, `poam_list`, `verify_signed_artifact`, `conmon_list_cadences`, `conmon_next_due`, `conmon_check_state`, `conmon_health`, `conmon_series`); stdio / SSE / HTTP transports; per-tool CIMD scope enforcement; `SignedToolOutput` envelope |
+| **Supply chain** | CycloneDX 1.7 SBOM; Sigstore/Rekor + PEP 740 attestations; cosign-signed container; SLSA build provenance (Build Level 2) |
+| **MCP server** | 15 tools (`list_frameworks`, `get_control`, `get_catalog_native`, `gap_analyze`, `gap_diff`, `gap_analyze_sarif`, `collect_ocsf`, `tprm_vendor_list`, `poam_list`, `verify_signed_artifact`, `conmon_list_cadences`, `conmon_next_due`, `conmon_check_state`, `conmon_health`, `conmon_series`); stdio / SSE / HTTP transports; per-tool CIMD scope enforcement; `SignedToolOutput` envelope |
 | **REST API** | FastAPI; `/api/poam/*`, `/api/conmon/*`, `/api/gaps`, `/api/metrics`; auth middleware |
 | **CI** | Bundled composite GitHub Action (`gap-analysis`) |
-| **Evidence collectors** | 15 total — AWS (Config / Security Hub / IAM Access Analyzer), GitHub, Okta, Google Workspace, 5 SQL databases, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard (ServiceNow's collect side rides the output integration) |
+| **Evidence collectors** | 19 total: AWS (Config / Security Hub / IAM Access Analyzer), GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL databases, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard (apart from the incident clocks, ServiceNow's collect side rides the output integration) |
 | **Output integrations** | Jira, ServiceNow, Tableau, Power BI |
 
 **The structural observation.** Each collector today emits a
 framework-shaped finding. That couples collector count to framework
 count and is the root cause of the integration-breadth gap that
 [positioning-and-value.md](positioning-and-value.md) §6.3.2 honest-gap #3
-surfaces (15 evidence collectors vs. Vanta's 375+). §4.1 below is the
+surfaces (19 evidence collectors vs. Vanta's 375+). §4.1 below is the
 structural fix — and every other integration in §3 gets cheaper once it
 is in place.
 
@@ -185,7 +185,7 @@ That makes it **complementary to Evidentia, not competitive** — they are
 adjacent layers. The opportunity:
 
 - **Publish a thin Evidentia MCP connector/plugin into the
-  `grc-engineering-suite` marketplace.** Evidentia's MCP server (14 tools,
+  `grc-engineering-suite` marketplace.** Evidentia's MCP server (15 tools,
   signed output) is exactly the deterministic backend that toolkit's
   personas lack. This reaches a growing, well-aligned audience through a
   zero-setup distribution channel (`/plugin install`) that Evidentia
@@ -336,9 +336,9 @@ alignment self-assessment**
 ([`SECURE-BY-DESIGN-PLEDGE.md`](SECURE-BY-DESIGN-PLEDGE.md) — a
 voluntary alignment statement, explicitly **not a signatory claim**) —
 the first OSS project to publish a per-goal SbD alignment
-self-attestation. Formal Pledge signing is planned at the v1.0
-launch. Cross-stream signal: also closes 4 of the 8 templates in
-skill v5.1's "compliance closure bundle".
+self-attestation. The project has not signed the Pledge, and signing
+it is not a condition for v1.0. Cross-stream signal: also closes 4 of
+the 8 templates in skill v5.1's "compliance closure bundle".
 
 ### 8.5 SLSA Verification Summary Attestation (VSA) emit
 
@@ -358,8 +358,8 @@ expectation.
 | Artifact | First-mover scope | Phase | Ships |
 |---|---|---|---|
 | OSPS Baseline OSCAL conversion + upstream PR | First OSCAL conversion of the OpenSSF OSPS Baseline | v0.10.5 P2 | OSCAL catalog + profile in `marketplace/oscal/` |
-| OSPS-CONFORMANCE.md + CI gate | First OSS project to publish a self-conformance statement against OSPS Baseline | v0.10.5 P3 | `docs/OSPS-CONFORMANCE.md` + `.github/workflows/osps-conformance.yml` |
-| CISA SbD Pledge alignment self-attestation | First OSS project to publish a per-goal SbD Pledge alignment self-attestation (a voluntary alignment statement, not a signatory claim; formal signing planned at v1.0) | v0.10.5 P4 | `docs/SECURE-BY-DESIGN-PLEDGE.md` |
+| OSPS-CONFORMANCE.md + CI gate | First OSS project to publish a self-conformance statement against OSPS Baseline | v0.10.5 P3 | `docs/OSPS-CONFORMANCE.md` + `.github/workflows/verify-osps-conformance.yml` |
+| CISA SbD Pledge alignment self-attestation | First OSS project to publish a per-goal SbD Pledge alignment self-attestation (a voluntary alignment statement, not a signatory claim) | v0.10.5 P4 | `docs/SECURE-BY-DESIGN-PLEDGE.md` |
 | OpenVEX emit | Would be the first OSS GRC engine to emit OpenVEX 0.2.0 (planned; roadmap-tracked, not yet scheduled) | planned | `evidentia vex publish --rekor` CLI verb (planned) |
 | FedRAMP CR26 SDR / KSI emit | **First production-grade OSS emitter** — and first from any established tool — of the CR26 Security Decision Record `keySecurityIndicators` block per the official 2026-06-24 schemas. Caveats stated: `Palladium-Innovations/fedramp-cr26-oscal` (CC0, experimental) emits draft CR26-from-OSCAL; `kenithphilip/FedPy` (2026-05-28) is an evidence *collector* for KSIs (Ed25519-signed evidence, OSCAL output), not an SDR *emitter*; RegScale (Excel exports + KSI→OSCAL pipeline) and Paramify (YAML + unofficial OSCAL) ship adjacent KSI tooling without official-schema conformance | v0.11 Wave 2 (SHIPPED) | `evidentia conmon ksi` CLI verb |
 | OMB M-25-21 minimum-practice tracking | First structured tracking of the memo's seven §4(b) minimum practices with **CAIO waiver objects carrying the annual re-certification + 30-day OMB-report clocks** — structure the federal AI Use Case Inventory lacks entirely. (Scope note: the inventory itself carries 9 per-practice status fields to Evidentia's 7-practice model — the first-mover claim is the waiver-clock structure, never field count) | v0.11 Wave 2 (SHIPPED) | `evidentia ai-gov set-practice` CLI verb + API mirror |

@@ -2,6 +2,8 @@
 
 Assembles :class:`SecurityFinding` instances from three observations:
 branch protection, CODEOWNERS presence, and repository visibility.
+Branch protection means both kinds that GitHub has: the rules of the branch
+itself, and the rulesets that apply to it.
 
 v0.7.0 enterprise-grade refactor:
 
@@ -17,6 +19,7 @@ v0.7.0 enterprise-grade refactor:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from evidentia_core.audit import (
@@ -43,7 +46,10 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
+from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors.github._branch_rules import parameters, required_checks
 from evidentia_collectors.github.client import (
+    REPOSITORY_NAME,
     GitHubApiError,
     GitHubClient,
 )
@@ -51,6 +57,9 @@ from evidentia_collectors.github.client import (
 _log = get_logger("evidentia.collectors.github")
 
 COLLECTOR_ID = "github-repo-scan"
+
+# The types of ruleset rules that one of the checks below reads.
+_JUDGED_RULES = {"pull_request", "required_status_checks", "workflows"}
 
 
 def _mapping(
@@ -199,6 +208,8 @@ class GitHubCollector:
     ) -> None:
         if not owner or not repo:
             raise GitHubCollectorError("GitHubCollector requires non-empty owner + repo.")
+        if not re.fullmatch(REPOSITORY_NAME, owner) or not re.fullmatch(REPOSITORY_NAME, repo):
+            raise GitHubCollectorError(f"{owner + '/' + repo!r} is not a repository name that GitHub allows.")
         self.owner = owner
         self.repo = repo
         # SECURE-BY-DEFAULT (threat-model T2): the default api.github.com
@@ -267,7 +278,7 @@ class GitHubCollector:
         started_at = utc_now()
         context = self._build_context(run_id)
 
-        errors: list[str] = []
+        record = RunRecord()
         findings: list[SecurityFinding] = []
 
         with _log.scope(
@@ -304,12 +315,13 @@ class GitHubCollector:
                 raise GitHubCollectorError(f"Could not read repo {self.slug}: {e}") from e
 
             findings.extend(self._visibility_finding(repo_meta, context))
-            findings.extend(self._branch_protection_findings(repo_meta, context))
-            findings.extend(self._codeowners_finding(context))
+            branch_findings, branches_read = self._branch_protection_findings(repo_meta, context, record)
+            findings.extend(branch_findings)
+            findings.extend(self._codeowners_finding(context, record))
 
             _log.info(
                 action=EventAction.COLLECT_COMPLETED,
-                outcome=EventOutcome.SUCCESS if not errors else EventOutcome.FAILURE,
+                outcome=EventOutcome.SUCCESS if record.is_complete else EventOutcome.FAILURE,
                 message=(f"GitHub collection completed: {len(findings)} findings"),
                 category=[EventCategory.CONFIGURATION],
                 types=[EventType.END],
@@ -333,15 +345,13 @@ class GitHubCollector:
                 ),
                 CoverageCount(
                     resource_type="github-branch-protection",
-                    scanned=1,
-                    matched_filter=1,
-                    collected=sum(1 for f in findings if f.resource_type == "GitHub::Branch"),
+                    scanned=branches_read,
+                    matched_filter=branches_read,
+                    collected=len(branch_findings),
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason="; ".join(errors) if errors else None,
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
         return findings, manifest
 
@@ -396,12 +406,15 @@ class GitHubCollector:
         ]
 
     def _branch_protection_findings(
-        self, repo_meta: dict[str, Any], context: CollectionContext
-    ) -> list[SecurityFinding]:
+        self, repo_meta: dict[str, Any], context: CollectionContext, record: RunRecord
+    ) -> tuple[list[SecurityFinding], int]:
+        """Judge the default branch, and return the findings and how many branches could be read."""
         default_branch = str(repo_meta.get("default_branch") or "main")
         try:
             protection = self._client.get_branch_protection(self.owner, self.repo, default_branch)
+            rules = self._client.get_branch_rules(self.owner, self.repo, default_branch)
         except GitHubApiError as e:
+            record.error(f"branch protection: {e}")
             return [
                 SecurityFinding(
                     title=f"Could not read branch protection for {self.slug}@{default_branch}",
@@ -418,16 +431,16 @@ class GitHubCollector:
                     control_mappings=_BRANCH_READ_ERROR_MAPPINGS,
                     collection_context=context,
                 )
-            ]
+            ], 0
 
-        if protection is None:
+        if protection is None and not rules:
             return [
                 SecurityFinding(
                     title=(f"Default branch {default_branch!r} in {self.slug} has no branch protection"),
                     description=(
-                        "Branch protection is not enabled on the default "
-                        "branch. Anyone with write access can push directly "
-                        "bypassing PR review."
+                        "Neither a branch protection rule nor an active "
+                        "ruleset applies to the default branch. Anyone with "
+                        "write access can push directly, bypassing PR review."
                     ),
                     severity=Severity.HIGH,
                     status=FindingStatus.ACTIVE,
@@ -441,12 +454,18 @@ class GitHubCollector:
                     control_mappings=_BRANCH_UNPROTECTED_MAPPINGS,
                     collection_context=context,
                 )
-            ]
+            ], 1
 
         findings: list[SecurityFinding] = []
+        if rules:
+            record.warn("rulesets: who may bypass them is not read")
+        if others := sorted({str(rule.get("type")) for rule in rules} - _JUDGED_RULES):
+            record.warn(f"rulesets: this collector does not judge rules of the type {', '.join(others)}")
 
-        pr_review = protection.get("required_pull_request_reviews") or {}
-        reviewers = int(pr_review.get("required_approving_review_count", 0))
+        # GitHub applies every rule that matches the branch, so the strictest one counts.
+        pr_review = (protection or {}).get("required_pull_request_reviews") or {}
+        review_rules = parameters(rules, "pull_request")
+        reviewers = max(int(rule.get("required_approving_review_count") or 0) for rule in [pr_review, *review_rules])
         findings.append(
             _finding(
                 slug=self.slug,
@@ -465,12 +484,13 @@ class GitHubCollector:
                 compliance_status=ComplianceStatus.PASS if reviewers > 0 else ComplianceStatus.FAIL,
                 control_mappings=_PR_REVIEW_MAPPINGS,
                 collection_context=context,
-                raw=pr_review,
+                raw=_with_rulesets(pr_review, review_rules),
             )
         )
 
-        status_checks = protection.get("required_status_checks") or {}
-        contexts = status_checks.get("contexts") or []
+        status_checks = (protection or {}).get("required_status_checks") or {}
+        check_rules = [*parameters(rules, "required_status_checks"), *parameters(rules, "workflows")]
+        contexts = required_checks(protection, rules)
         findings.append(
             _finding(
                 slug=self.slug,
@@ -489,38 +509,69 @@ class GitHubCollector:
                 compliance_status=ComplianceStatus.PASS if contexts else ComplianceStatus.FAIL,
                 control_mappings=_STATUS_CHECK_MAPPINGS,
                 collection_context=context,
-                raw=status_checks,
+                raw=_with_rulesets(status_checks, check_rules),
             )
         )
 
-        enforce_admins = bool((protection.get("enforce_admins") or {}).get("enabled", False))
-        findings.append(
-            _finding(
-                slug=self.slug,
-                branch=default_branch,
-                rule="enforce_admins",
-                title="Admin bypass " + ("disabled" if enforce_admins else "allowed") + f" on {default_branch!r}",
-                description=(
+        if protection is not None:
+            enforce_admins = bool((protection.get("enforce_admins") or {}).get("enabled", False))
+            state = "disabled" if enforce_admins else "allowed"
+            if rules:
+                # Every ruleset has its own bypass list, and this setting does not reach it.
+                title = f"Admin bypass of the branch protection rule {state} on {default_branch!r}"
+                description = f"Admins {'cannot' if enforce_admins else 'can'} bypass the branch protection rule."
+            else:
+                title = f"Admin bypass {state} on {default_branch!r}"
+                description = (
                     "Admins cannot bypass branch protection."
                     if enforce_admins
                     else "Admins can bypass branch protection rules."
-                ),
-                severity=Severity.INFORMATIONAL if enforce_admins else Severity.MEDIUM,
-                status=FindingStatus.RESOLVED if enforce_admins else FindingStatus.ACTIVE,
-                compliance_status=ComplianceStatus.PASS if enforce_admins else ComplianceStatus.FAIL,
-                control_mappings=_ENFORCE_ADMINS_MAPPINGS,
-                collection_context=context,
-                raw={"enforce_admins": enforce_admins},
+                )
+            findings.append(
+                _finding(
+                    slug=self.slug,
+                    branch=default_branch,
+                    rule="enforce_admins",
+                    title=title,
+                    description=description,
+                    severity=Severity.INFORMATIONAL if enforce_admins else Severity.MEDIUM,
+                    status=FindingStatus.RESOLVED if enforce_admins else FindingStatus.ACTIVE,
+                    compliance_status=ComplianceStatus.PASS if enforce_admins else ComplianceStatus.FAIL,
+                    control_mappings=_ENFORCE_ADMINS_MAPPINGS,
+                    collection_context=context,
+                    raw={"enforce_admins": enforce_admins},
+                )
             )
-        )
 
-        return findings
+        if rules:
+            findings.append(
+                _finding(
+                    slug=self.slug,
+                    branch=default_branch,
+                    rule="ruleset_bypass",
+                    title=f"Who may bypass the rulesets on {default_branch!r} is not known",
+                    description=(
+                        "GitHub shows the bypass list of a ruleset only to a token that may edit "
+                        "the ruleset, so the collector does not read it."
+                    ),
+                    severity=Severity.LOW,
+                    status=FindingStatus.ACTIVE,
+                    compliance_status=ComplianceStatus.UNKNOWN,
+                    control_mappings=_ENFORCE_ADMINS_MAPPINGS,
+                    collection_context=context,
+                    raw={"ruleset_ids": sorted({rule["ruleset_id"] for rule in rules if "ruleset_id" in rule})},
+                )
+            )
 
-    def _codeowners_finding(self, context: CollectionContext) -> list[SecurityFinding]:
+        return findings, 1
+
+    def _codeowners_finding(self, context: CollectionContext, record: RunRecord) -> list[SecurityFinding]:
+        unread: list[str] = []
         for path in (".github/CODEOWNERS", "docs/CODEOWNERS", "CODEOWNERS"):
             try:
                 content = self._client.get_contents(self.owner, self.repo, path)
-            except GitHubApiError:
+            except GitHubApiError as e:
+                unread.append(f"{path} ({e})")
                 continue
             if content is not None:
                 return [
@@ -541,6 +592,24 @@ class GitHubCollector:
                         raw_data={"path": path},
                     )
                 ]
+        if unread:
+            reason = f"could not read {', '.join(unread)}"
+            record.error(f"CODEOWNERS: {reason}")
+            return [
+                SecurityFinding(
+                    title=f"Could not tell whether {self.slug} has a CODEOWNERS file",
+                    description=f"No CODEOWNERS file was found, and the collector {reason}.",
+                    severity=Severity.LOW,
+                    status=FindingStatus.ACTIVE,
+                    compliance_status=ComplianceStatus.UNKNOWN,
+                    source_system="github",
+                    source_finding_id=f"{self.slug}:codeowners-error",
+                    resource_type="GitHub::Repository",
+                    resource_id=self.slug,
+                    control_mappings=_CODEOWNERS_MAPPINGS,
+                    collection_context=context,
+                )
+            ]
         return [
             SecurityFinding(
                 title=f"CODEOWNERS missing in {self.slug}",
@@ -558,6 +627,10 @@ class GitHubCollector:
                 collection_context=context,
             )
         ]
+
+
+def _with_rulesets(classic: dict[str, Any], rulesets: list[dict[str, Any]]) -> dict[str, Any]:
+    return {**classic, "rulesets": rulesets} if rulesets else classic
 
 
 def _finding(

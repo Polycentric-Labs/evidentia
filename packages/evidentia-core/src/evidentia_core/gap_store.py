@@ -16,8 +16,10 @@ catalog directory (``evidentia_core.catalogs.user_dir``):
 Override with the ``EVIDENTIA_GAP_STORE_DIR`` environment variable
 or a ``gap_store_dir`` argument to ``save_report`` / ``load_latest_report``.
 
-File naming: ``<sha256-16hex>.json``, where the hash is computed from
-``(inventory_source_file or organization) + '|' + sorted_frameworks_csv``.
+File naming: ``<sha256-16hex>.json``. The hash covers the path of the
+inventory and the frameworks. An inventory without a file counts by its
+organization and its system name, and one from the body of a request also by
+the SHA-256 of its text.
 This lets multiple concurrent projects coexist (different inventories +
 frameworks produce different hashes) while still letting `risk generate`
 pick the newest matching report.
@@ -26,8 +28,10 @@ pick the newest matching report.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +39,8 @@ from pathlib import Path
 from platformdirs import user_data_dir
 
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.schema_version import refuse_to_replace_newer
+from evidentia_core.security.atomic_write import atomic_write_text
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -46,6 +52,10 @@ GAP_STORE_ENV_VAR = "EVIDENTIA_GAP_STORE_DIR"
 
 REPORT_KEY_HEX_CHARS = frozenset("0123456789abcdef")
 REPORT_KEY_LENGTH = 16
+
+# The server reads and saves reports in several threads, and Windows does not replace a file
+# that is open. Whoever opens a file of the store holds this lock until it is closed.
+store_lock = threading.RLock()
 
 
 class InvalidReportKeyError(ValueError):
@@ -143,14 +153,26 @@ def get_gap_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", "Evidentia")) / "gap_store"
 
 
-def _compute_key(inventory_source: str | None, organization: str, frameworks: list[str]) -> str:
+def _compute_key(
+    inventory_source: str | None,
+    organization: str,
+    frameworks: list[str],
+    system_name: str | None = None,
+    inventory_sha256: str | None = None,
+) -> str:
     """Compute a stable 16-hex-char key for a (inventory, frameworks) pair.
 
     Uses ``inventory_source`` (absolute file path) when available since
     that's the most-specific identifier a user can have. Falls back to
-    ``organization`` for in-memory inventories with no source file.
+    ``organization`` for inventories with no source file, together with
+    ``system_name`` and ``inventory_sha256`` if the report has them: two
+    systems of one organization are two inventories, and so are two versions
+    of an uploaded one.
     """
     basis = inventory_source or organization
+    if not inventory_source and (system_name or inventory_sha256):
+        # As JSON, because a "|" between the names would make a system look like a framework.
+        basis = json.dumps([organization, system_name or None, inventory_sha256])
     seed = f"{basis}|{'|'.join(sorted(frameworks))}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
 
@@ -173,9 +195,13 @@ def save_report(
         report.inventory_source,
         report.organization,
         report.frameworks_analyzed,
+        report.system_name,
+        report.inventory_sha256,
     )
     out_path = store / f"{key}.json"
-    out_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    with store_lock:
+        refuse_to_replace_newer(out_path)
+        atomic_write_text(out_path, report.model_dump_json(indent=2))
     logger.debug("Saved gap report: %s", out_path)
     return out_path
 
@@ -192,13 +218,14 @@ def load_latest_report(
     if not store.exists():
         return None
 
-    reports = sorted(store.glob("*.json"), key=lambda p: p.stat().st_mtime)
-    if not reports:
-        return None
+    with store_lock:
+        reports = sorted(store.glob("*.json"), key=lambda p: p.stat().st_mtime)
+        if not reports:
+            return None
 
-    latest = reports[-1]
-    logger.debug("Loading latest gap report: %s", latest)
-    return GapAnalysisReport.model_validate_json(latest.read_text(encoding="utf-8"))
+        latest = reports[-1]
+        logger.debug("Loading latest gap report: %s", latest)
+        return GapAnalysisReport.model_validate_json(latest.read_text(encoding="utf-8"))
 
 
 def list_reports(
@@ -208,7 +235,8 @@ def list_reports(
     store = get_gap_store_dir(gap_store_dir)
     if not store.exists():
         return []
-    return sorted(store.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    with store_lock:
+        return sorted(store.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 def load_report_by_key(
@@ -232,9 +260,10 @@ def load_report_by_key(
     store = get_gap_store_dir(gap_store_dir)
     candidate = store / f"{key}.json"
     path = validate_within(candidate, store)
-    if not path.is_file():
-        return None
-    return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
+    with store_lock:
+        if not path.is_file():
+            return None
+        return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 __all__ = [

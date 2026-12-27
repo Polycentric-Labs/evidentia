@@ -1,0 +1,21 @@
+{
+  "id": "c6caeec6-18f6-4f76-bfb6-3ee6ad91dacf",
+  "name": "Example Model 6",
+  "purpose": "An invented model.",
+  "methodology": "hybrid",
+  "vendor_or_internal": "vendor",
+  "vendor_id": "example-vendor",
+  "tier": "tier_3",
+  "owner": "owner@example.com",
+  "inputs": [],
+  "outputs": [],
+  "last_validation_date": null,
+  "validation_findings": [],
+  "next_validation_due": null,
+  "retirement_plan": null,
+  "notes": null,
+  "evidence_refs": [],
+  "created_at": "2026-08-17T12:00:20.123456Z",
+  "updated_at": "2026-08-17T12:00:22.123456Z",
+  "evidentia_version": "0.13.3"
+}

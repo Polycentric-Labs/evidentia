@@ -1,0 +1,7 @@
+organization: Example Corp
+system_name: "Pr\xFCfsystem"
+frameworks:
+- example-baseline
+llm:
+  model: example-model
+  temperature: 0.25

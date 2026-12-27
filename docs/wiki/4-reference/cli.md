@@ -273,7 +273,9 @@ Collect evidence from AWS Config + Security Hub.
 | `--profile, -p` | Optional AWS profile from ~/.aws/credentials. |
 | `--include-config, --no-config` | Pull AWS Config non-compliant rule evaluations. |
 | `--include-security-hub, --no-security-hub` | Pull Security Hub active findings. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--max-findings` | Read at most this many Security Hub findings. Default: 1000. If there are more, the run is incomplete. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect bitsight`
 
@@ -286,7 +288,8 @@ Collect compliance evidence from a BitSight portfolio (read-only).
 | `--max-companies` | Hard cap on portfolio enumeration. Default 2000 — covers typical portfolios. |
 | `--rating-threshold` | BitSight rating below which to emit a low-rating finding. Default 700 (BitSight's 'Basic' boundary between B and C grades). Range 250-900. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect convert`
 
@@ -306,7 +309,8 @@ Collect compliance evidence from a Databricks workspace (read-only).
 | --- | --- |
 | `--workspace-url, -w` | Databricks workspace URL. Example: https://my-workspace.cloud.databricks.com. Auth is delegated to the Databricks SDK's unified-auth resolver — set DATABRICKS_TOKEN env var (PAT) OR configure Azure AD / AWS IAM / OAuth M2M / .databrickscfg. The collector NEVER accepts a token via CLI flag per the secret-handling protocol. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect drata`
 
@@ -318,7 +322,8 @@ Collect compliance evidence from a Drata workspace (read-only).
 | `--base-url` | Drata Public API base URL. Override for staging / dev tenants. |
 | `--max-vendors` | Hard cap on vendor enumeration. Default 2000 — covers typical orgs without unbounded pagination. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect enterprise-retention`
 
@@ -328,6 +333,7 @@ Read configuration for explicitly selected enterprise resources.
 | --- | --- |
 | `--request-file` | Named regular JSON request file, at most 65536 bytes; stdin is not accepted. |
 | `--output` | Atomically write full result JSON; omitted means stdout. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect entra-m365`
 
@@ -343,6 +349,7 @@ Collect Entra/M365 observations with explicit completeness and provenance.
 | `--dlp-export` | Local UTF-8 JSON export, at most 4 MiB. |
 | `--dlp-format` | evidentia-dlp-v1 or scubagear-provider-v1. |
 | `--output, -o` | Atomically write full result JSON; omitted means stdout. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect github`
 
@@ -354,7 +361,8 @@ Collect evidence from a GitHub repository.
 | `--token` | GitHub personal access token. Defaults to $GITHUB_TOKEN. Required for private repos and higher rate limits. |
 | `--base-url` | GitHub API base URL. Default https://api.github.com. Override for GitHub Enterprise. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect google-workspace`
 
@@ -370,7 +378,8 @@ Collect evidence from a Google Workspace tenant (read-only).
 | `--max-login-events` | Hard cap on Reports API login-event enumeration. Default 10000. |
 | `--base-url` | Google Workspace Admin SDK base URL. Override for testing. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect greenbone`
 
@@ -383,7 +392,8 @@ Ingest a Greenbone Community Edition GMP report XML export (v0.13 V13-05).
 | `--evidence-store` | Evidence store root directory override. Defaults to EVIDENTIA_EVIDENCE_STORE_DIR, else the platform user-data directory (evidentia_core.evidence_store.get_evidence_store_dir). |
 | `--save-evidence, --no-save-evidence` | Persist the scan-report evidence artifact. Default True. |
 | `--description-max-chars` | Cap on each finding's description length. Default 4000. |
-| `--output, -o` | Where to write the converted SecurityFinding JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect incident-clock`
 
@@ -395,6 +405,7 @@ Observe one authorized incident workflow and its exact elapsed time.
 | `--request-file` | Named regular JSON request file, at most 16384 bytes; stdin is not accepted. |
 | `--profiles-file` | Trusted local profile store; otherwise use EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE. |
 | `--output` | Atomically write full result JSON; omitted means stdout. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect nessus`
 
@@ -407,7 +418,8 @@ Ingest a Nessus v2 (.nessus) XML scan export (v0.13 V13-05).
 | `--evidence-store` | Evidence store root directory override. Defaults to EVIDENTIA_EVIDENCE_STORE_DIR, else the platform user-data directory (evidentia_core.evidence_store.get_evidence_store_dir). |
 | `--save-evidence, --no-save-evidence` | Persist the scan-report evidence artifact. Default True. |
 | `--plugin-output-max-chars` | Cap on plugin_output length embedded in each finding's raw_data. Default 4000. |
-| `--output, -o` | Where to write the converted SecurityFinding JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect ocsf`
 
@@ -416,7 +428,7 @@ Ingest OCSF Compliance / Detection Finding JSON (v0.10.1).
 | Flag / argument | Description |
 | --- | --- |
 | `--input, -i` | OCSF JSON source — path to a local file OR an https:// URL. Accepts either a single OCSF finding or a JSON list. |
-| `--output, -o` | Where to write the converted SecurityFinding JSON. Default: stdout. |
+| `--output, -o` | Where to write the converted SecurityFinding JSON. Without this option only a summary is printed. |
 | `--url-timeout` | HTTP connect/read timeout in seconds (URL mode only). Default 10s. |
 | `--url-max-bytes` | HTTP response body cap in bytes (URL mode only). Default 50 MB. |
 | `--block-private-ips, --allow-private-ips` | (URL mode only, v0.10.2 F-V101-L1 close-out) Reject URLs that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
@@ -430,8 +442,10 @@ Collect evidence from an Okta org (read-only).
 | `--org-url, -u` | Okta org URL (e.g., https://your-org.okta.com). |
 | `--inactive-threshold-days` | Days since last login that mark an ACTIVE user as inactive. Default: 90 (per AC-2(3)). |
 | `--max-users` | Hard cap on user enumeration. Default: 10000. Increase only if your org is genuinely larger. |
+| `--max-mfa-users` | Check the MFA factors of at most this many active users. Each user takes one request. Default: all of them. If there are more, the run is incomplete. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect registry`
 
@@ -442,6 +456,7 @@ Look up one selected public registry identity with explicit source limits.
 | `--registry` | Registry selector; must match the request file. |
 | `--request-file` | Named regular JSON request file, at most 65536 bytes; stdin is not accepted. |
 | `--output` | Atomically write full result JSON; omitted means stdout. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect release-cadence`
 
@@ -454,6 +469,7 @@ Observe upstream releases; publication is not evidence of patch installation.
 | `--channel` | full_releases or all_published. |
 | `--persist` | Explicitly save verified local release records. |
 | `--evidence-store` | Operator-owned local evidence base. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect retention`
 
@@ -463,6 +479,7 @@ Read retention configuration for explicitly selected storage resources.
 | --- | --- |
 | `--request-file` | Named regular JSON request file, at most 65536 bytes; stdin is not accepted. |
 | `--output` | Atomically write full result JSON; omitted means stdout. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect scap`
 
@@ -478,6 +495,7 @@ Import one local SCAP results document with explicit profile selection.
 | `--asserted-by` | Caller label required with a completion assertion. |
 | `--output` | Write prepared JSON to a local file; omitted means stdout. |
 | `--output-view` | Output result or artifact JSON. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect securityscorecard`
 
@@ -491,7 +509,8 @@ Collect compliance evidence from a SecurityScorecard portfolio (read-only).
 | `--max-companies` | Hard cap on portfolio enumeration. Default 2000 — covers typical portfolios. |
 | `--score-threshold` | SSC score below which to emit a low-score finding. Default 70 (boundary between C and D grades). Range 0-100. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect snowflake`
 
@@ -506,8 +525,10 @@ Collect compliance evidence from a Snowflake account (read-only).
 | `--warehouse, -w` | Optional warehouse name. Audit principals SHOULD use a dedicated low-cost warehouse (e.g. EVIDENTIA_AUDIT_WH XS auto-suspend 60s). |
 | `--role, -r` | Optional role name. Defaults to the user's default role. |
 | `--login-history-window-days` | How many days back to scan in LOGIN_HISTORY. Defaults to 90 (industry-standard window). |
+| `--login-history-max-rows` | Read at most this many LOGIN_HISTORY rows, newest first. Default: 10000. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect sql`
 
@@ -519,7 +540,8 @@ Collect compliance evidence from a SQL database (read-only).
 | `--connection-uri, -u` | Database connection URI WITHOUT embedded password. Example: postgres://reader@db.example.com/app?sslmode=require. Pass the password via the --password-env env var. |
 | `--password-env` | Environment variable containing the DB password. Default: EVIDENTIA_POSTGRES_PASSWORD. The collector refuses to read the password from a CLI flag per the secret-handling protocol. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ### `evidentia collect vanta`
 
@@ -531,7 +553,8 @@ Collect compliance evidence from a Vanta TPRM workspace (read-only).
 | `--base-url` | Vanta Public API base URL. Override for staging / dev tenants. |
 | `--max-vendors` | Hard cap on vendor enumeration. Default 2000 — covers typical orgs without unbounded pagination. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
-| `--output, -o` | Where to write the findings JSON. Default: stdout. |
+| `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
 
 ## `evidentia conmon`
 
@@ -543,8 +566,8 @@ Report due-soon + overdue cycles from a tracked-state YAML.
 
 | Flag / argument | Description |
 | --- | --- |
-| `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates per cycle. Canonical flag (v0.9.6 P1.4 normalized name; matches `conmon watch`, `conmon health`, and `conmon mark-completed`). Unknown slugs are warned (not errored). |
-| `--last-completed-file` | DEPRECATED v0.9.6: use --state-file. This name is retained for a 6-month deprecation window; removal target = v1.0. Emits a DeprecationWarning when set. |
+| `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates per cycle. Canonical flag (v0.9.6 P1.4 normalized name; matches `conmon watch`, `conmon health`, and `conmon mark-completed`). Unknown slugs are warned about and not checked. |
+| `--last-completed-file` | DEPRECATED since v0.9.6: use --state-file. The old name works until v1.0, which removes it. Emits a DeprecationWarning when set. |
 | `--today` | Override 'today' for deterministic CLI snapshots (YYYY-MM-DD). Production operators omit this flag. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
 | `--json` | Emit JSON instead of human-readable tables. |
@@ -643,7 +666,7 @@ Assert the cadence evidence series for SLUG over a window.
 | `--lookback-days` | Look-back window in days, used to fill any bound --since / --until don't supply. Default 365. |
 | `--tolerance-days` | Grace period (days) added to the cadence's interval before a spacing counts as a gap. Omit for the cadence-appropriate default (evidentia_core.conmon.series.default_tolerance_days). |
 | `--json` | Emit machine-readable JSON instead of rich tables. |
-| `--emit-findings` | Write a JSON array to this path holding the SecurityFinding a gapped or insufficient series produces (evidentia_core.conmon.series.series_to_finding), or an empty array for a continuous series. |
+| `--emit-findings` | Write a JSON array to this path holding the SecurityFinding of a series that is gapped, insufficient, or continuous without all of its evidence, because a record could not be read (evidentia_core.conmon.series.series_to_finding). The array is empty for every other continuous series. |
 
 ### `evidentia conmon watch`
 
@@ -694,7 +717,7 @@ Run the DFAH harness against the live RiskStatementGenerator.
 | `--gap-id` | Run determinism check against a single gap by ID (otherwise all gaps). |
 | `--limit, -n` | Maximum number of gaps to process (post --gap-id filter). |
 | `--samples-per-prompt` | Number of generation calls per gap. Each call is a live LLM round-trip; 5×N gaps × per-call latency = the wall-clock cost. Operators tune for their LLM provider rate-limits + token budget. |
-| `--fail-on-determinism-rate-below` | Exit 1 if the overall determinism rate falls below this threshold. Default 0.95 per arXiv 2601.15322 DFAH guidance. |
+| `--fail-on-determinism-rate-below` | Exit 3 if the overall determinism rate falls below this threshold. Default 0.95 per arXiv 2601.15322 DFAH guidance. |
 | `--output, -o` | Write the EvalResult JSON to this path. When omitted, only the summary line goes to stdout. |
 | `--model, -m` | LiteLLM model identifier passed through to RiskStatementGenerator. Defaults to whatever the EVIDENTIA_LLM_MODEL env var or evidentia.yaml specifies. |
 | `--temperature` | Sampling temperature. 0.0 maximises determinism; the harness will report violations if the LLM provider is non-deterministic at this temperature. |
@@ -713,7 +736,7 @@ Run the harness against a built-in deterministic stub.
 | Flag / argument | Description |
 | --- | --- |
 | `--samples-per-prompt, -n` | Number of generation calls per prompt for the determinism check. |
-| `--fail-on-determinism-rate-below` | Exit 1 if the overall determinism rate falls below this threshold. Default 0.95 (per arXiv 2601.15322 DFAH guidance). |
+| `--fail-on-determinism-rate-below` | Exit 3 if the overall determinism rate falls below this threshold. Default 0.95 (per arXiv 2601.15322 DFAH guidance). |
 | `--output, -o` | Write the full :class:`EvalResult` JSON to this path. When omitted, only the summary line goes to stdout. |
 | `--sign, --no-sign` | v0.8.2 P3.2: produce a Sigstore bundle alongside the JSON output (audit-grade evidence). Default: auto-detect — sign in CI release context (GITHUB_ACTIONS=true with an OIDC token available), skip otherwise. Requires --output to be set; explicit --sign without --output is a no-op. |
 
@@ -815,7 +838,9 @@ Run gap analysis against one or more frameworks.
 | `--min-efficiency-frameworks` | Minimum frameworks for an efficiency opportunity. |
 | `--organization, -O` | Override the organization name in the loaded inventory. Useful for CSV inputs (which have no org field) or when the inventory file's org name doesn't match the report recipient. |
 | `--system-name` | Override the system / product name in the loaded inventory. Surfaces in report headers alongside the organization name. |
-| `--findings` | Optional collector findings JSON (v0.7.0). When supplied with --format oscal-ar, each finding is embedded in the AR's back-matter with a SHA-256 digest and cross-referenced from observations sharing a control ID. Produce with `evidentia collect aws --output ...` or `evidentia collect github ...`. |
+| `--findings` | Optional collector findings JSON (v0.7.0). When supplied with --format oscal-ar, each finding is embedded in the AR's back-matter with a SHA-256 digest and cross-referenced from observations sharing a control ID. Produce with `evidentia collect aws --output ...` or `evidentia collect github ...`. The run record next to the file (FINDINGS.json.manifest.json) is read too. |
+| `--collection-manifest` | Run record (collection manifest) of a collection run whose findings are embedded, or of a run that has none. Repeat it for several runs. Only valid with --format oscal-ar. The report then states whether its evidence is complete, and the command exits 4 when it is not. |
+| `--allow-incomplete` | Exit 0 instead of 4 when some of the embedded evidence is missing. The report still says what is missing and why. |
 | `--vendor-inventory` | Optional TPRM vendor inventory JSON (v0.7.9 P0.5). When supplied with --format oscal-ar, each vendor is added to the AR's metadata.parties[] (standard OSCAL discovery) AND back-matter.resources[] (tamper-evident vendor record with SHA-256 hash). Produce with `evidentia tprm vendor list --json > vendors.json`. |
 | `--sign-with-gpg` | Optional GPG key ID (v0.7.0). When supplied with --format oscal-ar, the exported JSON is signed with a detached ASCII-armored signature written to <output>.asc. Verify with `evidentia oscal verify <output> --require-signature`. |
 | `--sign-with-sigstore` | Optional Sigstore/Rekor signing (v0.7.0). When supplied with --format oscal-ar, the exported JSON is keyless-signed via Fulcio + Rekor using the workflow's ambient OIDC identity (GitHub Actions, Google Workload Identity, AWS, etc.). Bundle written to <output>.sigstore.json by default. Coexists with --sign-with-gpg for defence-in-depth. Refused in air-gap mode (use GPG instead). Requires the [sigstore] extra: `pip install 'evidentia-core[sigstore]'`. |
@@ -831,7 +856,7 @@ Compare two gap-analysis snapshots.
 | --- | --- |
 | `--base, -b` | Base gap report JSON (the 'before' state). If omitted with --head also omitted, auto-picks the two most recent reports from the gap store. |
 | `--head, -H` | Head gap report JSON (the 'after' state). |
-| `--fail-on-regression` | Exit with code 1 if new gaps were opened or severities increased. Use this in CI to fail PR checks on compliance regressions. |
+| `--fail-on-regression` | Exit with code 3 if new gaps were opened or severities increased, and with code 4 if the head report leaves out a framework of the base report. Use this in CI to fail PR checks on compliance regressions. |
 | `--format` | Output format: console (Rich tables, default), json (machine-readable), markdown (PR-comment friendly), github (Actions workflow annotations). |
 | `--output, -o` | Write diff to this file instead of stdout. |
 
@@ -1150,7 +1175,7 @@ Run the MCP server (blocks until the client disconnects).
 | `--transport, -t` | Transport selection. ``stdio`` (default) is the canonical MCP transport — used by Claude Desktop, Claude Code, etc. ``sse`` (server-sent events) and ``http`` (streamable-http) are the non-local transports for browser-based agents and remote MCP clients (v0.8.1 P3.1). |
 | `--host` | Bind address for HTTP / SSE transports. Default ``127.0.0.1`` (loopback only). Use ``0.0.0.0`` to bind all interfaces. Requires an authenticated reverse proxy; set --allow-root to bound file-path tool inputs. |
 | `--port, -p` | Bind port for HTTP / SSE transports. Default 8765 (arbitrary unprivileged port; chosen to avoid collisions with `evidentia serve`'s default 8000). |
-| `--stdio, --no-stdio` | v0.8.0 backward-compat flag. ``--no-stdio`` errors out with a hint to use ``--transport`` instead. Will be removed in v1.0. |
+| `--stdio, --no-stdio` | Kept for scripts from v0.8.0; ``--transport`` replaces it. ``--stdio`` changes nothing. ``--no-stdio`` exits with code 2 unless ``--transport`` selects ``sse`` or ``http``. |
 | `--allow-root` | Bound directory for file-path tool inputs (v0.8.2 F-V81-S1). When set, ``gap_analyze`` + ``gap_diff`` validate their path inputs against this root via ``evidentia_core.security.paths.validate_within``. Out-of-root paths return an MCP tool error with generic SDK text. Strongly RECOMMENDED for non-loopback HTTP / SSE deployments. When unset, file-path tools accept any path the server's UID can read (preserves v0.8.1 behavior; appropriate for stdio + loopback HTTP/SSE). |
 | `--cimd-registry` | v0.8.5 P4: path to a CIMD (Client ID Metadata Document) registry JSON file. When set, the server loads + attaches the registry; per-client scope-gating logic (v0.8.6 P1) consults it via ``server.evidentia_cimd``. Pair with ``--default-client-id`` for stdio. Optional. See ``evidentia_mcp.cimd`` for the file format. |
 | `--default-client-id` | Fallback client_id when request metadata is missing, null or an empty string. A request _meta.client_id takes precedence on every transport, including stdio. Malformed non-string identities are denied. Use a slug in the CIMD registry. CIMD is a scope policy, not authentication; network callers need transport authentication bound to their permitted identity. |
@@ -1263,21 +1288,21 @@ OSCAL integrity + signature tooling (v0.7.0).
 
 ### `evidentia oscal verify`
 
-Verify digests + optional GPG and/or Sigstore signatures of an OSCAL AR document.
+Verify the digests and the GPG, Sigstore or DSSE signatures of an OSCAL document.
 
 | Flag / argument | Description |
 | --- | --- |
 | `PATH` | — |
-| `--require-signature` | Fail verification if no detached GPG signature is found next to the AR file. Default behaviour is opportunistic — verify the sig if present, pass on digests alone if absent. |
+| `--require-signature` | Fail unless at least one signature (GPG, Sigstore or DSSE) was checked and is valid. By default signatures are checked when they are present, and an unsigned document whose digests match passes. |
 | `--signature` | Custom signature file path. Defaults to <path>.asc next to the AR file. |
 | `--gnupghome` | Override GNUPGHOME for signature verification. Useful when verifying against a specific keyring rather than the operator's default ~/.gnupg. |
 | `--check-sigstore, --no-check-sigstore` | Verify a Sigstore bundle (<path>.sigstore.json) if present. Default True. Use --no-check-sigstore to skip Sigstore checks entirely (e.g., for air-gap-only verification). |
 | `--sigstore-bundle` | Custom Sigstore bundle path. Defaults to <path>.sigstore.json next to the AR file. |
 | `--verify-key` | PEM public key (Ed25519 or RSA) pinning the expected DSSE signer. Required to verify a <path>.dsse.json envelope; without it a present envelope fails closed. |
 | `--dsse-bundle` | Custom DSSE envelope path. Defaults to <path>.dsse.json. |
-| `--expected-identity` | Expected Sigstore signer identity (email or OIDC subject). When omitted along with --expected-issuer, the verifier accepts ANY signer (UnsafeNoOp policy) and emits a warning. Both-or-neither with --expected-issuer (cosign model); supplying exactly one fails verification. Production audit pipelines should always set both. |
+| `--expected-identity` | Expected Sigstore signer identity (email or OIDC subject). When omitted along with --expected-issuer, the verifier accepts ANY signer (UnsafeNoOp policy) and emits a warning. Both-or-neither with --expected-issuer (cosign model); supplying exactly one is a usage error. Production audit pipelines should always set both. |
 | `--expected-issuer` | Expected Sigstore identity issuer URL (e.g., 'https://token.actions.githubusercontent.com' for GitHub Actions OIDC). Both-or-neither with --expected-identity (cosign model). |
-| `--json` | Emit the verification report as machine-readable JSON to stdout. Exit code reflects overall pass/fail regardless of output mode. |
+| `--json` | Emit the verification report as machine-readable JSON to stdout. The exit code is the same in both output modes. |
 
 ## `evidentia poam`
 
@@ -1485,13 +1510,14 @@ Start the Evidentia web UI (REST API + React SPA).
 
 | Flag / argument | Description |
 | --- | --- |
-| `--host` | Host to bind the web UI to. Default 127.0.0.1 (localhost-only). Binding to 0.0.0.0 exposes the UI on your network; the API has no auth gating unless you set --auth-token-file, so only do this if you know what you're doing. |
+| `--host` | Host to bind the web UI to. Default 127.0.0.1 (localhost-only). Binding to 0.0.0.0 makes the server reachable from your network. Without --auth-token-file it refuses every API request that comes from another machine. |
 | `--port, -p` | Port to serve on (default: 8000). |
 | `--dev` | Dev mode: permissive CORS for the Vite dev server at :5173. Use with `npm run dev` in packages/evidentia-ui/. |
 | `--no-browser` | Don't auto-open a browser on startup. |
 | `--reload` | Enable uvicorn --reload for backend development. |
 | `--security-headers, --no-security-headers` | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, Permissions-Policy) on every response. Default: auto — enabled when --host is non-loopback (operator opted into network exposure); disabled for localhost-bound dev binds. Pass --security-headers to force ON; --no-security-headers to force OFF (e.g., when a TLS-terminating reverse proxy already injects these headers and you don't want duplicates). |
-| `--auth-token-file` | v0.8.1 P3.3: path to a file containing the bearer token for the LocalTokenAuthProvider. When set, every /api/* route requires `Authorization: Bearer <token>` from the file. Liveness probes (/api/health, /api/version, /api/openapi.json, /api/docs, /api/redoc) bypass auth for Kubernetes / load-balancer readiness checks. When omitted (default), no auth gating fires — preserves v0.8.0 backward compat for localhost-only deployments. |
+| `--auth-token-file` | Path to a file containing the bearer token. When set, every /api/* route requires `Authorization: Bearer <token>` from the file. Liveness probes (/api/health, /api/version, /api/openapi.json, /api/docs, /api/redoc) bypass auth for Kubernetes / load-balancer readiness checks. When omitted (default), only callers on the same machine get in, with the role that --loopback-role sets. |
+| `--loopback-role` | Role of a caller on the same machine while there is no --auth-token-file and no RBAC policy file. Default: EVIDENTIA_API_LOOPBACK_ROLE, else editor, which reads and writes but cannot delete records or change the server configuration. |
 
 ## `evidentia tprm`
 

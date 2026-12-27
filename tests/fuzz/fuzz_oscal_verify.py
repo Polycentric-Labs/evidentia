@@ -8,7 +8,8 @@ of ``evidentia oscal verify``. It walks the top-level OSCAL model's
 content block, re-hashes it (SHA-256), and compares to the stored
 ``rlinks`` digest. ``verify_ar_file`` is the file/signature wrapper;
 ``verify_digests`` is the pure-parse core that consumes an
-already-decoded JSON dict.
+already-decoded JSON dict. ``check_completeness`` reads the embedded
+content of the same document and compares it with its properties.
 
 This is an untrusted-input surface: an operator runs ``oscal verify`` on
 a third-party-supplied signed OSCAL Assessment-Results / profile / POA&M
@@ -47,6 +48,7 @@ import atheris
 from _harness_util import to_text
 
 with atheris.instrument_imports():
+    from evidentia_core.oscal.completeness import check_completeness
     from evidentia_core.oscal.verify import verify_digests
 
 
@@ -65,6 +67,7 @@ def TestOneInput(data: bytes) -> None:
     # (F-V1012-2: the prior ``except (ValueError, TypeError, KeyError)`` masked
     # exactly the TypeError class that F-V1012-1 fixed.)
     verify_digests(doc)
+    check_completeness(doc)
 
 
 def main() -> None:

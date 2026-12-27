@@ -76,6 +76,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.gap import ControlGap, GapSeverity, POAMState
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -133,17 +134,16 @@ def get_poam_store_dir(
       2. ``EVIDENTIA_POAM_STORE_DIR`` environment variable
       3. Platform default via ``platformdirs.user_data_dir``
 
-    v0.9.8 P1.6: when ``tenant`` is supplied, the resolved base is
-    extended with ``tenants/<tenant>/`` so multi-tenant deployments
-    keep each tenant's POA&M items physically isolated on disk.
-    Mirrors the :func:`evidentia_core.evidence_store.get_evidence_store_dir`
-    pattern. The tenant id is validated via
+    With a ``tenant``, the base is extended with ``tenants/<tenant>/``,
+    as in :func:`evidentia_core.evidence_store.get_evidence_store_dir`.
+    The tenant id is validated via
     :func:`evidentia_core.rbac.validate_tenant_id`; invalid ids raise
     :class:`InvalidTenantIdError`.
 
-    The single-tenant call (``tenant=None``) preserves the v0.9.7
-    layout — operators with single-tenant deployments see ZERO
-    behavior change.
+    No command or route of Evidentia passes a tenant here, so all
+    tenants of a role policy share the base. The argument is for an
+    application that embeds this library and keeps its tenants apart
+    itself.
 
     Args:
         override: Optional explicit path that wins over env vars.
@@ -210,6 +210,7 @@ def save_poam(
     # default_factory already stamped utc_now at construction).
     candidate = store / f"{canonical_id}.json"
     out_path = validate_within(candidate, store)
+    refuse_to_replace_newer(out_path)
     if out_path.is_file():
         try:
             prior = ControlGap.model_validate_json(out_path.read_text(encoding="utf-8"))

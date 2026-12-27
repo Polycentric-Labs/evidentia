@@ -12,6 +12,8 @@ from the manifest at import time.
 from __future__ import annotations
 
 import logging
+import threading
+from contextlib import nullcontext
 from pathlib import Path
 
 from evidentia_core.catalogs.crosswalk import CrosswalkEngine
@@ -21,9 +23,15 @@ from evidentia_core.catalogs.manifest import (
     FrameworkManifestEntry,
     load_manifest,
 )
+from evidentia_core.catalogs.open_corpora import _CATALOG_IDS
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog, _normalize_control_id
 
 logger = logging.getLogger(__name__)
+
+# Native catalogs are verified against a clock, when they are read and when they are written out. Threads
+# that do this side by side slow each other down until all of them miss it. Whoever works on one holds this
+# lock, and takes it before native_operation() starts the clock.
+native_turn = threading.RLock()
 
 
 def _build_framework_metadata(
@@ -98,6 +106,7 @@ class FrameworkRegistry:
     """
 
     _instance: FrameworkRegistry | None = None
+    _instance_lock = threading.Lock()
 
     def __init__(self, data_dir: Path | None = None) -> None:
         self._data_dir = data_dir or Path(__file__).parent / "data"
@@ -108,14 +117,17 @@ class FrameworkRegistry:
             families=_crosswalk_families(self._manifest),
         )
         self._crosswalk_loaded = False
+        self._crosswalk_lock = threading.Lock()
+        self._load_lock = threading.RLock()
         self._entry_ids: dict[str, frozenset[str]] = {}
 
     @classmethod
     def get_instance(cls) -> FrameworkRegistry:
         """Get or create the singleton registry instance."""
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
 
     @classmethod
     def reset_instance(cls) -> None:
@@ -130,9 +142,11 @@ class FrameworkRegistry:
     @property
     def crosswalk(self) -> CrosswalkEngine:
         """Access the crosswalk engine (lazy-loaded)."""
-        if not self._crosswalk_loaded:
-            self._crosswalk_engine.load_all()
-            self._crosswalk_loaded = True
+        # The server analyzes in threads, and a second load would count every mapping twice.
+        with self._crosswalk_lock:
+            if not self._crosswalk_loaded:
+                self._crosswalk_engine.load_all()
+                self._crosswalk_loaded = True
         return self._crosswalk_engine
 
     def list_frameworks(
@@ -196,13 +210,18 @@ class FrameworkRegistry:
 
     def get_catalog(self, framework_id: str) -> ControlCatalog:
         """Check current native registration before using the legacy ID cache."""
-        from evidentia_core.catalogs.user_dir import load_registered_native_catalog
+        from evidentia_core.catalogs.user_dir import _BSI_ID, load_registered_native_catalog
 
-        native = load_registered_native_catalog(framework_id)
+        # The only catalog that can be registered is read anew for every request, so each one needs a turn.
+        with native_turn if framework_id == _BSI_ID else nullcontext():
+            native = load_registered_native_catalog(framework_id)
         if native is not None:
             return native
         if framework_id not in self._catalogs:
-            self._catalogs[framework_id] = load_catalog(framework_id)
+            # Requests that need the catalog at the same time wait for one load instead of loading it each.
+            with native_turn if framework_id in _CATALOG_IDS.values() else self._load_lock:
+                if framework_id not in self._catalogs:
+                    self._catalogs[framework_id] = load_catalog(framework_id)
         return self._catalogs[framework_id]
 
     def get_control(self, framework_id: str, control_id: str) -> CatalogControl | None:

@@ -1,0 +1,14 @@
+{
+  "id": "0ae2a811-7952-4d22-8ce7-27b98977ac42",
+  "classification": "finra-3110",
+  "retention_period_days": 730,
+  "lifecycle_stage": "preserved",
+  "legal_hold": false,
+  "lock_until": "2028-08-16",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:07.123456Z",
+  "updated_at": "2026-08-17T12:00:09.123456Z",
+  "evidentia_version": "0.13.3"
+}

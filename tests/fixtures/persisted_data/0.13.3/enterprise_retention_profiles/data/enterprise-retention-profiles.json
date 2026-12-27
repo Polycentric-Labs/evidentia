@@ -1,0 +1,41 @@
+{
+  "schema_version": "enterprise-retention-profiles/v1",
+  "profiles": [
+    {
+      "alias": "example-splunk",
+      "provider": "splunk-enterprise",
+      "origin": "https://splunk.example.com:8089",
+      "credential_ref": "ENTERPRISE_RETENTION_SPLUNK_TOKEN",
+      "address_policy": {
+        "mode": "private",
+        "cidrs": [
+          "10.0.0.0/8"
+        ]
+      },
+      "api_principals": [
+        "reader@example.com"
+      ],
+      "allow_local_cli": true
+    },
+    {
+      "alias": "example-vault",
+      "provider": "google-vault",
+      "origin": "https://vault.googleapis.com:443",
+      "credential_ref": "ENTERPRISE_RETENTION_VAULT_TOKEN",
+      "address_policy": {
+        "mode": "public",
+        "cidrs": []
+      }
+    },
+    {
+      "alias": "example-elastic",
+      "provider": "elastic-ilm",
+      "origin": "https://elastic.example.com:9200",
+      "credential_ref": "ENTERPRISE_RETENTION_ELASTIC_TOKEN",
+      "address_policy": {
+        "mode": "public",
+        "cidrs": []
+      }
+    }
+  ]
+}

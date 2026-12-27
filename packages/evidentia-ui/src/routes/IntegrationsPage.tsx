@@ -12,7 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { api, ApiError, type GapReportMeta } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, reportName } from "@/lib/utils";
 
 /**
  * Integrations console (/integrations) — the iTICKETING / BI push surface.
@@ -160,7 +160,7 @@ function ReportKeyPicker({
                 >
                   <div className="row-between">
                     <span style={{ fontWeight: 500 }} className="text-sm">
-                      {r.organization || "(unknown org)"}
+                      {reportName(r)}
                     </span>
                     <Badge variant="outline">{r.total_gaps} gaps</Badge>
                   </div>
@@ -168,8 +168,14 @@ function ReportKeyPicker({
                     className="row-between text-xs muted"
                     style={{ marginTop: "0.25rem" }}
                   >
-                    <span>{r.frameworks_analyzed.join(", ")}</span>
+                    <span>{new Date(r.mtime_iso).toLocaleString()}</span>
                     <code className="kbd">{r.key}</code>
+                  </div>
+                  <div
+                    className="text-xs muted"
+                    style={{ marginTop: "0.25rem" }}
+                  >
+                    {r.frameworks_analyzed.join(", ")}
                   </div>
                 </button>
               </li>
@@ -316,9 +322,9 @@ function JiraSection({
         <CardHeader className="pb-3">
           <CardTitle className="base">Jira</CardTitle>
           <CardDescription>
-            Push open gaps as Jira issues or sync their status back.
-            Credentials come from server-side environment variables — the forms
-            never carry an API token.
+            Push open gaps as Jira issues or sync their status back. Credentials
+            come from server-side environment variables — the forms never carry
+            an API token.
           </CardDescription>
         </CardHeader>
         <CardContent className="stack-4">
@@ -408,8 +414,8 @@ function ServiceNowSection({
         <CardHeader className="pb-3">
           <CardTitle className="base">ServiceNow</CardTitle>
           <CardDescription>
-            Push open gaps as ServiceNow records (idempotent by correlation
-            id). Credentials are sourced server-side.
+            Push open gaps as ServiceNow records (idempotent by correlation id).
+            Credentials are sourced server-side.
           </CardDescription>
         </CardHeader>
         <CardContent className="stack-4">

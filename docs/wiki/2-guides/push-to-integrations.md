@@ -97,8 +97,10 @@ slots cleanly into a CI pre-flight check.
 ### Jira
 
 `push` creates one Jira issue per open gap in the report. Any gap that already
-carries a `jira_issue_key` is **skipped**, so re-running is safe and won't
-duplicate issues. On a first run, cap the blast radius with `--max` and skip the
+carries a `jira_issue_key` is **skipped**, so pushing the same report again won't
+duplicate issues. A report from a new analysis has none of these keys: see
+[When you analyze the inventory again](#when-you-analyze-the-inventory-again).
+On a first run, cap the blast radius with `--max` and skip the
 write-back with a dry-run (`--output -`):
 
 ```bash
@@ -129,6 +131,26 @@ evidentia integrations servicenow push --gaps gap-report.json
 
 The `--force` flag creates new records even when a matching `correlation_id`
 already exists — rarely needed, mostly for testing.
+
+### When you analyze the inventory again
+
+A ticket is linked to a gap of one report: a Jira issue by the `jira_issue_key`,
+a ServiceNow record by the id of the gap. A new analysis gives every gap a new id
+and no key, and Evidentia does not search for the tickets of an earlier report.
+Pushing the new report therefore creates a ticket for every open gap again.
+
+To go on working with the tickets you have, keep the report that you pushed:
+
+- **On the command line**, the links are in the report file. Write the new
+  analysis to another file.
+- **In the web console**, they are in the stored report. An uploaded inventory
+  that has changed gets a report of its own, and the earlier one keeps its links.
+  A second run of the same content replaces the report and the links with it. So
+  does a new analysis of a file on the server, also with `evidentia gap analyze`,
+  because such a file counts by its path: copy it to another path first to keep
+  both reports. Step 3 of [Serve the local web UI](serve-the-web-ui.md) says what
+  counts as the same inventory. If the report is replaced while a push is still
+  running, only the answer to that push lists the new issue keys.
 
 ## Step 3 — Sync ticket status back into the report (Jira)
 
@@ -264,14 +286,18 @@ forms carry only a saved-report key plus non-secret options.
    **Confirm** click fires the request. This interstitial exists because the
    write is irreversible. Errors (a `503` not-configured, a `404` unknown report
    key) surface in a red alert with the server's payload.
-4. **Auth-gating of the write buttons.** On an **anonymous deployment** — one
-   with no API authentication configured — every *write* verb is **disabled**
-   with the note *"External writes are disabled."* Because these verbs perform
-   credentialed external writes with server-side secrets, the console requires
-   the server to have API auth configured (set `EVIDENTIA_API_AUTH_TOKEN_FILE`
-   and restart `evidentia serve`) before it will enable them. The read-only
-   test / status-map probes stay enabled either way. This is the
-   browser-equivalent of the CLI relying on a credentialed operator shell.
+4. **Auth-gating of the write buttons.** On a server without a token, every
+   *write* verb is **disabled** with the note *"External writes are disabled."*
+   Because these verbs perform credentialed external writes with server-side
+   secrets, the console requires the server to have API auth configured (set
+   `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart `evidentia serve`) before it will
+   enable them. The console sends no token itself, so open it through a
+   [proxy that adds the token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx).
+   The read-only test / status-map probes stay enabled either way. This is the
+   browser-equivalent of the CLI relying on a credentialed operator shell. It does
+   not bind other programs on the server's machine: without a token they may call
+   the write routes, unless the server runs with `--loopback-role reader` or
+   `deny`. With a policy file, its `default_role` decides instead.
 
 > The console reads `GET /api/health` once on load to learn whether auth is
 > configured (`auth_configured`), then calls
@@ -301,7 +327,7 @@ forms carry only a saved-report key plus non-secret options.
   `EVIDENTIA_SERVICENOW_*` set) in the *server's* environment. `test` never
   prints the token, so a clean re-export is safe.
 - **Console write buttons are greyed out with "External writes are disabled"**:
-  the deployment is anonymous. Configure API authentication
+  the server has no token. Configure API authentication
   (`EVIDENTIA_API_AUTH_TOKEN_FILE`), restart `evidentia serve`, and front the console
   with a reverse proxy that injects the bearer header (the console sends none itself;
   see the serve guide). The read-only probes work without it.
@@ -314,6 +340,9 @@ forms carry only a saved-report key plus non-secret options.
 - **Jira `push` skipped gaps it "should" have created** — any gap already
   carrying a `jira_issue_key` is skipped by design (re-run safety). Inspect the
   report, or push to a fresh report copy.
+- **Jira `push` created issues that were there already**: the report came from a
+  new analysis, which starts without the keys. See
+  [When you analyze the inventory again](#when-you-analyze-the-inventory-again).
 - **ServiceNow `push` reported records as *existing*** — that is the idempotency
   guard working: matching `correlation_id`s are not duplicated. Use `--force`
   only if you truly need duplicate records (rare; mostly for testing).

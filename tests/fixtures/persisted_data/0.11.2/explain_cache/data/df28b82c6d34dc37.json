@@ -1,0 +1,15 @@
+{
+  "framework_id": "example-baseline",
+  "control_id": "EX-2",
+  "control_title": "Example control",
+  "plain_english": "Someone has to check every quarter who may open the system.",
+  "why_it_matters": "People change jobs. Without a check they keep the access they had before, and nobody notices.",
+  "what_to_do": [
+    "List the accounts.",
+    "Ask the owner.",
+    "Remove what is not needed."
+  ],
+  "effort_estimate": "About one day per quarter.",
+  "common_misconceptions": null,
+  "generation_context": null
+}

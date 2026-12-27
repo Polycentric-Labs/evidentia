@@ -29,9 +29,10 @@ prowler aws --output-formats json-ocsf --output-filename prowler-ocsf.json
 evidentia collect ocsf --input=prowler-ocsf.json --output=findings.json
 ```
 
-`--input` (`-i`) takes a local path or an `https://` URL; `--output` (`-o`)
-defaults to stdout. You will see a severity summary table and a by-source
-breakdown, then the converted `SecurityFinding` array at `--output`.
+`--input` (`-i`) takes a local path or an `https://` URL. `--output` (`-o`) names
+the file for the converted `SecurityFinding` array. The command also prints a
+severity summary table and a by-source breakdown. Without `--output` it prints only
+these tables, so redirecting stdout does not save the findings.
 
 ## Step 2 (optional) — Ingest from a URL
 

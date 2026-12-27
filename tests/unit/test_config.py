@@ -13,6 +13,7 @@ from evidentia.config import (
     get_default,
     load_config,
 )
+from pydantic import ValidationError
 
 
 def _write_yaml(path: Path, content: str) -> Path:
@@ -98,6 +99,31 @@ def test_load_config_legacy_nested_frameworks_default(tmp_path: Path) -> None:
     deprecation = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert deprecation, "Expected DeprecationWarning for legacy frameworks.default shape"
     assert cfg.frameworks == ["soc2-tsc", "nist-800-53-mod"]
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("soc2-tsc", ["soc2-tsc"]),
+        ("soc2-tsc, nist-800-53-mod", ["soc2-tsc", "nist-800-53-mod"]),
+        ("{default: soc2-tsc}", ["soc2-tsc"]),
+        ("{default: }", []),
+        ("", []),
+    ],
+)
+@pytest.mark.filterwarnings("ignore:Legacy:DeprecationWarning")
+def test_load_config_takes_frameworks_as_text(tmp_path: Path, written: str, expected: list[str]) -> None:
+    """One name, or several with commas as in ``--frameworks``. It is not a list of letters."""
+    path = _write_yaml(tmp_path / "evidentia.yaml", f"frameworks: {written}\n")
+    assert load_config(path).frameworks == expected
+
+
+@pytest.mark.parametrize("written", ["800", "[800]", "{default: 800}"])
+@pytest.mark.filterwarnings("ignore:Legacy:DeprecationWarning")
+def test_load_config_refuses_a_number_as_framework(tmp_path: Path, written: str) -> None:
+    path = _write_yaml(tmp_path / "evidentia.yaml", f"frameworks: {written}\n")
+    with pytest.raises(ValidationError, match="frameworks"):
+        load_config(path)
 
 
 def test_load_config_warns_on_large_framework_set(tmp_path: Path) -> None:

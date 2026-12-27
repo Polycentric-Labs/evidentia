@@ -109,9 +109,9 @@ publish `server_url` (closed v0.10.12).
 - Network guards on LLM `model` + `api_base` request fields via
   `evidentia_core.network_guard.check_llm_model()`
 - CORS origin allowlist on the FastAPI app
-- v0.7.5 R2 / `oscal verify` UX fix lives here — `/api/oscal/verify`
-  now returns `PASS (no verification surface)` for metadata-only
-  ARs instead of misleading FAIL
+- `/api/oscal/verify` answers `status: not_verified` for a
+  metadata-only AR. Nothing was checked, so it is neither a pass
+  nor a failure
 
 ### Tier B — CLI + file deserialization (18 surfaces)
 
@@ -222,10 +222,12 @@ Each is documented for transparency:
   `inventory_source` field; the loader falls back to
   `organization`.
 - **Mitigation in place**: Acceptable legacy support boundary.
-  New reports (v0.7.0+) always populate `inventory_source`.
-- **Action**: Continue accepting legacy reports through the
-  v0.7.x line; v0.8.0 may deprecate the fallback path with a
-  one-release migration window.
+  New reports (v0.7.0+) populate `inventory_source`, except those
+  of an inventory in the body of a request, which has no file. They
+  are stored under the SHA-256 of its text, the organization and the
+  system name (v0.14.0).
+- **Action**: Keep the fallback path. An inventory without a file
+  needs it.
 
 #### E1 — `context_path` validation deferred (LOW)
 
@@ -244,10 +246,9 @@ Each is documented for transparency:
 
 See [`docs/enterprise-grade-accepted-findings.md`](enterprise-grade-accepted-findings.md)
 for the per-alert rationale on:
-- 3 CodeQL `py/path-injection` false positives on the
-  `validate_within` sanitizer (#71/#72/#73). Long-term fix
-  in v0.7.7 CF3: contribute a custom CodeQL pack declaring
-  `validate_within` as a `BarrierGuard`.
+- The CodeQL `py/path-injection` false positives behind the
+  `validate_within` sanitizer. v0.14.0 closed them by giving the
+  function a form that the query knows.
 - 2 OpenSSF Scorecard accepts: `contents: write` for release-
   notes append (#75 + pre-existing #29/#30) +
   `Pinned-Dependencies` `==X.Y.Z` PyPI pin (#74).
@@ -258,7 +259,7 @@ for the per-alert rationale on:
 
 These categories are **not** addressed by this threat model:
 
-- **Supply-chain attacks**: covered separately by the SLSA L3 +
+- **Supply-chain attacks**: covered separately by the SLSA provenance +
   PEP 740 + cosign + CycloneDX SBOM chain documented in
   [`enterprise-grade.md`](enterprise-grade.md) §HIGH and the
   [`sigstore-quickstart.md`](sigstore-quickstart.md) walkthrough.
@@ -375,8 +376,8 @@ Hardening:
   over cleartext HTTP (Continuous F-V09-S1 fix per CWE-319
   cleartext transmission).
 - **Stuck-cursor guards** (Vanta + Drata + SSC): if upstream API
-  returns the same `endCursor` / `nextPageToken` twice or fails
-  the monotonic-output-grew check, loop terminates instead of
+  returns the same cursor twice or fails the
+  monotonic-output-grew check, loop terminates instead of
   running to the `max_vendors`/`max_companies` cap (Continuous
   H-1 / H-3 fixes).
 - **Explicit-key payload-priority** (Drata + SSC): rejects
@@ -428,7 +429,9 @@ suppress duplicates via `--no-security-headers`.
 - **Snowflake quoted-identifier escape** via `_quote_snowflake_
   identifier()` static helper (Snowflake's documented double-up
   convention; defensive against operator-controlled inputs in
-  third-party-managed Snowflake accounts).
+  third-party-managed Snowflake accounts). v0.14 removed the helper
+  with the only query that needed it: the policy inventory now reads
+  the account-wide views with constant statements.
 - **Snowflake masking-policy + row-access-policy count separation**:
   manifest reflects distinct CoverageCount per evidence source.
 - **Databricks PermissionDenied typed catch** replaces v0.7.8
@@ -449,10 +452,11 @@ suppress duplicates via `--no-security-headers`.
   registry specs, and an external library pack cannot inject a
   barrier into a stock query); it was removed in v0.10.17 and
   replaced with a Models-as-Data `barrierModel` extension
-  (`.github/codeql/path-injection-barriers.model.yml`). NOTE: the
-  stock `py/path-injection` query does not yet consume MaD
-  `barrierModel`, so this FP class remains **dismissal-managed**
-  for now; the model is a forward-looking hook.
+  (`.github/codeql/path-injection-barriers.model.yml`). The stock
+  `py/path-injection` query does not consume MaD `barrierModel`,
+  so the alerts were dismissed one by one until v0.14.0. There,
+  `validate_within` itself got the form that the query knows, and
+  the model was removed.
 - **CF4** (this doc) — public threat model elevation. ✅
 - **C1 partial** — character-set regex allowlist for `COLLECTOR_*`
   env vars (optional; depends on cycle headroom alongside the
@@ -747,11 +751,11 @@ as documented in §v0.7.12.
 
 Operators can supply additional LTS runtime version prefixes
 (comma-separated) via this env var. The values are read at call
-time + merged into the in-package `_CURRENT_LTS_RUNTIMES`
-frozenset for `_is_current_lts()` matching. Trust posture: env
-vars are operator-trusted by convention; the values flow only
-into a `bool` return + don't reach any sensitive operation. No
-new attack surface.
+time, and `_is_supported()` compares them with the runtime name of
+each cluster, next to the in-package `_SUPPORTED_RUNTIMES`. Trust
+posture: env vars are operator-trusted by convention; the values
+flow only into that answer and don't reach any sensitive operation.
+No new attack surface.
 
 ### Tableau `TemporaryDirectory()` refactor (P1.2 closure)
 
@@ -1067,6 +1071,10 @@ counts, and failure counts.
   `/api/metrics` inherits the same auth requirement as
   `/api/risks`. v0.8.0 review F-V08-S3 documents this
   scope.
+- **Since v0.14.0** the server refuses such a scraper itself.
+  Without a token only a scraper on the same machine gets an
+  answer, and with one every scraper has to send it. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 
 ### Surface 4: DFAH eval harness output (P0.1)
 
@@ -1119,7 +1127,7 @@ All v0.7.x mitigations remain in force:
 - Retention metadata + cloud-WORM backends (S3/Azure/GCS)
 - GDPR Article 17 purge flow
 - Pinned dependencies + uv.lock hashed transitives
-- SLSA L3 build provenance + cosign-signed container
+- SLSA build provenance + cosign-signed container
 - Standing-rule keyword sweep (file content + commit msg)
 
 ---
@@ -1173,6 +1181,9 @@ finding (`/api/metrics` not auth-gated).
 - **Residual risk**: module-load AuthProvider construction
   (F-V81-S2 LOW) — race window narrow; v0.8.2 switches to
   FastAPI `lifespan` event for cleaner wiring.
+- **Since v0.14.0** a server without an AuthProvider is closed
+  to other machines too. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 
 ### Surface 7: DFAH risk-determinism CLI (P2.1)
 
@@ -1290,7 +1301,9 @@ startup (uvicorn, TestClient context-manager) reads the env var.
 
 **Residual risk**: none new. Fail-loud contract preserved (broken
 token file → lifespan startup raises → uvicorn fails to start
-with a clear error).
+with a clear error). This assessment missed servers that run no startup
+code. They ignored the variable without a word until v0.14.0; see
+[What the server decides](#what-the-server-decides).
 
 ### G4 closure: Dockerfile `--require-hashes`
 
@@ -1430,7 +1443,7 @@ non-Linux hosts. Documented in `docs/dockerfile-pinning.md`.
 **Surface change**: replaces broad `except Exception` with
 specific `SigstoreError` subclass catches mapped to distinct
 exit codes (2 = infrastructure missing; 1 = cryptographic
-failure).
+failure). The current codes are in [exit-codes.md](exit-codes.md).
 
 **Threat coverage**: reduces info-disclosure surface (broad
 except echoed unfiltered exception messages including
@@ -2112,12 +2125,11 @@ v0.9.0; the emitter has tracked `OSCAL_SCHEMA_VERSION` since —
 
 **Residual risk**:
 
-- *POA&M item over-disclosure via REST*: open by default,
-  matching existing endpoints. The v0.8.0 P0.5 FastAPI
-  AuthProvider middleware applies optional token-file auth at
-  the app layer — operators wire that for non-loopback
-  deployment per the existing pattern. Documented in the
-  `poam-runbook.md`.
+- *POA&M item over-disclosure via REST*: through v0.13.3 the
+  endpoints answered everybody unless the operator configured a
+  token file. Since v0.14.0 a request from another machine needs
+  the token, and a local one gets the loopback role. See
+  [Serve posture](#serve-posture-who-gets-in-t3).
 - *OSCAL POA&M loader (v0.9.0 not in scope)*: the v0.9.0 emit
   is one-way (gap report → OSCAL JSON). The reverse loader
   (OSCAL → ControlGap reconstruction) lands in v0.9.1 if
@@ -2158,9 +2170,10 @@ monthly + 3 FedRAMP ConMon + CMMC L2 triennial + DoD RMF annual
 - *State-file YAML parse hardening*: the `check` verb's YAML
   loader uses `yaml.safe_load` (no arbitrary Python object
   instantiation). Date-format validation surfaces parse errors
-  at file-load time with clear messages. Unknown cadence slugs
-  warn (don't error) — operators can keep deprecated entries
-  during transitions without breaking the check.
+  at file-load time with clear messages. An unknown cadence slug
+  gives a warning and exit code 4, not a parse error. The check
+  still covers every other entry, so operators can keep
+  deprecated ones during transitions.
 - *Calendar arithmetic correctness*: month-add uses the same
   calendar-aware + last-day-clamping pattern as
   `Vendor.compute_next_review_due` (`2026-01-31 + 1 month →
@@ -2431,6 +2444,15 @@ on failure paths preventing artifact accumulation that an
 attacker could exploit for disk-fill DoS amplification.
 
 **2. RBAC primitives (P3.3, `evidentia_core.rbac` package)**
+
+The permissive defaults in this entry are those of v0.9.5. Since
+v0.14.0 the REST API treats only authenticated callers as admins by
+default. Whoever holds the API token is one, unless a policy file
+gives the token a lower role. Without a token, a caller on the same
+machine gets the loopback role and anybody else a 401. A policy file
+without a `default_role` denies every caller that it does not list,
+the holder of the token included. See
+[What the server decides](#what-the-server-decides).
 
 NEW trust boundary surface:
 
@@ -2777,25 +2799,37 @@ consecutive PROCEED-CLEAN of v0.7.x → v0.8.x → v0.9.x line.
 ## v0.9.8 attack-surface delta — v0.9.7 deferral closure + v1.0-prep integration wiring (SHIPPED 2026-05-21 at tag `v0.9.8`)
 
 v0.9.8 wires v0.9.7's multi-tenant-RBAC and CIMD-signature
-primitives into live CLI / REST / MCP-dispatch / storage surfaces,
+primitives into live CLI / REST / MCP-dispatch surfaces,
 and clears a supply-chain + type-safety delta. Net change: **0 NEW
 unfixed findings**; both v0.9.7 INFO findings CLOSED; 1 in-cycle
 CRITICAL + 1 HIGH caught and fixed before tag.
 
 ### Surface 1: Multi-tenant RBAC integration (NEW v0.9.8 P1.3-P1.6)
 
-The v0.9.7 `evidentia_core.rbac.multi_tenant` primitives are now
-enforced end-to-end: a `--rbac-tenant` CLI flag with tenant-aware
-policy auto-detection; the FastAPI `require_role` dependency derives
-the tenant claim from the authenticated principal; the POA&M and
-evidence stores gain per-tenant directory roots gated by a
-`validate_tenant_id` slug check; a new `RBAC_TENANT_BOUNDARY_CROSSED`
-audit event records cross-tenant attempts.
+The CLI and the API now decide with the v0.9.7
+`evidentia_core.rbac.multi_tenant` primitives. The CLI has a
+`--rbac-tenant` flag and tenant-aware policy auto-detection. The
+FastAPI `require_role` dependency derives the tenant claim from the
+authenticated principal. A new `RBAC_TENANT_BOUNDARY_CROSSED` audit
+event records a call that the tenant's own policy denies while
+`cross_tenant_admin_role` is `admin`.
 
-**Closes F-V97-multi-tenant-claim-spoofing** — the tenant claim is
-now provenance-bound to the authenticated AuthProvider result, not
-operator-asserted env-var input. `cross_tenant_admin_role` is
-constrained to admin/deny to remove a sub-admin escalation foot-gun.
+**The data is not separated.** The functions that resolve the POA&M
+and evidence stores accept a tenant and check it with
+`validate_tenant_id`, but no command, route or MCP tool passes one.
+All tenants share the same stores, so whoever may read in one tenant
+reads the records of all of them. Only release cadence, added in
+v0.13.0, keeps its evidence under `tenants/<tenant>/`. Operators who
+have to separate the data run one server per tenant, each with
+[stores of its own](wiki/3-concepts/rbac-and-multi-tenancy.md#whats-wired-multi-tenant-and-what-is-not).
+
+**Closes F-V97-multi-tenant-claim-spoofing for the API**: there the
+tenant claim is now bound to the authenticated principal and no longer
+comes from operator-asserted env-var input. On the CLI it still does,
+like the identity. The CLI works with the file permissions of whoever
+starts it, and those protect the stores. `cross_tenant_admin_role`
+accepts only admin and deny. With a lower role, everybody who holds it
+in a tenant could do there what only an admin may.
 
 ### Surface 2: MCP dispatch-layer output signing (NEW v0.9.8 P1.1)
 
@@ -3070,7 +3104,9 @@ findings CLOSED**.
 - `SecurityFinding` → `Finding` rename — `Finding = SecurityFinding`
   alias. Both names refer to the same class object; no runtime or
   trust-model difference. Target removal of the `SecurityFinding`
-  alias: v1.0.0.
+  alias: v1.0.0 at the time; the
+  [deprecation calendar](deprecation-calendar.md) moved it to v2.0.0 in
+  December 2026.
 
 ### Findings ledger summary
 
@@ -3282,148 +3318,198 @@ backlog item, not a hidden delivery commitment.
 
 ---
 
-## Serve posture — container exposure trap (T3)
+## Serve posture: who gets in (T3)
 
-> **Deployment-configuration finding, not a code defect.** The
-> `evidentia serve` CLI ships a safe default (loopback bind, auth
-> off, dev parity). The **published container image overrides that
-> default to a network-facing bind**, so a naive `docker run -p`
-> publishes the full unauthenticated REST surface. This section is
-> the canonical operator-facing hardening guidance for any
-> network-exposed deployment. It applies to every release and is
-> re-checked each cycle alongside the version-delta sections above.
+> **What changed in v0.14.0.** Before this release the container
+> answered everybody who could reach its port, and every caller was an
+> admin. Now an API request from the network needs the token, and only
+> authenticated callers are admins by default. The token makes its holder
+> one, so guard it like an administrator's password, or give it a lower
+> role in a policy file. This section tells operators what the server
+> checks, what it cannot see, and how to set it up. It is re-checked each
+> cycle together with the version-delta sections.
 
-### The trap
+### What the server decides
 
-The two entry points have **different defaults by design** — and the
-difference is the finding:
+The server judges each request and never the address it is bound to.
+The answer is therefore the same under `evidentia serve`, plain
+uvicorn, gunicorn and in the container.
 
-| Entry point | Bind | Auth | Source |
-|---|---|---|---|
-| `evidentia serve` (CLI) | `127.0.0.1` (loopback-only) | OFF | `--host` default in `evidentia.cli.main:serve` |
-| Container image (`CMD`) | `0.0.0.0` (all interfaces) | OFF | `CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]` in the `Dockerfile` |
+| Caller | How the server recognizes it | What it may do |
+|---|---|---|
+| Authenticated | The configured provider accepted its bearer token. Or none is configured, and [a login of the operator's own](wiki/3-concepts/rbac-and-multi-tenancy.md#a-login-of-your-own) in front of the API named the caller | Act as admin, or in the role that a policy file gives its principal. The principal of the token is `local-operator` |
+| Local | No token is configured, and nothing about the request says that it came from outside this machine | Act in the loopback role: `editor`, unless `--loopback-role` names another. With a policy file, act in its `default_role` |
+| Unauthenticated | Everything else | Nothing. The API answers 401 |
 
-The container overrides the loopback default to `0.0.0.0` so the web
-UI is reachable from the host once a port is mapped (`docker run -p
-8000:8000`) — the expected UX for a containerized GUI. But the auth
-gate is **not** wired on by that override. When `--auth-token-file` /
-`EVIDENTIA_API_AUTH_TOKEN_FILE` is unset (the default), **no auth
-gating fires** on any `/api/*` route (see
-[§v0.8.1 Surface 6](#surface-6-fastapi-authprovider-middleware-p33)
-for the gating mechanism itself). The result:
+A few paths are open to everybody, because health checks and clients
+need them and they hold none of the operator's data: `/api/health`,
+`/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc` and the
+static files of the console.
 
-- **An operator who maps the container port to a public interface
-  exposes the entire `/api/*` surface unauthenticated** — all 16+ REST
-  handlers (gap analysis, risk generation, TPRM/POA&M reads, config),
-  the `/api/metrics` fingerprinting endpoint
-  ([§v0.8.0 Surface 3](#surface-3-apimetrics-prometheus-endpoint-p1-g3)),
-  and the collector-trigger endpoints. The latter matter most: an
-  anonymous caller can drive Evidentia's outbound collectors, turning
-  the box into an **SSRF / outbound-request engine** against whatever
-  the deployment's network position can reach.
+For a request to count as local, all of this has to be true:
+
+- The TCP peer is a loopback address.
+- There is no forwarding header, such as `Forwarded`,
+  `X-Forwarded-*`, `X-Real-IP`, `Via` or `CF-Connecting-IP`.
+- The HTTP version is newer than 1.0. Older proxies speak 1.0, and
+  current clients do not.
+- The `Host` header names `localhost`, an address in `127.0.0.0/8`,
+  or `::1`.
+- The `Origin` header, if there is one, names such a host too, and
+  the browser did not mark the request as cross-site.
+
+The `Host` rule stops a web page that points its own name at 127.0.0.1
+(DNS rebinding). The last rule stops a page that sends requests through
+the browser of somebody who runs Evidentia on the same machine.
+`EVIDENTIA_TRUST_PROXY_HEADERS=1` opens no gap here. It takes the client
+address from `X-Forwarded-For`, which a caller can forge, but a request
+with that header is never local.
+
+A token file counts however the server was started. The startup code of
+the application reads it, and a server that runs this code, like
+`evidentia serve` and uvicorn by default, does not start if it cannot use
+the file. `uvicorn --lifespan off` does not run it, and neither does an
+application that mounts this one. There the server reads the file at the
+first request for data. Until it can, it refuses every such request and
+writes the reason to its log.
+
+### The container
+
+The image still listens on every interface, because a published port
+would lead nowhere otherwise. A request from outside the container has
+an address of the Docker network as its peer, so it needs the token,
+even if the port is published on `127.0.0.1` alone. Without a token the
+container serves only the open paths above.
+
+```bash
+(umask 077 && openssl rand -base64 32 > evidentia-token)
+
+docker run --rm -p 127.0.0.1:8000:8000 \
+    -v "$PWD/evidentia-token:/run/evidentia/token:ro" \
+    -e EVIDENTIA_API_AUTH_TOKEN_FILE=/run/evidentia/token \
+    -e EVIDENTIA_API_OFFLINE=1 \
+    ghcr.io/polycentric-labs/evidentia:latest
+```
+
+On Linux the image's user, uid and gid 65532, has to be able to read
+the file. Give it to that group with `sudo chgrp 65532 evidentia-token`
+and `chmod 640 evidentia-token`. The server does not start if it cannot
+read the file, or if the file is a symbolic link. Leave out
+`EVIDENTIA_API_OFFLINE=1` if you run collectors.
+
+On Kubernetes, the files of a mounted Secret volume are symbolic links.
+Mount the token as a single file with `subPath`, as the
+[Deployment on the installation page](wiki/1-getting-started/installation.md#kubernetes)
+does.
 
 ### STRIDE summary
 
-- **Spoofing / Elevation**: no auth ⇒ any network peer is treated as
-  the operator. Every `/api/*` action runs with the server process's
-  authority.
-- **Information disclosure**: `/api/metrics` leaks version
-  (fingerprint), audit-event volume, and failure rates; gap/risk/TPRM
-  reads expose the operator's compliance posture.
-- **SSRF (the sharp edge)**: collector endpoints make outbound
-  requests to operator-configured targets. Unauthenticated access lets
-  an attacker pivot the server's network position (cloud metadata
-  endpoints, internal services). As of **v0.10.10** the default-on
-  **collectors private-IP guard** is applied across **all outbound
-  collectors, the `/api/collectors` router, and (v0.10.12) the Tableau
-  integration publish endpoint** — the one `/api/integrations` surface
-  whose outbound host comes from the request body (Jira / ServiceNow
-  base URLs are env-sourced; Power BI targets the fixed `api.powerbi.com`)
-  — not just `collect ocsf`
-  URL mode — rejecting RFC-1918 / loopback / link-local / CGNAT
-  (RFC 6598) / multicast / reserved targets pre-fetch, and **pinning the
-  validated IP through the connection** so a DNS-rebind TOCTOU cannot
-  bypass it (getaddrinfo-pin for the HTTP/thin-driver collectors, libpq
-  `hostaddr` for Postgres, ODBC IP-dial for MSSQL)
-  ([§v0.10.2, F-V101-L1](#v0102-attack-surface-delta--mcp-as-backend--close-f-v101-l1-pre-tag-2026-05-23);
-  default-on extension + rebind-resistance added v0.10.10). This
-  materially shrinks the unauthenticated-collector SSRF blast radius —
-  but it remains **defense-in-depth**, not the primary control: the
-  auth token (recommendation 2) and not exposing the surface (1, 3) are
-  the primary controls; the guard narrows what an attacker who reaches
-  the API can still pivot to.
+- **Spoofing**: the token is one shared secret, compared in constant
+  time. Whoever holds it is `local-operator`, and the server cannot
+  tell two holders apart.
+- **Elevation of privilege**: by default only the holder of the token
+  is an admin. A local caller can read and write, but deleting records
+  and writing the configuration file need `admin`. A policy file that
+  omits `default_role` denies whoever it does not list. The API then
+  refuses that caller on every path that is not open to everybody,
+  reads included. The CLI asks the policy only in
+  [some commands](wiki/3-concepts/rbac-and-multi-tenancy.md#what-a-policy-covers).
+- **Information disclosure**: a stranger learns the version, the API
+  description and whether a token is configured. The 401 names the fix.
+  While no token is configured, it does not say which check failed; the
+  server log does. With a token, it says what is wrong with the
+  credential, for example `invalid bearer token`, and the log has the
+  same reason. `/api/metrics` (version, audit-event volume, failure
+  rates) and all gap, risk and vendor data need a credential.
+- **SSRF**: a stranger can no longer start a collector and use the
+  network position of the server. For callers who can, the default-on
+  **private-IP guard** limits where the server connects. Since
+  **v0.10.10** it covers all outbound collectors and the
+  `/api/collectors` router, and since v0.10.12 the Tableau publish
+  endpoint, the one `/api/integrations` route whose outbound host comes
+  from the request body (Jira and ServiceNow base URLs come from the
+  environment; Power BI targets the fixed `api.powerbi.com`). It
+  rejects RFC-1918, loopback, link-local, CGNAT (RFC 6598), multicast
+  and reserved targets before the fetch, and it pins the validated IP
+  through the connection, so a DNS rebind between check and use cannot
+  bypass it (getaddrinfo pin for the HTTP and thin-driver collectors,
+  libpq `hostaddr` for Postgres, ODBC IP dial for MSSQL). See
+  [§v0.10.2, F-V101-L1](#v0102-attack-surface-delta--mcp-as-backend--close-f-v101-l1-pre-tag-2026-05-23).
+  The guard is defense in depth. The token is the primary control.
 
-### Recommended posture (in priority order)
+### Remaining risk
 
-1. **Bind to loopback unless you intentionally mean to expose it.**
-   The CLI already does this (`127.0.0.1`). For the container, do
-   **not** publish the port to a public interface. Map it to localhost
-   only (`docker run -p 127.0.0.1:8000:8000 …`), or override the bind
-   back to loopback (`docker run … evidentia serve --host 127.0.0.1`),
-   or front it with a reverse proxy on a private network. Mapping
-   `0.0.0.0:8000` to a public IP is the foot-gun.
-2. **Set an auth token for ANY non-loopback exposure.** Point
-   `--auth-token-file` (or `EVIDENTIA_API_AUTH_TOKEN_FILE`) at a file
-   containing a bearer token before binding anywhere other than
-   loopback. Every `/api/*` route then requires `Authorization: Bearer
-   <token>` (liveness probes — `/api/health`, `/api/version`,
-   `/api/openapi.json`, `/api/docs`, `/api/redoc` — are intentionally
-   exempt for orchestrator readiness checks). Per the secret-handling
-   rule, mount the token file into the container; never bake the token
-   into the image or pass it on the command line. This token is the
-   primary access control — the private-IP guard is not.
-3. **Enable offline checks for local-only workflows.** Use
-   `evidentia --offline serve` or `EVIDENTIA_API_OFFLINE=1` when the
-   deployment does local gap/risk analysis without live collection.
-   Pair this with host/container network isolation; the flag does not
-   establish a process-wide egress boundary or eliminate every SSRF
-   path. See [Air-gapped deployments](air-gapped.md).
-4. **Keep security headers on for network binds.** They are auto-on
-   when `--host` is non-loopback (the container's `0.0.0.0` bind
-   triggers this) and configurable via `EVIDENTIA_API_SECURITY_HEADERS`
-   — see [§v0.7.9 security-headers middleware](#defense-in-depth-security-headers-middleware).
-   Suppress only when a TLS-terminating proxy already injects them.
+**A proxy on the same machine can look like a local program.** nginx
+does with a bare `proxy_pass http://127.0.0.1:8000;`, which adds no
+forwarding header and sets `Host` to the loopback address. Before
+version 1.29.7 its HTTP/1.0 gave it away. Since then nothing does, and
+the server cannot tell its requests from those of a program on the
+machine. A proxy that passes on the client's `Host` and a plain TCP
+forwarder have the same effect, because the client can write
+`Host: localhost`. Everybody who reaches such a server has the loopback
+role. A deployment like this must configure a token or start with
+`--loopback-role deny`. A policy file overrides that flag: with one,
+its `default_role` has to be `deny`.
 
-### Minimal hardened container invocation
+Three smaller limits:
 
-```bash
-# Loopback-only (safest; reach the UI via an SSH tunnel or local proxy):
-docker run --rm -p 127.0.0.1:8000:8000 evidentia:latest
+- Every account and every program on the machine is a local caller. On
+  a shared computer, configure a token.
+- The server speaks plain HTTP. Beyond the loopback interface, put a
+  proxy with TLS in front of it, or the token travels in clear text.
+- A proxy that adds the token takes over the access control. Whoever
+  passes its login is `local-operator`, and a page on another site can
+  borrow that login through the person's browser. The
+  [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
+  refuses such requests.
 
-# Network-exposed but auth-gated + collectors disabled:
-docker run --rm -p 8000:8000 \
-    -v /run/secrets/evidentia-token:/secrets/token:ro \
-    -e EVIDENTIA_API_AUTH_TOKEN_FILE=/secrets/token \
-    -e EVIDENTIA_API_OFFLINE=1 \
-    evidentia:latest
-```
+### Recommended posture
 
-### Status
+1. **One person on one machine**: run `evidentia serve` as it is. Add
+   `--loopback-role reader` if other programs on the machine should not
+   write. With a policy file, set its `default_role` instead.
+2. **Anything that a network can reach**: configure a token with
+   `--auth-token-file` or `EVIDENTIA_API_AUTH_TOKEN_FILE`. Mount the
+   file into a container. Never build the token into an image or pass it
+   on the command line.
+3. **Browsers on a network**: the console sends no token itself, so put
+   an authenticating TLS proxy in front that adds it. See
+   [Air-gapped deployments](air-gapped.md#several-people-behind-nginx).
+4. **Local-only work**: use `evidentia --offline serve` or
+   `EVIDENTIA_API_OFFLINE=1` when the deployment does gap and risk
+   analysis without live collection, and isolate the host or container
+   network as well. The flag does not establish a process-wide egress
+   boundary or eliminate every SSRF path.
+5. **Security headers**: they are on by default when `--host` is not a
+   loopback address, as in the container. See
+   [§v0.7.9 security-headers middleware](#defense-in-depth-security-headers-middleware).
+   Use `--no-security-headers` only if a TLS-terminating proxy already
+   adds them.
 
-Working as designed; documented rather than changed. The CLI default
-is loopback-safe; the container's network bind is a deliberate UX
-trade-off that this section makes explicit. The auth flag, the
-`--offline` guard, the security-headers middleware, and the
-collectors private-IP guard are all present — the residual exposure
-is purely a function of operator deployment choices, and this guidance
-is the mitigation. No code, Dockerfile, or version change is implied
-by this entry.
+### How this is checked
+
+`scripts/check_container_access.py` starts an image with its defaults
+and asks from outside the container. A data route has to answer 401 and
+`/api/health` 200. Then it starts the image with a token file: the data
+route has to answer 200 with the token and 401 without it. The
+container build workflow runs it, and so does the release workflow,
+before anything is published.
 
 ### Cross-references
 
-- [`api-stability.md`](api-stability.md) — `EVIDENTIA_API_AUTH_TOKEN_FILE`
-  + the frozen env-var public contract; the `/api/*` auth contract.
-- [`air-gapped.md`](air-gapped.md) — `--offline` /
-  `EVIDENTIA_API_OFFLINE` air-gap posture for the web UI.
-- [§v0.8.1 Surface 6](#surface-6-fastapi-authprovider-middleware-p33)
-  — the AuthProvider gating mechanism this section tells operators to
-  enable.
-- [§v0.8.0 Surface 3](#surface-3-apimetrics-prometheus-endpoint-p1-g3)
-  — the `/api/metrics` exposure that this posture also covers.
-- [§v0.7.9 security-headers middleware](#defense-in-depth-security-headers-middleware)
-  — the auto-on-for-network-binds response headers.
-- `Dockerfile` `CMD` — the `--host 0.0.0.0` override that creates the
-  trap (owned by the container domain, not changed here).
+- [`api-stability.md`](api-stability.md#deprecation-policy): the
+  security exception that let this change take effect without a
+  deprecation window, `EVIDENTIA_API_LOOPBACK_ROLE` and the payload of
+  the 401.
+- [`air-gapped.md`](air-gapped.md): the proxy configuration, and the
+  `--offline` posture for the web UI.
+- [Web console security](wiki/3-concepts/web-console-security.md): the
+  controls of the server and a hardening checklist.
+- [§v0.8.1 Surface 6](#surface-6-fastapi-authprovider-middleware-p33):
+  the AuthProvider middleware.
+- [§v0.8.0 Surface 3](#surface-3-apimetrics-prometheus-endpoint-p1-g3):
+  the `/api/metrics` endpoint.
+- `Dockerfile` `CMD`: the `--host 0.0.0.0` bind of the container.
 
 ---
 
@@ -3540,6 +3626,12 @@ an operator installs a policy file, and an unloadable policy file now stops
 the server instead of falling back to that default. The CLI mutators outside
 `evidence`, `catalog`, `collect` and `conmon release-series` still rely on the
 operator shell (v0.13.1).
+
+Since v0.14.0 the REST gates hold without a policy file too. A caller on the
+server's own machine then has the loopback role. That is `editor` by default,
+which can neither delete those records nor write the configuration. Only
+authenticated callers, such as the holder of the API token, still pass every
+gate by default. See [What the server decides](#what-the-server-decides).
 
 ### Credential names in request bodies (decision D9)
 

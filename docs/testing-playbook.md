@@ -186,7 +186,8 @@ Run this list at the start of each release branch (e.g. v0.7.1):
 - [ ] `docs/ROADMAP.md`: mark current release as SHIPPED, add next
       release scope
 - [ ] Run the 3-pass smoke test sequence above
-- [ ] Cut an RC tag (`vX.Y.Z-rc1`) before the final tag, especially
+- [ ] Cut an RC tag (`vX.Y.Zrc1`, see Step 2.B of the
+      [release checklist](release-checklist.md)) before the final tag, especially
       when changing release.yml or PyPI Trusted Publisher claims
 - [ ] After RC succeeds: cut `vX.Y.Z` final tag and push
 - [ ] Update GitHub repo About text if any rename/repositioning

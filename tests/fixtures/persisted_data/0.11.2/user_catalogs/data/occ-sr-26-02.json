@@ -1,0 +1,67 @@
+{
+  "framework_id": "occ-sr-26-02",
+  "framework_name": "Example copy of a bundled framework",
+  "version": "2.0",
+  "source": "https://example.com/copy",
+  "controls": [
+    {
+      "id": "EX-1",
+      "title": "Example control 1",
+      "description": "An invented control. Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+      "family": "Access control",
+      "class": "technical",
+      "control_class": "SP800-53",
+      "priority": "P1",
+      "baseline_impact": [
+        "low",
+        "high"
+      ],
+      "enhancements": [
+        {
+          "id": "EX-1(1)",
+          "title": "Example enhancement",
+          "description": "An invented detail."
+        }
+      ],
+      "related_controls": [
+        "EX-2"
+      ],
+      "assessment_objectives": [
+        "The list of accounts is complete."
+      ],
+      "objective": "Know who has access.",
+      "risk_tier": "high",
+      "applies_to_annex_iii": "all",
+      "guidance": "Ask the owner of each system.",
+      "examples": [
+        "A list that the owner signs."
+      ],
+      "parameters": {
+        "ex-1_prm_1": "every quarter"
+      },
+      "ordering": 1,
+      "tier": "C",
+      "license_required": true,
+      "license_url": "https://example.com/license",
+      "placeholder": true
+    },
+    {
+      "id": "EX-2",
+      "title": "EX-2",
+      "description": "An invented control."
+    },
+    {
+      "id": "EX-3",
+      "title": "EX-3",
+      "description": "An invented control."
+    }
+  ],
+  "families": [
+    "Access control"
+  ],
+  "tier": "C",
+  "license_required": true,
+  "license_terms": "Example terms of the publisher",
+  "license_url": "https://example.com/license",
+  "placeholder": true
+}

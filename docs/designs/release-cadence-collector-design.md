@@ -90,7 +90,7 @@ The states are `continuous`, `gapped`, `insufficient`, `conflict` and `unavailab
 
 ## Surfaces and validation scope
 
-API operations require the configured authentication provider and a bound, unchanged RBAC policy. Both require read permission; persistence additionally requires write permission. The CLI keeps its existing read-denial exit 77. Series support belongs to Core and remains available when the optional poll collector is absent; missing and broken poll support remain different refusals.
+API operations require the configured authentication provider. Both require read permission; persistence additionally requires write permission. Without an RBAC policy file, an authenticated caller has both. Whatever the application bound at start, a policy or none, must be unchanged. The CLI keeps its existing read-denial exit 77. Series support belongs to Core and remains available when the optional poll collector is absent; missing and broken poll support remain different refusals.
 
 The console snapshots the request before awaiting, validates the complete bounded response, and rejects stale publication after selection, cancellation or authentication ownership changes. Failed replacement under the same owner retains the last good result. Source values render as inert text. Full downloads retain the accepted response bytes; they do not save evidence. Demo responses are explicitly synthetic and never contact GitHub or persist.
 

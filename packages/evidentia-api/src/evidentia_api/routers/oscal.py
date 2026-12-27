@@ -32,9 +32,9 @@ Design choices that close obvious abuse surfaces:
     whose ``message`` never echoes the temp path or any secret. The
     temp file is always cleaned up.
 
-Auth posture: open (no RBAC). Verification is a read — anyone who can
-reach the API can check an AR they already hold. Matches the open
-read-side posture of the poam / governance read endpoints.
+Auth posture: ``require_role("read")``. Verification is a read: whoever
+may read here can check an AR they already hold. Matches the read-side
+posture of the poam / governance read endpoints.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,9 @@ router = APIRouter()
 _ERROR_CATEGORIES: tuple[str, ...] = (
     "AR file not found",
     "Malformed JSON",
+    "Cannot read the document",
+    "Not an OSCAL document",
+    "Repeated name in an object",
     "Signature required but none found",
     "GPG signature verification failed",
     "Sigstore module unavailable",
@@ -71,6 +75,7 @@ _ERROR_CATEGORIES: tuple[str, ...] = (
     "Sigstore verification rejected",
     "DSSE envelope found",
     "DSSE verification failed",
+    "Collection completeness mismatch",
 )
 _OTHER_CATEGORY = "Verification error"
 
@@ -178,7 +183,8 @@ def _api_offline() -> bool:
         }
     ),
 )
-async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
+# Not async: FastAPI then runs it in a thread, and a large document does not hold up other requests.
+def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
     """Verify an inline OSCAL Assessment Result document. READ-ONLY.
 
     Runs the chain-of-custody check: back-matter SHA-256 digests, then a
@@ -190,7 +196,23 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
     Returns 200 with a structured verdict whether the document is valid
     OR invalid — a tampered AR is a NEGATIVE verdict, not a server error
     (the verification ran successfully and concluded the document is
-    bad). 400 is reserved for input that cannot be verified at all
+    bad). ``status`` is the answer: ``verified`` when at least one check
+    ran and all of them passed, ``failed`` when a check did not pass, and
+    ``not_verified`` when there was nothing to check, the content is not
+    one OSCAL document, an object in it names a value twice or a check
+    could not run. ``skipped_checks`` lists what was left out and why, for
+    example the digest of evidence that is linked instead of embedded. It
+    also names whatever stands beside the OSCAL model in the document.
+
+    ``collection_completeness`` says whether the embedded evidence is all
+    that the collection runs set out to read: ``value`` is ``complete``,
+    ``incomplete`` or ``not-recorded``, and ``remarks`` gives the reason.
+    An incomplete collection does not fail the document. A document that
+    states something else than its evidence shows does fail, and
+    ``problems`` lists where. The field is null when there is no collector
+    evidence or a digest does not fit.
+
+    400 is reserved for input that cannot be verified at all
     (unparseable JSON, both-or-neither identity violation). Pydantic body
     validation failures surface as 422.
     """
@@ -239,6 +261,13 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             400,
             "verification_failed",
             f"Content is not valid JSON: {exc.msg} (line {exc.lineno}).",
+        ) from exc
+    except (ValueError, RecursionError) as exc:
+        # Python sets a limit to the depth of JSON and to the digits of a number.
+        raise api_error(
+            400,
+            "verification_failed",
+            "Content is nested too deeply or holds a number that is too long.",
         ) from exc
 
     offline = _api_offline()
@@ -313,6 +342,7 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
         sigstore_status = "invalid"
 
     return {
+        "status": report.status,
         # A document with no digests and no signature verified nothing; it
         # is not valid, it is unverifiable (v0.13.0 review, CWE-345).
         "overall_valid": bool(report.overall_valid and report.has_verification_surface),
@@ -338,6 +368,8 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             if report.dsse_signature_valid is None
             else ("valid" if report.dsse_signature_valid else "invalid")
         ),
+        # Taken from the posted document, with nothing of the server in it.
+        "collection_completeness": asdict(report.collection_completeness) if report.collection_completeness else None,
         "errors": [_public_text(message) for message in report.errors],
         "warnings": report.warnings,
         "digest_checks": [
@@ -350,4 +382,5 @@ async def verify_assessment_result(payload: VerifyRequest) -> dict[str, Any]:
             }
             for c in report.digest_checks
         ],
+        "skipped_checks": [asdict(skipped) for skipped in report.skipped_checks],
     }

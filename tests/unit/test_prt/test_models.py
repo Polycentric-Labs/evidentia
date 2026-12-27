@@ -31,6 +31,7 @@ from evidentia_core.models.risk import (
     TraceClaim,
 )
 from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
 
 # ── Test fixtures ──────────────────────────────────────────────────
 
@@ -238,7 +239,7 @@ class TestOSCALEmit:
         stmt = _make_risk_statement_with_trace(with_trace=True)
         ar = gap_report_to_oscal_ar(report, risk_statements_with_traces=[stmt])
         resource = ar["assessment-results"]["back-matter"]["resources"][0]
-        ns_props = [p for p in resource["props"] if p.get("ns") == "https://evidentia.dev/oscal"]
+        ns_props = [p for p in resource["props"] if p.get("ns") in OSCAL_PROPERTY_NS]
         assert len(ns_props) >= 4
         names = {p["name"] for p in ns_props}
         assert "reasoning-trace-claim-count" in names

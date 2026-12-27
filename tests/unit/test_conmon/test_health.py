@@ -75,6 +75,33 @@ class TestComputeHealth:
         assert "made-up-slug" in report.unknown_slugs
         assert report.total_cycles == 1  # made-up excluded
 
+    def test_left_out_evidence_is_carried_into_the_report(self) -> None:
+        report = compute_health(
+            {"nist-800-53-rev5-ca7": date(2026, 5, 10)},
+            today=date(2026, 5, 15),
+            left_out_slugs=["fedramp-conmon-poam"],
+            unreadable_files=["lineage/v1.json"],
+        )
+        assert report.total_cycles == 1  # a cadence without a date has no bucket
+        d = report.to_dict()
+        assert d["left_out_slugs"] == ["fedramp-conmon-poam"]
+        assert d["unreadable_files"] == ["lineage/v1.json"]
+        assert d["unreadable_records"] == 1
+
+    def test_framework_filter_applies_to_left_out_slugs(self) -> None:
+        left_out = ["fedramp-conmon-poam", "made-up-slug", "nist-800-53-rev5-ca7"]
+        report = compute_health(
+            {},
+            today=date(2026, 5, 15),
+            framework_filter="nist-800-53-rev5",
+            left_out_slugs=left_out,
+            unreadable_files=["lineage/v1.json"],
+        )
+        # The framework of an unknown slug or an unreadable file cannot be told, so both stay.
+        assert report.left_out_slugs == ["made-up-slug", "nist-800-53-rev5-ca7"]
+        assert report.unreadable_files == ["lineage/v1.json"]
+        assert compute_health({}, today=date(2026, 5, 15), left_out_slugs=left_out).left_out_slugs == left_out
+
     def test_to_dict_shape(self) -> None:
         state = {"nist-800-53-rev5-ca7": date(2026, 5, 10)}
         report = compute_health(state, today=date(2026, 5, 15))
@@ -83,6 +110,7 @@ class TestComputeHealth:
         assert d["total_cycles"] == 1
         assert d["overall_health_score"] == 1.0
         assert isinstance(d["frameworks"], list)
+        assert (d["left_out_slugs"], d["unreadable_files"], d["unreadable_records"]) == ([], [], 0)
 
     def test_negative_window_days_rejected(self) -> None:
         with pytest.raises(ValueError, match="window_days"):

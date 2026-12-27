@@ -48,6 +48,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.ai_governance.registry import AISystemRegistryEntry
 from evidentia_core.models.common import utc_now
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import validate_within
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,7 @@ class AIRegistryStore:
         entry.updated_at = utc_now()
         self._dir.mkdir(parents=True, exist_ok=True)
         out_path = validate_within(self._dir / f"{canonical}.json", self._dir)
+        refuse_to_replace_newer(out_path)
         tmp = out_path.with_suffix(".json.tmp")
         tmp.write_text(
             entry.model_dump_json(indent=2),
@@ -136,7 +138,8 @@ class AIRegistryStore:
         if not self._dir.is_dir():
             return []
         entries: list[AISystemRegistryEntry] = []
-        for path in sorted(self._dir.glob("*.json")):
+        # The REST API keeps its idempotency keys in this folder, in a file with a leading underscore.
+        for path in sorted(self._dir.glob("[!_]*.json")):
             try:
                 entries.append(AISystemRegistryEntry.model_validate_json(path.read_text(encoding="utf-8")))
             except Exception as exc:  # pragma: no cover — defensive

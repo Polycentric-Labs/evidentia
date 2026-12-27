@@ -17,7 +17,8 @@ OpenSSF-Scorecard-credited "Fuzzing" vehicle; bare atheris-in-CI is not.
 atheris has **no Windows wheel** — the `fuzz_*.py` harnesses do not
 import or run on Windows. They are syntactically valid Python and are
 exercised in CI by ClusterFuzzLite. The Hypothesis tests encode the same
-invariant and run cross-platform under plain pytest.
+invariant and run cross-platform under plain pytest. atheris has no wheel
+for Python 3.15 either, so a local run needs Python 3.14 or earlier.
 
 ## Harnesses → target parse entry points
 
@@ -29,7 +30,7 @@ escaping is a finding.
 | --- | --- | --- |
 | `fuzz_catalog_import.py` | `catalog import` (JSON/YAML) | `evidentia_core.catalogs.loader._load_catalog_data` + `load_oscal_catalog` / `load_evidentia_catalog` / `load_non_control_catalog` |
 | `fuzz_oscal_profile.py` | OSCAL profile load/resolve | `evidentia_core.oscal.profile._load_oscal_json` + `resolve_profile` |
-| `fuzz_oscal_verify.py` | `oscal verify` (AR digests) | `evidentia_core.oscal.verify.verify_digests` |
+| `fuzz_oscal_verify.py` | `oscal verify` (AR digests and completeness) | `evidentia_core.oscal.verify.verify_digests` + `evidentia_core.oscal.completeness.check_completeness` |
 | `fuzz_ocsf_ingest.py` | `collect ocsf` ingest | `evidentia_collectors.ocsf.collector._convert_ocsf_payload` (→ `finding_from_ocsf` / `finding_from_ocsf_detection`) |
 | `fuzz_gap_report.py` | gap-store report loader | `evidentia_core.models.gap.GapAnalysisReport.model_validate_json` |
 | `fuzz_tprm_questionnaire.py` | TPRM completed-DDQ ingest | `evidentia_core.tprm.questionnaire.parse_completed_questionnaire` (JSON + CSV sub-parsers) |

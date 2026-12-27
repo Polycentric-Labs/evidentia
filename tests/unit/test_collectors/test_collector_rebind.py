@@ -29,7 +29,9 @@ import threading
 from typing import Any
 
 import pytest
+from evidentia_api.app import create_app
 from evidentia_core import network_guard
+from loopback import loopback_client
 
 PUBLIC_IP = "93.184.216.34"
 REBOUND_PRIVATE_IP = "169.254.169.254"  # AWS IMDS — the classic SSRF target
@@ -145,6 +147,28 @@ def test_urllib_ocsf_rebind_defeated(monkeypatch: pytest.MonkeyPatch) -> None:
     assert reached is not None, f"no connect captured: {exc.value!r}"
     assert reached.address[0] == PUBLIC_IP
     assert reached.address[0] != REBOUND_PRIVATE_IP
+
+
+def test_a_collect_route_keeps_the_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API runs a route in a worker thread, and a pin counts for the thread that set it."""
+    host = "rebind-ocsf.example"
+    connect = socket.socket.connect
+    dialed: list[str] = []
+
+    def _capture(self: Any, address: Any) -> None:
+        if address[0] == "127.0.0.1":  # On Windows, an event loop connects to itself when it starts.
+            connect(self, address)
+            return
+        dialed.append(address[0])
+        raise OSError("no connections in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _RebindingResolver(host))
+    monkeypatch.setattr(socket.socket, "connect", _capture)
+
+    with loopback_client(create_app()) as client:
+        response = client.post("/api/collectors/ocsf/collect", json={"url": f"https://{host}/findings.json"})
+    assert response.status_code == 400
+    assert dialed == [PUBLIC_IP]
 
 
 def test_urllib_ocsf_single_resolution_is_not_the_only_guard(

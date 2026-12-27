@@ -1,0 +1,36 @@
+# Sample control inventory — replace with your organization's controls.
+# Each entry's `id` should match a control ID in one of the frameworks
+# you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
+#
+# Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
+organization: "Example Corp"
+controls:
+  - id: 164.308(a)(1)(i)
+    title: "Security Management Process"
+    status: implemented
+    implementation_notes: "Annual risk assessment conducted; policies approved by CISO."
+
+  - id: 164.308(a)(3)(i)
+    title: "Workforce Security"
+    status: implemented
+    implementation_notes: "Background checks required for all PHI-accessing roles."
+
+  - id: 164.308(a)(5)(i)
+    title: "Security Awareness and Training"
+    status: partially_implemented
+    implementation_notes: "Annual training rolled out; phishing simulations scheduled for Q4."
+
+  - id: 164.312(a)(1)
+    title: "Access Control"
+    status: implemented
+    implementation_notes: "Unique user IDs + automatic logoff + encryption in place."
+
+  - id: 164.312(b)
+    title: "Audit Controls"
+    status: planned
+    implementation_notes: "SIEM deployment planned for Q3."
+
+  - id: 164.312(e)(1)
+    title: "Transmission Security"
+    status: implemented
+    implementation_notes: "TLS 1.2+ enforced; VPN for admin access."

@@ -8,6 +8,7 @@ from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
+from loopback import loopback_client, router_app
 
 # A well-formed-but-absent UUID (v4 shape) reused across not-found cases.
 _UNKNOWN_UUID = "11111111-1111-4111-8111-111111111111"
@@ -25,24 +26,21 @@ def isolated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def ai_gov_readonly_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A TestClient over a local app holding ONLY the ai_gov router
+    """A local client over an app holding ONLY the ai_gov router
     under a deny-by-default (read-only) RBAC policy.
 
-    Mirrors ``gov_readonly_client`` in test_governance_router.py: an
-    anonymous request (identity None) resolves to ``Role.READER``, so
-    reads pass while ``require_role("write")`` gates deny — proving
-    those gates actually bite (they are inert under the permissive
-    DEFAULT_POLICY the other tests run with). The registry store is
-    isolated to tmp_path via the autouse ``isolated_registry`` fixture.
+    Mirrors ``gov_readonly_client`` in test_governance_router.py: a
+    local request (identity None) resolves to ``Role.READER``, so
+    reads pass while ``require_role("write")`` gates deny, proving
+    those gates actually bite (the other tests run as an editor). The
+    registry store is isolated to tmp_path via the autouse
+    ``isolated_registry`` fixture.
     """
     from evidentia_api.routers import ai_gov as ai_gov_router
     from evidentia_core.rbac import RBACPolicy, Role
-    from fastapi import FastAPI
 
-    app = FastAPI()
-    app.include_router(ai_gov_router.router, prefix="/api")
-    app.state.rbac_policy = RBACPolicy(identities={}, default_role=Role.READER)
-    with TestClient(app) as client:
+    policy = RBACPolicy(identities={}, default_role=Role.READER)
+    with loopback_client(router_app(ai_gov_router.router, policy=policy)) as client:
         yield client
 
 
@@ -97,9 +95,9 @@ class TestClassify:
 
 
 class TestRegisterListGetDelete:
-    def test_full_lifecycle(self, api_client: TestClient) -> None:
+    def test_full_lifecycle(self, admin_client: TestClient) -> None:
         # Register
-        register = api_client.post(
+        register = admin_client.post(
             "/api/ai-gov/register",
             json={
                 "descriptor": {
@@ -116,22 +114,22 @@ class TestRegisterListGetDelete:
         system_id = register.json()["system_id"]
 
         # List
-        listed = api_client.get("/api/ai-gov/systems")
+        listed = admin_client.get("/api/ai-gov/systems")
         assert listed.status_code == 200
         assert len(listed.json()) == 1
 
         # Get
-        got = api_client.get(f"/api/ai-gov/systems/{system_id}")
+        got = admin_client.get(f"/api/ai-gov/systems/{system_id}")
         assert got.status_code == 200
         assert got.json()["descriptor"]["name"] == "resume-screener"
 
         # Delete
-        deleted = api_client.delete(f"/api/ai-gov/systems/{system_id}")
+        deleted = admin_client.delete(f"/api/ai-gov/systems/{system_id}")
         assert deleted.status_code == 200
         assert deleted.json()["removed"] is True
 
         # Get after delete → 404
-        gone = api_client.get(f"/api/ai-gov/systems/{system_id}")
+        gone = admin_client.get(f"/api/ai-gov/systems/{system_id}")
         assert gone.status_code == 404
 
     def test_list_with_tier_filter(self, api_client: TestClient) -> None:
@@ -202,8 +200,8 @@ class TestRegisterListGetDelete:
         assert detail["error"] == "not_found"
         assert detail["resource"] == "ai_system"
 
-    def test_delete_unknown_id_is_idempotent(self, api_client: TestClient) -> None:
-        resp = api_client.delete("/api/ai-gov/systems/11111111-1111-4111-8111-111111111111")
+    def test_delete_unknown_id_is_idempotent(self, admin_client: TestClient) -> None:
+        resp = admin_client.delete("/api/ai-gov/systems/11111111-1111-4111-8111-111111111111")
         assert resp.status_code == 200
         assert resp.json()["removed"] is False
 
@@ -396,6 +394,18 @@ class TestIdempotency:
         assert listing.status_code == 200
         assert len(listing.json()) == 1
 
+    def test_a_stored_key_is_no_reason_for_a_warning(
+        self, api_client: TestClient, isolated_registry: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        response = api_client.post(
+            "/api/ai-gov/register", json=self._SAMPLE_BODY, headers={"X-Idempotency-Key": "test-key-3"}
+        )
+        assert response.status_code == 200, response.text
+        assert (isolated_registry / "_idempotency.json").is_file()
+        caplog.clear()
+        assert len(api_client.get("/api/ai-gov/systems").json()) == 1
+        assert [record.message for record in caplog.records if record.levelname == "WARNING"] == []
+
     def test_same_key_different_body_returns_409(self, api_client: TestClient) -> None:
         """Same key + different body = 409 Conflict (operator error
         signal). Prevents key-reuse bugs from silently creating
@@ -430,14 +440,14 @@ class TestIdempotency:
         assert second.status_code == 200
         assert first.json()["system_id"] != second.json()["system_id"]
 
-    def test_register_replay_after_delete_returns_null_entry(self, api_client: TestClient) -> None:
+    def test_register_replay_after_delete_returns_null_entry(self, admin_client: TestClient) -> None:
         """v0.9.5 F-V94-Q2 regression test: idempotency replay after
         the target system_id has been deleted returns the original
         ``system_id`` with ``entry: null`` (not a 500, not a re-
         create). Documents the "same key = same result, even after
         backing entry deletion" guarantee from the docstring."""
         # First register with idempotency key.
-        first = api_client.post(
+        first = admin_client.post(
             "/api/ai-gov/register",
             json=self._SAMPLE_BODY,
             headers={"X-Idempotency-Key": "replay-after-delete-key"},
@@ -447,11 +457,11 @@ class TestIdempotency:
         assert first.json()["entry"] is not None
 
         # Delete the target.
-        del_resp = api_client.delete(f"/api/ai-gov/systems/{system_id}")
+        del_resp = admin_client.delete(f"/api/ai-gov/systems/{system_id}")
         assert del_resp.status_code == 200
 
         # Replay with the same key + same body.
-        replay = api_client.post(
+        replay = admin_client.post(
             "/api/ai-gov/register",
             json=self._SAMPLE_BODY,
             headers={"X-Idempotency-Key": "replay-after-delete-key"},
@@ -858,15 +868,15 @@ class TestAiGovRBAC:
     """Under a read-only policy the write gates on the mutation verbs
     must deny.
 
-    The other tests run under the permissive DEFAULT_POLICY, where the
-    ``require_role("write")`` gates are inert. This installs a deny-by-
-    default (read-only) policy and proves an anonymous update / retire
-    → 403, while a read (show) still resolves through the gate-free
-    path. Mirrors ``TestGovernanceRBAC`` in test_governance_router.py.
+    The other tests run as an editor, whom the ``require_role("write")``
+    gates let through. This installs a deny-by-default (read-only)
+    policy and proves an anonymous update / retire → 403, while a read
+    (show) still resolves through the gate-free path. Mirrors
+    ``TestGovernanceRBAC`` in test_governance_router.py.
     """
 
     def test_anonymous_update_denied_403(self, api_client: TestClient, ai_gov_readonly_client: TestClient) -> None:
-        # Seed via the permissive full-app client (shares the isolated
+        # Seed via the full-app client, an editor (shares the isolated
         # registry env var), then attempt the write under the read-only
         # policy.
         system_id = _register_system(api_client)

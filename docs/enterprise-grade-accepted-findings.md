@@ -19,21 +19,23 @@ release.
 
 ## CodeQL `py/path-injection` false positives
 
-CodeQL's Python path-injection query flags any code path where an
-externally-influenced string flows into a `Path()` constructor or
-`open()`/`read_text()`/etc. without recognizing custom validators.
-Evidentia's [`evidentia_core.security.paths.validate_within`](../packages/evidentia-core/src/evidentia_core/security/paths.py)
-helper IS such a sanitizer — landed in v0.7.5 as the S1 path-
-injection containment work. CodeQL's default-setup query suite
-doesn't carry a model for it, so flow analysis treats it as a
-no-op, and any code path that includes a `Path()` operation
-downstream of `validate_within` re-flags.
+CodeQL's Python path-injection query reports a file access whose path
+somebody outside can influence. It knows a check only by its form:
+`os.path.realpath`, `abspath` or `normpath`, then `str.startswith` on
+the result.
 
-Long-term fix (deferred to v0.7.7 unless reprioritized): migrate
-from GitHub's default CodeQL setup to an advanced workflow with a
-custom QL pack declaring `validate_within` as a `BarrierGuard` /
-`Sanitizer` for the `py/path-injection` configuration. See [GitHub
-docs on extending CodeQL data flow](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning).
+Through v0.13.3, [`validate_within`](../packages/evidentia-core/src/evidentia_core/security/paths.py)
+used `Path.resolve` and `Path.is_relative_to` instead. The query does
+not know that form. It reported every file access behind the check, and
+reported it again whenever the code around it changed. The table lists
+alerts that were dismissed for that reason.
+
+**Closed at the source in v0.14.0.** `validate_within` now has the form
+that the query knows, which took the `py/path-injection` results from
+33 to 0. A custom QL pack (v0.7.7) and a Models-as-Data row (v0.10.17)
+had not helped, because the stock query loads neither. An alert behind
+`validate_within` is therefore no longer a known false positive. Treat a
+new one as a finding.
 
 | Alert | Path | Why CodeQL flags it | Why it's actually safe |
 |---|---|---|---|
@@ -44,9 +46,10 @@ docs on extending CodeQL data flow](https://docs.github.com/en/code-security/cod
 | **#182-#192** (v0.13, PR #289) | `packages/evidentia-api/src/evidentia_api/routers/catalog.py:389,401`; `packages/evidentia-collectors/src/evidentia_collectors/sql/sqlite/collector.py:259`; `packages/evidentia-core/src/evidentia_core/evidence_store.py:457,459`; `gap_store.py:235,237`; `metric_store.py:103`; `retention_metadata_store.py:93,95`; `workflow_store.py:92` | The same `exists()`, `is_file()`, `read_text()` and `write_text()` sinks as #132/#133/#170, #174, #137/#138, #71/#72/#181, #141, #144/#145 and #149. | **Re-surfaced, not new findings.** PR #289 ran `ruff format` over the whole repository. The formatter rejoined multi-line calls such as `out_path.write_text(` and `path.read_text(encoding="utf-8")` onto single lines and shifted every line number, so CodeQL's fingerprints for the dismissed alerts no longer matched and the identical sinks reopened under new numbers; the PR check itself noted that the diff was too large to attribute alerts. The code is AST-identical to `main`: the id-shape validation and `validate_within(candidate, base)` guards upstream of every sink are unchanged. |
 | **#201, #202** (post-v0.13.0, opened 2026-10-19) | `packages/evidentia-api/src/evidentia_api/routers/risks.py:132` (`context_path.is_file()`); `packages/evidentia-ai/src/evidentia_ai/risk_statements/templates.py:99` (`Path(path).read_text()` inside `SystemContext.from_yaml`) | The v0.13.0 review fix H2 (CWE-22) made `POST /api/risk/generate` accept `context_path` from the request body, so CodeQL traces the body value to the `is_file()` check in the router and to the `read_text` sink inside the library loader. | **Same `validate_within` class as #71/#72.** The router binds `context_path = validate_within(Path(payload.context_path), Path.cwd())` before the stream starts (`risks.py:264`) and answers 400 `invalid_body` on `PathTraversalError`; the stream and the loader only ever see the containment-checked path, and `SystemContext.from_yaml` is reached from the API solely through that binding. Covered by `tests/integration/test_api/test_sse_endpoints.py` (a path outside the working directory is refused before any file access). |
 
-**Action**: dismiss as `false_positive` with the above rationale via
-`gh api repos/polycentric-labs/evidentia/code-scanning/alerts/<n> -X PATCH`.
-Each dismissal is publish-authority gated.
+One dismissal of another kind was wrong. Alert #176 (`py/partial-ssrf` on
+the GitHub client) was closed as a false positive because a repository
+name cannot change the host of the request. It could change the path.
+Since v0.14.0 the collectors accept only names that GitHub allows.
 
 ---
 
@@ -73,7 +76,7 @@ weakening):
   + admin-bypass review is tracked in v0.7.6 P0.8 GE3.
 - Trusted Publisher OIDC handles PyPI publish; no long-lived tokens.
 - The `softprops/action-gh-release` SHA is pinned; v0.7.5 ship
-  validated via cosign + SLSA L3 verification end-to-end.
+  validated via cosign + SLSA provenance verification end-to-end.
 
 **Action**: dismiss as `won't_fix` with the above mitigations
 listed in the dismissal comment.
@@ -84,8 +87,8 @@ listed in the dismissal comment.
 
 | Alert | File:Line | Pin form | Why Scorecard flags it | Why it's accepted |
 |---|---|---|---|---|
-| **#74** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.5`) | Exact-version pin (`==X.Y.Z`) | Scorecard wants `--hash=sha256:<digest>` style cryptographic pin | The `evidentia==X.Y.Z` wheel on PyPI is signed with PEP 740 attestations + SLSA L3 build provenance; verification runs in the docker build's pre-PyPI propagation wait step (`pip index versions`) and again post-image via `pypi-attestations verify pypi`. The end-to-end chain is more rigorous than `--hash=sha256:` alone. |
-| **#84** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.7.1`) | Exact-version pin (`==X.Y.Z`) | Same as #74 (Scorecard re-flags on each Dockerfile pin update) | Same rationale as #74. v0.7.8 P0.5 S5 considered switching to `pip install --require-hashes -r Dockerfile.requirements.txt` but deferred — generating + maintaining a hash-pinned requirements.txt for evidentia[gui]'s ~80-element transitive dep graph adds CI complexity (regenerate-on-each-release-bump) without changing the security posture in a meaningful way given the PEP 740 + SLSA L3 chain already enforced. |
+| **#74** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.5`) | Exact-version pin (`==X.Y.Z`) | Scorecard wants `--hash=sha256:<digest>` style cryptographic pin | The `evidentia==X.Y.Z` wheel on PyPI is signed with PEP 740 attestations + SLSA build provenance; verification runs in the docker build's pre-PyPI propagation wait step (`pip index versions`) and again post-image via `pypi-attestations verify pypi`. The end-to-end chain is more rigorous than `--hash=sha256:` alone. |
+| **#84** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.7.1`) | Exact-version pin (`==X.Y.Z`) | Same as #74 (Scorecard re-flags on each Dockerfile pin update) | Same rationale as #74. v0.7.8 P0.5 S5 considered switching to `pip install --require-hashes -r Dockerfile.requirements.txt` but deferred it: generating + maintaining a hash-pinned requirements.txt for evidentia[gui]'s ~80-element transitive dep graph adds CI complexity (regenerate-on-each-release-bump) without changing the security posture in a meaningful way given the PEP 740 + SLSA provenance chain already enforced. |
 
 Other `apt-get install` floating-version pins in the Dockerfile are
 intentional and already documented in-line per the v0.7.5 S5
@@ -140,7 +143,7 @@ v0.7.9 review (carried forward):
   under the existing single-writer-on-tag-push rationale.
 - Scorecard `Pinned-Dependencies` accept on the Dockerfile pin:
   re-flagged on every patch bump (each new exact-pin string is a
-  fresh alert) — accepted under the existing PEP 740 + SLSA L3
+  fresh alert). Accepted under the existing PEP 740 + SLSA provenance
   chain rationale. The Dockerfile is now pinned to
   `evidentia[gui]==0.7.9` (was 0.7.7.1 at v0.7.8 review). When
   Scorecard surfaces a new alert for the 0.7.9 pin, dismiss with

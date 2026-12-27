@@ -12,6 +12,8 @@ from typing import BinaryIO, Self
 
 import typer
 
+from evidentia.cli._collection_io import OutputError, without_earlier_record
+
 _REQUEST_BYTES = 65_536
 _RESULT_BYTES = 4_194_304
 
@@ -234,11 +236,12 @@ class ReservedOutput:
             self._check_reserved()
             self.stream.close()
             self._check_reserved()
-            self._destination()
-            os.replace(self.temporary, self.output)
+            with without_earlier_record(self.output):
+                self._destination()
+                os.replace(self.temporary, self.output)
             self.temporary = None
             self._published = True
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError, OutputError):
             raise OutputFailure("output_failed") from None
 
     def _cleanup(self) -> bool:

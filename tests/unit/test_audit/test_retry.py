@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import random
+import warnings
+from collections.abc import Callable
+
 import pytest
 from evidentia_core.audit.events import EventAction
 from evidentia_core.audit.retry import (
@@ -13,6 +17,7 @@ from evidentia_core.audit.retry import (
     with_retry,
     with_retry_async,
 )
+from tenacity import AsyncRetrying, RetryCallState, Retrying
 
 
 @pytest.fixture(autouse=True)
@@ -243,6 +248,70 @@ def test_retry_predicate_overrides_type_based_retry_on() -> None:
     with pytest.raises(ValueError):
         always_other()
     assert other_attempts["n"] == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "shortest", "longest"),
+    [(40.0, 40.0, 40.0), (900.0, 60.0, 60.0), (None, 1.0, 2.0)],
+    ids=["asked for more than the backoff", "asked for more than the cap", "asked for nothing"],
+)
+def test_the_source_can_ask_for_a_longer_wait(
+    monkeypatch: pytest.MonkeyPatch, asked: float | None, shortest: float, longest: float
+) -> None:
+    monkeypatch.delenv(TEST_MODE_ENV)
+    waits: list[float] = []
+    monkeypatch.setattr("tenacity.nap.time.sleep", waits.append)
+
+    with pytest.raises(ConnectionError):
+        for attempt in build_retrying(function_name="fn", max_attempts=2, wait_hint=lambda _: asked):
+            with attempt:
+                raise ConnectionError
+
+    assert len(waits) == 1
+    assert shortest <= waits[0] <= longest
+
+
+def test_test_mode_does_not_wait_when_the_source_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("tenacity.nap.time.sleep", waits.append)
+
+    with pytest.raises(ConnectionError):
+        for attempt in build_retrying(function_name="fn", max_attempts=2, wait_hint=lambda _: 40.0):
+            with attempt:
+                raise ConnectionError
+
+    assert waits == [0.0]
+
+
+BUILDERS = pytest.mark.parametrize("build", [build_retrying, build_async_retrying])
+
+
+@BUILDERS
+@pytest.mark.parametrize(("initial", "longest"), [(1.0, 60.0), (0.5, 60.0), (3.0, 10.0), (0.0, 0.0)])
+def test_the_wait_doubles_after_every_attempt(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[..., Retrying | AsyncRetrying], initial: float, longest: float
+) -> None:
+    monkeypatch.delenv(TEST_MODE_ENV)
+    retrying = build(function_name="fn", initial_backoff=initial, max_backoff=longest)
+    state = RetryCallState(retrying, None, (), {})
+    # 2000 is past the point where a float cannot hold the doubled value.
+    for state.attempt_number in [*range(1, 12), 2000]:
+        doubled = initial * 2 ** min(state.attempt_number - 1, 100)
+        random.seed(state.attempt_number)
+        jitter = random.uniform(0, 1)
+        random.seed(state.attempt_number)
+        assert retrying.wait(state) == min(doubled + jitter, longest)
+
+
+@BUILDERS
+@pytest.mark.parametrize("test_mode_value", ["0", "1"])
+def test_the_backoff_uses_no_deprecated_parameter(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[..., Retrying | AsyncRetrying], test_mode_value: str
+) -> None:
+    monkeypatch.setenv(TEST_MODE_ENV, test_mode_value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        build(function_name="fn", initial_backoff=0.5)
 
 
 @pytest.mark.asyncio

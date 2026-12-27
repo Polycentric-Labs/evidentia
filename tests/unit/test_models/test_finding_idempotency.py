@@ -16,7 +16,7 @@ Cross-references:
 
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import pytest
 from evidentia_core.models.common import (
@@ -79,6 +79,16 @@ class TestDeterministicFindingIdHelper:
         # SecurityFinding.id ever produced. The constant MUST NEVER change
         # post-v0.10.5. This assertion guards against accidental edits.
         assert str(NAMESPACE_EVIDENTIA_FINDING) == ("c81bcb44-9b41-5b18-9f10-72b3b9b4d3d6")
+
+    def test_known_value(self) -> None:
+        # Findings with this id exist in stored evidence and signed documents.
+        assert deterministic_finding_id("aws-config", "s3-public:bucket-1") == ("8900b2af-b3e6-5dfa-86eb-5d589c42b433")
+
+    @pytest.mark.parametrize("name", ["finding.evidentia.dev", "finding.evidentiagrc.com"])
+    def test_namespace_is_not_reproducible_from_a_domain_name(self, name: str) -> None:
+        # Nobody should "correct" the constant by deriving it again, neither from
+        # the old domain name nor from the new one.
+        assert uuid5(NAMESPACE_DNS, name) != NAMESPACE_EVIDENTIA_FINDING
 
 
 # ── SecurityFinding model-validator level ────────────────────────────────

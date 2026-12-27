@@ -8,7 +8,9 @@
 # nothing stopped them rotting between releases (a cosign flag rename, a
 # PyPI filename change, an osv-scanner CLI shift). This workflow runs the
 # published recipes weekly against the LATEST GitHub Release, so a broken
-# recipe surfaces as a red run instead of in a consumer's terminal.
+# recipe surfaces as a red run instead of in a consumer's terminal. GitHub
+# never calls a pre-release the latest one, so a release candidate is checked
+# by a dispatch that names it.
 # On-thesis: a compliance tool proves its own provenance stays verifiable.
 #
 # Lesson-9 coverage discipline (a green job that exercised nothing is a
@@ -29,7 +31,11 @@ name: verify-recipes
 on:
   schedule:
     - cron: "7 10 * * 5"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version to check, final or candidate (no leading v, e.g. 0.13.3 or 0.14.0rc1). Blank = the latest final release."
+        required: false
 
 permissions:
   contents: read
@@ -40,7 +46,7 @@ concurrency:
 
 jobs:
   verify-published-recipes:
-    name: Run the published verification recipes against the latest Release
+    name: Run the published verification recipes against a Release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -79,17 +85,24 @@ jobs:
           chmod +x "$HOME/.local/bin/osv-scanner"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Resolve the latest published Release
-        id: latest
+      - name: Resolve the published Release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_INPUT: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
-          TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          release=latest
+          if [ -n "$VERSION_INPUT" ]; then release="tags/v${VERSION_INPUT}"; fi
+          TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release}" --jq .tag_name)
           case "$TAG" in
             v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::latest release tag '$TAG' is not a vX.Y.Z tag"; exit 1 ;;
+            *) echo "::error::release tag '$TAG' is not a vX.Y.Z or vX.Y.ZrcN tag"; exit 1 ;;
           esac
+          if [ "$release" = latest ] && [[ "$TAG" == *rc* ]]; then
+            echo "::error::the latest Release is the candidate '$TAG': it was not marked as a pre-release"
+            exit 1
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "Verifying recipes against ${TAG}"
@@ -139,7 +152,7 @@ jobs:
       # sweep. Coverage assertion: exactly 8 OK lines, or the run fails.
       - name: 'Recipe 1 — PEP 740: verify all 8 wheels on PyPI'
         env:
-          VERSION: ${{ steps.latest.outputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           ok=0
@@ -167,7 +180,7 @@ jobs:
       # docs/verification.md §"Verifying the cosign-signed container".
       - name: 'Recipe 2 — cosign: verify the container signature'
         env:
-          TAG: ${{ steps.latest.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           cosign verify "ghcr.io/polycentric-labs/evidentia:${TAG}" \
@@ -189,7 +202,7 @@ jobs:
       # docs/verification.md §"Verifying SLSA Provenance v1".
       - name: 'Recipe 3 — cosign: verify the SLSA provenance attestation'
         env:
-          TAG: ${{ steps.latest.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           cosign verify-attestation "ghcr.io/polycentric-labs/evidentia:${TAG}" \
@@ -205,7 +218,7 @@ jobs:
       - name: 'Recipe 4 — gh attestation verify (Release-body stanza)'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.latest.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           gh attestation verify "oci://ghcr.io/polycentric-labs/evidentia:${TAG}" \
@@ -221,7 +234,7 @@ jobs:
       - name: 'Recipe 5 — SBOM: download + osv-scan'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.latest.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           gh release download "${TAG}" --pattern 'evidentia-sbom.cdx.json' \
@@ -242,7 +255,7 @@ jobs:
 
       - name: Coverage summary
         env:
-          TAG: ${{ steps.latest.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           {
             echo "## verify-recipes — ${TAG}"

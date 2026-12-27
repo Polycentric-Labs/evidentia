@@ -28,12 +28,11 @@ Endpoints (7 CLI verbs → REST):
   - ``DELETE /api/retention/{retention_id}`` — remove the metadata
     record (metadata only; not an evidence purge)
 
-RBAC posture (v0.10.12 threat-model): mutations carry opt-in
-``require_role`` gates (write on set / extend / transition; admin on
-delete) which are NO-OPs under the default permissive policy
-(anonymous passes) — they only bite when an operator wires
-``EVIDENTIA_RBAC_POLICY_FILE``. The retention CLI has no RBAC today;
-the API surface adds the gates without changing default behavior.
+RBAC posture (v0.10.12 threat-model): mutations carry ``require_role``
+gates (write on set / extend / transition; admin on delete). Without a
+policy file (``EVIDENTIA_RBAC_POLICY_FILE``) an authenticated caller
+passes both, and a local caller, an editor by default, passes ``write``
+but not ``admin``. The retention CLI has no RBAC today.
 """
 
 from __future__ import annotations

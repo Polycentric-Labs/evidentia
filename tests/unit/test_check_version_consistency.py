@@ -16,6 +16,7 @@ process CWD, so tests chdir into the temp dir.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -55,6 +56,13 @@ def chdir_tmp(tmp_path: Path) -> Iterator[Path]:
         yield tmp_path
     finally:
         os.chdir(prev)
+
+
+@pytest.fixture
+def latest_final(check: Any) -> str:
+    """The release that the lines for readers name. While a candidate is out it is not the current version."""
+    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    return str(check.release_version.latest_final(changelog))
 
 
 def _make_bump_with_tracked(bump: Any, monkeypatch: pytest.MonkeyPatch, tracked: list[str], packages: list[str]) -> Any:
@@ -118,8 +126,8 @@ def test_coverage_readme_container_tag_stale_fails(
 def test_coverage_advisory_kinds_not_required(
     check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """pip_extra_pin / workspace_pins / cff_date are advisory — a file lacking
-    the current version for one of those kinds does NOT fail coverage."""
+    """pip_extra_pin and workspace_pins are advisory: a file lacking the current
+    version for one of those kinds does NOT fail coverage."""
     # requirements.in legitimately lags (last *published* release).
     (chdir_tmp / "requirements.in").write_text("evidentia[gui]==0.9.1\n", encoding="utf-8")
     _make_bump_with_tracked(bump, monkeypatch, ["requirements.in"], [])
@@ -142,6 +150,220 @@ def test_coverage_missing_glob_target_fails(
     failures = check.check_coverage(bump, manifest, "0.10.7")
     assert len(failures) == 1
     assert "matched no git-tracked file" in failures[0]
+
+
+# ── TWO VERSIONS: the current build and the latest final release ───────
+
+
+CANDIDATE_CHANGELOG = """# Changelog
+
+## [Unreleased]
+
+## [0.14.0rc2] - 2027-02-03
+
+- The cumulative notes for 0.14.0.
+
+## [0.13.3] - 2026-12-01
+
+- A patch.
+"""
+
+
+def test_coverage_compares_with_the_version_each_entry_follows(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (chdir_tmp / "pyproject.toml").write_text('version = "0.14.0rc2"\n', encoding="utf-8")
+    (chdir_tmp / "CITATION.cff").write_text("version: 0.13.3\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["pyproject.toml", "CITATION.cff"], [])
+    manifest = {
+        "tracked": [
+            {"path": "pyproject.toml", "kind": "python_version", "follows": "current_build"},
+            {"path": "CITATION.cff", "kind": "cff_version", "follows": "latest_final"},
+        ],
+        "frozen": [],
+    }
+    assert check.check_coverage(bump, manifest, "0.14.0rc2", "0.13.3") == []
+
+    # A reader's file that moved to the candidate is as wrong as a package that did not.
+    (chdir_tmp / "CITATION.cff").write_text("version: 0.14.0rc2\n", encoding="utf-8")
+    (chdir_tmp / "pyproject.toml").write_text('version = "0.13.3"\n', encoding="utf-8")
+    failures = check.check_coverage(bump, manifest, "0.14.0rc2", "0.13.3")
+    assert len(failures) == 2
+    assert "stale tracked file pyproject.toml" in failures[0]
+    assert "0.14.0rc2, the current build" in failures[0]
+    assert "stale tracked file CITATION.cff" in failures[1]
+    assert "0.13.3, the latest final release" in failures[1]
+
+
+@pytest.mark.parametrize(
+    ("line", "stale"),
+    [
+        ("date-released: '2026-12-01'", False),
+        ("date-released: '2026-12-02'", True),
+        # The candidate has a date as well, and readers do not install the candidate.
+        ("date-released: '2027-02-03'", True),
+        # The next bump finds only the quoted form.
+        ("date-released: 2026-12-01", True),
+        ("", True),
+    ],
+)
+def test_coverage_compares_the_release_date_with_the_changelog(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch, line: str, stale: bool
+) -> None:
+    (chdir_tmp / "CITATION.cff").write_text(f"version: 0.13.3\n{line}\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["CITATION.cff"], [])
+    manifest = {"tracked": [{"path": "CITATION.cff", "kind": "cff_date", "follows": "latest_final"}], "frozen": []}
+    failures = check.check_coverage(bump, manifest, "0.14.0rc2", "0.13.3", CANDIDATE_CHANGELOG)
+    assert len(failures) == stale
+    if stale:
+        assert "stale tracked file CITATION.cff (kind=cff_date)" in failures[0]
+        assert "does not contain 2026-12-01, the date of 0.13.3 in CHANGELOG.md" in failures[0]
+
+
+@pytest.mark.parametrize("changelog", [CANDIDATE_CHANGELOG.replace(" - 2026-12-01", ""), ""])
+def test_a_release_date_without_a_dated_heading_fails(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch, changelog: str
+) -> None:
+    """The same goes for a caller that forgets the changelog."""
+    (chdir_tmp / "CITATION.cff").write_text("date-released: '2026-12-01'\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["CITATION.cff"], [])
+    manifest = {"tracked": [{"path": "CITATION.cff", "kind": "cff_date", "follows": "latest_final"}], "frozen": []}
+    failures = check.check_coverage(bump, manifest, "0.14.0rc2", "0.13.3", changelog)
+    assert len(failures) == 1
+    assert "CHANGELOG.md has no heading ## [0.13.3] - YYYY-MM-DD" in failures[0]
+
+
+@pytest.mark.parametrize("shown", ["v0.14.0rc2", "v0.13.3-rc.1", "v0.13.3RC1", "v0.13.3.post1"])
+def test_anchors_stay_at_the_latest_final_while_a_candidate_is_out(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch, shown: str
+) -> None:
+    (chdir_tmp / "SECURITY.md").write_text("Latest patch: v0.13.3\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["SECURITY.md"], [])
+    anchor = {"path": "SECURITY.md", "line_contains": "Latest patch", "follows": "latest_final"}
+    manifest = {"tracked": [], "frozen": [{"path": "SECURITY.md"}], "anchors": [anchor]}
+    assert check.check_anchors(bump, manifest, "0.14.0rc2", "0.13.3") == []
+
+    (chdir_tmp / "SECURITY.md").write_text(f"Latest patch: {shown}\n", encoding="utf-8")
+    failures = check.check_anchors(bump, manifest, "0.14.0rc2", "0.13.3")
+    assert len(failures) == 1
+    assert f"shows {shown} not 0.13.3;" in failures[0]
+
+
+def test_a_line_for_readers_is_not_checked_without_the_latest_final_release(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two versions are equal most of the time, so a caller that forgets one would not notice."""
+    (chdir_tmp / "CITATION.cff").write_text("version: 0.13.3\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["CITATION.cff"], [])
+    entry = {"path": "CITATION.cff", "kind": "cff_version", "line_contains": "version", "follows": "latest_final"}
+    manifest = {"tracked": [entry], "frozen": [], "anchors": [entry]}
+    for run in (check.check_coverage, check.check_anchors):
+        assert run(bump, manifest, "0.13.3", "0.13.3") == []
+        with pytest.raises(ValueError, match=r"CITATION\.cff follows the latest final release"):
+            run(bump, manifest, "0.13.3")
+
+
+@pytest.mark.parametrize("entry", [{}, {"follows": ""}, {"follows": "newest"}, {"follows": 1}])
+def test_every_entry_says_which_version_it_follows(check: Any, entry: dict[str, Any]) -> None:
+    good = {"path": "a", "follows": "current_build"}
+    manifest = {
+        "tracked": [good, {"path": "b.toml", **entry}],
+        "frozen": [{"path": "historical.md"}],
+        "anchors": [{"path": "c.md", "line_contains": "x", **entry}],
+    }
+    failures = check.check_follows(manifest)
+    assert len(failures) == 2
+    assert "tracked entry 'b.toml'" in failures[0]
+    assert "anchors entry 'c.md'" in failures[1]
+    assert all("'current_build' or 'latest_final'" in f for f in failures)
+
+
+def test_real_manifest_keeps_readers_on_the_latest_final_release(check: Any, bump: Any) -> None:
+    """A candidate moves the packages and the console, and nothing a reader is told to install."""
+    manifest = bump.load_manifest()
+    assert check.check_follows(manifest) == []
+    follows_build = {e["path"] for e in manifest["tracked"] if e["follows"] == "current_build"}
+    assert follows_build == {
+        "packages/*/pyproject.toml",
+        "pyproject.toml",
+        "packages/evidentia-ui/package.json",
+        "packages/evidentia-ui/openapi.json",
+    }
+    assert {e["follows"] for e in manifest["anchors"]} == {"latest_final"}
+
+
+@pytest.mark.parametrize(
+    ("current", "changelog"),
+    [
+        ("0.14.0rc2", CANDIDATE_CHANGELOG),
+        ("0.14.0", CANDIDATE_CHANGELOG.replace("0.14.0rc2", "0.14.0")),
+        ("1.0.0", CANDIDATE_CHANGELOG.replace("0.14.0rc2", "1.0.0")),
+        # A patch of the last final release that came out after the candidate.
+        ("0.14.0rc2", CANDIDATE_CHANGELOG.replace("## [0.13.3]", "## [0.13.4] - 2027-02-05\n\n- Fix.\n\n## [0.13.3]")),
+        # Headings from before the grammar, below the latest final release.
+        ("0.14.0rc2", f"{CANDIDATE_CHANGELOG}\n## [0.4.0-alpha.1] - 2026-04-19\n\n- An early build.\n"),
+    ],
+)
+def test_changelog_order_passes(check: Any, current: str, changelog: str) -> None:
+    assert check.check_changelog_order(current, changelog) == []
+
+
+@pytest.mark.parametrize(
+    ("current", "changelog", "expected"),
+    [
+        # A bump that forgot the changelog, for a final release and for a candidate.
+        ("0.14.0", CANDIDATE_CHANGELOG, "newest release block in CHANGELOG.md is 0.14.0rc2, not 0.14.0"),
+        ("0.14.0rc3", CANDIDATE_CHANGELOG, "newest release block in CHANGELOG.md is 0.14.0rc2, not 0.14.0rc3"),
+        ("0.14.0", "# Changelog\n", "CHANGELOG.md has no release block"),
+        # A second block for a candidate instead of one cumulative block.
+        (
+            "0.14.0rc3",
+            CANDIDATE_CHANGELOG.replace("## [0.14.0rc2]", "## [0.14.0rc3] - 2027-02-09\n\n- New.\n\n## [0.14.0rc2]"),
+            "still has a block for 0.14.0rc2",
+        ),
+        ("0.14.0rc2", CANDIDATE_CHANGELOG.replace("0.13.3", "0.14.0"), "0.14.0rc2 is a candidate for a version"),
+        # Past the range of the literal scan the other checks would find nothing and pass.
+        ("2.0.0", CANDIDATE_CHANGELOG.replace("0.14.0rc2", "2.0.0"), "LITERAL_RE in scripts/release_version.py"),
+    ],
+)
+def test_changelog_order_fails(check: Any, current: str, changelog: str, expected: str) -> None:
+    failures = check.check_changelog_order(current, changelog)
+    assert len(failures) == 1
+    assert expected in failures[0]
+
+
+@pytest.mark.parametrize("block_below", ["## [0.14.0rc2]", "## [0.13.3]"])
+@pytest.mark.parametrize("version", ["0.14.0-rc.3", "0.14.0RC3", "v0.14.0rc3", "0.14.0rc03", "0.14", "next"])
+def test_changelog_order_names_a_heading_that_is_not_a_release(check: Any, version: str, block_below: str) -> None:
+    """The block above it ends there, and no release page has the text below it."""
+    heading = f"## [{version}] - 2027-02-09"
+    changelog = CANDIDATE_CHANGELOG.replace(block_below, f"{heading}\n\n- Lost notes.\n\n{block_below}")
+    failures = check.check_changelog_order("0.14.0rc2", changelog)
+    assert len(failures) == 1
+    assert f"the heading {heading!r}" in failures[0]
+
+
+def test_changelog_order_wants_a_date_in_every_heading_that_it_reads(check: Any) -> None:
+    undated = CANDIDATE_CHANGELOG.replace(" - 2027-02-03", "").replace(" - 2026-12-01", " (last year)")
+    failures = check.check_changelog_order("0.14.0rc2", undated)
+    assert len(failures) == 2
+    assert "the heading '## [0.14.0rc2]'" in failures[0]
+    assert "the heading '## [0.13.3] (last year)'" in failures[1]
+
+
+def test_changelog_order_says_why_it_does_not_find_the_block_of_the_build(check: Any) -> None:
+    failures = check.check_changelog_order("0.14.0rc2", CANDIDATE_CHANGELOG.replace("0.14.0rc2", "0.14.0-rc.2"))
+    assert len(failures) == 2
+    assert "the heading '## [0.14.0-rc.2] - 2027-02-03'" in failures[0]
+    assert "newest release block in CHANGELOG.md is 0.13.3, not 0.14.0rc2" in failures[1]
+
+
+def test_json_report_names_both_versions(check: Any, latest_final: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert check.main(["--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["latest_final"] == latest_final
+    assert report["follows_failures"] == []
+    assert report["changelog_failures"] == []
 
 
 # ── NEVER-SKIP ─────────────────────────────────────────────────────────
@@ -174,6 +396,17 @@ def test_never_skip_fail_when_literal_unclassified(
         "untracked version reference in mystery.cfg — classify it in "
         "scripts/version_tracked_files.yaml (tracked or frozen)"
     )
+
+
+@pytest.mark.parametrize("literal", ["1.0.0", "v1.0.1", "1.0.0rc1", "0.14.0rc2", "0.14.0RC2", "v0.14.0-rc.2"])
+def test_never_skip_sees_one_dot_x_and_candidates(
+    literal: str, check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (chdir_tmp / "mystery.cfg").write_text(f"image = evidentia:{literal}\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["mystery.cfg"], [])
+    failures = check.check_never_skip(bump, {"tracked": [], "frozen": []})
+    assert len(failures) == 1
+    assert failures[0].startswith("untracked version reference in mystery.cfg ")
 
 
 def test_never_skip_classified_tracked_file_ok(
@@ -227,7 +460,7 @@ def test_never_skip_binary_file_skipped(
 # ── End-to-end against the REAL repo manifest ──────────────────────────
 
 
-def test_real_repo_passes_clean(check: Any) -> None:
+def test_real_repo_passes_clean(check: Any, latest_final: str) -> None:
     """The committed manifest + working tree must pass both invariants.
 
     This is the live proof that ``frozen`` is seeded comprehensively enough
@@ -235,7 +468,8 @@ def test_real_repo_passes_clean(check: Any) -> None:
     bump = check._load_bump_module()
     manifest = bump.load_manifest()
     current = bump.detect_current_version()
-    coverage = check.check_coverage(bump, manifest, current)
+    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    coverage = check.check_coverage(bump, manifest, current, latest_final, changelog)
     never_skip = check.check_never_skip(bump, manifest)
     assert coverage == [], f"coverage failures: {coverage}"
     assert never_skip == [], f"never-skip failures: {never_skip}"
@@ -251,6 +485,11 @@ def test_project_version_regex_matches_expected_forms(check: Any) -> None:
     # Below the family floor (< 0.7) — not a project version.
     assert not rx.search("annotated-types 0.6.0")
     assert not rx.search("0.1.2")
+    # The same project after 1.0, and any candidate.
+    assert rx.search("1.0.0")
+    assert rx.search("v1.12.3 ")
+    assert rx.search("evidentia-1.0.0rc1-py3-none-any.whl")
+    assert rx.search("0.14.0rc2")
     # Not a 0.x version at all.
     assert not rx.search("python 3.12.4")
     assert not rx.search("800.53.7")
@@ -294,8 +533,27 @@ def test_anchor_coverage_fails_when_stale(
     assert len(failures) == 1
     assert failures[0] == (
         "anchor stale in SECURITY.md: line containing 'Latest patched "
-        "release:' shows 0.10.6 not 0.10.7; run scripts/bump_version.py"
+        "release:' shows 0.10.6 not 0.10.7; correct that line by hand"
     )
+
+
+@pytest.mark.parametrize(
+    ("shown", "current"),
+    [("v1.0.0", "1.0.1"), ("v1.0.0rc1", "1.0.0"), ("v0.14.1", "1.0.0"), ("v1.0.0", "1.0.0rc1")],
+)
+def test_anchor_stale_after_one_dot_zero_names_the_whole_literal(
+    shown: str, current: str, check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (chdir_tmp / "SECURITY.md").write_text(f"Latest patched release: {shown}\n", encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["SECURITY.md"], [])
+    manifest = {
+        "tracked": [],
+        "frozen": [{"path": "SECURITY.md"}],
+        "anchors": [{"path": "SECURITY.md", "line_contains": "Latest patched release:"}],
+    }
+    failures = check.check_anchors(bump, manifest, current)
+    assert len(failures) == 1
+    assert f"shows {shown} not {current};" in failures[0]
 
 
 def test_anchor_coverage_stale_v_prefixed_reports_found(
@@ -582,18 +840,18 @@ def test_never_skip_classified_set_identical_via_shared_helper(
     assert check.check_never_skip(bump, manifest) == []
 
 
-def test_real_repo_anchor_check_passes(check: Any) -> None:
+def test_real_repo_anchor_check_passes(check: Any, latest_final: str) -> None:
     """The committed manifest's POPULATED anchors yield no anchor failures.
 
     Post-WS1-B the manifest anchors every live "current version" example inside
     an otherwise-frozen file; this is the live proof that each anchored line
-    carries exactly one in-family literal equal to the current version (no
+    carries exactly one in-family literal equal to the version it follows (no
     stale/ambiguous/0-literal anchor at HEAD)."""
     bump = check._load_bump_module()
     manifest = bump.load_manifest()
     current = bump.detect_current_version()
     assert manifest["anchors"], "anchors should be populated post-WS1-B"
-    assert check.check_anchors(bump, manifest, current) == []
+    assert check.check_anchors(bump, manifest, current, latest_final) == []
 
 
 # ── WS1-C: decisions-documented guard (every entry carries a rationale) ───────
@@ -811,11 +1069,10 @@ def test_sibling_pins_ignore_third_party_lookalikes(
     assert check.check_sibling_pins_at_current(bump, "0.12.0") == []
 
 
-# Every one of these is legal PEP 508 and genuinely unsatisfiable against a
-# 0.12.0 base. The first shape is the one that actually shipped broken; the
-# rest are variants the FIRST version of this gate silently passed, found by
-# the v0.12.0 pre-release security review.
-_STALE_SHAPES = [
+# Every one of these is wrong for a project at 0.12.0. The first shape is the
+# one that shipped broken. The others are spellings that a pattern skips, which
+# is why the gate parses each requirement instead.
+_WRONG_SHAPES = [
     ("house_style", "evidentia-core[worm-s3]>=0.10.0,<0.11.0"),
     ("space_before_op", "evidentia-core[worm-s3] >=0.10.0,<0.11.0"),
     ("space_after_op", "evidentia-core[worm-s3]>= 0.10.0,<0.11.0"),
@@ -824,17 +1081,28 @@ _STALE_SHAPES = [
     ("underscore_name", "evidentia_core>=0.10.0,<0.11.0"),
     ("bare_lower_bound", "evidentia-core>=0.10.0"),
     ("environment_marker", 'evidentia-core>=0.10.0; python_version >= "3.12"'),
+    ("dotted_name", "evidentia.core>=0.10.0,<0.11.0"),
+    ("uppercase_name", "Evidentia-Core>=0.10.0,<0.11.0"),
+    ("upper_bound_first", "evidentia-core<0.11.0,>=0.10.0"),
+    ("no_range", "evidentia-core"),
+    ("no_upper_bound", "evidentia-core>=0.12.0"),
+    ("upper_bound_too_high", "evidentia-core>=0.12.0,<0.14.0"),
+    ("upper_bound_at_a_candidate", "evidentia-core>=0.12.0,<0.13.0rc1"),
+    ("one_version_left_out", "evidentia-core>=0.12.0,<0.13.0,!=0.12.1"),
+    ("a_file_instead_of_a_range", "evidentia-core @ https://example.invalid/evidentia_core-0.12.0-py3-none-any.whl"),
+    ("not_a_requirement", "evidentia-core >=0.12.0 <0.13.0"),
 ]
 
 _ACCEPTABLE_SHAPES = [
     ("current_house_style", "evidentia-core[worm-s3]>=0.12.0,<0.13.0"),
     ("current_spaced", "evidentia-core >= 0.12.0, <0.13.0"),
+    ("current_with_the_upper_bound_first", "evidentia-core<0.13.0,>=0.12.0"),
     ("third_party_lookalike", "py-ocsf-models>=0.9.0,<0.10.0"),
 ]
 
 
-@pytest.mark.parametrize("label,req", _STALE_SHAPES, ids=[s[0] for s in _STALE_SHAPES])
-def test_sibling_pins_catch_every_stale_shape(
+@pytest.mark.parametrize("label,req", _WRONG_SHAPES, ids=[s[0] for s in _WRONG_SHAPES])
+def test_sibling_pins_catch_every_wrong_shape(
     label: str,
     req: str,
     check: Any,
@@ -844,15 +1112,13 @@ def test_sibling_pins_catch_every_stale_shape(
 ) -> None:
     """A gate that only knows the house style fails OPEN on legal variants."""
     _write_pkg(tmp_path, "pyproject.toml", '[project]\nname = "root"\n')
-    _write_pkg(
-        tmp_path,
-        "packages/evidentia/pyproject.toml",
-        f'[project]\ndependencies = ["{req}"]\n',
-    )
+    _write_pkg(tmp_path, "packages/evidentia/pyproject.toml", f"[project]\ndependencies = {json.dumps([req])}\n")
     monkeypatch.setattr(check, "REPO_ROOT", tmp_path)
     _make_bump_with_tracked(bump, monkeypatch, ["packages/evidentia/pyproject.toml"], ["evidentia-core"])
     failures = check.check_sibling_pins_at_current(bump, "0.12.0")
-    assert failures, f"{label}: stale pin {req!r} was NOT caught (gate failed open)"
+    assert len(failures) == 1, f"{label}: wrong pin {req!r} was NOT caught (gate failed open)"
+    assert failures[0].startswith(f"packages/evidentia/pyproject.toml [dependencies] {req!r}")
+    assert "has to be >=0.12.0,<0.13.0 while the project is at 0.12.0" in failures[0]
 
 
 @pytest.mark.parametrize("label,req", _ACCEPTABLE_SHAPES, ids=[s[0] for s in _ACCEPTABLE_SHAPES])
@@ -864,31 +1130,44 @@ def test_sibling_pins_accept_current_and_third_party(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Widening the pattern must not make the gate cry wolf."""
+    """Reading every spelling must not make the gate cry wolf."""
     _write_pkg(tmp_path, "pyproject.toml", '[project]\nname = "root"\n')
-    _write_pkg(
-        tmp_path,
-        "packages/evidentia/pyproject.toml",
-        f'[project]\ndependencies = ["{req}"]\n',
-    )
+    _write_pkg(tmp_path, "packages/evidentia/pyproject.toml", f"[project]\ndependencies = {json.dumps([req])}\n")
     monkeypatch.setattr(check, "REPO_ROOT", tmp_path)
     _make_bump_with_tracked(bump, monkeypatch, ["packages/evidentia/pyproject.toml"], ["evidentia-core"])
     assert check.check_sibling_pins_at_current(bump, "0.12.0") == [], label
 
 
-def test_sibling_name_alternation_survives_re_escape() -> None:
-    r"""PEP 503 separators become a class WITHOUT a stray escape.
+@pytest.mark.parametrize(
+    ("low", "current"),
+    [("1.0.0rc1", "1.0.0rc2"), ("1.0.0rc1", "1.0.0"), ("1.0.0", "1.0.0rc1"), ("1.0.0rc1", "1.0.0rc10")],
+)
+def test_sibling_pins_read_the_whole_candidate(
+    low: str, current: str, check: Any, bump: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``1.0.0rc1`` once read as ``1.0.0``, so a pin at the wrong candidate looked right."""
+    _write_pkg(tmp_path, "pyproject.toml", '[project]\nname = "root"\n')
+    _write_pkg(
+        tmp_path,
+        "packages/evidentia/pyproject.toml",
+        f'[project]\ndependencies = ["evidentia-core>={low},<1.1.0"]\n',
+    )
+    monkeypatch.setattr(check, "REPO_ROOT", tmp_path)
+    _make_bump_with_tracked(bump, monkeypatch, ["packages/evidentia/pyproject.toml"], ["evidentia-core"])
+    failures = check.check_sibling_pins_at_current(bump, current)
+    assert len(failures) == 1
+    assert f"'evidentia-core>={low},<1.1.0'" in failures[0]
+    assert f"has to be >={current},<1.1.0 while the project is at {current}" in failures[0]
+    assert check.check_sibling_pins_at_current(bump, low) == []
 
-    Substituting into an already-``re.escape``d name yields ``\[-_.]``, which
-    turns the character class into a literal ``[`` and breaks every match.
-    This asserts the alternation is built the other way round.
-    """
-    import importlib.util
 
-    spec = importlib.util.spec_from_file_location("cvc_alt", CHECK_PATH)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    alt = mod._sibling_name_alternation(["evidentia-core", "evidentia"])
-    assert alt == "evidentia[-_.]core|evidentia"
-    assert r"\[" not in alt
+@pytest.mark.parametrize(
+    "name", ["evidentia-core", "evidentia_core", "evidentia.core", "Evidentia-Core", "evidentia--core"]
+)
+def test_sibling_pins_know_every_spelling_of_a_name(bump: Any, name: str) -> None:
+    """An installer reads these as one project (PEP 503), and ``evidentia`` as another one."""
+    pin = f"{name}>=0.10.0,<0.11.0"
+    pyproject = f"[project]\ndependencies = {json.dumps([pin])}\n"
+    version = bump.release_version.parse("0.12.0")
+    assert bump.wrong_sibling_pins(pyproject, ["evidentia", "evidentia-core"], version) == [f"[dependencies] {pin!r}"]
+    assert bump.wrong_sibling_pins(pyproject, ["evidentia"], version) == []

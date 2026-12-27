@@ -80,8 +80,9 @@ jobs:
 
       # v0.10.14: relevance gate. Diffs the event-appropriate base..head
       # range and sets `relevant=true` iff a container-build input changed
-      # (the repo-root Dockerfile, anything under docker/, or this workflow
-      # file). Every build/smoke step below is gated on this output, so a
+      # (the repo-root Dockerfile, anything under docker/, the access check
+      # script, or this workflow file).
+      # Every build/smoke step below is gated on this output, so a
       # non-relevant PR skips the heavy work yet the job still reports
       # SUCCESS — the property that lets this check be `required` without
       # blocking unrelated PRs.
@@ -120,7 +121,7 @@ jobs:
           echo "Changed files in range ${base}..${head}:"
           printf '%s\n' "$changed"
           echo "---"
-          if printf '%s\n' "$changed" | grep -qE '^(Dockerfile|docker/|\.github/workflows/container-build\.yml)'; then
+          if printf '%s\n' "$changed" | grep -qE '^(Dockerfile|docker/|scripts/check_container_access\.py|\.github/workflows/container-build\.yml)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "Container-relevant path changed — running the full build + smoke test."
           else
@@ -162,9 +163,12 @@ jobs:
         id: pin
         if: steps.relevant.outputs.relevant == 'true'
         run: |
+          # Relies on PyPI naming the newest final release in info.version while the
+          # project has one, so a newer release candidate does not change this build.
+          #
           # Pure-python fetch+parse (NOT `curl ... | python3`) so the OpenSSF
           # Scorecard Pinned-Dependencies "download-then-run" heuristic does not
-          # flag a pipe into an interpreter — urllib here only parses PyPI's
+          # flag a pipe into an interpreter: urllib here only parses PyPI's
           # JSON metadata, it executes no downloaded code.
           VERSION=$(python3 -c "import json, urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/evidentia/json', timeout=30))['info']['version'])")
           if [ -z "${VERSION}" ]; then
@@ -225,17 +229,19 @@ jobs:
       # --upgrade (F-V109-4): ignore the committed file's pins entirely so
       # the regeneration is genuinely fresh (a stale preview otherwise
       # shipped 0.9.1-era starlette/aiohttp into the image). INTERPRETER
-      # PARITY: pip-compile runs under the SAME base (python:3.13-slim, NOT
-      # 3.14 — litellm requires-python <3.14) so the resolved+hashed closure
-      # is exactly what the image installs.
+      # PARITY: pip-compile runs under the SAME base (python:3.13-slim) as the
+      # Dockerfile's builder, so the resolved+hashed closure is exactly what the
+      # image installs.
       #
       # Floors (the same input lines as release.yml's regeneration): urllib3>=2.7.0
       # is the standing security floor. filelock>=4.3.0 (2026-11-30) clears four
-      # tox-dev/filelock repository advisories (GHSA-jcf5-mpj4-xfg8,
-      # GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq, GHSA-386w-3w6q-9c53). They are
-      # absent from the global advisory database, so the osv-scan below would not
-      # catch a regression; keep this floor as a security floor like urllib3. It
-      # replaces the 2026-10-31 floor of 4.2.1. uv.lock pins filelock 4.3.2.
+      # tox-dev/filelock advisories (GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh,
+      # GHSA-gvhc-qmqx-22pq, GHSA-386w-3w6q-9c53). GitHub's advisory database has
+      # had them since 2026-12-04, so the osv-scan below reports an older filelock;
+      # the floor keeps pip-compile from choosing one. It replaces the 2026-10-31
+      # floor of 4.2.1. uv.lock pins filelock 4.3.2. Later advisories and the
+      # review dates: entries container-filelock and container-urllib3 in
+      # scripts/version_limits.yaml.
       - name: Regenerate hash-pinned requirements.txt against PyPI
         if: steps.relevant.outputs.relevant == 'true'
         env:
@@ -357,3 +363,9 @@ jobs:
             exit 1
           fi
           echo "OK: image runs as uid $user (nonroot)"
+
+      # This image holds the last published release. Releases before 0.14.0 answer
+      # everybody, so such an image runs with the packages of this checkout.
+      - name: Smoke test access from outside the container
+        if: steps.relevant.outputs.relevant == 'true'
+        run: python scripts/check_container_access.py evidentia:smoke --mount-sources-before 0.14.0

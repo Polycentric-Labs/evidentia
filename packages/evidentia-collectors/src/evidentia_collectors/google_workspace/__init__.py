@@ -14,12 +14,17 @@ Public surface::
         api_token=os.environ["GOOGLE_WORKSPACE_ACCESS_TOKEN"],
         customer="my_customer",
     )
-    findings = collector.collect()
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager::
 
     with GoogleWorkspaceCollector(api_token=..., customer=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 The access token is sourced from the ``GOOGLE_WORKSPACE_ACCESS_TOKEN``
 env var per the secret-handling protocol. It MUST be a pre-minted

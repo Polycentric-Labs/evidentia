@@ -275,7 +275,8 @@ class TestCollectGreenboneFile:
         assert counts["result"].scanned == 5
         assert counts["result"].collected == 5
         assert manifest.empty_categories == []
-        assert manifest.warnings == []
+        assert manifest.errors == []
+        assert manifest.warnings == ["results: 1 description(s) shortened to description_max_chars=4000"]
 
     def test_empty_results_category_when_report_has_no_results(self, tmp_path: Path) -> None:
         empty = tmp_path / "empty.xml"

@@ -35,10 +35,10 @@
 #     implementation_notes: str   — optional free text.
 #     owner               : str   — optional responsible team/person.
 #
-# To scope the report to a specific system/product, pass
-# `--system-name "My Platform"` on the command line (the YAML loader does
-# not read a `system_name:` key). Likewise `--organization` overrides the
-# `organization:` value below.
+# To scope the report to a specific system/product, add a
+# `system_name: "My Platform"` key below, or pass `--system-name` on the
+# command line, which wins over the key. Likewise `--organization`
+# overrides the `organization:` value below.
 #
 # The control IDs below are all drawn from the bundled
 # `nist-800-53-rev5-moderate` catalog so this template produces a

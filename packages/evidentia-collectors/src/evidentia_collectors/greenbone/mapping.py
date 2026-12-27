@@ -30,6 +30,11 @@ _THREAT_TO_SEVERITY: dict[str, Severity] = {
 }
 
 
+def greenbone_severity_is_readable(severity_value: float | None, threat: str) -> bool:
+    """Whether a result says how severe it is, in its number or in its threat word."""
+    return severity_value is not None or threat.strip().lower() in _THREAT_TO_SEVERITY
+
+
 def greenbone_severity_to_severity(severity_value: float | None, threat: str) -> Severity:
     """Map a Greenbone ``<result><severity>`` float (CVSS-style, 0.0-10.0) to ``Severity``.
 
@@ -55,5 +60,6 @@ def greenbone_severity_to_severity(severity_value: float | None, threat: str) ->
 
 __all__ = [
     "VULNERABILITY_SCAN_MAPPINGS",
+    "greenbone_severity_is_readable",
     "greenbone_severity_to_severity",
 ]

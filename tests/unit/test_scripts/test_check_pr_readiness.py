@@ -516,8 +516,9 @@ def test_container_skip_requires_irrelevant_files_and_successful_classifier(
         if row["name"] in checker.CONTAINER_STEPS:
             row["conclusion"] = "skipped"
     assert checker.assess_pair(snapshot, copy.deepcopy(snapshot), policy, PR, HEAD)["ready"]
-    change_files(snapshot, [{"filename": "Dockerfile", "status": "removed"}])
-    reject(checker, policy, snapshot, "Mandatory step")
+    for filename in ("Dockerfile", "docker/requirements.in", "scripts/check_container_access.py", checker.CONTAINER):
+        change_files(snapshot, [{"filename": filename, "status": "removed"}])
+        reject(checker, policy, snapshot, "Mandatory step")
 
 
 class FakeTransport:
@@ -1075,7 +1076,7 @@ def test_suite_bound_to_selected_run_cannot_be_an_idle_container(checker: Any, p
     reject(checker, policy, snapshot, "Suite is not")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 def test_windows_native_catalog_steps_follow_reviewed_condition(
     checker: Any, policy: Any, snapshot: ROW, version: str
 ) -> None:
@@ -1087,7 +1088,7 @@ def test_windows_native_catalog_steps_follow_reviewed_condition(
 
 
 @pytest.mark.parametrize("platform", ["ubuntu", "macos"])
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 @pytest.mark.parametrize("outcome", ["skipped", "failure", "cancelled", "neutral", None])
 def test_native_catalog_steps_remain_mandatory(
@@ -1097,7 +1098,7 @@ def test_native_catalog_steps_remain_mandatory(
     reject(checker, policy, snapshot, "Mandatory step not successful")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 @pytest.mark.parametrize(
     "status,outcome",
@@ -1117,7 +1118,7 @@ def test_windows_native_catalog_condition_rejects_failed_or_unfinished_steps(
     reject(checker, policy, snapshot, "Step not successful")
 
 
-@pytest.mark.parametrize("version", ["3.12", "3.14"])
+@pytest.mark.parametrize("version", ["3.12", "3.14", "3.15"])
 @pytest.mark.parametrize("name", NATIVE_CATALOG_STEPS)
 def test_windows_native_catalog_condition_requires_step_evidence(
     checker: Any, policy: Any, snapshot: ROW, version: str, name: str
@@ -1127,12 +1128,29 @@ def test_windows_native_catalog_condition_requires_step_evidence(
     reject(checker, policy, snapshot, "Missing source workflow step identities")
 
 
+@pytest.mark.parametrize("suffix", ["", ", Python 3.15"])
+def test_the_ssrf_guard_step_stays_mandatory_without_its_policy_row(
+    checker: Any, policy: Any, snapshot: ROW, suffix: str
+) -> None:
+    name = f"pytest no-extras (collector SSRF guard fidelity{suffix})"
+    guard = "SSRF guard holds with zero drivers"
+    next(row for row in policy["workflow_jobs"] if row["context"] == name)["mandatory_steps"].remove(guard)
+    step(snapshot, name, guard)["conclusion"] = "neutral"
+    reject(checker, policy, snapshot, f"Mandatory step not successful: {name} / {guard}")
+
+
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped", "neutral", None])
 def test_container_login_must_pass_for_relevant_changes(
     checker: Any, policy: Any, snapshot: ROW, outcome: object
 ) -> None:
     step(snapshot, "Build + smoke test", "Log in to Docker Hardened Images")["conclusion"] = outcome
     reject(checker, policy, snapshot, "Mandatory step not successful")
+
+
+def test_the_image_must_refuse_strangers_for_relevant_changes(checker: Any, policy: Any, snapshot: ROW) -> None:
+    access = "Smoke test access from outside the container"
+    step(snapshot, "Build + smoke test", access)["conclusion"] = "failure"
+    reject(checker, policy, snapshot, "Mandatory step not successful: Build + smoke test / " + access)
 
 
 def test_container_login_evidence_cannot_be_missing(checker: Any, policy: Any, snapshot: ROW) -> None:

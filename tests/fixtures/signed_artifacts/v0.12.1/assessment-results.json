@@ -1,0 +1,170 @@
+{
+  "assessment-results": {
+    "uuid": "dbe9303d-5862-4f5a-9b18-cc2f7b03ec8a",
+    "metadata": {
+      "title": "Gap Analysis: Example Org",
+      "last-modified": "2026-12-25T18:50:47.772182+00:00",
+      "version": "0.12.1",
+      "oscal-version": "1.2.1",
+      "parties": [
+        {
+          "uuid": "2a5ecee7-0b73-4b79-9e74-2a0dca63a6da",
+          "type": "organization",
+          "name": "Example Org"
+        }
+      ],
+      "props": [
+        {
+          "name": "frameworks-analyzed",
+          "value": "nist-800-53-rev5"
+        },
+        {
+          "name": "coverage-percentage",
+          "value": "90.0"
+        },
+        {
+          "name": "total-gaps",
+          "value": "1"
+        }
+      ]
+    },
+    "import-ap": {
+      "href": "#assessment-plan-placeholder"
+    },
+    "results": [
+      {
+        "uuid": "ec6ec7c8-af9a-4846-9ea7-c89e442e5a89",
+        "title": "Evidentia Gap Analysis Result",
+        "description": "Automated gap analysis of Example Org against nist-800-53-rev5.",
+        "start": "2026-12-25T18:50:47.772182+00:00",
+        "end": "2026-12-25T18:50:47.772182+00:00",
+        "reviewed-controls": {
+          "control-selections": [
+            {
+              "description": "Controls from nist-800-53-rev5",
+              "include-all": {}
+            }
+          ]
+        },
+        "observations": [
+          {
+            "uuid": "f803fa99-41db-4831-aa52-ee469833d5d5",
+            "title": "Observation: AC-2",
+            "description": "Synthetic gap.",
+            "methods": [
+              "TEST"
+            ],
+            "types": [
+              "implementation-issue"
+            ],
+            "subjects": [
+              {
+                "subject-uuid": "1978a197-a31c-45cf-8e78-cc6b81050c5f",
+                "type": "component"
+              }
+            ],
+            "collected": "2026-12-25T18:50:47.772182+00:00",
+            "props": [
+              {
+                "name": "framework",
+                "value": "nist-800-53-rev5"
+              },
+              {
+                "name": "control-id",
+                "value": "AC-2"
+              }
+            ],
+            "relevant-evidence": [
+              {
+                "href": "#f1f653eb-864e-528d-a045-f142652f1e89",
+                "description": "Synthetic finding"
+              }
+            ]
+          }
+        ],
+        "findings": [
+          {
+            "uuid": "1978a197-a31c-45cf-8e78-cc6b81050c5f",
+            "title": "AC-2: Account Management",
+            "description": "Synthetic gap.",
+            "target": {
+              "type": "objective-id",
+              "target-id": "AC-2",
+              "status": {
+                "state": "not-satisfied",
+                "reason": "missing"
+              }
+            },
+            "props": [
+              {
+                "name": "framework",
+                "value": "nist-800-53-rev5"
+              },
+              {
+                "name": "severity",
+                "value": "high"
+              },
+              {
+                "name": "priority-score",
+                "value": "0.0"
+              },
+              {
+                "name": "implementation-effort",
+                "value": "medium"
+              },
+              {
+                "name": "cross-framework-count",
+                "value": "0"
+              }
+            ],
+            "remarks": "Synthetic guidance."
+          }
+        ]
+      }
+    ],
+    "back-matter": {
+      "resources": [
+        {
+          "uuid": "f1f653eb-864e-528d-a045-f142652f1e89",
+          "title": "Synthetic finding",
+          "description": "An example account has no owner.",
+          "props": [
+            {
+              "name": "source-system",
+              "ns": "https://evidentia.dev/oscal",
+              "value": "example-scanner"
+            },
+            {
+              "name": "severity",
+              "ns": "https://evidentia.dev/oscal",
+              "value": "high"
+            },
+            {
+              "name": "evidence-digest",
+              "ns": "https://evidentia.dev/oscal",
+              "value": "sha256:ec843819fba740566c66ce0c31ca52152e5aa33bbf3ca061c6eede837351d219",
+              "class": "integrity"
+            }
+          ],
+          "rlinks": [
+            {
+              "href": "#f1f653eb-864e-528d-a045-f142652f1e89",
+              "media-type": "application/json",
+              "hashes": [
+                {
+                  "algorithm": "SHA-256",
+                  "value": "ec843819fba740566c66ce0c31ca52152e5aa33bbf3ca061c6eede837351d219"
+                }
+              ]
+            }
+          ],
+          "base64": {
+            "filename": "f1f653eb-864e-528d-a045-f142652f1e89.json",
+            "media-type": "application/json",
+            "value": "eyJjb2xsZWN0aW9uX2NvbnRleHQiOnsiY29sbGVjdGVkX2F0IjoiMjAyNi0xMi0yNVQxODo1MDo0Ny43NzIxODJaIiwiY29sbGVjdG9yX2lkIjoiZXhhbXBsZS1zY2FubmVyIiwiY29sbGVjdG9yX3ZlcnNpb24iOiIxLjAuMCIsImNyZWRlbnRpYWxfaWRlbnRpdHkiOiJleGFtcGxlLXJlYWRlciIsImV2aWRlbnRpYV92ZXJzaW9uIjoiMC4xMi4xIiwiZmlsdGVyX2FwcGxpZWQiOnt9LCJwYWdpbmF0aW9uX2NvbnRleHQiOm51bGwsInJ1bl9pZCI6ImV4YW1wbGUtcnVuIiwic291cmNlX3N5c3RlbV9pZCI6ImV4YW1wbGUtc3lzdGVtIn0sImNvbXBsaWFuY2Vfc3RhdHVzIjoidW5rbm93biIsImNvbnRyb2xfbWFwcGluZ3MiOlt7ImNvbnRyb2xfaWQiOiJBQy0yIiwiY29udHJvbF90aXRsZSI6bnVsbCwiZnJhbWV3b3JrIjoibmlzdC04MDAtNTMtcmV2NSIsImp1c3RpZmljYXRpb24iOiIiLCJyZWxhdGlvbnNoaXAiOiJyZWxhdGVkLXRvIn1dLCJkZXNjcmlwdGlvbiI6IkFuIGV4YW1wbGUgYWNjb3VudCBoYXMgbm8gb3duZXIuIiwiZmlyc3Rfb2JzZXJ2ZWQiOiIyMDI2LTEyLTI1VDE4OjUwOjQ3Ljc3MjE4MloiLCJpZCI6ImYxZjY1M2ViLTg2NGUtNTI4ZC1hMDQ1LWYxNDI2NTJmMWU4OSIsImxhc3Rfb2JzZXJ2ZWQiOiIyMDI2LTEyLTI1VDE4OjUwOjQ3Ljc3MjE4MloiLCJyYXdfZGF0YSI6bnVsbCwicmVtZWRpYXRpb24iOm51bGwsInJlc29sdmVkX2F0IjpudWxsLCJyZXNvdXJjZV9hY2NvdW50IjpudWxsLCJyZXNvdXJjZV9pZCI6bnVsbCwicmVzb3VyY2VfcmVnaW9uIjpudWxsLCJyZXNvdXJjZV90eXBlIjpudWxsLCJzZXZlcml0eSI6ImhpZ2giLCJzb3VyY2VfZmluZGluZ19pZCI6ImFjY291bnQtMSIsInNvdXJjZV9zeXN0ZW0iOiJleGFtcGxlLXNjYW5uZXIiLCJzdGF0dXMiOiJhY3RpdmUiLCJ0aXRsZSI6IlN5bnRoZXRpYyBmaW5kaW5nIn0="
+          }
+        }
+      ]
+    }
+  }
+}

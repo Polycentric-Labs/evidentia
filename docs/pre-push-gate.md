@@ -20,7 +20,7 @@ v0.10.7.** Layers 1 and 3 are explicitly deferred.
 | Layer | Purpose | Status |
 |---|---|---|
 | **L1 — local Scorecard sweep** | Run an OpenSSF Scorecard pass locally before push | **DEFERRED to v0.10.8+** — duplicates the scheduled CI Scorecard workflow with no new signal |
-| **L2: blocking checks** | 21 fast checks that BLOCK the push on failure | **SHIPPED v0.10.7**; grown each cycle since |
+| **L2: blocking checks** | 22 fast checks that BLOCK the push on failure | **SHIPPED v0.10.7**; grown each cycle since |
 | **L3 — warning-only** | actionlint + online pinact advisories | **DEFERRED to v0.10.8+** — catches syntax errors the GitHub Actions UI already surfaces |
 
 The marginal value of L1 + L3 did not justify the added push latency +
@@ -64,6 +64,7 @@ kept in step with it. Numbering matches that header.
 | 19 | `check_catalog_truth` | `scripts/check_catalog_truth.py` | a manifest text_depth that disagrees with the depth derived from its catalog, an invalid crosswalk framework id, crosswalk ids that fail to resolve against the bundled catalogs, a Tier C catalog missing the placeholder/license_required/headings invariant, or a stale catalog-inventory summary block |
 | 20 | `check_workflow_gate_fidelity` | `scripts/check_workflow_gate_fidelity.py` | an unreviewed workflow source, missing or ambiguous check/job/step identity, missing required PR or queue coverage, or failure masking in an enforced validation step |
 | 21 | `check_gitleaks` | `scripts/pre_push/check_gitleaks.py` | a missing or wrong-version scanner, CI command drift, or a full-history secret finding |
+| 22 | `check_version_limits` | `scripts/check_version_limits.py` | a version limit without an entry in `scripts/version_limits.yaml`, an entry whose limit is gone or has another version, a requirement without the bound that its entry names, or a version that only the run knows (a review date that has passed only prints a warning here) |
 
 ## Full secret-scan parity
 

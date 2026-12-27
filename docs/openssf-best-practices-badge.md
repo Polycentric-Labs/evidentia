@@ -6,13 +6,29 @@ each release is an opportunity to harden whichever tier is in flight.
 
 BadgeApp project entry: <https://www.bestpractices.dev/projects/12724>.
 
-## Status snapshot (as of this doc's commit)
+## Status snapshot (2026-12-25)
 
-| Tier | Status | Blockers | Target |
-|------|--------|----------|--------|
-| **Passing** | Filed + badge live | None — badge embedded in README. | Shipped v0.7.9. |
-| **Silver** | All MUST criteria Met (v0.7.10 P2 closed `test_statement_coverage80`) | Form-fill the Silver application; submit. Codecov live; coverage 81.87% measured locally; threshold-locked at 80% via `codecov.yml`. | v0.7.10 ship — Allen files form post-merge. |
-| **Gold** | Not reachable today. | Hard MUST blockers requiring ≥2 contributors: `bus_factor ≥2`, `contributors_unassociated ≥2`, `two_person_review 50%+`, meaningful `code_review_standards`. Plus mechanical: per-file copyright + SPDX headers, `good first issue` labels, reproducible-build verification, ≥90% statement / ≥80% branch coverage. | v1.0+ or whenever OSS contributor base develops. |
+| Tier | Status |
+|------|--------|
+| **Passing** | Awarded on 2026-05-03. |
+| **Silver** | Awarded on 2026-05-04. |
+| **Gold** | Not held. The badge page shows 30 percent. |
+
+Gold is not a condition for v1.0
+([acceptance gates](v1.0-transition.md#acceptance-gates-for-v10)). The project
+aims to meet every Gold criterion that one maintainer can meet. This is where
+each criterion stands:
+
+| Gold criterion | State |
+|---|---|
+| `repo_distributed`, `test_invocation`, `test_continuous_integration`, `crypto_used_network`, `crypto_tls12`, `hardening`, `dynamic_analysis`, `dynamic_analysis_enable_assertions` | Recorded as met on the badge site. |
+| `bus_factor`, `contributors_unassociated`, `two_person_review` | **Structural: one maintainer cannot meet them.** They ask for a bus factor of two or more, two unassociated significant contributors, and a second person who reviews at least half of all proposed changes. |
+| `copyright_per_file`, `license_per_file` | Open. The source files do not carry the lines. |
+| `test_branch_coverage80` | Open. Branch coverage is not measured. |
+| `small_tasks` | Open. No open issue is marked as a small task for newcomers. |
+| `code_review_standards` | Open. No document says how a review is done and what it must check. |
+| `test_statement_coverage90` | Codecov measured 90.02% on `main` at the start of December 2026. Not recorded on the badge site yet. |
+| `require_2FA`, `secure_2FA`, `build_reproducible`, `security_review`, `hardened_site` | Not answered on the badge site yet. |
 
 ## Passing-tier embed
 
@@ -25,14 +41,9 @@ as the project advances tiers, so it's a one-time embed. The act of
 embedding it also satisfies Silver's `documentation_achievements`
 criterion.
 
-## Silver-tier remaining work
+## Silver-tier work
 
-All MUST criteria are Met as of the v0.7.10 P2 commit. Allen's
-remaining task is the form fill at <https://www.bestpractices.dev/projects/12724>
-once Codecov starts reporting against `main` after the v0.7.10
-ship.
-
-Closed in v0.7.10:
+Silver was awarded on 2026-05-04. v0.7.10 closed the last of it:
 
 1. ✅ **Passing badge embed in README** — landed in v0.7.9.
 2. ✅ **Coverage publishing via Codecov** — `test.yml` now runs
@@ -51,7 +62,7 @@ Coverage history:
 | v0.7.9 ship | not measured publicly | Codecov not yet wired |
 | v0.7.10 P2 (this slice) | 81.87% | Locked at 80% floor via codecov.yml |
 | v0.7.11+ target | ≥85% | Add CLI integration tests for the omitted display layers |
-| v1.0 target | ≥90% (statement) + ≥80% (branch) | Pre-condition for Gold tier |
+| `main` after v0.13 | 90.02% | Measured by Codecov. Gold asks for ≥90% statement and ≥80% branch coverage. |
 
 ## Silver-tier defensible Unmets
 
@@ -61,34 +72,30 @@ rationale:
 
 - **`dco`** (SHOULD) — single-maintainer; will adopt when 2nd contributor joins.
 - **`bus_factor`** (SHOULD) — single-maintainer; mitigated by keyless infrastructure.
-- **`version_tags_signed`** (SUGGESTED) — Sigstore PEP 740 + SLSA L3
-  provides stronger provenance than tag signing; planned for v0.8.0.
-- **`access_continuity`** (MUST, partial) — full closure waits on LLC
-  + named successor; current mitigation is keyless infrastructure +
-  GitHub/PyPI standard recovery procedures.
+- **`version_tags_signed`** (SUGGESTED): recorded as unmet. Every release
+  tag since v0.10.5 is signed, so the answer on the badge site can change.
+
+`access_continuity` (MUST) is recorded as met.
+[`access-continuity.md`](access-continuity.md) is the plan behind it.
 
 ## Gold-tier sequencing
 
-Gold cannot be filed until Silver is awarded (BadgeApp auto-disables
-Gold criteria until `achieve_silver` flips Met).
+Silver is awarded, so the Gold answers can be filed at any time. This
+work does not depend on more contributors, in priority order:
 
-Mechanical Gold prep that can ship independently of contributor
-recruitment, in priority order:
-
-1. **Coverage to ≥80% branch / ≥90% statement** — incremental work
-   per release; tracked via Codecov once enabled.
+1. **Branch coverage to ≥80%.** The test run does not measure it yet.
+   Statement coverage has reached the ≥90% that Gold asks for.
 2. **`good first issue` labels** — label 5-10 catalog-refresh /
    docstring / additional-test issues; refresh quarterly.
-3. **Reproducible-build verification** — run release.yml twice
-   against the same tag, compare wheel SHA-256 hashes byte-for-byte.
-   If `SOURCE_DATE_EPOCH` isn't honored by hatchling, set it
-   explicitly in the workflow.
+3. **The `build_reproducible` answer.** `release.yml` builds every wheel
+   twice and stops when the SHA-256 hashes differ (since v0.8.3). What is
+   missing is the answer on the badge site.
 4. **`docs/code-review-standards.md`** — describe what a future
    reviewer would check (security, tests, docs, CHANGELOG entry,
    ruff/mypy clean, CI green). Useful even before a second reviewer
    exists; shows the infrastructure is ready.
-5. **Per-file copyright + SPDX headers** — one-shot script across
-   ~138 Python files + N TypeScript files:
+5. **Per-file copyright + SPDX headers.** A one-time script can add them
+   to the Python and TypeScript files:
 
    ```python
    # Copyright (c) <YEAR> Allen Byrd. Licensed under Apache-2.0.
@@ -98,15 +105,13 @@ recruitment, in priority order:
    Plus add `reuse lint` as a pre-commit hook to enforce going
    forward.
 
-Hard Gold blockers that wait on project-shape changes:
+The three structural criteria wait for more people:
 
-- **`bus_factor ≥2` (MUST)** — recruit a second maintainer.
-- **`contributors_unassociated ≥2` (MUST)** — recruit ≥1 contributor
-  outside Allen's organizational orbit.
-- **`two_person_review 50%+` (MUST)** — requires a second reviewer
-  for ≥half of all PRs.
-- **`code_review_standards` (MUST)** — meaningful only when there's a
-  second reviewer to apply them.
+- **`bus_factor`** (MUST): a second maintainer.
+- **`contributors_unassociated`** (MUST): two significant contributors who are
+  not associated with each other.
+- **`two_person_review`** (MUST): a second person who reviews at least half of
+  all proposed changes.
 
 ## Per-release operational tie-in
 
@@ -122,6 +127,3 @@ Add to [`docs/release-checklist.md`](release-checklist.md) Step 4
 
 - BadgeApp project: <https://www.bestpractices.dev/projects/12724>
 - BadgeApp criteria spec: <https://www.bestpractices.dev/en/criteria/0>
-- Personal answer-sheet plan files (private, not in repo):
-  - `~/.claude/plans/c-users-allen-downloads-badgeapp-edit-f-partitioned-aho.md` — Passing
-  - `~/.claude/plans/evidentia-badgeapp-silver-gold-answer-sheet.md` — Silver + Gold

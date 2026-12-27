@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from evidentia_core._python_support import missing_release
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
@@ -86,7 +87,8 @@ def test_an_extra_that_one_of_our_packages_asks_of_another_is_kept(script, fixed
 
 def test_the_real_packages_give_their_requirements(script):
     names = {Requirement(line).name for line in script.third_party_requirements(PACKAGES)}
-    assert {"jsonschema", "py-ocsf-models", "httpcore"} <= names
+    assert {"jsonschema", "httpcore"} <= names
+    assert ("py-ocsf-models" in names) == (missing_release("py-ocsf-models") is None)
     assert "sigstore" not in names, "an extra nobody named was installed"
     assert not {name for name in names if name.startswith("evidentia")}
 

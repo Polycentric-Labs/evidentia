@@ -1,18 +1,19 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, CheckCircle2, CirclePlus, Minus } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  CirclePlus,
+  Minus,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { api } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { api, type GapReportMeta } from "@/lib/api";
+import { cn, reportName } from "@/lib/utils";
 import { severityBadge } from "@/lib/severity";
 import type { GapDiff, GapDiffEntry } from "@/types/api";
 
@@ -46,8 +47,8 @@ export function GapDiffPage() {
       <header>
         <h1 className="page-title">Gap Diff</h1>
         <p className="page-sub">
-          Compare two saved reports. Good for PR-level compliance-as-code
-          and for tracking how an org's posture moves over time.
+          Compare two saved reports. Good for PR-level compliance-as-code and
+          for tracking how an org's posture moves over time.
         </p>
       </header>
 
@@ -55,9 +56,11 @@ export function GapDiffPage() {
         <Alert>
           <AlertTitle>Need at least 2 saved reports</AlertTitle>
           <AlertDescription>
-            Run <code className="kbd">evidentia gap analyze</code> twice (or
-            from the Gap Analyze page) to populate the gap store, then come
-            back.
+            Upload an inventory on the Gap Analyze page, then upload the next
+            version of it. Each version gets a report. A file on the server
+            counts by its path, and so does the file that{" "}
+            <code className="kbd">evidentia gap analyze</code> reads: to keep
+            the first report, analyze a copy under another name.
           </AlertDescription>
         </Alert>
       )}
@@ -116,14 +119,7 @@ function ReportPicker({
   onSelect,
 }: {
   label: string;
-  reports: Array<{
-    key: string;
-    mtime_iso: string;
-    organization: string;
-    frameworks_analyzed: string[];
-    total_gaps: number;
-    critical_gaps: number;
-  }>;
+  reports: GapReportMeta[];
   selected: string | null;
   onSelect: (key: string) => void;
 }) {
@@ -142,7 +138,7 @@ function ReportPicker({
           >
             <div className="row-between">
               <span style={{ fontWeight: 500 }} className="text-sm">
-                {r.organization || "(unknown org)"}
+                {reportName(r)}
               </span>
               <Badge variant="outline">{r.total_gaps} gaps</Badge>
             </div>
@@ -190,31 +186,61 @@ function DiffView({ diff }: { diff: GapDiff }) {
     tone: "dest" | "prim" | "neutral";
   }> = [
     {
-      icon: <CirclePlus className="ic" aria-hidden style={{ width: "0.95rem", height: "0.95rem" }} />,
+      icon: (
+        <CirclePlus
+          className="ic"
+          aria-hidden
+          style={{ width: "0.95rem", height: "0.95rem" }}
+        />
+      ),
       label: "Opened",
       value: summary.opened,
       tone: summary.opened > 0 ? "dest" : "neutral",
     },
     {
-      icon: <CheckCircle2 className="ic" aria-hidden style={{ width: "0.95rem", height: "0.95rem" }} />,
+      icon: (
+        <CheckCircle2
+          className="ic"
+          aria-hidden
+          style={{ width: "0.95rem", height: "0.95rem" }}
+        />
+      ),
       label: "Closed",
       value: summary.closed,
       tone: "prim",
     },
     {
-      icon: <ArrowUp className="ic" aria-hidden style={{ width: "0.95rem", height: "0.95rem" }} />,
+      icon: (
+        <ArrowUp
+          className="ic"
+          aria-hidden
+          style={{ width: "0.95rem", height: "0.95rem" }}
+        />
+      ),
       label: "Severity up",
       value: summary.severity_increased,
       tone: summary.severity_increased > 0 ? "dest" : "neutral",
     },
     {
-      icon: <ArrowDown className="ic" aria-hidden style={{ width: "0.95rem", height: "0.95rem" }} />,
+      icon: (
+        <ArrowDown
+          className="ic"
+          aria-hidden
+          style={{ width: "0.95rem", height: "0.95rem" }}
+        />
+      ),
       label: "Severity down",
       value: summary.severity_decreased,
       tone: "prim",
     },
     {
-      icon: <Minus className="ic" aria-hidden style={{ width: "0.95rem", height: "0.95rem" }} />,
+      icon: (
+        <Minus
+          className="ic"
+          aria-hidden
+          style={{ width: "0.95rem", height: "0.95rem" }}
+        />
+      ),
       label: "Unchanged",
       value: summary.unchanged,
       tone: "neutral",
@@ -275,16 +301,20 @@ function DiffView({ diff }: { diff: GapDiff }) {
         <Alert variant="destructive">
           <AlertTitle>Regression detected</AlertTitle>
           <AlertDescription>
-            {summary.opened} new gap{summary.opened === 1 ? "" : "s"} opened
-            and {summary.severity_increased} severit
+            {summary.opened} new gap{summary.opened === 1 ? "" : "s"} opened and{" "}
+            {summary.severity_increased} severit
             {summary.severity_increased === 1 ? "y" : "ies"} increased. In CI,
-            this would fail the <code className="kbd">--fail-on-regression</code>{" "}
-            check.
+            this would fail the{" "}
+            <code className="kbd">--fail-on-regression</code> check.
           </AlertDescription>
         </Alert>
       )}
 
-      <div className="row wrap gap-2" role="tablist" aria-label="Filter by status">
+      <div
+        className="row wrap gap-2"
+        role="tablist"
+        aria-label="Filter by status"
+      >
         {tabs.map(([value, label]) => (
           <button
             key={value}

@@ -22,6 +22,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.effective_challenge import EffectiveChallenge
 from evidentia_core.models.common import utc_now
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -84,6 +85,7 @@ def save_challenge(challenge: EffectiveChallenge, *, override: Path | None = Non
         out_path = validate_within(candidate, store_dir)
     except PathTraversalError as e:
         raise InvalidChallengeIdError(f"Invalid challenge ID: path-traversal violation: {challenge.id!r}") from e
+    refuse_to_replace_newer(out_path)
     tmp_path = store_dir / f"{challenge.id}.json.tmp"
     tmp_path.write_text(payload, encoding="utf-8")
     os.replace(tmp_path, out_path)

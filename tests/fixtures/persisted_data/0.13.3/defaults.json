@@ -1,0 +1,270 @@
+{
+ "AISystemDescriptor": {
+  "affects_natural_persons": false,
+  "annex_iii_domain": "none",
+  "decision_role": "advisory",
+  "generates_synthetic_content": false,
+  "interacts_with_natural_persons": false,
+  "is_prohibited_practice": false
+ },
+ "CIMDDocument": {
+  "policy_uri": null,
+  "redirect_uris": [],
+  "scope": "",
+  "tos_uri": null
+ },
+ "CIMDRegistry": {
+  "clients": {},
+  "version": 1
+ },
+ "CatalogAuditContext": {
+  "notes": null,
+  "valid_through": null
+ },
+ "CatalogControl": {
+  "applies_to_annex_iii": null,
+  "assessment_objectives": [],
+  "baseline_impact": [],
+  "class_": null,
+  "control_class": null,
+  "enhancements": [],
+  "examples": [],
+  "family": null,
+  "guidance": null,
+  "license_required": false,
+  "license_url": null,
+  "native_source_ref": null,
+  "objective": null,
+  "ordering": null,
+  "parameters": {},
+  "placeholder": false,
+  "priority": null,
+  "properties": {},
+  "related_controls": [],
+  "risk_tier": null,
+  "source_rows": [],
+  "tier": null,
+  "withdrawn": false
+ },
+ "CatalogPublicationNotice": {
+  "approved_on": null,
+  "effective_on": null,
+  "inactive_on": null,
+  "notes": null,
+  "order_effective_on": null,
+  "published_on": null,
+  "superseded_by": null
+ },
+ "CatalogSourceRow": {
+  "interpreted_id": null,
+  "provenance": {},
+  "resolved_values": {},
+  "source_id_format": null
+ },
+ "ControlCatalog": {
+  "annex_iii_risk_categories": null,
+  "audit_contexts": {},
+  "category": "control",
+  "families": [],
+  "family_hierarchy": null,
+  "license_required": false,
+  "license_terms": null,
+  "license_url": null,
+  "native_source": null,
+  "notes": null,
+  "placeholder": false,
+  "publication_notices": [],
+  "status": null,
+  "superseded_by": null,
+  "tier": null,
+  "v0_9_3_note": null,
+  "verified_on": null
+ },
+ "ControlImplementation": {
+  "description": null,
+  "evidence_references": [],
+  "frameworks": [],
+  "implementation_notes": null,
+  "last_assessed": null,
+  "owner": null,
+  "responsible_roles": [],
+  "tags": [],
+  "title": null
+ },
+ "ControlInventory": {
+  "metadata": {},
+  "source_file": null,
+  "source_format": "evidentia",
+  "system_name": null,
+  "updated_at": null
+ },
+ "ControlMapping": {
+  "control_title": null,
+  "justification": "",
+  "relationship": "related-to"
+ },
+ "ControlThreatMapping": {
+  "coverage": "full",
+  "mapping_id": null,
+  "notes": null,
+  "relationship": "mitigates",
+  "threat_name": null
+ },
+ "EvidenceArtifact": {
+  "content": null,
+  "content_format": "json",
+  "content_hash": null,
+  "control_mappings": [],
+  "description": null,
+  "expires_at": null,
+  "file_path": null,
+  "file_size_bytes": null,
+  "lineage_id": null,
+  "metadata": {},
+  "missing_elements": [],
+  "predecessor_id": null,
+  "sufficiency": "unknown",
+  "sufficiency_rationale": null,
+  "tags": [],
+  "validated_at": null,
+  "validated_by": null,
+  "validator_confidence": null,
+  "version": 1
+ },
+ "EvidenceRef": {
+  "artifact_id": null,
+  "file_path": null,
+  "notes": null,
+  "sha256": null,
+  "sigstore_bundle_path": null
+ },
+ "EvidentiaConfig": {
+  "frameworks": [],
+  "organization": null,
+  "source_path": null,
+  "system_name": null
+ },
+ "FourthParty": {
+  "disclosed_at": null
+ },
+ "FrrRequirementEntry": {
+  "assessment": [],
+  "status": null,
+  "validation": []
+ },
+ "KsiEvidenceItem": {
+  "last_updated": null,
+  "location": null,
+  "text": null
+ },
+ "KsiIndicatorEntry": {
+  "assessment": [],
+  "evidence": [],
+  "persistence_cycles": [],
+  "status": null,
+  "tests": [],
+  "validation": []
+ },
+ "KsiPersistenceCycle": {
+  "note": null
+ },
+ "KsiStatusDocument": {
+  "requirements": {}
+ },
+ "LLMConfig": {
+  "model": null,
+  "temperature": null
+ },
+ "ModelInput": {
+  "data_classification": null,
+  "refresh_cadence": null,
+  "transformation": null
+ },
+ "ModelInventory": {
+  "evidence_refs": [],
+  "inputs": [],
+  "last_validation_date": null,
+  "next_validation_due": null,
+  "notes": null,
+  "outputs": [],
+  "retirement_plan": null,
+  "validation_findings": [],
+  "vendor_id": null
+ },
+ "ModelOutput": {
+  "downstream_consumers": []
+ },
+ "OpenFAIRScenario": {
+  "asset": null,
+  "notes": null,
+  "secondary_loss": 0.0,
+  "threat_actor": null
+ },
+ "Owner": {
+  "team": null,
+  "title": null
+ },
+ "RBACPolicy": {
+  "default_role": "admin",
+  "identities": {}
+ },
+ "SystemComponent": {
+  "data_handled": [],
+  "location": null,
+  "notes": null
+ },
+ "SystemContext": {
+  "annual_revenue": null,
+  "components": [],
+  "customer_count": null,
+  "data_classification": [],
+  "employee_count": null,
+  "existing_controls": [],
+  "frameworks": [],
+  "notes": null,
+  "regulatory_requirements": [],
+  "risk_tolerance": "medium",
+  "threat_actors": []
+ },
+ "TenantRBACPolicy": {
+  "cross_tenant_admin_role": "deny",
+  "default_tenant": null,
+  "tenants": {}
+ },
+ "TraceabilityMatrix": {
+  "crosswalk_source": "self-attested",
+  "mappings": []
+ },
+ "ValidationFinding": {
+  "remediated_at": null,
+  "remediation_due_date": null,
+  "remediation_plan": null,
+  "status": "open"
+ },
+ "Vendor": {
+  "contract_end_date": null,
+  "evidence_refs": [],
+  "fourth_parties": [],
+  "last_due_diligence_review": null,
+  "next_review_due": null,
+  "notes": null,
+  "region": null,
+  "regulatory_classification": [],
+  "residual_risk_score": 0
+ },
+ "Workflow": {
+  "status": "draft",
+  "steps": [],
+  "subject": null,
+  "template": null
+ },
+ "WorkflowStep": {
+  "description": null,
+  "history": [],
+  "sla_days": null,
+  "status": "pending"
+ },
+ "WorkflowStepEvent": {
+  "note": null
+ }
+}

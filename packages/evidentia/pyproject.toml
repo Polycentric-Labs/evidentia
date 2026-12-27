@@ -6,8 +6,8 @@ readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# Ceiling tracks the workspace root cap (litellm <3.14) — see root pyproject.toml for the full rationale + removal trigger; kept in sync by check_version_consistency.py.
-requires-python = ">=3.12,<3.15"
+# The upper bound equals the one in the root pyproject.toml, where a comment gives the reason and the removal trigger. check_version_consistency.py keeps them equal.
+requires-python = ">=3.12,<3.16"
 keywords = ["grc", "compliance", "governance", "risk", "oscal", "nist", "soc2", "iso27001"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Security",
     "Typing :: Typed",
 ]

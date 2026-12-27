@@ -150,4 +150,4 @@ def test_openapi_describes_exact_request_variants_and_errors() -> None:
         validate.validate(request)
         for extra in ({**request, "extra": 1}, {**request, "record_id": False}, {**request, "profile_alias": 1}):
             assert not validate.is_valid(extra)
-    assert set(operation["responses"]) == {"200", "400", "401", "403", "413", "415", "500", "503"}
+    assert set(operation["responses"]) == {"200", "400", "401", "403", "409", "413", "415", "500", "503"}

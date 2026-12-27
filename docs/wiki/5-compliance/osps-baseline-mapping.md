@@ -30,7 +30,7 @@ Per the v0.10.6 cycle's brainstorm decision (see `docs/v0.10.6-plan.md` §4.5 + 
 
 ## Evidentia's own OSPS Baseline conformance
 
-Evidentia self-attests against the OSPS Baseline at [`OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/OSPS-CONFORMANCE.md). The conformance claim is **Maturity 2 + partial Maturity 3** as of v0.10.6. The `verify-osps-conformance.yml` GitHub Actions workflow re-validates every evidence link in the conformance doc on every push, PR, and weekly cron — ensuring the claim stays honest as the codebase evolves.
+Evidentia assessed itself against the OSPS Baseline in [`docs/OSPS-CONFORMANCE.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/OSPS-CONFORMANCE.md). It is a self-assessment and claims no maturity level, because two Maturity 2 requirements are open. The `verify-osps-conformance.yml` GitHub Actions workflow checks on every push, on every pull request and once a week that each evidence link still resolves. It does not judge whether the evidence meets the control.
 
 ## How to use the OSPS crosswalks
 

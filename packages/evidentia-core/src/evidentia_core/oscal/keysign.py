@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from cryptography.exceptions import (
     InvalidSignature,
@@ -30,7 +31,8 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPubl
 from evidentia_core.audit.events import EventAction, EventOutcome
 from evidentia_core.audit.logger import get_logger
 from evidentia_core.oscal import dsse
-from evidentia_core.oscal.digest import canonical_json_bytes, digest_json
+from evidentia_core.oscal.digest import canonical_json_bytes, digest_json, repeated_name
+from evidentia_core.oscal.identifiers import SIGNING_PREDICATE_TYPE
 
 _log = get_logger("evidentia.oscal.keysign")
 
@@ -39,7 +41,7 @@ EVIDENTIA_SIGNING_KEY_PASSPHRASE_FILE = "EVIDENTIA_SIGNING_KEY_PASSPHRASE_FILE"
 
 _PAYLOAD_TYPE = "application/vnd.in-toto+json"
 _STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
-_PREDICATE_TYPE = "https://evidentia.dev/attestations/oscal-signing/v1"
+_PREDICATE_TYPE = SIGNING_PREDICATE_TYPE.emitted
 _ALG_ED25519 = "ed25519"
 _ALG_RSA_PSS = "rsa-pss-sha256"
 
@@ -168,6 +170,18 @@ def _sign(private_key: _PrivateKey, message: bytes) -> bytes:
     )
 
 
+def _read_artifact(artifact: Path) -> Any:
+    """Parse the document for its digest, and refuse one that the digest would not cover."""
+
+    def build(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        name = repeated_name(pairs)
+        if name is not None:
+            raise ValueError(f"the name {name!r} occurs twice in an object, and the digest covers one of its values")
+        return dict(pairs)
+
+    return json.loads(artifact.read_text(encoding="utf-8"), object_pairs_hook=build)
+
+
 def sign_oscal_file(
     artifact_path: str | Path,
     *,
@@ -191,7 +205,7 @@ def sign_oscal_file(
         algorithm = _algorithm_for(private_key)
         key_id = _key_id(public_key)
 
-        parsed = json.loads(artifact.read_text(encoding="utf-8"))
+        parsed = _read_artifact(artifact)
         statement = {
             "_type": _STATEMENT_TYPE,
             "subject": [{"name": artifact.name, "digest": {"sha256": digest_json(parsed)}}],
@@ -269,8 +283,9 @@ def verify_oscal_file(
     Follows the normative order (§4.6): parse -> derive routine from the pinned
     key ONLY -> verify signature over PAE -> check payloadType -> check
     _type/predicateType -> enforce predicate.algorithm cross-check -> compare
-    subject digest. Any failure is a fail-closed False (or VerifyKeyError for a
-    missing artifact / unloadable key), never an exception escaping mid-verify.
+    subject digest. Any failure is a fail-closed False (or VerifyKeyError when
+    the artifact is missing or the key or the envelope cannot be loaded), never
+    an exception escaping mid-verify.
     """
     artifact = Path(artifact_path)
     resolved = Path(dsse_path) if dsse_path else default_dsse_path(artifact)
@@ -281,7 +296,11 @@ def verify_oscal_file(
     if not Path(verify_key_path).is_file():
         raise VerifyKeyError(f"verify key not found: {verify_key_path}")
 
-    public_key = _load_public_key(Path(verify_key_path).read_bytes())
+    try:
+        key_pem, envelope_bytes = Path(verify_key_path).read_bytes(), resolved.read_bytes()
+    except OSError as e:
+        raise VerifyKeyError(f"could not read the verify key or the DSSE envelope: {e}") from e
+    public_key = _load_public_key(key_pem)
     expected_alg = _algorithm_for(public_key)  # routine selector — pinned key only
     key_id = _key_id(public_key)
 
@@ -295,12 +314,12 @@ def verify_oscal_file(
         return DSSEVerifyResult(valid=False, signer_key_id=key_id, algorithm=expected_alg, details=details)
 
     try:
-        envelope = dsse.parse_envelope(resolved.read_text(encoding="utf-8"))
+        envelope = dsse.parse_envelope(envelope_bytes.decode("utf-8"))
         payload_bytes = dsse.decode_b64(envelope.payload_b64)
-    except dsse.DSSEError as e:
+        message = dsse.pae(envelope.payload_type, payload_bytes)
+    except (dsse.DSSEError, UnicodeError) as e:
         return fail(f"malformed envelope: {e}")
 
-    message = dsse.pae(envelope.payload_type, payload_bytes)
     verified = False
     for sig in envelope.signatures:
         try:
@@ -317,28 +336,30 @@ def verify_oscal_file(
 
     try:
         statement = json.loads(payload_bytes)
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:
         return fail(f"payload is not JSON: {e}")
     if not isinstance(statement, dict):
         return fail("payload is not a JSON object")
     if statement.get("_type") != _STATEMENT_TYPE:
         return fail("unexpected statement _type")
-    if statement.get("predicateType") != _PREDICATE_TYPE:
+    if statement.get("predicateType") not in SIGNING_PREDICATE_TYPE:
         return fail("unexpected predicateType")
 
     predicate = statement.get("predicate")
     if not isinstance(predicate, dict):
         return fail("predicate is not an object")
     alg = predicate.get("algorithm")
+    if not isinstance(alg, str):
+        return fail("predicate algorithm is not a string")
     if alg not in (_ALG_ED25519, _ALG_RSA_PSS) or alg != expected_alg:
         return fail(f"algorithm cross-check failed (envelope={alg!r}, key={expected_alg!r})")
 
     try:
-        artifact_digest = digest_json(json.loads(artifact.read_text(encoding="utf-8")))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+        artifact_digest = digest_json(_read_artifact(artifact))
+    except (ValueError, RecursionError, OSError) as e:
         return fail(f"artifact is not readable JSON: {e}")
-    subjects = statement.get("subject") or []
-    matched = any(
+    subjects = statement.get("subject")
+    matched = isinstance(subjects, list) and any(
         isinstance(s, dict) and isinstance(s.get("digest"), dict) and s["digest"].get("sha256") == artifact_digest
         for s in subjects
     )

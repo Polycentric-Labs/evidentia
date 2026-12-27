@@ -60,6 +60,7 @@ from evidentia_core.plugins.collectors import (
     SaaSQueryError,
 )
 
+from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.bitsight.mapping import (
     LOW_RATING_MAPPINGS,
     PORTFOLIO_INVENTORY_MAPPINGS,
@@ -253,29 +254,33 @@ class BitSightCollector(BaseSaaSCollector):
         encoded = base64.b64encode(f"{self._api_token}:".encode("ascii")).decode("ascii")
         return f"Basic {encoded}"
 
-    def _paginate_portfolio(self) -> list[dict[str, Any]]:
-        """Walk the portfolio paginated response.
+    def _paginate_portfolio(self, record: RunRecord, out: list[Any]) -> None:
+        """Read the portfolio into ``out``, page by page.
 
         BitSight returns ``{"results": [...], "next": "<url>" | null,
         "previous": <url> | null, "count": N}``. Follow ``next`` until
-        null or hard cap.
+        null or hard cap. Stopping for any other reason goes into
+        ``record``, and so does a ``count`` above what was read. An
+        error leaves the pages before it in ``out``.
         """
-        out: list[dict[str, Any]] = []
-        next_url: str | None = DEFAULT_PORTFOLIO_PATH
-        while next_url:
+        next_url = DEFAULT_PORTFOLIO_PATH
+        while True:
             data = self._get(next_url)
-            results = data.get("results", [])
+            results = data.get("results")
             if not isinstance(results, list):
-                raise BitSightQueryError(
-                    f"BitSight API: expected `results` to be a list on GET {next_url}; got {type(results).__name__}"
-                )
-            out.extend(r for r in results if isinstance(r, dict))
-            if len(out) >= self._max_companies:
-                out = out[: self._max_companies]
-                break
+                record.error(f"companies: GET {next_url} answered without a company list this collector knows")
+                return
+            out.extend(results)
             raw_next = data.get("next")
-            if not raw_next or not isinstance(raw_next, str):
-                break
+            if record.reached("max_companies", self._max_companies, len(out), more=bool(raw_next), what="companies"):
+                del out[self._max_companies :]
+                return
+            if not raw_next:
+                record.expect(data.get("count"), len(out), "companies")
+                return
+            if not isinstance(raw_next, str):
+                record.error("companies: BitSight linked to the next page in an unknown form, so it was not read")
+                return
             # BitSight returns absolute URLs in `next`. We accept the
             # absolute form when it's same-host as the base, OR strip
             # to the path-portion to keep the request scoped to our
@@ -300,7 +305,8 @@ class BitSightCollector(BaseSaaSCollector):
                         "results_collected": len(out),
                     },
                 )
-                break
+                record.error("companies: the link to the next page names another host, so it was not read")
+                return
             # v0.7.9 P0.4 Continuous F-V09-S1 (CWE-319): also refuse
             # scheme-downgrade. A malicious upstream returning an
             # http://api.bitsighttech.com/... `next` URL would
@@ -320,9 +326,9 @@ class BitSightCollector(BaseSaaSCollector):
                         "results_collected": len(out),
                     },
                 )
-                break
+                record.error("companies: the link to the next page leaves TLS, so it was not read")
+                return
             next_url = raw_next if parsed.netloc else parsed.path + (f"?{parsed.query}" if parsed.query else "")
-        return out
 
     # ── public collect API ─────────────────────────────────────────
 
@@ -348,39 +354,31 @@ class BitSightCollector(BaseSaaSCollector):
             evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
         )
         findings: list[SecurityFinding] = []
-        errors: list[str] = []
-        scanned = 0
+        record = RunRecord()
+        record.warn("not read by this collector: factor scores, historical ratings")
+        rows: list[Any] = []
         try:
-            companies = self._paginate_portfolio()
-            scanned = len(companies)
-            for c in companies:
-                findings.extend(self._company_to_findings(c, context))
-        except BitSightAuthError:
+            self._paginate_portfolio(record, rows)
+        except (BitSightAuthError, BitSightConnectionError, BitSightQueryError) as exc:
+            # A token that is refused at once is fatal. Later on, an error only
+            # ends the list: the companies read before it stay.
+            fatal = isinstance(exc, BitSightAuthError) and not rows
             _log.warning(
                 action=EventAction.COLLECT_FAILED,
                 outcome=EventOutcome.FAILURE,
-                message="BitSight authentication failed",
-                evidentia={
-                    "run_id": run_id,
-                    "collector_id": COLLECTOR_ID,
-                },
+                message=(
+                    "BitSight authentication failed" if fatal else f"BitSight portfolio collection failed: {exc!r}"
+                ),
+                evidentia={"run_id": run_id, "collector_id": COLLECTOR_ID},
+                error={"type": type(exc).__name__, "message": str(exc)},
             )
-            raise
-        except (BitSightConnectionError, BitSightQueryError) as exc:
-            errors.append(f"portfolio: {exc}")
-            _log.warning(
-                action=EventAction.COLLECT_FAILED,
-                outcome=EventOutcome.FAILURE,
-                message=f"BitSight portfolio collection failed: {exc!r}",
-                evidentia={
-                    "run_id": run_id,
-                    "collector_id": COLLECTOR_ID,
-                },
-                error={
-                    "type": type(exc).__name__,
-                    "message": str(exc),
-                },
-            )
+            if fatal:
+                raise
+            record.error(f"portfolio: {exc}")
+        companies = record.objects(rows, "companies")
+        scanned = len(companies)
+        for c in companies:
+            findings.extend(self._company_to_findings(c, context))
 
         manifest = CollectionManifest(
             run_id=run_id,
@@ -402,20 +400,14 @@ class BitSightCollector(BaseSaaSCollector):
                 ),
             ],
             total_findings=len(findings),
-            is_complete=not errors,
-            incomplete_reason=("; ".join(errors) if errors else None),
-            empty_categories=[
-                "factor_scores",  # P0.4 follow-up slice
-                "historical_ratings",  # P0.4 follow-up slice
-            ],
-            errors=errors,
+            **record.manifest_fields(COLLECTOR_ID),
         )
 
         # v0.7.12 P3 closure of v0.7.9 M-3: drop over-defensive
         # contextlib.suppress wrapping on the audit logger.
         _log.info(
             action=EventAction.COLLECT_COMPLETED,
-            outcome=(EventOutcome.SUCCESS if not errors else EventOutcome.UNKNOWN),
+            outcome=(EventOutcome.SUCCESS if manifest.is_complete else EventOutcome.UNKNOWN),
             message=(f"BitSight collection finished: {len(findings)} finding(s) across {scanned} company(s)"),
             evidentia={
                 "run_id": run_id,

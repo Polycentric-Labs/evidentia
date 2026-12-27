@@ -57,11 +57,12 @@ Useful flags (run `evidentia serve --help` for the authoritative set):
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. Binding `0.0.0.0` exposes the UI on your network — Evidentia has no built-in auth by default, so only do this deliberately (and pair it with `--auth-token-file`). |
+| `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. With `0.0.0.0` other machines can reach the server, and their API requests need a token, so pair it with `--auth-token-file`. |
 | `--port`, `-p` | `8000` | Port to serve on. |
 | `--no-browser` | off | Don't auto-open a browser on startup (use this for headless / remote / scripted starts). |
 | `--security-headers` / `--no-security-headers` | auto | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, Permissions-Policy). **Auto** = on when `--host` is non-loopback, off for localhost. Force with the explicit flag. |
-| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`; liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) bypass it. When omitted, no auth gating fires. |
+| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine. When omitted, only this machine gets in. The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open either way. |
+| `--loopback-role` | `editor` | Role of a browser or program on this machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` or `admin`. Deleting records and saving the settings need `admin`. |
 | `--dev` | off | Permissive CORS for the Vite dev server at `:5173`. For frontend development only. |
 | `--reload` | off | Enable uvicorn `--reload` for backend development. |
 
@@ -92,15 +93,19 @@ The health probe returns a small JSON object with `status` `ok` and the running
 version, e.g. `{"status":"ok","version":"..."}`. The SPA itself is served at the
 root (`http://127.0.0.1:8000/`).
 
-> **Security note.** There is no authentication on `/api/*` unless you pass
-> `--auth-token-file`. Keep the default `127.0.0.1` bind for single-operator
-> local use. If you must bind a routable interface, set `--auth-token-file` and
-> let `--security-headers` engage (it does so automatically for a non-loopback
-> host). Air-gapped operators can keep everything local — see
-> [Air-gapped install](air-gapped-install.md). For the full standing model —
-> the inherited controls, what each console exposes, why signing stays on the
-> CLI, and a hardening checklist — see
+> **Security note.** Without `--auth-token-file` the server lets in this machine
+> and nobody else. Keep the default `127.0.0.1` bind for single-operator local
+> use. To serve other people, set a token and put a proxy in front that signs
+> them in and adds it. [Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
+> has a tested nginx configuration. If you must bind a routable interface, let
+> `--security-headers` engage (it does so automatically for a non-loopback host).
+> Air-gapped operators can keep everything local: see
+> [Air-gapped install](air-gapped-install.md). For the full standing model (the
+> inherited controls, what each console exposes, why signing stays on the CLI,
+> and a hardening checklist), see
 > [Web console security](../3-concepts/web-console-security.md).
+
+<a name="open-the-ui"></a>
 
 ## Step 2 — Open the UI
 
@@ -166,6 +171,16 @@ metric, the number of frameworks analyzed, efficiency-opportunity count, and a
 full gap table. The report is also persisted to the gap store and shows up on
 the **Dashboard**.
 
+The store keeps a report for each version of an uploaded inventory, so you can
+compare two of them on the **Gap Diff** screen. Only a second run of the same
+content, with the same organization, system name and frameworks, replaces the
+stored report. A server path counts by itself, whatever the file contains: the
+next run on that path replaces the report. To compare two versions of such a
+file, analyze a copy under another name.
+The links to Jira issues and ServiceNow records belong to a report and go when it
+is replaced, so the next push creates every ticket again
+([what to do about it](push-to-integrations.md#when-you-analyze-the-inventory-again)).
+
 > The in-browser run calls `POST /api/gap/analyze`, which invokes the same
 > `GapAnalyzer` the CLI uses. The result is the identical
 > `GapAnalysisReport` shape — there is no UI-only analysis path.
@@ -203,7 +218,9 @@ produces; a failed export surfaces the server's error message inline.
 
 Because every format is the engine's own emitter, an export from the UI is
 byte-for-byte what you'd get from the CLI's `evidentia gap analyze --format <id>`
-on the same report.
+on the same report. The UI sends no collector findings, so an OSCAL AR from here
+holds no evidence. To embed some, use the CLI
+([Folding in collector findings](run-gap-analysis.md#folding-in-collector-findings)).
 
 ## Step 5 — Stop the server
 
@@ -220,7 +237,7 @@ external state beyond the gap-store files it already wrote.
   `127.0.0.1` bind plus the air-gap posture report make the UI air-gap friendly.
 - **Every `serve` and `gap` flag**: [CLI reference](../4-reference/cli.md).
 - **Compare reports over time**: use the **Gap Diff** screen (`/gap/diff`) on two
-  saved reports.
+  saved reports. Step 3 says how to keep both.
 
 ## Got stuck?
 
@@ -232,7 +249,7 @@ external state beyond the gap-store files it already wrote.
 - **The browser shows "Page not found"** — you've hit a path outside the app's
   routes (a typo or a stale bookmark). Use the left sidebar to reach a console —
   every implemented route is grouped there and listed in
-  [Step 2](#step-2-open-the-ui).
+  [Step 2](#open-the-ui).
 - **Export fails for `ocsf` / `ocsf-detection`** with an "unavailable / install
   the `[ocsf]` extra" message — those two formats need the server's `[ocsf]`
   extra (`pip install "evidentia-core[ocsf]"`). The other six formats are
@@ -240,16 +257,24 @@ external state beyond the gap-store files it already wrote.
 - **`POST /api/gap/export` returns 400** — the request must carry exactly one of
   an inline `report` or a `report_key`, and a supported `format`. The in-browser
   control always sends the current in-memory report, so this surfaces only for
-  hand-crafted API calls.
+  hand-crafted API calls. With `oscal-ar` a request may also carry `findings` and
+  their run records in `collection_manifests`. Any other format refuses them, and
+  a run record that does not belong to the findings is refused as well.
 - **Port already in use** — pass a different `--port` (for example
   `evidentia serve --port 8137`).
-- **`/api/*` returns 401** — you started the server with `--auth-token-file`;
-  every `/api/*` route then needs `Authorization: Bearer <token>` matching the
-  file's contents (the liveness probes `/api/health` and `/api/version` are the
-  exceptions and stay open).
+- **`/api/*` returns 401**: with `--auth-token-file`, every `/api/*` route needs
+  `Authorization: Bearer <token>` matching the file's contents, also from this
+  machine. Without it, the request came from another machine, from the host of a
+  container or through a proxy, and the server log says what gave it away. The
+  liveness probes `/api/health` and `/api/version` stay open either way.
+- **Deleting a record or saving the settings returns 403**: both need the `admin`
+  role, and a caller on this machine is an `editor`. Restart with
+  `evidentia serve --loopback-role admin`. If you use a policy file, change the
+  role there.
 - **The console shows 401s once `--auth-token-file` is set**: the console sends no
   bearer token of its own, and its credentialed flows enable only when the server
   reports `auth_configured`. Run it behind a reverse proxy that authenticates the
   user and injects `Authorization: Bearer <token>` on the `/api/` upstream (read the
-  token from a file in the proxy configuration; never write it into the page). A
-  token field in the console is a v0.13.1 item.
+  token from a file in the proxy configuration; never write it into the page).
+  [Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
+  has a tested nginx configuration.

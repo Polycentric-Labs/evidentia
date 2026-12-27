@@ -1,0 +1,12 @@
+name: Example review
+template: example-review-v1
+description: Prüfung abgeschlossen, 確認済み.
+subject: example-policy
+initiator: initiator@example.com
+steps:
+  - name: Self-review
+    description: Check the figures.
+    required_role: Owner
+    sla_days: 7
+  - name: Sign-off
+    required_role: Director

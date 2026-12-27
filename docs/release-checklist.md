@@ -30,8 +30,9 @@ If the project has changed materially since the last release (new
 package, new collector, new top-level config, new workflow), add
 the corresponding new checklist items here.
 
-**Last self-update**: 2026-10-18. Step 5 now runs mypy once per package root with
-`--strict-optional`. A container base refresh repeats the DHI publisher verification
+**Last self-update**: 2026-12-25. Steps 2 to 4 describe what the version command does now,
+and Step 2.B adds release candidates. Since 2026-10-18, Step 5 runs mypy once per package root
+with `--strict-optional`. A container base refresh repeats the DHI publisher verification
 recorded in [dockerfile-pinning.md](dockerfile-pinning.md) for the new digest. The
 V13-05 file-import scope and V13-18 correspondence amendments of 2026-09-21 remain in
 force.
@@ -69,9 +70,26 @@ Before writing any code for a release:
 
 ## Step 2 - Version bumps + dependency pins
 
+A version is `X.Y.Z`, or `X.Y.ZrcN` for a release candidate, where N starts at 1. The tag is the
+version with a `v` in front. The scripts accept no other spelling. To publish a candidate, read
+Step 2.B as well.
+
 For every release (patch / minor / major):
 
-- [ ] Bump `version = "X.Y.Z"` in **all 9** pyproject.toml files (the workspace root and eight packages):
+- [ ] Write the release notes first and commit them (Step 3). The version command needs a clean
+      tree.
+- [ ] Run the version command as a dry run and read its list of edits, then run it for real:
+
+  ```bash
+  uv run --no-sync python scripts/bump_version.py --to X.Y.Z --dry-run
+  uv run --no-sync python scripts/bump_version.py --to X.Y.Z
+  uv lock --check
+  ```
+
+  It works out every edit before it writes the first file. When something is missing, or the
+  version does not come next, it changes nothing and says what to do.
+- [ ] Inspect the complete diff. The next items say what has to be in it.
+- [ ] `version = "X.Y.Z"` in **all 9** pyproject.toml files (the workspace root and eight packages):
   - `pyproject.toml` (workspace root)
   - `packages/evidentia/pyproject.toml`
   - `packages/evidentia-core/pyproject.toml`
@@ -81,21 +99,28 @@ For every release (patch / minor / major):
   - `packages/evidentia-api/pyproject.toml`
   - `packages/evidentia-mcp/pyproject.toml`
   - `packages/evidentia-eval/pyproject.toml`
-- [ ] Bump `"version": "X.Y.Z"` in `packages/evidentia-ui/package.json`.
-- [ ] **Bump inter-package dependency constraints** using the canonical
-      version manifest. Inspect every Evidentia dependency in package manifests,
-      including extras, and preserve the intended compatibility upper bounds.
+- [ ] `"version": "X.Y.Z"` in `packages/evidentia-ui/package.json` and `openapi.json`.
+- [ ] **Inter-package dependency constraints**, `>=X.Y.Z,<X.(Y+1).0`. Inspect every
+      Evidentia dependency in package manifests, including extras, and preserve the
+      intended compatibility upper bounds.
       Verify that a clean install resolves the release packages together.
 - [ ] **Why this matters**: Step 3 of the v0.7.0 review caught a real
       bug where `version = "..."` was bumped but inter-package pins
       were not, producing a within-release version mismatch for raw
       pip users (commit `25ccca8`).
-- [ ] Use `scripts/bump_version.py --to X.Y.Z --dry-run` to inspect the
-      canonical version manifest, then apply the reviewed version change.
-- [ ] Regenerate and review `uv.lock` and the npm lock in an isolated checkout.
-      Verify every workspace version and inter-package constraint. Reuse qualified
+- [ ] The version of the nine workspace members in `uv.lock`. The command leaves every
+      other package in the lock as it is.
+- [ ] For a final release, every line that names the current release for a reader. The canonical
+      version manifest, `scripts/version_tracked_files.yaml`, lists them.
+- [ ] The release list in `README.md`, the release block in `CHANGELOG.md` (Step 3), the cycle
+      headings in `docs/ROADMAP.md` (Step 4) and the wiki mirrors of the changed files.
+- [ ] Regenerate and review the npm lock in an isolated checkout. Reuse qualified
       dependencies only within their recorded scope.
-- [ ] Run `scripts/check_version_consistency.py` and inspect the complete diff.
+- [ ] Run `scripts/check_version_consistency.py`.
+- [ ] Run `scripts/check_version_limits.py --enforce-dates`. The tag-time `gate` job
+      runs the same command and stops the release when a review date in
+      `scripts/version_limits.yaml` has passed. Read its warnings too: a date up to 14
+      days away can pass before the tag.
 - [ ] **At Pydantic major-version upgrades** (v0.9.5 F-V94-S11 INFO):
       audit the AI-gov idempotency body-hash. The hash is computed
       via `hashlib.sha256(json.dumps(model.model_dump(mode="json"),
@@ -156,30 +181,129 @@ re-run. See `.local/pre-release-review/lessons-learned.yaml` LL-V105-1.
 
 ---
 
+## Step 2.B - Release candidates (X.Y.ZrcN)
+
+A candidate is a complete release that installers pass over unless somebody asks for it. Publish
+one when the plan of the release calls for it, as the
+[v1.0 review protocol](releases/plans/v1.0-review-protocol.md) does, or when `release.yml` or a
+PyPI Trusted Publisher claim has changed.
+
+While a candidate is out, two versions are in use. The *current build* is the version in
+`packages/evidentia-core/pyproject.toml`. The *latest final release* is the newest final block in
+`CHANGELOG.md`, and it stays the version that readers are told to install. In
+`scripts/version_tracked_files.yaml` the field `follows` says which of the two a tracked file or an
+anchored line has to match, and `scripts/check_version_consistency.py` checks both.
+
+| What | Candidate | Final release |
+|---|---|---|
+| Package versions, inter-package constraints, `uv.lock`, the UI's `package.json` and `openapi.json` | move | move |
+| The release block in `CHANGELOG.md` | opened or renamed | renamed, or opened when there was no candidate |
+| Every line that names the current release for a reader: the entries with `follows: latest_final`, such as `SECURITY.md`, the install and verification pages, `docker/requirements.in`, `CITATION.cff` and the marketplace plugin, and the release list in `README.md` | stay | move |
+| Cycle headings in `docs/ROADMAP.md` | stay | move with `X.Y.0` |
+
+The container image of a candidate contains the candidate although `docker/requirements.in` stays:
+`release.yml` compiles its requirements from the tag and the wheels of the same run.
+
+To publish the candidate `X.Y.Zrc1`:
+
+- [ ] Write the notes under `## [Unreleased]` and commit them, then run the version command from
+      Step 2 with `--to X.Y.Zrc1`. `X.Y.Z` is the next patch, minor or major version.
+- [ ] Go through Steps 5 to 9 with `X.Y.Zrc1` as the version. The tag is `vX.Y.Zrc1`, for example
+      `v1.0.0rc1`, with no dash and no dot before `rc`. It is signed and approved like any other.
+- [ ] After publication, check in clean environments that `pip install evidentia` still brings the
+      last final release, and that `pip install "evidentia[gui,mcp]==X.Y.Zrc1"` brings this
+      candidate of all eight packages. Without the two extras it is six. With uv, use version 0.12
+      or later.
+- [ ] Check that the GitHub Release is marked as a pre-release, and that the `latest` container tag
+      still has the digest of the last final release.
+
+The next candidate takes the same steps with `rc2`; the command does not skip a number.
+
+The constraints between the packages are lower bounds, so an installer takes the newest siblings
+that it may, up to the next minor version. An older candidate therefore comes with the siblings of
+a later build. So does a final release when pre-releases are allowed: with `pip install --pre` or
+`uv pip install --prerelease=allow`, `evidentia==0.14.0` comes with the siblings of `0.14.1rc1`
+once that is out. To get one version of all eight packages, name each of them with `==`.
+
+To cut the final release from the last candidate:
+
+- [ ] Compare the tree with the tag of that candidate: `git diff --stat vX.Y.ZrcN`. The final
+      release contains what was tested. If code, dependencies or the release path changed since
+      then, publish another candidate first.
+- [ ] Run the version command with `--to X.Y.Z`. It needs no new notes. The block of the candidate
+      becomes the block of the release, and the lines for readers move now.
+- [ ] Go on with Step 4 and the steps after it.
+
+`tests/unit/test_scripts/test_release_transitions.py` takes a copy of the repository through these
+steps each time the unit tests run.
+
+To patch the latest final release while a candidate is out, leave `main` at the candidate and work
+on a maintenance branch. For `0.13.4` during `0.14.0rc1`:
+
+- [ ] Start the branch at the tag of the last final release:
+      `git switch -c release/v0.13.4 v0.13.3`. Bring in the fix, and make sure that `main` has it
+      too, or the next candidate goes out without it.
+- [ ] Go through Steps 2 to 9 on that branch, and tag its last commit instead of one on `main`. The
+      required checks run only for `main`, so run Step 5 in full and start the preflight of
+      Step 5.6 with `--ref release/v0.13.4`.
+  - Tags up to `v0.13.3` have the old version command. It leaves the heading in `CHANGELOG.md`,
+    `uv.lock`, the release list in `README.md` and the wiki mirrors as they are. On a branch from
+    such a tag, rename the heading by hand after the command, the way Step 3 shows it. Then run
+    `uv lock`, `python scripts/gen_readme_releases.py` and `python scripts/wiki/sync_mirrors.py`.
+- [ ] After publication, carry the release over to `main` in a pull request. Package versions,
+      constraints and `uv.lock` stay at the candidate; do not merge the branch.
+  - Copy the block of `0.13.4` into `CHANGELOG.md`, directly below the block of the candidate.
+  - `python scripts/check_version_consistency.py` now names every file with a line that has to move
+    to `0.13.4`. Take those lines from the release with
+    `git diff v0.13.3 v0.13.4 -- <those files> | git apply --3way`, and resolve what conflicts.
+  - Run `python scripts/gen_readme_releases.py` and `python scripts/wiki/sync_mirrors.py`, then the
+    consistency check again.
+
+The next candidate and the final release then come from `main` as described above.
+
+---
+
 ## Step 3 - CHANGELOG
 
-- [ ] Rename `## [Unreleased]` → `## [X.Y.Z] - YYYY-MM-DD`.
-- [ ] Add a fresh `## [Unreleased]` block above with
-      `_No changes yet on the vX.Y.Z+1 development branch._`.
-- [ ] Write a 2-3 paragraph release-summary block at the top of the
-      new entry. Include test count (`uv run pytest -q | tail -1`),
+- [ ] Write a 2-3 paragraph release-summary block at the top of
+      `## [Unreleased]`. Include test count (`uv run pytest -q | tail -1`),
       headline features, and a cross-link to any deliverable docs
       from a pre-tag review (e.g., positioning-and-value.md,
       capability-matrix.md, vX.Y.Z+1-plan.md).
 - [ ] Add a "Deferred to vX.Y.Z+1" section if applicable, with
       design rationale.
-- [ ] Verify CHANGELOG renders cleanly in Markdown preview.
+- [ ] Verify CHANGELOG renders cleanly in Markdown preview, and commit it.
+- [ ] Leave the heading to the version command. It turns `## [Unreleased]` into
+      `## [X.Y.Z] - YYYY-MM-DD` and opens an empty `## [Unreleased]` above it.
+
+There is one cumulative block per target version:
+
+- While candidates are out, the heading reads `## [X.Y.ZrcN] - YYYY-MM-DD`. The next candidate, or
+  the final release, renames that heading, sets the new date and adds what is under
+  `## [Unreleased]` to the block. The text of an earlier candidate stays on its own GitHub Release
+  page.
+- The release list in `README.md` and the roadmap check look at final releases only, so a
+  candidate does not appear there. That is intended.
+- The entry of the final release in that list is made from the theme and the first bullets of the
+  block. Leave the number of the candidate out of both. The bump to the final release stops at an
+  entry that names it.
+- The text of a release page has to reach 1500 bytes, for a candidate as well.
+  `verify-changelog.yml` and `release.yml` check that, and so does the version command.
 
 ---
 
 ## Step 4 - Documentation refresh
 
 - [ ] Update `docs/ROADMAP.md`:
-  - Prepare the release summary and mark it ready for tag approval once verified.
+  - The version command has moved the cycle headings of an `X.Y.0` release: the released cycle
+    from `PLANNED` to `SHIPPED`, and the next `RESERVED` cycle to `PLANNED`. That cycle has to have
+    its heading, with a link to its plan under `docs/releases/plans/`, before the command runs.
+    A `SHIPPED` heading says that the changelog has the release block, not that the release is
+    public. A candidate and a patch release leave the headings alone.
+  - Add the release summary and mark it ready for tag approval once verified.
     Mark it SHIPPED only after publication and post-release verification.
-  - Add a "vX.Y.Z+1 - NEXT" section pointing at
-    `docs/releases/plans/v<next-version>-plan.md`.
-  - Update the `**Last updated:**` line in the header.
+  - Reword the `Last updated` line in the header. The command changes only the version in it.
+  - Run `python scripts/wiki/sync_mirrors.py` after these edits.
 - [ ] Update `docs/enterprise-grade.md` if any BLOCKER / HIGH /
       MEDIUM / LOW items moved status. Refresh the BLOCKER score.
 - [ ] Verify `README.md` "Current status" section reflects the new
@@ -286,7 +410,10 @@ Acceptance:
 - [ ] (v0.7.5+) Dockerfile pin updated to current release version
       (`pip install evidentia[gui]==X.Y.Z`); local `docker build` AND
       in-image HEALTHCHECK against `/api/health` (NOT `/health` -
-      the SPA fallback would mask a broken API) succeed
+      the SPA fallback would mask a broken API) succeed. Final releases
+      only: for a candidate the pin in `docker/requirements.in` stays, so a
+      local build installs the latest final release. The preflight of
+      Step 5.6 builds and checks the image of the candidate
 
 ---
 
@@ -312,7 +439,8 @@ Cross-doc invariants to verify (pre-tag):
       evidentia-api, evidentia-mcp and evidentia-eval. The workspace root is
       virtual; evidentia-ui is a Vite project, not a Python distribution.
 - [ ] **Latest version references** match the current release
-      (no straggler "v0.7.X" where X is one or more behind)
+      (no straggler "v0.7.X" where X is one or more behind).
+      While a candidate is out, that is the latest final release
 - [ ] **Cross-doc links resolve** - each relative Markdown link
       points at an existing file
 - [ ] **Feature-claim consistency** - same feature described
@@ -334,8 +462,8 @@ Cross-doc invariants to verify (pre-tag):
       section covering any new public surface
 - [ ] **enterprise-grade.md** - every BLOCKER / HIGH / MEDIUM /
       LOW row reflects current shipped state
-- [ ] **ROADMAP.md** reflects the actual release boundary. Mark the release
-      SHIPPED after verified publication, and then promote the next release.
+- [ ] **ROADMAP.md** reflects the actual release boundary (Step 4). Mark the
+      release summary SHIPPED after verified publication.
 - [ ] **AI-assistance acknowledgment** in README - Allen's
       per-release manual update; flag if missing
 
@@ -357,7 +485,7 @@ classes that historically surfaced only at tag time - a base/dep regression, a
 failures).
 
 ```bash
-# After explicit dispatch approval, run on the verified release candidate:
+# After explicit dispatch approval, run on the verified release commit:
 gh workflow run release.yml --ref main
 # then watch it:
 gh run watch "$(gh run list --workflow release.yml --event workflow_dispatch \
@@ -379,23 +507,87 @@ Acceptance:
 
 ---
 
+## Step 5.7 - Rehearsal on TestPyPI (prepared, not in use)
+
+The preflight uploads nothing, so the first upload of a release is the real one. `release.yml` could
+send a candidate to TestPyPI before its tag exists. It has no job for that, because the job can only
+fail until the maintainer has done this setup once:
+
+1. **GitHub environment.** Open
+   `https://github.com/Polycentric-Labs/evidentia/settings/environments`.
+   - Click **New environment**, enter the name `testpypi` and click **Configure environment**.
+   - Select **Required reviewers**, enter your own name and click **Save protection rules**.
+   - Under the deployment branches choose **Selected branches and tags**. Click
+     **Add deployment branch or tag rule**, choose the ref type **Branch**, enter the name pattern
+     `main` and click **Add rule**. The rehearsal runs on `main`, before the tag.
+2. **TestPyPI account.** An account on PyPI does not work there. The new one needs a confirmed email
+   address and two-factor authentication, or the token page, the publisher pages and the upload in
+   steps 3 and 4 refuse it.
+   - Register at `https://test.pypi.org/account/register/` and open the link in the email that you get.
+   - At `https://test.pypi.org/manage/account/two-factor/` click **Generate recovery codes**. Store the
+     codes, click **Continue**, enter one of them and click **Verify**. That code is then used up.
+   - Click **Add 2FA with authentication application**, scan the QR code, enter the six digits from the
+     app and click **Set up application**. The button for a security device works as well.
+3. **The eight projects.** Upload the latest final release once by hand. All eight names were free on
+   2026-12-25.
+   - At `https://test.pypi.org/manage/account/token/` enter a token name, choose the scope
+     **Entire account (all projects)** and create the token.
+   - Run these commands and paste the token when `twine` asks for it:
+
+     ```bash
+     for name in evidentia evidentia-{ai,api,collectors,core,eval,integrations,mcp}; do
+       pip download --no-deps --dest first-upload "${name}==X.Y.Z"
+     done
+     uvx twine upload --repository testpypi first-upload/*
+     ```
+
+   - Remove the token at `https://test.pypi.org/manage/account/`: **Options** in its row, then
+     **Remove token**.
+4. **Trusted publishers.** For each of the eight projects open
+   `https://test.pypi.org/manage/project/<name>/settings/publishing/`. For GitHub, enter the owner
+   `Polycentric-Labs`, the repository name `evidentia`, the workflow name `release.yml` and the
+   environment name `testpypi`, then click **Add**.
+
+Pending publishers cannot replace step 3. An account can have three of them at a time, and TestPyPI
+takes only one for the same repository, workflow and environment.
+
+The job then needs a dispatch input of its own, the environment `testpypi`, `id-token: write`, and
+the publish action with `repository-url: https://test.pypi.org/legacy/`. It has to refuse a final
+version, and it must not loosen the condition of the two real publish jobs.
+
+| The rehearsal shows | It does not show |
+|---|---|
+| An index accepts the sixteen files with their metadata, README and attestations | The publisher entries on PyPI and the `pypi` environment are right |
+| `release.yml` can publish without a stored token | The tag guard accepts the tag |
+| A plain install keeps the final release while a candidate is newer | The image, its signature and the Release page |
+
+A file name can be uploaded only once, on TestPyPI as well, so a second rehearsal needs the next
+candidate number. To install from TestPyPI, download our eight files with
+`pip download --no-deps --index-url https://test.pypi.org/simple/` and take everything else from PyPI.
+Anybody can upload a package there under the name of one of our dependencies.
+
+---
+
 ## Step 6 - Inconsistency scour
 
-Per the testing-playbook 3-pass scour pattern:
+Per the testing-playbook 3-pass scour pattern. Passes 2 and 3 are for final
+releases only. While a candidate is out, the lines for readers stay at the
+latest final release, and `scripts/check_version_consistency.py` checks which
+version belongs where.
 
 ```bash
 # Pass 1: stale name references (must only appear in CHANGELOG /
 # docs/archive/RENAMED.md / scripts/_create_shim_packages.py / scripts/_rename_content.py)
 grep -ri "controlbridge"
 
-# Pass 2: prior-version mentions (must only appear in CHANGELOG
-# entries documenting prior versions)
+# Pass 2 (final releases only): prior-version mentions (must only
+# appear in CHANGELOG entries documenting prior versions)
 grep -ri "PREV.X.Y"
 grep -ri "X.Y-1.0"
 
-# Pass 3: current-version coverage (should appear in 9 pyproject.toml
-# + package.json + CHANGELOG + ROADMAP + enterprise-grade.md +
-# capability-matrix.md as the current release)
+# Pass 3 (final releases only): current-version coverage (should
+# appear in 9 pyproject.toml + package.json + CHANGELOG + ROADMAP +
+# enterprise-grade.md + capability-matrix.md as the current release)
 grep -ri "X.Y.Z"
 
 # Email leak audit (must return zero hits)
@@ -403,8 +595,10 @@ git log --all --format="%ae" | sort -u | grep "@allenfbyrd.com$" || echo "OK: ze
 ```
 
 - [ ] Zero stale-name hits outside expected files.
-- [ ] Prior-version mentions only in historical CHANGELOG entries.
-- [ ] Current-version mentioned consistently across all sources.
+- [ ] Prior-version mentions only in historical CHANGELOG entries
+      (final releases only).
+- [ ] Current-version mentioned consistently across all sources (final
+      releases only).
 - [ ] No real email addresses in commit history (only noreply forms).
 
 ---
@@ -517,6 +711,8 @@ git verify-tag vX.Y.Z
 git push origin refs/tags/vX.Y.Z  # the approved tag triggers release.yml
 gh run watch                   # monitor the release workflow
 ```
+
+For a candidate, `vX.Y.ZrcN` takes the place of `vX.Y.Z` in each command.
 
 > **v0.10.17+ - deployment approval gate.** The `pypi` and `ghcr` deployment
 > environments carry **required reviewers** (Allen; self-review allowed), so
@@ -732,13 +928,59 @@ introduced this practice retroactively.
       ```
       Expect "Verification succeeded!" and the signer workflow
       `release.yml@refs/tags/vX.Y.Z`.
-- [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** - sanity
+- [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** (final releases
+      only; Step 2.B has the check for a candidate) - sanity
       check the rolling-pointer is up to date:
       ```bash
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z --raw | grep -i digest
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:latest --raw | grep -i digest
       # both should print the same sha256:... line
       ```
+
+### Step 9.7 - Release candidates in the workflows
+
+A tag `vX.Y.ZrcN` goes through the same jobs, checks and approvals as `vX.Y.Z`. The tag guard in
+`release.yml` accepts these two forms and nothing else. What differs afterwards:
+
+| | Final release | Candidate |
+|---|---|---|
+| Image tags | `:vX.Y.Z` and `:latest` | `:vX.Y.ZrcN` only |
+| GitHub Release | the latest one | marked as a pre-release; the first lines say what it is and how to install it |
+| `post-publish-smoke.yml` | installs the packages and runs the image | the same, and checks that the final release is still the current one |
+| `post-publish-rescan.yml`, every week | scans the latest one | scans the newest one while it is newer than the final release |
+| `verify-recipes.yml`, every week | checks the latest one | checks one only when a dispatch names it |
+| `container-build.yml` | builds the latest one | never builds one |
+
+After `release.yml` has published a candidate:
+
+- [ ] `post-publish-smoke.yml` is green for its tag. The job **Candidate is not the current release**
+      looks at the pre-release mark, the latest Release, a plain `pip install evidentia` and the
+      digest behind `:latest`.
+- [ ] The verification commands work for it. After explicit dispatch approval:
+
+      ```bash
+      gh workflow run verify-recipes.yml --ref main -f version=X.Y.ZrcN
+      ```
+
+- [ ] Steps 9.5 and 9.6 are done with its version, without the `:latest` item.
+
+Before the tag of the final release:
+
+- [ ] Its image gets the third-party packages that the last candidate was tested with. Every Release
+      has the resolved requirements of its image as `evidentia-container-requirements.txt`, and a
+      preflight (Step 5.6) keeps the same file for seven days:
+
+      ```bash
+      gh release download vX.Y.ZrcN --repo Polycentric-Labs/evidentia \
+        --pattern evidentia-container-requirements.txt --dir candidate
+      gh run download <run id> --repo Polycentric-Labs/evidentia \
+        --name 'release-dist-preflight-<run id>' --dir preflight
+      diff <(grep '==' candidate/evidentia-container-requirements.txt | grep -v '^evidentia') \
+           <(grep '==' preflight/evidentia-container-requirements.txt | grep -v '^evidentia')
+      ```
+
+      No output means the same set. A line in the output is a dependency that changed on PyPI in the
+      meantime. Decide whether that needs another candidate before you tag.
 
 ---
 
@@ -796,9 +1038,9 @@ This checklist explicitly aligns with:
   Security-Policy)
 - **CISA Secure by Design Pledge** (signed software, transparency)
 - **PEP 740** (Index-Hosted Attestations for Python Package Index)
-- **SLSA L3** (build provenance with isolated builders, target for
-  v0.7.2 per `docs/releases/plans/v0.7.2-plan.md` item S3 - deferred from v0.7.1
-  when that release narrowed to P0-only AI features hardening)
+- **SLSA v1.0 Build Level 2** (signed build provenance from a hosted build
+  platform; Level 3 needs a build in an isolated, reusable workflow, which
+  `release.yml` does not use)
 
 The 11 steps map to GRC release-management discipline:
 

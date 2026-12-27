@@ -1,0 +1,343 @@
+{
+ "evidentia.yaml": {
+  "frameworks": [
+   "soc2-tsc",
+   "nist-800-53-rev5-low"
+  ],
+  "llm": {
+   "model": "gpt-4o",
+   "temperature": 0.1
+  },
+  "organization": "Example Corp"
+ },
+ "my-controls-cmmc-starter.yaml": {
+  "controls": [
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "3.1.1",
+    "implementation_notes": "RBAC deployed; privileged access via jump host.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Limit System Access"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "3.1.2",
+    "implementation_notes": "Function-based access on engineering systems; finance systems pending migration.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Limit System Access to Authorized Transactions"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "3.3.1",
+    "implementation_notes": "CloudWatch + S3 retention 7 years.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Create and Retain System Audit Logs"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "3.4.1",
+    "implementation_notes": "AWS Config rules enforced in production; dev environments pending.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Establish and Maintain Baseline Configurations"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "3.13.8",
+    "implementation_notes": "TLS 1.2+ everywhere; S3 SSE-KMS with customer-managed keys.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Implement Cryptographic Mechanisms"
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "evidentia"
+ },
+ "my-controls-hipaa-starter.yaml": {
+  "controls": [
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.308(a)(1)(i)",
+    "implementation_notes": "Annual risk assessment conducted; policies approved by CISO.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Security Management Process"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.308(a)(3)(i)",
+    "implementation_notes": "Background checks required for all PHI-accessing roles.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Workforce Security"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.308(a)(5)(i)",
+    "implementation_notes": "Annual training rolled out; phishing simulations scheduled for Q4.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Security Awareness and Training"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.312(a)(1)",
+    "implementation_notes": "Unique user IDs + automatic logoff + encryption in place.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Access Control"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.312(b)",
+    "implementation_notes": "SIEM deployment planned for Q3.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "planned",
+    "tags": [],
+    "title": "Audit Controls"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "164.312(e)(1)",
+    "implementation_notes": "TLS 1.2+ enforced; VPN for admin access.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Transmission Security"
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "evidentia"
+ },
+ "my-controls-nist-moderate-starter.yaml": {
+  "controls": [
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "AC-2",
+    "implementation_notes": "Managed via Okta with quarterly access reviews.",
+    "owner": "IAM Team",
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Account Management"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "AC-3",
+    "implementation_notes": "RBAC for production; permission model migration in progress.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Access Enforcement"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "AU-2",
+    "implementation_notes": "Centralized logging deployment scheduled for Q3.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "planned",
+    "tags": [],
+    "title": "Audit Events"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "AU-6",
+    "implementation_notes": "Awaiting SIEM deployment.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "planned",
+    "tags": [],
+    "title": "Audit Review, Analysis, and Reporting"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "IA-2",
+    "implementation_notes": "MFA enforced on all employee accounts via Okta.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Identification and Authentication"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "SC-8",
+    "implementation_notes": "TLS 1.2+ enforced across all data flows.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Transmission Confidentiality and Integrity"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "SI-4",
+    "implementation_notes": "CloudWatch alarms deployed; anomaly detection pending.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "System Monitoring"
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "evidentia"
+ },
+ "my-controls.yaml": {
+  "controls": [
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "CC6.1",
+    "implementation_notes": "RBAC in app layer; physical access managed by AWS.",
+    "owner": "Security Team",
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Logical and Physical Access Controls"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "CC6.2",
+    "implementation_notes": "New-hire checklist enforced via Okta HR integration.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Prior to Issuing System Credentials"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "CC6.3",
+    "implementation_notes": "Production RBAC deployed; staging migration planned for Q3.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "partially_implemented",
+    "tags": [],
+    "title": "Role-Based Access Control"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "CC6.6",
+    "implementation_notes": "TLS 1.2+ enforced on all edges via ALB policy.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "implemented",
+    "tags": [],
+    "title": "Transmission of Information"
+   },
+   {
+    "description": null,
+    "evidence_references": [],
+    "frameworks": [],
+    "id": "CC7.2",
+    "implementation_notes": "SIEM deployment scheduled; currently using CloudTrail + manual review.",
+    "owner": null,
+    "responsible_roles": [],
+    "status": "planned",
+    "tags": [],
+    "title": "System Monitoring"
+   }
+  ],
+  "organization": "Example Corp",
+  "source_format": "evidentia"
+ },
+ "system-context.yaml": {
+  "components": [
+   {
+    "data_handled": [],
+    "location": "(region)",
+    "name": "Web Application",
+    "technology": "(stack)",
+    "type": "web_app"
+   }
+  ],
+  "customer_count": 10000,
+  "data_classification": [
+   "PII"
+  ],
+  "employee_count": 100,
+  "hosting": "(cloud provider + region)",
+  "organization": "Example Corp",
+  "regulatory_requirements": [
+   "soc2-tsc",
+   "nist-800-53-rev5-low"
+  ],
+  "risk_tolerance": "low",
+  "system_description": "SaaS platform operated by Example Corp.\nScope: authoritative business system.",
+  "system_name": "Example Corp Platform",
+  "threat_actors": [
+   "External threat actors (financial motivation)",
+   "Insider",
+   "Opportunistic ransomware groups"
+  ]
+ }
+}

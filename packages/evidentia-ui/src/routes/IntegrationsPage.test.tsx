@@ -45,6 +45,7 @@ const REPORTS: GapReportListResponse = {
       mtime_iso: "2026-06-20T12:00:00Z",
       size_bytes: 4096,
       organization: "Acme Corp",
+      system_name: null,
       frameworks_analyzed: ["soc2"],
       total_gaps: 7,
       critical_gaps: 2,

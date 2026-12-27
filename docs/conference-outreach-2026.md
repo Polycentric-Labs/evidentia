@@ -1,6 +1,11 @@
 # Conference outreach — 2026 (v0.9.8 P1.8 drafts)
 
-> **Status**: DRAFT abstracts for human review. Authored during v0.9.8 P1.8 (2026-05-19) per the v0.9.7 deferral. None of these have been submitted yet; Allen reviews + decides which to send.
+> **Status on 2026-12-25: a record.** These drafts are from May 2026, and the
+> conference dates in them have passed. They assumed that v1.0 would ship first.
+> It has not shipped and has no date, and OpenSSF Gold is not a condition for it
+> ([acceptance gates](v1.0-transition.md#acceptance-gates-for-v10)).
+>
+> **Status at the time**: DRAFT abstracts for human review. Authored during v0.9.8 P1.8 (2026-05-19) per the v0.9.7 deferral. None of these have been submitted yet; Allen reviews + decides which to send.
 >
 > **Audience**: each abstract targets a specific venue with a distinct frame on Evidentia. The three together carry the v1.0 positioning narrative across AI-safety, federal-compliance, and broader-industry forums.
 >
@@ -100,7 +105,7 @@ Audience walks away with the actual pre-release-review checklist, the deprecatio
 
 - All three abstracts assume v1.0.0 will ship before the conference dates. If v1.0.0 slips, the Billington abstract needs to soften to "lessons from approaching v1.0".
 - The DEF CON abstract leans on the publicly-published HF Hub eval-suite (v0.9.8 P1.9 deliverable, in flight). If the publish slips, swap the eval-suite reference for the in-repo `tests/data/dfah-calibration/corpus*.jsonl` files.
-- All three abstracts list Allen as solo author. If the OpenSSF Gold-tier 2nd-contributor materializes via the peer-review pass (per v1.0 master plan §F.2), update the bio + author block before submitting.
+- All three abstracts list Allen as solo author. If a second contributor joins first, update the bio + author block before submitting.
 - Bio is reused verbatim across all three. Allen may want to tailor per-venue (e.g., the GovForward audience cares more about federal-compliance background than the open-source story).
 
 ## Cross-references
@@ -108,4 +113,3 @@ Audience walks away with the actual pre-release-review checklist, the deprecatio
 - [`docs/v1.0-transition.md`](v1.0-transition.md) — v1.0 narrative; positions all three talks against the federal-compliance + API-stability themes
 - [`docs/positioning-and-value.md`](positioning-and-value.md) §11.2.A/B — academic positioning citations
 - [`docs/hf-eval-suite-scaffolding.md`](hf-eval-suite-scaffolding.md) — HF Hub eval-suite (referenced in Abstract 1)
-- `~/.claude/plans/based-on-current-roadmap-polymorphic-mango.md` Phase C.3.4 — marketing-asset framing for the v1.0 launch

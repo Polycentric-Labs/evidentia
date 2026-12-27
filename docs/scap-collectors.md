@@ -29,6 +29,8 @@ evidentia collect scap --file results.xml --source-profile xccdf-1.2-results --a
 
 Omit `--output` to write one complete JSON document to stdout. Use `--output-view artifact` to request only the evidence artifact. A successful full result may have `evidence_artifact: null`; that is still exit 0. Requesting an unavailable artifact is exit 2 and leaves the output target unopened.
 
+An assessment can hold no evaluated outcome at all: no top-level outcome, or only outcomes that are `notchecked`, `notselected` or `not evaluated`. The command publishes the result anyway, names the reason on stderr and exits 4. `--allow-incomplete` turns that into exit 0. The manifest inside the result still says `is_complete: true`, because the importer read the whole file. Look for the diagnostic `no_selected_outcome_evidence` or `selected_outcomes_not_evaluated` instead. The API returns the same diagnostics with HTTP 200.
+
 Inputs and the optional assertion sidecar must be stable local regular files. Standard input, remote shares, devices, links, reparse points, changing files and input/output aliases are refused. The importer reads finite snapshots and validates the complete result before publishing it. A file output is prepared in an owned sibling and replaced only after final checks. A failure before replacement leaves the existing target unchanged.
 
 Stdout and filesystem operations can fail or block after final admission. Such failures are reported; there is no automatic retry or promise that partially delivered stdout can be recalled. Diagnostics use stderr. Configured CLI read-role denial remains exit 77.

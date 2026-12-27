@@ -97,9 +97,9 @@ jobs:
           emit-oscal-ar: 'true'
           # Sigstore is intentionally OFF — Sigstore needs the runner
           # to have id-token: write and a working OIDC binding, which
-          # is brittle to test in PR contexts. SLSA L3 + Sigstore are
-          # exercised by release.yml on tag push (covered separately
-          # by S3).
+          # is brittle to test in PR contexts. SLSA build provenance and
+          # Sigstore are exercised by release.yml on tag push (covered
+          # separately by S3).
           emit-sigstore-bundle: 'false'
 
       - name: Verify expected outputs landed

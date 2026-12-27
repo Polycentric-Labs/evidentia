@@ -18,8 +18,11 @@ class AuthResult:
             identifier). None if ``authenticated`` is False.
         reason: Optional human-readable reason for an
             authentication failure (e.g., "missing Authorization
-            header", "invalid token format"). Logged but not
-            surfaced to the client by default.
+            header", "invalid token format"). The API sends it to
+            the caller with the 401 and writes it to the server
+            log, so it must not repeat the credential. If a client
+            leaves out the scheme, the first word of the header
+            belongs to the credential too.
     """
 
     authenticated: bool

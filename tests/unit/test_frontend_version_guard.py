@@ -87,6 +87,18 @@ def test_hardcoded_version_in_jsx_fails(
     assert "Foot.tsx" in failures[0]
 
 
+@pytest.mark.parametrize("literal", ["v1.0.0", "1.0.0rc1", "v0.14.0rc2", "v0.14.0-rc.2", "0.14.0RC2"])
+def test_hardcoded_one_dot_x_and_candidates_fail(
+    literal: str, check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rel = "packages/evidentia-ui/src/components/Foot.tsx"
+    _write(chdir_tmp, rel, f"export const Foot = () => <p>{literal}</p>;\n")
+    _track(bump, monkeypatch, [rel])
+    failures = check.check_frontend_no_hardcoded_version(bump)
+    assert len(failures) == 1
+    assert repr(literal) in failures[0]
+
+
 def test_test_files_are_excluded(check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rel = "packages/evidentia-ui/src/components/Foo.test.tsx"
     _write(chdir_tmp, rel, 'const mock = { evidentia_version: "0.10.7" };\n')

@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Literal
 from evidentia_core.models.gap import GapAnalysisReport
 
 if TYPE_CHECKING:
+    from evidentia_core.audit.provenance import CollectionManifest
     from evidentia_core.models.finding import SecurityFinding
     from evidentia_core.models.tprm import Vendor
 
@@ -61,6 +62,7 @@ def export_report(
     sigstore_identity_token: str | None = None,
     key_sign_path: str | Path | None = None,
     vex_spec_version: object = _VEX_VERSION_UNSET,
+    collection_manifests: list[CollectionManifest] | None = None,
 ) -> Path:
     """Export a gap analysis report in the specified format.
 
@@ -84,6 +86,11 @@ def export_report(
         Each finding becomes a hashed OSCAL back-matter resource and is
         cross-referenced from observations that share a control ID.
         Ignored by non-OSCAL formats.
+    collection_manifests:
+        Optional run records of those findings for the ``oscal-ar`` format.
+        Each is embedded like a finding, and the document states whether its
+        evidence is complete. Invalid with any other format, because the
+        statement that evidence is missing would be lost.
     gpg_key_id:
         Optional GPG key identifier. When supplied alongside ``format="oscal-ar"``,
         the AR JSON is signed with a detached ASCII-armored signature
@@ -115,6 +122,8 @@ def export_report(
         if type(vex_spec_version) is not str or vex_spec_version not in ("1.6", "1.7") or format != "cyclonedx-vex":
             raise ValueError("Invalid CycloneDX VEX specification selection")
         version = vex_spec_version
+    if collection_manifests and format != "oscal-ar":
+        raise ValueError(f"collection_manifests needs format 'oscal-ar'; {format!r} cannot carry them")
     path = Path(output_path)
 
     if format == "json":
@@ -128,6 +137,7 @@ def export_report(
             report,
             path,
             findings=findings,
+            collection_manifests=collection_manifests,
             vendor_inventory=vendor_inventory,
             gpg_key_id=gpg_key_id,
             gnupghome=gnupghome,
@@ -262,6 +272,7 @@ def _export_oscal_ar(
     path: Path,
     *,
     findings: list[SecurityFinding] | None = None,
+    collection_manifests: list[CollectionManifest] | None = None,
     vendor_inventory: list[Vendor] | None = None,
     gpg_key_id: str | None = None,
     gnupghome: str | Path | None = None,
@@ -289,7 +300,12 @@ def _export_oscal_ar(
     """
     from evidentia_core.oscal.exporter import gap_report_to_oscal_ar
 
-    oscal_ar = gap_report_to_oscal_ar(report, findings=findings, vendor_inventory=vendor_inventory)
+    oscal_ar = gap_report_to_oscal_ar(
+        report,
+        findings=findings,
+        vendor_inventory=vendor_inventory,
+        collection_manifests=collection_manifests,
+    )
     path.write_text(json.dumps(oscal_ar, indent=2, default=str), encoding="utf-8")
 
     if gpg_key_id:

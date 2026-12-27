@@ -10,7 +10,7 @@ designators were wrong: the FRB letter carries no leading zero (SR 26-2,
 matching the SR 11-7 style) and the OCC bulletin number carries no "a"
 suffix (2026-13). The id is now ``occ-sr-26-2``; the old id resolves
 through a deprecated alias in ``evidentia_core.catalogs.loader`` until
-v1.0.0 per docs/deprecation-calendar.md.
+the release that docs/deprecation-calendar.md gives for its removal.
 
 Public domain — works of US federal government per 17 USC §105.
 

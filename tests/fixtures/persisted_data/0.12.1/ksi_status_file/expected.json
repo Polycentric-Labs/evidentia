@@ -1,0 +1,366 @@
+{
+ "ksi-status.yaml": {
+  "certification_package_overview_uri": "https://example.com/fedramp/cpo.json",
+  "document_version": "1.0.0",
+  "indicators": {
+   "KSI-CED-RAT": {
+    "assessment": [
+     "An assessor sampled the records."
+    ],
+    "evidence": [
+     {
+      "description": "Example evidence",
+      "evidence_type": "Log",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Report",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Screenshot",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Configuration",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Policy",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Procedure",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     },
+     {
+      "description": "Example evidence",
+      "evidence_type": "Audit Record",
+      "last_updated": "2026-07-01",
+      "location": "https://example.com/evidence",
+      "text": "Example text"
+     }
+    ],
+    "implementation": [
+     "Prüfung abgeschlossen, 確認済み."
+    ],
+    "persistence_cycles": [
+     {
+      "cadence_slug": "fedramp-conmon-scans",
+      "note": "Example note"
+     },
+     {
+      "cadence_slug": "occ-2026-13-model-risk"
+     }
+    ],
+    "status": "Partially Implemented",
+    "tests": [
+     "example-test"
+    ],
+    "validation": [
+     "The dashboard is reviewed every month."
+    ]
+   },
+   "KSI-CMT-LMC": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Implemented"
+   },
+   "KSI-CMT-RMV": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Partially Implemented"
+   },
+   "KSI-CMT-RVP": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Not Implemented"
+   }
+  },
+  "requirements": {
+   "AFC-CSO-ACK": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Implemented"
+   },
+   "AFC-CSO-CRA": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Partially Implemented"
+   },
+   "AFC-CSO-EMR": {
+    "implementation": [
+     "Done."
+    ],
+    "status": "Not Implemented"
+   },
+   "SDR-CSO-FRR": {
+    "assessment": [
+     "An assessor sampled the records."
+    ],
+    "implementation": [
+     "The record is written on every run."
+    ],
+    "status": "Implemented",
+    "validation": [
+     "The schema is checked."
+    ]
+   }
+  },
+  "source": "Example team"
+ },
+ "whole-catalog.yaml": {
+  "indicators": [
+   "KSI-CED-RAT",
+   "KSI-CMT-LMC",
+   "KSI-CMT-RMV",
+   "KSI-CMT-RVP",
+   "KSI-CMT-VTD",
+   "KSI-CNA-DFP",
+   "KSI-CNA-EIS",
+   "KSI-CNA-IBP",
+   "KSI-CNA-MAT",
+   "KSI-CNA-OFA",
+   "KSI-CNA-RNT",
+   "KSI-CNA-RVP",
+   "KSI-CNA-ULN",
+   "KSI-IAM-AAM",
+   "KSI-IAM-APM",
+   "KSI-IAM-ELP",
+   "KSI-IAM-JIT",
+   "KSI-IAM-SNU",
+   "KSI-IAM-SUS",
+   "KSI-INR-AAR",
+   "KSI-INR-RIR",
+   "KSI-INR-RPI",
+   "KSI-MLA-ALA",
+   "KSI-MLA-EVC",
+   "KSI-MLA-LET",
+   "KSI-MLA-OSM",
+   "KSI-MLA-RVL",
+   "KSI-PIY-GIV",
+   "KSI-PIY-RES",
+   "KSI-PIY-RIS",
+   "KSI-PIY-RSD",
+   "KSI-PIY-RVD",
+   "KSI-RPL-ABO",
+   "KSI-RPL-ARP",
+   "KSI-RPL-RRO",
+   "KSI-RPL-TRC",
+   "KSI-SCR-MIT",
+   "KSI-SCR-MON",
+   "KSI-SVC-ACM",
+   "KSI-SVC-ASM",
+   "KSI-SVC-EIS",
+   "KSI-SVC-PRR",
+   "KSI-SVC-RUD",
+   "KSI-SVC-SIN",
+   "KSI-SVC-VCM",
+   "KSI-SVC-VRI"
+  ],
+  "requirements": [
+   "AFC-CSO-ACK",
+   "AFC-CSO-CRA",
+   "AFC-CSO-EMR",
+   "AFC-CSO-IMA",
+   "AFC-CSO-INB",
+   "AFC-CSO-NOC",
+   "AFC-CSO-RCV",
+   "AFC-CSO-TFG",
+   "CCM-OCR-AFS",
+   "CCM-OCR-AVL",
+   "CCM-OCR-FBM",
+   "CCM-OCR-LSI",
+   "CCM-OCR-NRD",
+   "CCM-OCR-RPS",
+   "CCM-OCR-SOR",
+   "CCM-QTR-ACT",
+   "CCM-QTR-MTG",
+   "CCM-QTR-NID",
+   "CCM-QTR-NRD",
+   "CCM-QTR-REG",
+   "CCM-QTR-RTP",
+   "CCM-QTR-RTR",
+   "CCM-QTR-SAR",
+   "CCM-QTR-SCR",
+   "CCM-QTR-SRR",
+   "CDS-CSF-TCM",
+   "CDS-CSO-AVR",
+   "CDS-CSO-CBF",
+   "CDS-CSO-FID",
+   "CDS-CSO-FRC",
+   "CDS-CSO-HAD",
+   "CDS-CSO-IRP",
+   "CDS-CSO-PSM",
+   "CDS-CSO-PUB",
+   "CDS-CSO-RIS",
+   "CDS-CSO-RPS",
+   "CDS-CSO-SVC",
+   "CDS-CSO-UTC",
+   "CDS-TRC-AAI",
+   "CDS-TRC-ACL",
+   "CDS-TRC-HMR",
+   "CDS-TRC-PAC",
+   "CDS-TRC-SSM",
+   "CDS-TRC-USH",
+   "CDS-UTC-AAD",
+   "CDS-UTC-AGA",
+   "CMU-CSO-CAT",
+   "CMU-CSO-CMD",
+   "CMU-CSO-UVM",
+   "CPO-CSF-CPM",
+   "CPO-CSO-MTD",
+   "CPO-CSO-OSA",
+   "CPO-CSO-OVR",
+   "CPO-CSX-CPM",
+   "FRC-APP-AFC",
+   "FRC-APP-FCP",
+   "FRC-APP-FIA",
+   "FRC-APP-MLF",
+   "FRC-APP-NTP",
+   "FRC-APP-USA",
+   "FRC-APS-ATO",
+   "FRC-CCL-DCC",
+   "FRC-CCL-DNP",
+   "FRC-CCL-UCC",
+   "FRC-CLA-ASF",
+   "FRC-CLA-EAM",
+   "FRC-CLA-IVV",
+   "FRC-CLA-MFR",
+   "FRC-CLA-OFR",
+   "FRC-CLA-RFR",
+   "FRC-CSF-ACP",
+   "FRC-CSF-BSL",
+   "FRC-CSF-FFG",
+   "FRC-CSF-RDY",
+   "FRC-CSO-FCP",
+   "FRC-CSO-JSN",
+   "FRC-CSO-MRA",
+   "FRC-CSO-PKG",
+   "FRC-CSO-POP",
+   "FRC-CSX-MAS",
+   "FRC-CSX-MOT",
+   "FRC-CSX-VVK",
+   "FRC-CSX-VVR",
+   "IEC-CSO-AIR",
+   "IEC-CSO-DPR",
+   "IEC-CSO-EFI",
+   "IEC-CSO-EFR",
+   "IEC-CSO-FIR",
+   "IEC-CSO-IIR",
+   "IEC-CSO-OIR",
+   "IVV-CSF-ACF",
+   "IVV-CSF-AIA",
+   "IVV-CSF-MCA",
+   "IVV-CSF-PCA",
+   "IVV-CSO-DUS",
+   "IVV-CSO-FIA",
+   "IVV-CSO-ICP",
+   "IVV-CSO-RAA",
+   "IVV-CSO-SEE",
+   "IVV-CSO-SEI",
+   "IVV-CSO-STE",
+   "IVV-CSO-USR",
+   "IVV-CSX-AIA",
+   "MAS-CSO-FLO",
+   "MAS-CSO-IIR",
+   "MAS-CSO-MDI",
+   "MAS-CSO-SUP",
+   "MAS-CSO-TPR",
+   "MKT-CSO-MLR",
+   "MKT-CSO-PML",
+   "MKT-IIP-AGU",
+   "MKT-IIP-DCP",
+   "MKT-IIP-DLA",
+   "SCG-CSO-AUP",
+   "SCG-CSO-PUB",
+   "SCG-CSO-RSC",
+   "SCG-CSO-SDF",
+   "SCG-ENH-API",
+   "SCG-ENH-CMP",
+   "SCG-ENH-EXP",
+   "SCG-ENH-MRG",
+   "SCG-ENH-VRH",
+   "SCN-ADP-NTF",
+   "SCN-CSO-ARI",
+   "SCN-CSO-EMG",
+   "SCN-CSO-EVA",
+   "SCN-CSO-HIS",
+   "SCN-CSO-HRM",
+   "SCN-CSO-INF",
+   "SCN-CSO-MAR",
+   "SCN-CSO-NOM",
+   "SCN-RTR-NNR",
+   "SCN-TRF-NAF",
+   "SCN-TRF-NAV",
+   "SCN-TRF-NFP",
+   "SCN-TRF-NIP",
+   "SCN-TRF-TPR",
+   "SCN-TRF-UPD",
+   "SDR-CSF-CTF",
+   "SDR-CSO-FRR",
+   "SDR-CSO-MTD",
+   "SDR-CSX-KMT",
+   "SDR-CSX-KSI",
+   "VDR-CSO-ADT",
+   "VDR-CSO-AKE",
+   "VDR-CSO-DAC",
+   "VDR-CSO-DET",
+   "VDR-CSO-DFR",
+   "VDR-CSO-FAV",
+   "VDR-CSO-MSP",
+   "VDR-CSO-RES",
+   "VDR-CSO-SIR",
+   "VDR-TFR-KEV",
+   "VDR-TFR-MVF",
+   "VDR-TFR-MVX",
+   "VDR-TFR-NMV",
+   "VDR-TFR-PCD",
+   "VDR-TFR-PDD",
+   "VDR-TFR-PSD",
+   "VDR-TFR-PVR",
+   "VDR-TFR-RMN",
+   "VER-EVA-AIA",
+   "VER-EVA-EFA",
+   "VER-EVA-EFP",
+   "VER-EVA-EIR",
+   "VER-EVA-ELX",
+   "VER-EVA-EPA",
+   "VER-EVA-GRV",
+   "VER-RPT-AVI",
+   "VER-RPT-HLO",
+   "VER-RPT-NID",
+   "VER-RPT-PER",
+   "VER-RPT-RPD",
+   "VER-RPT-VDT",
+   "VER-TFR-EVU",
+   "VER-TFR-IRI",
+   "VER-TFR-MAV",
+   "VER-TFR-MHR",
+   "VER-TFR-MRH",
+   "VER-TFR-NRI"
+  ]
+ }
+}

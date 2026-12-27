@@ -14,12 +14,17 @@ Public surface::
     from evidentia_collectors.sql.sqlite import SQLiteCollector
 
     collector = SQLiteCollector(database_path="/var/lib/app/data.db")
-    findings = collector.collect()
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager::
 
     with SQLiteCollector(database_path=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 No password handling — SQLite has no auth. The collector still
 runs a write-privilege probe (open in read-only mode + try a

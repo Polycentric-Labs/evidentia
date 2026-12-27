@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from evidentia_core.plugins.auth import AuthProvider
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from evidentia_api.errors import ErrorEnvelope, api_error, error_responses
+from evidentia_api.errors import AUTHENTICATION_REQUIRED_401, ErrorEnvelope, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -85,28 +86,14 @@ _ERRORS = {
         {
             400: "Invalid JSON or bounded request fields.",
             403: "Authentication, read permission or profile authorization is required.",
+            409: "A later version of Evidentia wrote the profile file (``error: newer_schema_version``).",
             413: "The request body exceeds 16384 bytes.",
             415: "Only application/json is supported.",
             500: "Collection could not produce a valid result.",
             503: "The optional incident clock collector is not installed.",
         }
     ),
-    401: {
-        "description": "API authentication required.",
-        "content": {
-            "application/json": {
-                "schema": {
-                    "type": "object",
-                    "required": ["detail", "reason", "provider"],
-                    "properties": {
-                        "detail": {"type": "string"},
-                        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                        "provider": {"type": "string"},
-                    },
-                }
-            }
-        },
-    },
+    401: AUTHENTICATION_REQUIRED_401,
 }
 
 
@@ -193,6 +180,8 @@ if INCIDENT_CLOCK_AVAILABLE:
         expected = request_identity(selected)
         try:
             profile = await run_in_threadpool(_authorize, request, selected, principal)
+        except NewerFormatError:
+            raise
         except (ValueError, TypeError, OSError):
             raise api_error(403, "profile_unavailable", "The selected collection profile is unavailable.") from None
         except Exception:

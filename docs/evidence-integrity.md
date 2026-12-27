@@ -37,25 +37,34 @@ from the audit log alone (no Evidentia state required).
 
 ### 1.2 Collector blind-spots disclosure
 
-Each collector ships an explicit `BLIND_SPOTS` list naming
-what it does NOT cover (e.g., AWS Access Analyzer ignores
-custom Trust Policy patterns; Vanta vendor inventory
-defers control-test evidence). The disclosures travel with
-every emitted OSCAL AR so an auditor sees the explicit
-limits of automated coverage inline alongside the findings.
+Most collectors ship an explicit `BLIND_SPOTS` list naming
+what they do NOT cover (e.g., KMS grant chains for AWS
+Access Analyzer, control test results for Vanta). GitHub,
+Entra ID / Microsoft 365, storage retention, enterprise
+retention and incident clocks have no such list. An OSCAL
+AR carries the lists only when a Python caller passes them
+to `gap_report_to_oscal_ar()` as `blind_spots`. The
+`evidentia` command does not do that.
 
 The honesty-by-design posture is a hard requirement for
 3PAO + federal SI use — auditors trust documented gaps more
 than oversold coverage claims.
 
-### 1.3 Read-only collectors
+### 1.3 Collectors read, with one exception
 
-All Evidentia-shipped collectors are read-only. They
-consume credentials (env-driven; never in tool arguments)
-and emit findings; they NEVER mutate the source system.
-The contract is enforced architecturally — the collector
-base class doesn't expose write methods — and verified
-through the per-collector blind-spot disclosures.
+The collectors take credentials from the environment or the
+driver's own credential chain (never from tool arguments),
+read from the source system and emit findings. One test
+writes: the PostgreSQL and MySQL collectors create a
+temporary table to learn whether their login can write.
+v0.14 is planned to make that test opt-in (item V14-12 of
+the [v0.14 plan](releases/plans/v0.14-plan.md)).
+
+The code does not enforce reading only. `BaseSaaSCollector`,
+which the Vanta, Drata, BitSight, SecurityScorecard and
+Google Workspace collectors share, offers GET requests
+only; the other collectors have no common base class. Give
+every collector credentials that can only read.
 
 ## 2. Tamper-evident audit + emit pipeline
 
@@ -78,11 +87,17 @@ The `evidentia oscal verify` verb checks signatures, AR
 integrity (per-finding SHA-256), and Sigstore certificate
 validity in one call. CI gates can wire `evidentia oscal
 verify` against every emitted AR to block tampered
-artifacts from publishing.
+artifacts from publishing. The command exits 3 when a check
+fails and 5 when there was nothing to check
+([exit codes](exit-codes.md)), so a job that
+accepts only 0 also stops an AR that carries neither evidence
+nor a signature. Add `--require-signature` if every AR has to
+be signed.
 
 ### 2.2 Hashed back-matter resources
 
-Each `SecurityFinding` + each `Vendor` (TPRM v0.7.9) +
+Each `SecurityFinding` + each collection run record
+(`CollectionManifest`) + each `Vendor` (TPRM v0.7.9) +
 each `ReasoningTrace` (PRT v0.8.0) embedded in an OSCAL AR
 travels with:
 
@@ -91,11 +106,33 @@ travels with:
 - Cross-reference from any matching observation via
   `relevant-evidence[].href: "#<resource-uuid>"`.
 
+The uuid of an embedded finding is the id of the finding. A
+source can report different things under one id, though, for
+example a scanner that finds two problems with one plugin on
+one port. OSCAL allows a uuid only once in a document, so
+findings that share an id each get a uuid made from their
+content, and the property `finding-id` holds the id. Both kinds
+stay the same when an unchanged source is read again. The
+content leaves out the run, its times and
+`raw_data.entry_sha256`, the hash of a scan entry: two scans can
+find the same and still have different hashes.
+
 Modifying any embedded resource changes its SHA-256 and
 fails `evidentia oscal verify` independent of the Sigstore
 signature. The dual integrity model (Sigstore-signed
 container + per-resource hash) is robust against partial
 tampering.
+
+Hashes and signatures show that the evidence was not changed.
+They do not show that it is complete. For that, the AR carries
+the run records of its findings and the property
+`collection-completeness`, which reads `complete`,
+`incomplete` or `not-recorded`. See
+[Whether the evidence is complete](wiki/2-guides/run-gap-analysis.md#whether-the-evidence-is-complete).
+No digest covers a property, so `evidentia oscal verify`
+works this one out again from the records and fails when the
+AR says something else. Every other property, for example a
+severity, is protected by a signature only.
 
 ### 2.3 Retention metadata + WORM backends
 
@@ -151,17 +188,19 @@ execution.
   rendering supply-chain attacks via dependency
   confusion / typosquatting non-viable.
 
-### 3.2 SLSA L3 build provenance
+### 3.2 SLSA build provenance
 
-Every published wheel + container ships SLSA L3 build
-provenance via GitHub Actions OIDC. The provenance
-attestation:
+Every published wheel, source archive and container image has
+signed SLSA build provenance, made in GitHub Actions.
+[GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+SLSA v1.0 Build Level 2 for this kind of attestation. The
+provenance:
 
-- Ties the wheel's SHA-256 to the GitHub commit SHA + the
+- Ties the artifact's SHA-256 to the GitHub commit SHA + the
   workflow run that built it.
-- Surfaces in `pypi-attestations verify pypi` (the
-  canonical PEP 740 verifier) and `gh attestation verify`.
-- Closes the Scorecard "Builds-Reproducible" check.
+- Is checked with `gh attestation verify`. The PEP 740
+  attestation on PyPI is a separate one, which
+  `pypi-attestations verify pypi` checks.
 
 ### 3.3 Container image cosign-signed
 
@@ -196,6 +235,11 @@ compromised registry mirror) fails verification.
 - Run `evidentia serve` behind a reverse proxy with TLS
   termination + WAF. Bind to localhost; do NOT expose port
   8000 directly.
+- Set `--auth-token-file`, and let the proxy sign people in
+  and add the token. Without a token the server can take a
+  proxy on the same machine for a local program and let
+  everybody in. See the
+  [tested nginx configuration](air-gapped.md#several-people-behind-nginx).
 - Set `EVIDENTIA_API_SECURITY_HEADERS=1` (or pass
   `--security-headers` to `evidentia serve`).
 - Configure the LLM provider env var for whichever
@@ -280,21 +324,24 @@ evidentia oscal verify path/to/assessment-results.json
 osv-scanner --sbom path/to/cyclonedx-sbom.json
 
 # Confirm process-wide audit logging is on
-evidentia doctor --json-logs
+evidentia --json-logs doctor
 
 # Smoke-test the determinism harness (v0.8.0 P0.1)
 evidentia eval stub-smoke --samples-per-prompt 5
 
 # Confirm the metrics endpoint is scraping (v0.8.0 P1 G3)
+# If a token is configured, add: -H "Authorization: Bearer $(cat /path/to/token)"
 curl -fs http://127.0.0.1:8000/api/metrics | grep evidentia_app_info
 
 # Confirm the MCP server is reachable (v0.8.0 P0.3)
 evidentia mcp doctor
 ```
 
-All commands should exit 0; any non-zero exit indicates a
-posture regression worth investigating before publishing
-audit artifacts.
+All commands should exit 0. Investigate anything else before
+you publish audit artifacts. For the `evidentia` commands the
+number says what happened: 3 is a check that failed, 5 means
+that there was nothing to check, and 1 that the command could
+not do its job.
 
 ## 6. Threat model alignment
 

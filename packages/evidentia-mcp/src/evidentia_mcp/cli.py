@@ -32,11 +32,11 @@ that binds each caller to its permitted identity, with
 
 from __future__ import annotations
 
-import sys
 from enum import Enum
 from pathlib import Path
 
 import typer
+from evidentia_core.exit_codes import ExitCode, most_important
 
 
 class _Transport(str, Enum):
@@ -100,9 +100,9 @@ def serve(
         True,
         "--stdio/--no-stdio",
         help=(
-            "v0.8.0 backward-compat flag. ``--no-stdio`` errors "
-            "out with a hint to use ``--transport`` instead. "
-            "Will be removed in v1.0."
+            "Kept for scripts from v0.8.0; ``--transport`` replaces it. "
+            "``--stdio`` changes nothing. ``--no-stdio`` exits with code 2 "
+            "unless ``--transport`` selects ``sse`` or ``http``."
         ),
     ),
     # v0.8.2 F-V81-S1: file-path tool input gating.
@@ -279,10 +279,10 @@ def doctor() -> None:
        registrations succeed).
     4. All fifteen current tools are registered.
 
-    Exits 0 on success; 1 on any check failure (with a
-    human-readable diagnostic on stderr).
+    Exits 0 when every check passes, 3 when one fails, and
+    1 when one could not run. The diagnostic goes to stderr.
     """
-    failures: list[str] = []
+    failures: list[tuple[ExitCode, str]] = []
     # v0.8.1 F-V08-CR-5: initialize report variables at top of
     # function so the report-block is unconditionally safe even
     # if a check fails before the variable would have been
@@ -295,7 +295,7 @@ def doctor() -> None:
     try:
         __import__("mcp.server.mcpserver")
     except Exception as exc:
-        failures.append(f"MCP SDK import failed: {exc!r}")
+        failures.append((ExitCode.ERROR, f"MCP SDK import failed: {exc!r}"))
 
     # 2. Catalog registry loads + has frameworks
     try:
@@ -303,9 +303,9 @@ def doctor() -> None:
 
         fws = list(FrameworkRegistry().list_frameworks())
         if not fws:
-            failures.append("Catalog registry loaded but is empty.")
+            failures.append((ExitCode.GATE_FAILED, "Catalog registry loaded but is empty."))
     except Exception as exc:
-        failures.append(f"Catalog registry load failed: {exc!r}")
+        failures.append((ExitCode.ERROR, f"Catalog registry load failed: {exc!r}"))
 
     # 3. + 4. MCP server constructs + has expected tools
     expected_tools = {
@@ -339,15 +339,15 @@ def doctor() -> None:
         registered = {t.name for t in tools}
         missing = expected_tools - registered
         if missing:
-            failures.append(f"Expected tools missing from server: {sorted(missing)}")
+            failures.append((ExitCode.GATE_FAILED, f"Expected tools missing from server: {sorted(missing)}"))
     except Exception as exc:
-        failures.append(f"MCP server build failed: {exc!r}")
+        failures.append((ExitCode.ERROR, f"MCP server build failed: {exc!r}"))
 
     if failures:
         typer.echo("Evidentia MCP doctor: FAIL", err=True)
-        for f in failures:
-            typer.echo(f"  • {f}", err=True)
-        sys.exit(1)
+        for _, message in failures:
+            typer.echo(f"  • {message}", err=True)
+        raise typer.Exit(code=most_important(code for code, _ in failures))
     typer.echo("Evidentia MCP doctor: PASS")
     typer.echo("  • MCP SDK: importable")
     typer.echo(f"  • Catalog registry: {len(fws)} frameworks loaded")

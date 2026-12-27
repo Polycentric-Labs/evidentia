@@ -1,0 +1,249 @@
+[
+  {
+    "id": "5ec632c2-05dd-535a-8066-b9964003a035",
+    "title": "Example finding 2",
+    "description": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f.",
+    "severity": "high",
+    "status": "resolved",
+    "compliance_status": "fail",
+    "remediation": "Example fix.",
+    "source_system": "example-system",
+    "source_finding_id": "example-1",
+    "resource_type": "example-database",
+    "resource_id": "example-resource",
+    "resource_region": "example-region",
+    "resource_account": "example-account",
+    "control_mappings": [
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-1",
+        "control_title": "Example control 1",
+        "relationship": "equivalent-to",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      },
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-2",
+        "control_title": "Example control 2",
+        "relationship": "equal-to",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      },
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-3",
+        "control_title": "Example control 3",
+        "relationship": "subset-of",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      },
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-4",
+        "control_title": "Example control 4",
+        "relationship": "superset-of",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      },
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-5",
+        "control_title": "Example control 5",
+        "relationship": "intersects-with",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      },
+      {
+        "framework": "example-baseline",
+        "control_id": "EX-6",
+        "control_title": "Example control 6",
+        "relationship": "related-to",
+        "justification": "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      }
+    ],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:01.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {
+        "severity": [
+          "high"
+        ]
+      },
+      "pagination_context": {
+        "page_size": 50,
+        "page_number": 1,
+        "total_pages": 2,
+        "continuation_token": "example-page",
+        "is_complete": false
+      },
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": {
+      "example": [
+        1,
+        2.5,
+        null,
+        true,
+        "Pr\u00fcfung abgeschlossen, \u78ba\u8a8d\u6e08\u307f."
+      ]
+    },
+    "first_observed": "2026-08-17T12:00:03.123456Z",
+    "last_observed": "2026-08-17T12:00:04.123456Z",
+    "resolved_at": "2026-08-03T00:00:00Z"
+  },
+  {
+    "id": "0a7e6dd8-b805-4592-86a4-1e0e36a422f6",
+    "title": "Example finding 1",
+    "description": "An invented finding.",
+    "severity": "critical",
+    "status": "active",
+    "compliance_status": "pass",
+    "remediation": null,
+    "source_system": "example-system",
+    "source_finding_id": null,
+    "resource_type": null,
+    "resource_id": null,
+    "resource_region": null,
+    "resource_account": null,
+    "control_mappings": [],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:05.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {},
+      "pagination_context": null,
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": null,
+    "first_observed": "2026-08-17T12:00:06.123456Z",
+    "last_observed": "2026-08-17T12:00:07.123456Z",
+    "resolved_at": null
+  },
+  {
+    "id": "3c2522b4-9e80-4463-8068-d8cdcfc7b428",
+    "title": "Example finding 2",
+    "description": "An invented finding.",
+    "severity": "high",
+    "status": "resolved",
+    "compliance_status": "fail",
+    "remediation": null,
+    "source_system": "example-system",
+    "source_finding_id": null,
+    "resource_type": null,
+    "resource_id": null,
+    "resource_region": null,
+    "resource_account": null,
+    "control_mappings": [],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:08.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {},
+      "pagination_context": null,
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": null,
+    "first_observed": "2026-08-17T12:00:09.123456Z",
+    "last_observed": "2026-08-17T12:00:10.123456Z",
+    "resolved_at": null
+  },
+  {
+    "id": "bada4614-2fbd-47d5-bf9e-2d7a95714fe2",
+    "title": "Example finding 3",
+    "description": "An invented finding.",
+    "severity": "medium",
+    "status": "suppressed",
+    "compliance_status": "warning",
+    "remediation": null,
+    "source_system": "example-system",
+    "source_finding_id": null,
+    "resource_type": null,
+    "resource_id": null,
+    "resource_region": null,
+    "resource_account": null,
+    "control_mappings": [],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:11.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {},
+      "pagination_context": null,
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": null,
+    "first_observed": "2026-08-17T12:00:12.123456Z",
+    "last_observed": "2026-08-17T12:00:13.123456Z",
+    "resolved_at": null
+  },
+  {
+    "id": "5d0c9400-dc80-4ef8-a90f-e235f69bf2e7",
+    "title": "Example finding 4",
+    "description": "An invented finding.",
+    "severity": "low",
+    "status": "active",
+    "compliance_status": "not_applicable",
+    "remediation": null,
+    "source_system": "example-system",
+    "source_finding_id": null,
+    "resource_type": null,
+    "resource_id": null,
+    "resource_region": null,
+    "resource_account": null,
+    "control_mappings": [],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:14.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {},
+      "pagination_context": null,
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": null,
+    "first_observed": "2026-08-17T12:00:15.123456Z",
+    "last_observed": "2026-08-17T12:00:16.123456Z",
+    "resolved_at": null
+  },
+  {
+    "id": "ce1691f2-0cb6-40f7-9c62-4271b3d2888f",
+    "title": "Example finding 5",
+    "description": "An invented finding.",
+    "severity": "informational",
+    "status": "resolved",
+    "compliance_status": "unknown",
+    "remediation": null,
+    "source_system": "example-system",
+    "source_finding_id": null,
+    "resource_type": null,
+    "resource_id": null,
+    "resource_region": null,
+    "resource_account": null,
+    "control_mappings": [],
+    "collection_context": {
+      "collector_id": "example-collector",
+      "collector_version": "1.0.0",
+      "run_id": "01J00000000000000000000001",
+      "collected_at": "2026-08-17T12:00:17.123456Z",
+      "credential_identity": "example-identity",
+      "source_system_id": "example-system",
+      "filter_applied": {},
+      "pagination_context": null,
+      "evidentia_version": "0.13.3"
+    },
+    "raw_data": null,
+    "first_observed": "2026-08-17T12:00:18.123456Z",
+    "last_observed": "2026-08-17T12:00:19.123456Z",
+    "resolved_at": null
+  }
+]

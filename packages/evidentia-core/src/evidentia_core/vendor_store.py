@@ -52,6 +52,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.tprm import CriticalityTier, Vendor
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -155,6 +156,7 @@ def save_vendor(
     # shape gate is relaxed to accept ULIDs alongside UUIDs).
     candidate = store / f"{canonical_id}.json"
     out_path = validate_within(candidate, store)
+    refuse_to_replace_newer(out_path)
     tmp_path = store / f"{canonical_id}.json.tmp"
     tmp_path.write_text(vendor.model_dump_json(indent=2), encoding="utf-8")
     os.replace(tmp_path, out_path)

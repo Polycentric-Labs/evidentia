@@ -1,0 +1,14 @@
+{
+  "id": "46a71c6c-a54f-41a2-aca8-25eca1fcdc2c",
+  "classification": "model-risk",
+  "retention_period_days": 2920,
+  "lifecycle_stage": "purged",
+  "legal_hold": false,
+  "lock_until": "2034-08-15",
+  "policy_name": null,
+  "record_pointer": null,
+  "notes": null,
+  "created_at": "2026-08-17T12:00:25.123456Z",
+  "updated_at": "2026-08-17T12:00:27.123456Z",
+  "evidentia_version": "0.11.2"
+}

@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 import pytest
+from evidentia_api.errors import api_error
+from evidentia_core.gap_store import load_report_by_key, save_report
+from evidentia_core.models.gap import ControlGap, GapAnalysisReport, GapSeverity, ImplementationEffort
 from fastapi.testclient import TestClient
 
 
@@ -186,6 +193,157 @@ class TestJiraPushSyncValidation:
         detail = r.json()["detail"]
         assert detail["error"] == "credentials_missing"
         assert "JIRA_BASE_URL" in detail["message"]
+
+
+def _report_with_three_open_gaps() -> GapAnalysisReport:
+    gaps = [
+        ControlGap(
+            framework="soc2-tsc",
+            control_id=f"CC6.{number}",
+            control_title="Synthetic control",
+            control_description="Synthetic description.",
+            gap_severity=GapSeverity.HIGH,
+            implementation_status="missing",
+            gap_description="Nothing is in place.",
+            remediation_guidance="Put something in place.",
+            implementation_effort=ImplementationEffort.LOW,
+        )
+        for number in (1, 2, 3)
+    ]
+    return GapAnalysisReport(
+        organization="Synthetic",
+        frameworks_analyzed=["soc2-tsc"],
+        total_controls_required=3,
+        total_controls_in_inventory=0,
+        total_gaps=3,
+        critical_gaps=0,
+        high_gaps=3,
+        medium_gaps=0,
+        low_gaps=0,
+        coverage_percentage=0,
+        gaps=gaps,
+    )
+
+
+class TestJiraMeetsOtherRequests:
+    """The routes run in threads, so another request can reach the same report while Jira answers."""
+
+    def test_two_pushes_create_each_issue_once(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        key = save_report(_report_with_three_open_gaps()).stem
+        both_are_creating = threading.Barrier(2)
+        created: list[str] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    both_are_creating.wait(timeout=1)
+                created.append(f"SEC-{len(created) + 1}")
+                return httpx.Response(201, json={"key": created[-1]})
+            return httpx.Response(200, json={"key": "SEC-1", "id": "1", "fields": {}})
+
+        _set_jira_env(monkeypatch)
+        _patch_client_transport(monkeypatch, httpx.MockTransport(handler))
+        with api_client as client, ThreadPoolExecutor(max_workers=2) as pool:
+            answers = list(pool.map(client.post, [f"/api/integrations/jira/push/{key}"] * 2))
+
+        assert [answer.status_code for answer in answers] == [200, 200]
+        assert sorted(answer.json()["created"] for answer in answers) == [0, 3]
+        assert len(created) == 3
+
+    @pytest.mark.parametrize("action", ["push", "sync"])
+    def test_a_newer_analysis_stays_in_the_store(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, action: str
+    ) -> None:
+        report = _report_with_three_open_gaps()
+        report.gaps[0].jira_issue_key = "SEC-1"
+        key = save_report(report).stem
+        newer = _report_with_three_open_gaps()
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            assert save_report(newer).stem == key
+            issue = {"key": "SEC-2", "id": "2", "fields": {"status": {"name": "Done"}}}
+            return httpx.Response(201 if req.method == "POST" else 200, json=issue)
+
+        _set_jira_env(monkeypatch)
+        _patch_client_transport(monkeypatch, httpx.MockTransport(handler))
+        answer = api_client.post(f"/api/integrations/jira/{action}/{key}")
+
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["created" if action == "push" else "updated"] > 0
+        stored = load_report_by_key(key)
+        assert stored is not None and stored.id == newer.id
+
+
+def test_routes_that_write_to_an_outside_system_take_turns(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[tuple[str, dict[str, Any]]] = [
+        ("jira/push", {}),
+        ("jira/sync", {}),
+        ("servicenow/push", {}),
+        ("tableau/publish", {"server_url": "https://93.184.216.34"}),
+        ("powerbi/publish", {"workspace_id": "w", "tenant_id": "t", "client_id": "c"}),
+    ]
+    two_at_once = threading.Barrier(2)
+    met: list[str] = []
+
+    def load_report(key: str) -> GapAnalysisReport:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            two_at_once.wait(timeout=1)
+            met.append(key)
+        raise api_error(404, "not_found", "No such report.")
+
+    monkeypatch.setattr("evidentia_api.routers.integrations._load_report", load_report)
+    with api_client as client, ThreadPoolExecutor(max_workers=len(requests)) as pool:
+        answers = list(pool.map(lambda r: client.post(f"/api/integrations/{r[0]}/{'a' * 16}", json=r[1]), requests))
+
+    assert [answer.status_code for answer in answers] == [404] * len(requests)
+    assert met == []
+
+
+class TestJiraPushCap:
+    """``max_issues`` guards a first push of a large report. An unusable value must not lift the cap."""
+
+    @pytest.fixture
+    def push(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], tuple[Any, int]]:
+        """Push a report with three open gaps. Returns the response and the number of issues created."""
+        stored = save_report(_report_with_three_open_gaps())
+        created: list[str] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                created.append(f"SEC-{len(created) + 1}")
+                return httpx.Response(201, json={"key": created[-1]})
+            key = req.url.path.rpartition("/")[2]
+            return httpx.Response(200, json={"key": key, "id": key, "fields": {}})
+
+        _set_jira_env(monkeypatch)
+        _patch_client_transport(monkeypatch, httpx.MockTransport(handler))
+
+        def call(max_issues: Any) -> tuple[Any, int]:
+            response = api_client.post(f"/api/integrations/jira/push/{stored.stem}", json={"max_issues": max_issues})
+            return response, len(created)
+
+        return call
+
+    @pytest.mark.parametrize("max_issues", ["1", "many", "", 1.5, True, -1, [1], pytest.param(-(10**400), id="long")])
+    def test_a_cap_that_is_no_number_of_issues_creates_nothing(
+        self, push: Callable[[Any], tuple[Any, int]], max_issues: Any
+    ) -> None:
+        response, created = push(max_issues)
+        assert response.status_code == 400, response.text
+        detail = response.json()["detail"]
+        assert (detail["error"], detail["field"]) == ("invalid_field", "max_issues")
+        assert len(detail["message"]) < 150, "a long value is quoted only in part"
+        assert created == 0
+
+    @pytest.mark.parametrize(("max_issues", "expected"), [(None, 3), (0, 0), (1, 1), (7, 3)])
+    def test_a_usable_cap_is_kept(
+        self, push: Callable[[Any], tuple[Any, int]], max_issues: int | None, expected: int
+    ) -> None:
+        response, created = push(max_issues)
+        assert response.status_code == 200, response.text
+        assert (response.json()["created"], created) == (expected, expected)
 
 
 # ── Tableau publish endpoint (v0.7.8 P1.1) ────────────────────────

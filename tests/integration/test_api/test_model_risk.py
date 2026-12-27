@@ -215,21 +215,21 @@ class TestReplaceModel:
 
 
 class TestDeleteModel:
-    def test_delete_returns_204(self, api_client: TestClient) -> None:
-        post = api_client.post("/api/model-risk/models", json=_make_payload())
+    def test_delete_returns_204(self, admin_client: TestClient) -> None:
+        post = admin_client.post("/api/model-risk/models", json=_make_payload())
         mid = post.json()["id"]
-        r = api_client.delete(f"/api/model-risk/models/{mid}")
+        r = admin_client.delete(f"/api/model-risk/models/{mid}")
         assert r.status_code == 204
         # confirm gone
-        get_after = api_client.get(f"/api/model-risk/models/{mid}")
+        get_after = admin_client.get(f"/api/model-risk/models/{mid}")
         assert get_after.status_code == 404
 
-    def test_delete_unknown_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/model-risk/models/00000000-0000-0000-0000-000000000000")
+    def test_delete_unknown_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/model-risk/models/00000000-0000-0000-0000-000000000000")
         assert r.status_code == 404
 
-    def test_delete_invalid_id_shape_returns_404(self, api_client: TestClient) -> None:
-        r = api_client.delete("/api/model-risk/models/not-a-uuid")
+    def test_delete_invalid_id_shape_returns_404(self, admin_client: TestClient) -> None:
+        r = admin_client.delete("/api/model-risk/models/not-a-uuid")
         assert r.status_code == 404
 
 

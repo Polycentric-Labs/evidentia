@@ -166,7 +166,6 @@ The eval suite ships with Evidentia's `evidentia eval` CLI verbs
   origin.
 - [`security-review-v0.8.6.md`](releases/reviews/security-review-v0.8.6.md) — the
   Cohen's Kappa methodology baseline.
-- [`v1.0-transition.md`](v1.0-transition.md) — the v1.0 acceptance
-  gates that the eval-suite publish would satisfy
-  ("1+ external operator validation" via the published dataset's
-  external use).
+- [`v1.0-transition.md`](v1.0-transition.md): the v1.0 acceptance
+  gates. Outside use of the published dataset does not meet the
+  operator gate, which asks for a run of a release candidate.

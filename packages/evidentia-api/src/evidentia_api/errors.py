@@ -54,6 +54,9 @@ Key                          Meaning (typical status)
 ``worm_violation``           Evidence WORM version collision (409);
                              context: ``lineage_id``,
                              ``attempted_version``, ``next_version``
+``newer_schema_version``     A later version of Evidentia wrote the
+                             stored data (409) or the data in the
+                             request (400)
 ``verification_failed``      Signed-artifact verification failed (400)
 ``feature_unavailable``      Optional dependency/extra not installed
                              or subsystem not configured (400/500/503)
@@ -64,7 +67,9 @@ Key                          Meaning (typical status)
 ``internal_error``           Unexpected server-side failure (500)
 ``not_implemented``          Recognized but unimplemented mode (501)
 ``rate_limited``             Token-bucket throttle (429, middleware)
-``rbac_denied``              RBAC deny (403, dependency)
+``authentication_required``  No accepted credential, and the caller is
+                             not a local one (401, middleware)
+``rbac_denied``              RBAC deny (403, middleware or dependency)
 ``payload_too_large``        Body or serialised document over the
                              route's documented size cap (413);
                              context: ``limit_bytes``
@@ -97,13 +102,17 @@ deliberately raises to it (undocumented-status noise → contract).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
+from evidentia_core.schema_version import newer_format_refusal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorDetail(BaseModel):
@@ -134,6 +143,42 @@ class ErrorEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detail: ErrorDetail
+
+
+class AuthenticationRequired(BaseModel):
+    """Wire shape of the 401 that ``AuthProviderMiddleware`` sends.
+
+    ``reason`` and ``provider`` stand beside ``detail`` and not inside it, because clients read them
+    there from before the envelope existed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    detail: ErrorDetail
+    reason: str | None = Field(
+        default=None,
+        description="Why the AuthProvider refused the credential. Present only when one is configured.",
+    )
+    provider: str | None = Field(
+        default=None,
+        description="Name of the AuthProvider that refused. Present only when one is configured.",
+    )
+
+
+def authentication_required(*, provider: str | None = None, reason: str | None = None) -> dict[str, Any]:
+    """Build the body of the 401, the same for every caller when no AuthProvider is configured."""
+    body: dict[str, Any] = {
+        "detail": {
+            "error": "authentication_required",
+            "message": (
+                "This request needs a credential: send 'Authorization: Bearer <token>'. The operator sets "
+                "the token with --auth-token-file or EVIDENTIA_API_AUTH_TOKEN_FILE."
+            ),
+        }
+    }
+    if provider is not None:
+        body |= {"reason": reason, "provider": provider}
+    return body
 
 
 def api_error(
@@ -206,12 +251,26 @@ def error_responses(
     return responses
 
 
+AUTHENTICATION_REQUIRED_401: dict[str, Any] = {
+    "model": AuthenticationRequired,
+    "description": (
+        "The caller sent no accepted credential and is not a local caller "
+        "(``error: authentication_required``). Carries a ``WWW-Authenticate`` header."
+    ),
+}
+"""Shared ``responses`` entry for the 401 of ``AuthProviderMiddleware``."""
+
 RBAC_DENIED_403 = (
-    "RBAC deny under an operator-configured policy "
-    "(``error: rbac_denied``; inert under the default permissive "
-    "policy). ``detail`` carries ``action`` + ``identity``."
+    "The caller's role does not allow the action "
+    "(``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
 )
-"""Shared ``responses`` description for ``require_role``-gated routes."""
+"""Shared ``responses`` description for the 403 of ``require_role`` and ``AuthProviderMiddleware``."""
+
+NEWER_FORMAT_409 = (
+    "A later version of Evidentia wrote the stored data that the request needs "
+    "(``error: newer_schema_version``). A list leaves such data out instead."
+)
+"""Shared ``responses`` description for the 409 of :func:`newer_format_handler`."""
 
 RATE_LIMITED_429 = "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
 """Shared ``responses`` description for rate-limited paths."""
@@ -255,6 +314,33 @@ async def request_validation_error_handler(request: Request, exc: Exception) -> 
     if not isinstance(exc, RequestValidationError):  # pragma: no cover - registration guarantees the type
         raise exc
     return JSONResponse(status_code=422, content={"detail": _scrub_surrogates(jsonable_encoder(exc.errors()))})
+
+
+async def newer_format_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 409 when a later version of Evidentia wrote the stored data.
+
+    The app registers this for ``NewerFormatError`` and for the validation
+    error of a model. A validation error with any other cause is raised again
+    and stays a 500. The log names the file with its folder, the answer
+    without it.
+    """
+    message = newer_format_refusal(exc, public=True)
+    if message is None:
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, newer_format_refusal(exc))
+    return JSONResponse(status_code=409, content={"detail": {"error": "newer_schema_version", "message": message}})
+
+
+def log_newer_format(error: BaseException) -> None:
+    """Log the reason of a refusal when the answer has a closed list of codes."""
+    if (refusal := newer_format_refusal(error)) is not None:
+        logger.warning("%s", refusal)
+
+
+def newer_request_data(what: str, **context: Any) -> HTTPException:
+    """The 400 for data in the request that a later version of Evidentia wrote."""
+    message = f"{what} has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
+    return api_error(400, "newer_schema_version", message, **context)
 
 
 async def body_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:

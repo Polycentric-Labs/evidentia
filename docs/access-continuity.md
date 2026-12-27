@@ -59,12 +59,12 @@ with the maintainer:
 - **PEP 740 attestations**: emitted by Sigstore keyless OIDC.
   Identity is proven by the GitHub Actions OIDC token at sign
   time, not by an offline key. **No private key to lose**.
-- **SLSA L3 build provenance**: emitted by
+- **SLSA build provenance**: emitted by
   `actions/attest-build-provenance` using the same OIDC chain.
   **No private key to lose**.
 - **Container signing (cosign keyless)**: same OIDC pattern. The
-  cosign-sign step in `publish-container.yml` consumes the
-  workflow's ambient OIDC identity. **No private key to lose**.
+  cosign-sign step in the `publish-container` job of `release.yml`
+  consumes the workflow's ambient OIDC identity. **No private key to lose**.
 - **Container registry (GHCR)**: push access derives from
   `GITHUB_TOKEN` (workflow-scoped, ephemeral). **No long-lived
   registry credential**.

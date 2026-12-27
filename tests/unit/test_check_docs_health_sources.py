@@ -111,6 +111,13 @@ def test_ordinary_broken_project_link_still_fails(checker: Any) -> None:
     assert result.findings[0].check == "cross_link_resolve"
 
 
+def test_no_line_of_the_release_checklist_is_exempt(checker: Any) -> None:
+    path = put_source("docs/release-checklist.md", b"[missing](missing.md)\n" * 900)
+    result = checker.CheckResult()
+    checker.check_cross_link_resolve([path], {path}, result)
+    assert [finding.line for finding in result.findings] == list(range(1, 901))
+
+
 def test_context_has_only_seven_pinned_documents(checker: Any) -> None:
     assert set(checker.PINNED_SOURCE_LINK_CONTEXTS) == {SOURCE_PREFIX + name for name, _, _ in CASES}
 

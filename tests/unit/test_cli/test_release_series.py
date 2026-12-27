@@ -37,20 +37,31 @@ def isolated_authority(monkeypatch):
     _rbac_lifecycle._reset_rbac_cache()
 
 
-@pytest.mark.parametrize("count", [0, 1, 2])
-def test_actual_series_zero_one_two_records_without_collector(monkeypatch, tmp_path, count):
-    import builtins
-
+def _artifacts() -> dict:
     fixtures = Path(__file__).parents[2] / "fixtures" / "release_cadence"
     expected = json.loads((fixtures / "expected-identities.json").read_bytes())["fixtures"]
-    names = [
-        name for name, value in expected.items() if value["artifact"]["content"]["record_kind"] == "release_publication"
-    ]
-    for name in names[:count]:
-        artifact = expected[name]["artifact"]
-        target = tmp_path / artifact["id"] / "v1.json"
-        target.parent.mkdir()
-        target.write_text(json.dumps(artifact), encoding="utf-8")
+    return {name: value["artifact"] for name, value in expected.items()}
+
+
+def _record(store: Path, artifact: dict) -> None:
+    target = store / artifact["id"] / "v1.json"
+    target.parent.mkdir()
+    target.write_text(json.dumps(artifact), encoding="utf-8")
+
+
+def _record_publications(store: Path, count: int) -> None:
+    publications = [a for a in _artifacts().values() if a["content"]["record_kind"] == "release_publication"]
+    for artifact in publications[:count]:
+        _record(store, artifact)
+
+
+@pytest.mark.parametrize(
+    ("count", "state", "exit_code"), [(0, "insufficient", 4), (1, "insufficient", 4), (2, "continuous", 0)]
+)
+def test_actual_series_zero_one_two_records_without_collector(monkeypatch, tmp_path, count, state, exit_code):
+    import builtins
+
+    _record_publications(tmp_path, count)
     original = builtins.__import__
 
     def guarded(name, *args, **kwargs):
@@ -60,13 +71,45 @@ def test_actual_series_zero_one_two_records_without_collector(monkeypatch, tmp_p
 
     monkeypatch.setattr(builtins, "__import__", guarded)
     result = CliRunner().invoke(conmon.app, [*ARGS, "--evidence-store", str(tmp_path)])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == exit_code, result.output
     value = json.loads(result.stdout_bytes)
-    assert value["state"] in {"continuous", "gapped", "insufficient"}
+    assert value["state"] == state
     assert value["meaning"] == "recorded_upstream_publication_spacing"
     assert value["request"]["window_start"] == ARGS[8]
     assert result.stdout_bytes == json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     assert not result.stderr_bytes
+
+
+def test_a_gapped_series_is_a_failed_gate_and_still_prints_its_result(tmp_path):
+    _record_publications(tmp_path, 2)
+    args = [*ARGS, "--window-end", "2000-02-01T00:00:00.000000Z", "--evidence-store", str(tmp_path)]
+    result = CliRunner().invoke(conmon.app, args)
+    assert json.loads(result.stdout_bytes)["state"] == "gapped"
+    assert result.exit_code == 3, result.output
+
+
+def test_contradicting_records_give_no_verdict_so_the_series_is_an_error(tmp_path):
+    from evidentia_core.release_cadence._identity import build_observation
+
+    artifacts = _artifacts()
+    publication = artifacts["publication-101"]
+    changed = {**publication["content"]["selected_facts"], "node_id": "different"}
+    _record(tmp_path, publication)
+    _record(
+        tmp_path,
+        build_observation(changed, artifacts["observation-101"]["content"]["first_observation"], publication),
+    )
+    result = CliRunner().invoke(conmon.app, [*ARGS, "--evidence-store", str(tmp_path)])
+    assert json.loads(result.stdout_bytes)["state"] == "conflict"
+    assert result.exit_code == 1, result.output
+
+
+def test_a_broken_record_makes_the_series_an_error(tmp_path):
+    _record_publications(tmp_path, 2)
+    next(tmp_path.glob("*/v1.json")).write_bytes(b'{"bad":')
+    result = CliRunner().invoke(conmon.app, [*ARGS, "--evidence-store", str(tmp_path)])
+    assert json.loads(result.stdout_bytes)["state"] == "unavailable"
+    assert result.exit_code == 1, result.output
 
 
 @pytest.mark.parametrize(

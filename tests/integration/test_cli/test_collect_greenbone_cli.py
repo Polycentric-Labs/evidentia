@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evidentia.cli.main import app
@@ -61,6 +62,60 @@ def test_collect_greenbone_writes_findings_and_saves_evidence(runner: CliRunner,
     # The fixture's inner report carries a <scan_end>; the manifest is
     # complete and the printed line says so.
     assert "(complete scan)" in result.output
+    record = json.loads((tmp_path / "findings.json.manifest.json").read_text(encoding="utf-8"))
+    assert record["is_complete"] is True and record["total_findings"] == 5
+    # A complete run prints the warnings of its record on stderr, and nothing else.
+    warnings = "".join(f"Warning: {text}\n" for text in record["warnings"])
+    assert result.stderr == warnings.replace("description_max_chars", "--description-max-chars")
+
+
+@pytest.mark.parametrize(("options", "exit_code"), [([], 4), (["--allow-incomplete"], 0)])
+def test_collect_greenbone_report_of_an_unfinished_scan_is_incomplete(
+    runner: CliRunner, tmp_path: Path, options: list[str], exit_code: int
+) -> None:
+    pytest.importorskip("defusedxml")
+    text = (FIXTURES / "greenbone-sample.xml").read_text(encoding="utf-8")
+    unfinished = tmp_path / "report.xml"
+    unfinished.write_text(text.replace("<scan_end>2026-06-01T09:45:12Z</scan_end>", ""), encoding="utf-8")
+    out = tmp_path / "findings.json"
+    store = tmp_path / "evidence"
+    arguments = ["--file", str(unfinished), "--output", str(out), "--evidence-store", str(store)]
+    result = runner.invoke(app, ["collect", "greenbone", *arguments, *options])
+    assert result.exit_code == exit_code, result.output
+    assert len(json.loads(out.read_text(encoding="utf-8"))) == 5
+    record = json.loads((tmp_path / "findings.json.manifest.json").read_text(encoding="utf-8"))
+    assert record["incomplete_reason"] == "report has no <scan_end> timestamp"
+    assert record["incomplete_reason"] in " ".join(result.stderr.split())
+    assert "(incomplete scan)" in result.stdout and any(store.iterdir())
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_collect_greenbone_says_which_option_shortened_the_text(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    pytest.importorskip("defusedxml")
+    from evidentia_collectors import greenbone
+
+    collect_file = greenbone.collect_greenbone_file
+
+    def shorten(path: Path, **options: Any) -> Any:
+        findings, manifest, artifact = collect_file(path, **options)
+        note = f"results: 2 shortened to description_max_chars={options['description_max_chars']}"
+        return findings, manifest.model_copy(update={"warnings": [*manifest.warnings, note]}), artifact
+
+    monkeypatch.setattr(greenbone, "collect_greenbone_file", shorten)
+    arguments = [
+        "--file",
+        str(FIXTURES / "greenbone-sample.xml"),
+        "--no-save-evidence",
+        "--description-max-chars",
+        "20",
+    ]
+    if saved:
+        arguments += ["--output", str(tmp_path / "findings.json")]
+    result = runner.invoke(app, ["collect", "greenbone", *arguments])
+    assert result.exit_code == 0, result.output
+    assert "Warning: results: 2 shortened to --description-max-chars=20\n" in result.stderr
 
 
 def test_collect_greenbone_custom_cadence_slug(runner: CliRunner, tmp_path: Path) -> None:
@@ -185,7 +240,8 @@ def test_nessus_and_greenbone_ingests_produce_two_conmon_series_observations(
                 "fedramp-conmon-scans",
             ],
         )
-        assert result.exit_code == 0, result.output
+        # One host in the Nessus fixture has no HOST_END, so that scan is incomplete.
+        assert result.exit_code == (4 if verb == "nessus" else 0), result.output
 
     from evidentia_core.evidence_store import list_lineages
 
@@ -207,8 +263,10 @@ def test_nessus_and_greenbone_ingests_produce_two_conmon_series_observations(
             "--json",
         ],
     )
-    assert series_result.exit_code == 0, series_result.output
+    # Two scans in a whole year leave gaps, so the cadence check says no.
+    assert series_result.exit_code == 3, series_result.output
     body = json.loads(series_result.output)
+    assert body["series"]["verdict"] == "gapped"
     assert len(body["series"]["observations"]) == 2
     assert {o["source_system"] for o in body["series"]["observations"]} == {
         "nessus",

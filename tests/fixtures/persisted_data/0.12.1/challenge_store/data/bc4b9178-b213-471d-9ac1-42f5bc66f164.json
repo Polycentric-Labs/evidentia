@@ -1,0 +1,16 @@
+{
+  "id": "bc4b9178-b213-471d-9ac1-42f5bc66f164",
+  "subject_model_id": "example-model-record",
+  "challenger_email": "challenger@example.com",
+  "challenger_role": "Example validator",
+  "challenge_date": "2026-04-01",
+  "challenge_topic": "Topic 1",
+  "challenge_substance": "The data is old. Prüfung abgeschlossen, 確認済み.",
+  "response": null,
+  "outcome": "accepted",
+  "outcome_rationale": null,
+  "resolved_at": null,
+  "created_at": "2026-08-17T12:00:04.123456Z",
+  "updated_at": "2026-08-17T12:00:06.123456Z",
+  "evidentia_version": "0.12.1"
+}

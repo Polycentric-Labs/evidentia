@@ -18,10 +18,9 @@ page is the orientation.
 | **Minor** (0.X.0 / 1.X.0) | New functionality; additive-only changes to frozen surfaces | New EventAction, new CLI command, new optional model field |
 | **Patch** (0.0.X / 1.0.X) | Bug fixes, security patches, doc updates, catalog content refreshes | CVE fix, threshold-default adjustment, typo |
 
-## Pre-1.0 reality (Evidentia is at 0.10.x)
+## Pre-1.0 reality
 
-Evidentia is currently in the **0.10.x** line. Two pre-1.0 nuances
-matter:
+Evidentia is still in the **0.x** series. Two pre-1.0 nuances matter:
 
 **1. The minor-vs-patch heuristic.** Within the 0.x series, the choice
 between a minor and a patch bump is made per release, not formulaically:
@@ -40,7 +39,7 @@ between a minor and a patch bump is made per release, not formulaically:
 Evidentia is pre-1.0, the
 [API stability](api-stability.md) document has been **NORMATIVE since
 v0.9.7**. Evidentia will not knowingly break a frozen surface in any
-0.9.x / 0.10.x release without a deprecation cycle. Earlier (0.9.0 –
+0.x release after that without a deprecation cycle. Earlier (0.9.0 to
 0.9.6) was the "stabilization window" where the public contract was
 identified and documented in DRAFT form; before that (≤0.8.x), minor
 bumps could contain breaking changes to any surface.
@@ -50,59 +49,60 @@ not add new constraints.
 
 ## Deprecation cycle
 
-When a frozen surface must change, the policy (see
-[Deprecation policy](deprecation-policy.md) for the full calendar) is:
+When a frozen surface must change, it goes through three steps. The
+[Deprecation policy](deprecation-policy.md) page has the full rule and every
+active deprecation.
 
-1. **Announce** — add a `DeprecationWarning` (Python) or deprecation
-   header (REST) in release N; document under "Deprecated" in the
-   CHANGELOG.
-2. **Maintain** — the deprecated surface keeps working unchanged for at
-   least one full minor-release cycle (N through N+1).
-3. **Remove** — earliest removal is release N+2, and that constitutes a
-   major-version bump.
+1. **Announce.** A minor release starts to warn: a warning from the command or
+   the library, or a `Deprecation` header from the REST API. The CHANGELOG lists
+   the surface under "Deprecated".
+2. **Maintain.** The surface keeps working unchanged, and keeps warning, for the
+   whole notice period.
+3. **Remove.** The surface goes in a major version. A removal targeted at vX.0.0
+   may already land in that version's release candidates.
 
-A worked example currently on the calendar: the `SecurityFinding` →
-`Finding` class alias (introduced v0.10.1) is retained through the 0.10.x
-line with removal of the old alias targeted no earlier than v1.0.0. The
-`evidentia_ai.eval.*` import path is a deprecation shim through v0.11.x
-with removal scheduled for v0.12.0.
+For a deprecation announced from v0.14.0 on, the notice period is two minor
+releases and at least 180 days, whichever is later. It is counted from the first
+release that emitted the warning or the header.
+
+A current example is the class name `SecurityFinding`. `Finding` has been the
+canonical name since v0.10.1. The older name keeps working through the 1.x line,
+starts to warn before v1.0, and has v2.0.0 as its target removal.
 
 ## The transition to v1.0
 
-v1.0 is **RESERVED**, not scheduled — there is no committed date. Per
-[`v1.0-transition.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/v1.0-transition.md),
-v1.0 combines two themes:
+v1.0 is **RESERVED**: it is scoped, and it has no date.
+[`v1.0-transition.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/v1.0-transition.md)
+holds its acceptance gates. v1.0 combines two themes:
 
-- **Candidate A — "federal compliance shipped"**: the federal-compliance
-  feature surface (CONMON + POA&M, shipped across the 0.9.x / 0.10.x
-  lines) tested against real federal-SI workflows and accepted by an
-  external domain expert.
-- **Candidate B — "API stability commitment"**: the public API contract
-  is frozen with full semver guarantees (the contract is already
-  NORMATIVE; v1.0 ratifies it).
+- **Federal compliance.** The features shipped across the 0.9.x to 0.11.x
+  lines (continuous monitoring, POA&M, FedRAMP output). An outside domain
+  expert walks through them.
+- **API stability.** The public API contract is frozen with full semver
+  guarantees. The contract is already NORMATIVE, and v1.0 ratifies it.
 
-### Working acceptance gates
+### Acceptance gates
 
-The transition document lists these working gates (subject to revision):
+- A domain expert from outside the project has walked through a release
+  candidate. There is no waiver.
+- One operator independent of the maintainer installed the release candidate
+  from PyPI or GHCR on infrastructure the maintainer does not control, ran the
+  acceptance kit, and returned the environment record and the kit's full
+  result, failures included. There is no waiver.
+- The federal compliance theme has shipped *(met)*.
+- All public API surfaces are documented in `api-stability.md` *(met:
+  NORMATIVE since v0.9.7)*. v0.15 decides the surfaces that are still outside
+  it.
+- A deprecation calendar is published *(met)*.
+- Every claim in `positioning-and-value.md` §10.4 has public evidence.
+- The pre-release review ends PROCEED-CLEAN, and every check after the tag
+  passes.
 
-- Federal-compliance theme shipped + accepted by a domain expert.
-- A domain-expert walk-through completed, with the capability matrix
-  expanded with real-world scenario rows.
-- 1+ external operator has run a 0.9.x / 0.10.x release in production.
-- All public API surfaces documented in `api-stability.md` *(met —
-  NORMATIVE since v0.9.7)*.
-- A deprecation calendar published *(met)*.
-- A pre-release-review PROCEED-CLEAN + Step 7 post-tag verification all
-  pass.
-- The single procurement-ready acceptance paragraph in
-  `positioning-and-value.md` §10.4 (supply-chain attestations + OpenSSF
-  Silver + OSPS Baseline Maturity 2, with the OpenSSF-Gold structural
-  ceiling acknowledged honestly).
+OpenSSF Best Practices Gold is not a gate, because three of its criteria need
+more than one person.
 
-> The roadmap's own working estimate is **v1.0 ≈ Q3–Q4 2026**, explicitly
-> labelled a *working assumption, not a commitment*. The publishing of a
-> release tag is always a deliberate, human-gated action — there is no
-> auto-tagging.
+Publishing a release tag is always a deliberate, human-gated action. There is
+no auto-tagging.
 
 ## See also
 

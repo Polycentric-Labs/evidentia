@@ -37,7 +37,7 @@ evidentia conmon watch \
 
 - `--state-file` — YAML mapping `{cadence_slug: ISO-8601-date}` of
   last-completed dates. Same schema as `evidentia conmon check
-  --last-completed-file`. Re-read every poll.
+  --state-file`. Re-read every poll.
 - `--poll-interval` — seconds between polls; min 60, default 3600
   (1 hour). For CONMON cadences (daily/weekly/monthly), 1 hour is
   the practical sweet spot.
@@ -317,7 +317,10 @@ hostnames.
 **Diagnostic**: rejection raises `ValueError` at daemon startup
 (BEFORE the poll loop), with a message naming the rejected IP and
 the opt-in flag that would permit it. The daemon exits with code 1
-and the operator sees the actionable error.
+and the operator sees the actionable error. Exit code 2 means the
+options themselves are wrong, for example an alert channel without
+`--alert-dedup-file`. An overdue cycle never ends the daemon: to gate a
+job on that, run `evidentia conmon check`, which exits 3.
 
 ## Lifecycle audit events
 

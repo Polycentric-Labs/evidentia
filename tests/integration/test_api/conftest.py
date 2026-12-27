@@ -2,7 +2,8 @@
 
 Each test gets a fresh FastAPI app + TestClient. The gap store is redirected
 to a per-test tmp_path so saved reports don't leak between tests or into the
-developer's real platformdirs store.
+developer's real platformdirs store. The clients are local callers, which is
+what a browser or a script on the same machine is.
 """
 
 from __future__ import annotations
@@ -11,11 +12,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from loopback import loopback_client
 
 
 @pytest.fixture
-def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    """Fresh TestClient backed by a tmp_path gap store + clean config dir."""
+def api_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tmp_path gap store, a clean config dir and fresh process-wide state."""
     # Redirect the gap store to tmp_path so save_report/list_reports don't
     # touch the developer's real user-data directory.
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(tmp_path / "gap_store"))
@@ -48,7 +50,18 @@ def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     FrameworkRegistry.reset_instance()
 
+
+@pytest.fixture
+def api_client(api_environment: None) -> TestClient:
+    """A local caller with the role it has unless the operator picks another: editor."""
     from evidentia_api.app import create_app
 
-    client = TestClient(create_app())
-    return client
+    return loopback_client(create_app())
+
+
+@pytest.fixture
+def admin_client(api_environment: None) -> TestClient:
+    """A local caller on a server started with ``--loopback-role admin``, for the admin-only routes."""
+    from evidentia_api.app import create_app
+
+    return loopback_client(create_app(loopback_role="admin"))

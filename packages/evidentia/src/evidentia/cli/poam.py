@@ -62,6 +62,7 @@ from typing import Any
 
 import typer
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.exit_codes import ExitCode, most_important
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.models.gap import (
     ControlGap,
@@ -81,6 +82,7 @@ from evidentia_core.poam.state import is_valid_transition
 from evidentia_core.poam_store import (
     InvalidPoamIdError,
     delete_poam,
+    get_poam_store_dir,
     list_poams,
     load_poam_by_id,
     save_poam,
@@ -99,7 +101,7 @@ _log = get_logger("evidentia.cli.poam")
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
+def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.ERROR) -> date | None:
     """Parse an ISO-8601 date or exit cleanly. Mirrors tprm._parse_date_or_exit."""
     if value is None:
         return None
@@ -107,7 +109,7 @@ def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
         return date.fromisoformat(value)
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
-        raise typer.Exit(code=1) from exc
+        raise typer.Exit(code=exit_code) from exc
 
 
 def _load_poam_or_exit(poam_id: str) -> ControlGap:
@@ -828,17 +830,33 @@ def poam_calendar(
     cadence-rule library (CONMON) lands in v0.9.0 P3; this command
     consumes the v0.9.0 P1 derive_attention_state helper to give
     operators a forward look right now.
+
+    Exits 0 when no milestone is overdue (a due-soon one still has
+    time), 3 when one is, 4 when a record in the store could not be
+    read, and 5 when the store holds no milestone to check.
     """
-    today = _parse_date_or_exit(today_override, "--today") if today_override else date.today()
+    today = _parse_date_or_exit(today_override, "--today", exit_code=ExitCode.USAGE) if today_override else date.today()
     assert today is not None  # date.today() never returns None
 
+    # list_poams logs a record it cannot parse and leaves it out.
+    record_count = sum(1 for _ in get_poam_store_dir().glob("*.json"))
+    poams = list_poams()
+    unreadable = max(0, record_count - len(poams))
+
     all_milestones: list[tuple[ControlGap, Milestone]] = []
-    for poam in list_poams():
+    for poam in poams:
         for ms in poam.poam_milestones:
             all_milestones.append((poam, ms))
 
     buckets = derive_attention_state([ms for _, ms in all_milestones], today=today)
     poam_by_milestone_id = {ms.id: poam for poam, ms in all_milestones}
+    exit_code = most_important(
+        [
+            ExitCode.GATE_FAILED if buckets["overdue"] else ExitCode.OK,
+            ExitCode.INCOMPLETE if unreadable else ExitCode.OK,
+            ExitCode.OK if all_milestones else ExitCode.NOT_VERIFIED,
+        ]
+    )
 
     if output_json:
         out: dict[str, Any] = {
@@ -857,14 +875,27 @@ def poam_calendar(
         }
         out["window_days"] = window_days
         out["today"] = today.isoformat()
+        out["unreadable_records"] = unreadable
         typer.echo(json.dumps(out, indent=2))
-        return
+        raise typer.Exit(code=exit_code)
+
+    if unreadable:
+        console.print(f"[yellow]Warning:[/yellow] {unreadable} POA&M record(s) could not be read and were not checked.")
+    if not all_milestones:
+        reason = "no record that could be read has a milestone" if unreadable else "the store holds no POA&M milestone"
+        console.print(f"[yellow]Nothing was checked:[/yellow] {reason}.")
+        raise typer.Exit(code=exit_code)
 
     overdue_count = len(buckets["overdue"])
     due_soon_count = len(buckets["due_soon"])
     if overdue_count == 0 and due_soon_count == 0:
-        console.print(f"[green]No overdue or due-soon milestones[/green] as of {today.isoformat()}.")
-        return
+        # The all-clear is only for a check that covered everything.
+        verdict = (
+            f"None of the {len(all_milestones)} milestone(s) that were checked is overdue or due soon"
+            if unreadable
+            else "[green]No overdue or due-soon milestones[/green]"
+        )
+        console.print(f"{verdict} as of {today.isoformat()}.")
 
     if overdue_count > 0:
         table = Table(
@@ -911,3 +942,5 @@ def poam_calendar(
                 ms.description[:60],
             )
         console.print(table)
+
+    raise typer.Exit(code=exit_code)

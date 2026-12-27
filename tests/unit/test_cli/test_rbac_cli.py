@@ -557,6 +557,38 @@ class TestDecoratorAllowPath:
 
 
 class TestDecoratorDenyPath:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "identities:\n  alice@example.com: reader\n",
+            "tenants:\n  acme:\n    identities:\n      alice@example.com: reader\ndefault_tenant: acme\n",
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("identity", "exit_code"), [("alice@example.com", None), ("bob@example.com", 77), (None, 77)]
+    )
+    def test_a_file_without_default_role_denies_whoever_it_does_not_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, identity: str | None, exit_code: int | None
+    ) -> None:
+        policy_file = tmp_path / "policy.yaml"
+        policy_file.write_text(text, encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", str(policy_file))
+        if identity is not None:
+            monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", identity)
+
+        from evidentia.cli._rbac import require_role_cli
+
+        @require_role_cli("read")
+        def cmd() -> str:
+            return "ok"
+
+        if exit_code is None:
+            assert cmd() == "ok"
+        else:
+            with pytest.raises(typer.Exit) as refused:
+                cmd()
+            assert refused.value.exit_code == exit_code
+
     def test_reader_denied_write(
         self,
         tmp_path: Path,
@@ -726,10 +758,9 @@ class TestConmonCheckFlagNormalization:
     def test_canonical_state_file_works(self, runner: CliRunner, state_file: Path) -> None:
         from evidentia.cli.main import app
 
-        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file)])
-        # Exit 0 (or 1 if cycle overdue; check it's not the new exit-2
-        # for "missing required flag" or "both flags set").
-        assert result.exit_code in (0, 1), result.output
+        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-05-18"])
+        # Not 2, which means "missing required flag" or "both flags set".
+        assert result.exit_code == 3, result.output
 
     def test_deprecated_flag_still_works(
         self,
@@ -747,9 +778,11 @@ class TestConmonCheckFlagNormalization:
                     "check",
                     "--last-completed-file",
                     str(state_file),
+                    "--today",
+                    "2026-05-18",
                 ],
             )
-        assert result.exit_code in (0, 1), result.output
+        assert result.exit_code == 3, result.output
         # CliRunner may or may not surface warnings depending on
         # pytest warning filters. We confirm the flag is at least
         # accepted (didn't exit-2 with "missing required"). The

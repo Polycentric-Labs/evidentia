@@ -20,9 +20,10 @@ from evidentia_collectors.snowflake import (
     SnowflakeCollector,
     SnowflakeCollectorError,
 )
+from evidentia_core import _python_support
 from evidentia_core.audit import CollectionContext, CollectionManifest
 from evidentia_core.models.common import Severity
-from evidentia_core.models.finding import FindingStatus
+from evidentia_core.models.finding import ComplianceStatus, FindingStatus
 
 # ── Mock cursor / connection infrastructure ────────────────────────
 
@@ -31,8 +32,7 @@ class _MockCursor:
     """Minimal snowflake-cursor stand-in. Routes by substring-match
     against the last query string seen via execute(); fetchone() /
     fetchall() return pre-canned rows. Supports the context-manager
-    protocol (`with conn.cursor() as cur:`) used by the policy
-    inventory loop after F-V08-CR-H2."""
+    protocol (`with conn.cursor() as cur:`) of the real cursor."""
 
     def __init__(self, responses: dict[str, Any]) -> None:
         self._responses = responses
@@ -136,6 +136,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "ANALYST_ROLE",
                 now - timedelta(days=1),  # last_success_login
                 now - timedelta(days=180),
+                "PERSON",
             ),
             (
                 "BOB",
@@ -149,6 +150,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "ANALYST_ROLE",
                 now - timedelta(days=2),
                 now - timedelta(days=10),
+                None,  # no type set, which works like PERSON
             ),
             (
                 "CAROL",
@@ -162,6 +164,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "PUBLIC",
                 None,
                 now - timedelta(days=400),
+                "PERSON",
             ),
             (
                 "DAVE",
@@ -175,6 +178,7 @@ def _baseline_responses() -> dict[str, Any]:
                 "SERVICE_ROLE",
                 None,  # never logged in  ← never-logged-in finding
                 None,
+                "SERVICE",
             ),
         ],
         # GRANTS_TO_USERS — Alice has analyst, Bob has analyst,
@@ -199,18 +203,15 @@ def _baseline_responses() -> dict[str, Any]:
                 "STRING",
             ),
         ],
-        # SHOW DATABASES
-        "SHOW DATABASES": [
-            (now, "ANALYTICS_DB", "ROLE", "SECURITYADMIN"),
-            (now, "RAW_DB", "ROLE", "SECURITYADMIN"),
-        ],
-        # MASKING POLICIES per database
+        # MASKING_POLICIES of the whole account: catalog, schema, name
         "MASKING_POLICIES": [
-            ("PII_MASK", "PUBLIC", "SECURITYADMIN"),
+            ("ANALYTICS_DB", "PUBLIC", "PII_MASK"),
+            ("RAW_DB", "PUBLIC", "PII_MASK"),
         ],
-        # ROW_ACCESS_POLICIES per database
+        # ROW_ACCESS_POLICIES of the whole account
         "ROW_ACCESS_POLICIES": [
-            ("REGION_ROW_FILTER", "PUBLIC", "SECURITYADMIN"),
+            ("ANALYTICS_DB", "PUBLIC", "REGION_ROW_FILTER"),
+            ("RAW_DB", "PUBLIC", "REGION_ROW_FILTER"),
         ],
     }
 
@@ -286,9 +287,9 @@ class TestPublicSurface:
 
     def test_blind_spots_minimum_count(self) -> None:
         # Confirm we explicitly disclose the documented latency,
-        # private-preview, replication, INFORMATION_SCHEMA scope,
+        # private-preview, replication, policy-visibility,
         # password-deprecation, encryption-platform-managed, and
-        # LOGIN_HISTORY-edition-window blind spots.
+        # LOGIN_HISTORY-retention blind spots.
         assert len(BLIND_SPOTS) >= 7
 
     def test_blind_spots_have_required_fields(self) -> None:
@@ -324,6 +325,7 @@ class TestImportError:
         import socket
         import sys
 
+        monkeypatch.setattr(_python_support, "_RUNNING", (3, 14))
         monkeypatch.setattr(
             socket,
             "getaddrinfo",
@@ -353,6 +355,144 @@ class TestImportError:
                 sys.modules.pop("snowflake.connector", None)
             else:
                 sys.modules["snowflake.connector"] = saved_connector
+
+    def test_python_without_a_driver_release_gets_the_reason(self, monkeypatch: Any) -> None:
+        """Where the extra installs nothing, the error must not send the user back to it."""
+        import socket
+        import sys
+
+        monkeypatch.setattr(_python_support, "_RUNNING", (3, 15))
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
+        )
+        monkeypatch.setitem(sys.modules, "snowflake", None)
+        monkeypatch.setitem(sys.modules, "snowflake.connector", None)
+        with pytest.raises(SnowflakeCollectorError) as exc_info:
+            SnowflakeCollector(account="acme-prod", user="u", password="p")._ensure_connected()
+        assert str(exc_info.value) == (
+            "Evidentia supports snowflake-connector-python below version 5, and none of those releases "
+            "has a wheel for Python 3.15. Use Python 3.14 or earlier for this feature."
+        )
+
+
+# ── TestDriverVersion ──────────────────────────────────────────────
+
+
+class TestDriverVersion:
+    """The DNS-rebind pin does not cover driver 5.x, so the collector must not connect with it.
+
+    The cap in pyproject.toml cannot promise that: another requirement can bring a newer driver, and
+    on Python 3.15 the marker removes the cap together with the requirement.
+    """
+
+    @staticmethod
+    def _install_stub_driver(monkeypatch: Any, version: str | None) -> list[dict[str, Any]]:
+        """Put a stub driver of ``version`` in place and return the calls of its connect()."""
+        import importlib.metadata
+        import socket
+        import sys
+        import types
+
+        calls: list[dict[str, Any]] = []
+
+        def connect(**kwargs: Any) -> _MockConnection:
+            calls.append(kwargs)
+            return _MockConnection(_baseline_responses())
+
+        installed = importlib.metadata.version
+        package = types.ModuleType("snowflake")
+        package.connector = types.ModuleType("snowflake.connector")  # type: ignore[attr-defined]
+        package.connector.connect = connect  # type: ignore[attr-defined]
+        package.connector.__version__ = version  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "snowflake", package)
+        monkeypatch.setitem(sys.modules, "snowflake.connector", package.connector)  # type: ignore[attr-defined]
+        monkeypatch.setattr(
+            importlib.metadata,
+            "version",
+            lambda name: version if name == "snowflake-connector-python" else installed(name),
+        )
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
+        )
+        return calls
+
+    @pytest.mark.parametrize("running", [(3, 14), (3, 15)])
+    @pytest.mark.parametrize("version", ["5.0.0rc5", "5.4.0", "40.1", None])
+    def test_no_other_version_reaches_connect(
+        self, monkeypatch: Any, version: str | None, running: tuple[int, int]
+    ) -> None:
+        monkeypatch.setattr(_python_support, "_RUNNING", running)
+        calls = self._install_stub_driver(monkeypatch, version)
+        with pytest.raises(SnowflakeCollectorError) as exc_info:
+            SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
+        assert calls == []
+        assert f"Evidentia cannot use snowflake-connector-python {version}." in str(exc_info.value)
+
+    def test_the_ssrf_opt_out_does_not_admit_a_newer_driver(self, monkeypatch: Any) -> None:
+        calls = self._install_stub_driver(monkeypatch, "5.4.0")
+        collector = SnowflakeCollector(account="acme-prod", user="u", password="p", block_private_ips=False)
+        with pytest.raises(SnowflakeCollectorError):
+            collector.test_connection()
+        assert calls == []
+
+    def test_a_driver_without_metadata_does_not_connect(self, monkeypatch: Any) -> None:
+        """Its version cannot be read, so nothing shows that the pin covers it."""
+        import importlib.metadata
+
+        def no_metadata(name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError(name)
+
+        calls = self._install_stub_driver(monkeypatch, "4.8.1")
+        monkeypatch.setattr(importlib.metadata, "version", no_metadata)
+        with pytest.raises(SnowflakeCollectorError):
+            SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
+        assert calls == []
+
+    def test_the_advice_fits_the_running_python(self, monkeypatch: Any) -> None:
+        """The extra replaces a newer driver up to Python 3.14 and leaves it in place on 3.15."""
+        self._install_stub_driver(monkeypatch, "5.4.0")
+        advice = {}
+        for running in [(3, 14), (3, 15)]:
+            monkeypatch.setattr(_python_support, "_RUNNING", running)
+            with pytest.raises(SnowflakeCollectorError) as exc_info:
+                SnowflakeCollector(account="acme-prod", user="u", password="p")._ensure_connected()
+            advice[running] = str(exc_info.value)
+        assert advice[3, 14].endswith('pip install "evidentia-collectors[snowflake]"')
+        assert advice[3, 15].endswith(
+            "none of those releases has a wheel for Python 3.15. Use Python 3.14 or earlier for this feature."
+        )
+
+    def test_the_collector_accepts_what_the_extras_admit(self, monkeypatch: Any) -> None:
+        """The check at run time and the cap in pyproject.toml must not drift apart."""
+        import tomllib
+        from pathlib import Path
+
+        from packaging.requirements import Requirement
+
+        manifest = Path(__file__).resolve().parents[3] / "packages/evidentia-collectors/pyproject.toml"
+        extras = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+        bounds = {
+            requirement.specifier
+            for text in extras["snowflake"] + extras["all"]
+            if (requirement := Requirement(text)).name == "snowflake-connector-python"
+        }
+        assert len(bounds) == 1
+        bound = bounds.pop()
+        for version in ["3.10.0", "3.18.0", "4.0.0", "4.8.1", "4.99.0", "5.0.0", "5.4.0", "6.0"]:
+            with monkeypatch.context() as patch:
+                calls = self._install_stub_driver(patch, version)
+                collector = SnowflakeCollector(account="acme-prod", user="u", password="p")
+                if bound.contains(version):
+                    assert collector.test_connection()["account"]
+                    assert len(calls) == 1, version
+                else:
+                    with pytest.raises(SnowflakeCollectorError):
+                        collector.test_connection()
+                    assert calls == [], version
 
 
 # ── TestLoginHistory ───────────────────────────────────────────────
@@ -581,6 +721,7 @@ def _user_row(
     has_password: Any = False,
     has_rsa: Any = True,
     last_success_login: Any = None,
+    user_type: Any = "PERSON",
 ) -> tuple[Any, ...]:
     """One USERS row in the collector's SELECT column order."""
     return (
@@ -595,6 +736,7 @@ def _user_row(
         "ANALYST_ROLE",
         last_success_login,
         None,
+        user_type,
     )
 
 
@@ -676,11 +818,10 @@ class TestUserFlags:
         assert manifest.is_complete is False
         assert any(err.startswith("users:") and column in err for err in manifest.errors)
 
-    def test_null_user_flags_still_read_as_false(self) -> None:
-        """Unchanged behaviour, pinned on purpose: a NULL flag in USERS
-        reads as False, as it did before. Whether NULL occurs in these
-        columns, and whether False is the right reading when it does, is
-        not settled; changing it should be a deliberate decision."""
+    def test_null_user_flags_read_as_unknown(self) -> None:
+        """Snowflake gives NULL a meaning for service users only, so for
+        anyone else it is neither True nor False. Single flags and user
+        types are covered in test_snowflake_completeness."""
         responses = _baseline_responses()
         responses["FROM SNOWFLAKE.ACCOUNT_USAGE.USERS"] = [
             _user_row("HEIDI", disabled=None, has_mfa=None, has_password=None, has_rsa=None),
@@ -688,14 +829,19 @@ class TestUserFlags:
         findings, manifest = _make_collector(responses=responses).collect_v2()
 
         (inventory,) = _with_prefix(findings, "user-inventory:")
-        assert "MFA enabled: False." in inventory.description
-        assert "Password set: False." in inventory.description
-        assert "RSA public key set: False." in inventory.description
-        assert "Disabled: False." in inventory.description
+        assert "MFA enabled: unknown." in inventory.description
+        assert "Password set: unknown." in inventory.description
+        assert "RSA public key set: unknown." in inventory.description
+        assert "Disabled: unknown." in inventory.description
         assert _with_prefix(findings, "user-disabled:") == []
         assert _with_prefix(findings, "mfa-disabled:") == []
         assert [f.resource_id for f in _with_prefix(findings, "user-never-logged-in:")] == ["HEIDI"]
-        assert manifest.is_complete is True
+        for prefix in ("mfa-not-determined:", "user-disabled-not-determined:"):
+            (undetermined,) = _with_prefix(findings, prefix)
+            assert undetermined.resource_id == "HEIDI"
+            assert undetermined.compliance_status == ComplianceStatus.UNKNOWN
+        assert manifest.is_complete is False
+        assert len(manifest.errors) == 4
 
 
 # ── TestGrantInventory ─────────────────────────────────────────────
@@ -785,10 +931,16 @@ class TestPolicyInventory:
         findings, _ = c._policy_inventory_findings(context)
         masking = [f for f in findings if f.resource_type == "snowflake-masking-policy"]
         row_access = [f for f in findings if f.resource_type == "snowflake-row-access-policy"]
-        # 2 databases × 1 masking policy each = 2 findings
-        assert len(masking) == 2
-        # 2 databases × 1 row-access policy each = 2 findings
-        assert len(row_access) == 2
+        # One masking policy in each of 2 databases
+        assert sorted(f.resource_id or "" for f in masking) == [
+            "ANALYTICS_DB.PUBLIC.PII_MASK",
+            "RAW_DB.PUBLIC.PII_MASK",
+        ]
+        # One row-access policy in each of 2 databases
+        assert sorted(f.resource_id or "" for f in row_access) == [
+            "ANALYTICS_DB.PUBLIC.REGION_ROW_FILTER",
+            "RAW_DB.PUBLIC.REGION_ROW_FILTER",
+        ]
 
 
 # ── TestKeyRotation ────────────────────────────────────────────────
@@ -848,41 +1000,6 @@ class TestManifest:
         findings = c.collect()
         assert isinstance(findings, list)
         assert len(findings) > 0
-
-
-class TestQuotedIdentifierEscape:
-    """Closes v0.7.8 F-V08-CR-MEDIUM Snowflake quoted-identifier
-    hardening. The static helper escapes literal ``"`` per Snowflake's
-    documented convention (double-up the quote)."""
-
-    def test_quote_simple_identifier(self) -> None:
-        from evidentia_collectors.snowflake.collector import (
-            SnowflakeCollector,
-        )
-
-        assert SnowflakeCollector._quote_snowflake_identifier("PROD_DB") == '"PROD_DB"'
-
-    def test_quote_identifier_with_embedded_quote(self) -> None:
-        from evidentia_collectors.snowflake.collector import (
-            SnowflakeCollector,
-        )
-
-        assert SnowflakeCollector._quote_snowflake_identifier('my"db') == '"my""db"'
-
-    def test_quote_identifier_with_multiple_embedded_quotes(self) -> None:
-        from evidentia_collectors.snowflake.collector import (
-            SnowflakeCollector,
-        )
-
-        assert SnowflakeCollector._quote_snowflake_identifier('a"b"c') == '"a""b""c"'
-
-    def test_quote_identifier_passthrough_for_alphanumerics(self) -> None:
-        from evidentia_collectors.snowflake.collector import (
-            SnowflakeCollector,
-        )
-
-        # Snowflake identifier can have alphanumerics + underscore
-        assert SnowflakeCollector._quote_snowflake_identifier("MY_DB_2025") == '"MY_DB_2025"'
 
 
 # ── TestErrorPath ──────────────────────────────────────────────────

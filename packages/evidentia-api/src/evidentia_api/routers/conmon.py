@@ -30,14 +30,14 @@ Endpoints:
     server-side from the ``EVIDENTIA_CONMON_STATE_FILE`` env var
     (clients never pass a filesystem path). (v0.10.12)
   - ``GET    /api/conmon/dedup-list`` — list the daemon's
-    alert-dedup entries (open read). Mirrors the ``evidentia
+    alert-dedup entries (``read``). Mirrors the ``evidentia
     conmon dedup-list`` CLI verb. The dedup-file path is resolved
     server-side from the ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE``
     env var. (v0.10.12)
 
-Auth posture: open for reads (matches v0.9.0 POA&M router;
-transport auth applied at the app layer via
-AuthProviderMiddleware). The v0.10.12 mark-completed write is
+Auth posture: AuthProviderMiddleware applies authentication at the
+app layer and asks for ``read`` in front of every route (matches the
+v0.9.0 POA&M router). The v0.10.12 mark-completed write is
 gated on ``require_role("write")``; the long-running ``conmon
 watch`` daemon stays CLI-only (the API exposes read-only
 daemon-status / daemon-history instead).
@@ -61,20 +61,20 @@ from evidentia_core.conmon import (
     default_window,
     derive_status,
     get_cadence,
-    latest_observations,
     list_cadences,
     mark_completed,
-    merge_evidence_anchors,
     next_due,
+    read_cadence_evidence,
+    read_series_evidence,
     series_verdicts,
 )
 from evidentia_core.conmon.daemon import (
     read_daemon_history,
     read_daemon_status,
 )
-from evidentia_core.conmon.series import CADENCE_SLUG_METADATA_KEY
-from evidentia_core.evidence_store import get_evidence_store_dir, iter_artifacts
+from evidentia_core.evidence_store import get_evidence_store_dir
 from evidentia_core.models.common import NonBlankStr
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -178,6 +178,21 @@ class CheckResponse(BaseModel):
     due_soon: list[CheckCycleRow]
     current: list[CheckCycleRow]
     unknown_slugs: list[str]
+    left_out_slugs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Cadences that were not checked: they are not in entries, and none of "
+            "their stored evidence counts (use_evidence_store only)."
+        ),
+    )
+    unreadable_records: int = Field(
+        default=0,
+        description="How many stored evidence records could not be read (use_evidence_store only).",
+    )
+    unreadable_files: list[str] = Field(
+        default_factory=list,
+        description="The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.",
+    )
 
 
 # ── cadence listing ───────────────────────────────────────────────
@@ -268,7 +283,10 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
     """Batch attention-state check across multiple cadences.
 
     Returns cycles bucketed into overdue / due_soon / current.
-    Unknown slugs are collected separately (not errored).
+    Unknown slugs are collected separately (not errored). So is evidence
+    that could not be used: an empty ``overdue`` list covers everything
+    only when ``unknown_slugs``, ``left_out_slugs`` and
+    ``unreadable_files`` are empty as well.
     """
     today = body.today if body.today is not None else date.today()
 
@@ -279,16 +297,17 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
 
     anchors = {entry.slug: entry.last_completed for entry in body.entries}
     verdicts: dict[str, str] = {}
+    left_out_slugs: list[str] = []
+    unreadable_files: list[str] = []
     if body.use_evidence_store:
-        artifacts = [
-            artifact
-            for artifact in iter_artifacts(get_evidence_store_dir())
-            if CADENCE_SLUG_METADATA_KEY in artifact.metadata
-        ]
-        anchors = merge_evidence_anchors(anchors, latest_observations(artifacts, as_of=today))
+        # The override only: evidence is dated in UTC, and the local date can be a day behind.
+        evidence = read_cadence_evidence(get_evidence_store_dir(), anchors, as_of=body.today)
+        anchors = evidence.anchors
+        left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
         registered = [slug for slug in anchors if get_cadence(slug) is not None]
         verdicts = {
-            slug: verdict.value for slug, verdict in series_verdicts(artifacts, registered, today=today).items()
+            slug: verdict.value
+            for slug, verdict in series_verdicts(evidence.artifacts, registered, today=body.today).items()
         }
     for slug, last_completed in anchors.items():
         cadence = get_cadence(slug)
@@ -323,6 +342,9 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
         due_soon=due_soon,
         current=current,
         unknown_slugs=unknown_slugs,
+        left_out_slugs=left_out_slugs,
+        unreadable_records=len(unreadable_files),
+        unreadable_files=unreadable_files,
     )
 
 
@@ -368,6 +390,14 @@ class SeriesRequest(BaseModel):
 class SeriesResponse(BaseModel):
     series: CadenceSeries
     description: str
+    unreadable_records: int = Field(
+        default=0,
+        description="How many stored evidence records that may belong to the cadence could not be read.",
+    )
+    unreadable_files: list[str] = Field(
+        default_factory=list,
+        description="The unreadable records, as '<lineage_id>/v<N>.json' inside the evidence store.",
+    )
 
 
 @router.post(
@@ -391,7 +421,9 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
     matches ``slug`` inside the resolved window, then asserts the dated
     series (:func:`evidentia_core.conmon.series.assert_series`). A
-    gap-free series is evidence of cadence and nothing more.
+    gap-free series is evidence of cadence and nothing more, and
+    ``continuous`` is an all-clear only when ``unreadable_files`` is
+    empty as well.
     """
     cadence = get_cadence(body.slug)
     if cadence is None:
@@ -417,21 +449,23 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
     window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
-    store = get_evidence_store_dir()
-    artifacts = iter_artifacts(
-        store,
-        since=window_start,
-        until=window_end,
-        metadata={CADENCE_SLUG_METADATA_KEY: body.slug},
+    evidence = read_series_evidence(
+        get_evidence_store_dir(), body.slug, window_start=window_start, window_end=window_end
     )
     series = assert_series(
         body.slug,
-        artifacts,
+        evidence.artifacts,
         window_start=window_start,
         window_end=window_end,
         tolerance_days=body.tolerance_days,
+        unreadable_files=evidence.unreadable_files,
     )
-    return SeriesResponse(series=series, description=series.describe())
+    return SeriesResponse(
+        series=series,
+        description=series.describe(),
+        unreadable_records=len(series.unreadable_files),
+        unreadable_files=series.unreadable_files,
+    )
 
 
 # ── health (v0.9.3 P1.3) ──────────────────────────────────────────
@@ -474,18 +508,20 @@ async def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
     """
     today = body.today if body.today is not None else date.today()
     state = dict(body.state)
+    left_out_slugs: list[str] = []
+    unreadable_files: list[str] = []
     if body.use_evidence_store:
-        artifacts = [
-            artifact
-            for artifact in iter_artifacts(get_evidence_store_dir())
-            if CADENCE_SLUG_METADATA_KEY in artifact.metadata
-        ]
-        state = merge_evidence_anchors(state, latest_observations(artifacts, as_of=today))
+        # The override only: evidence is dated in UTC, and the local date can be a day behind.
+        evidence = read_cadence_evidence(get_evidence_store_dir(), state, as_of=body.today)
+        state = evidence.anchors
+        left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
     report = compute_health(
         state=state,
         today=today,
         window_days=body.window_days,
         framework_filter=body.framework,
+        left_out_slugs=left_out_slugs,
+        unreadable_files=unreadable_files,
     )
     return report.to_dict()
 
@@ -731,8 +767,7 @@ async def mark_conmon_completed(
         registered cadence.
         422 (FastAPI body validation) on a missing/malformed ``when``.
 
-    RBAC: ``require_role("write")`` — denies under a deny-by-default
-    policy; inert under the permissive DEFAULT_POLICY.
+    RBAC: ``require_role("write")``.
     """
     state_file_env = os.environ.get("EVIDENTIA_CONMON_STATE_FILE", "").strip()
     if not state_file_env:
@@ -750,6 +785,8 @@ async def mark_conmon_completed(
     state_file = Path(state_file_env)
     try:
         previous = mark_completed(state_file, body.slug, body.when, use_lock=True)
+    except NewerFormatError:
+        raise
     except ValueError as exc:
         # Unknown cadence slug — mirrors the CLI's exit-1 user error.
         raise api_error(400, "invalid_field", str(exc), field="slug") from exc
@@ -807,7 +844,7 @@ async def list_conmon_dedup(
         suppression_remaining_minutes}``, newest-dispatched first.
         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
 
-    Auth posture: open (read). No RBAC gate.
+    Auth posture: needs the ``read`` action.
     """
     from datetime import UTC, datetime, timedelta
 

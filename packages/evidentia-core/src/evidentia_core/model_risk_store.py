@@ -52,6 +52,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.model_risk import ModelInventory, Tier
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -133,6 +134,7 @@ def save_model(
     # pattern across vendor_store + effective_challenge_store).
     candidate = store / f"{model.id}.json"
     out_path = validate_within(candidate, store)
+    refuse_to_replace_newer(out_path)
     tmp_path = store / f"{model.id}.json.tmp"
     tmp_path.write_text(model.model_dump_json(indent=2), encoding="utf-8")
     os.replace(tmp_path, out_path)

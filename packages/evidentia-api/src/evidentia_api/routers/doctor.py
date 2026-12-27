@@ -9,13 +9,9 @@ from __future__ import annotations
 
 import os
 import sys
-from urllib.parse import urlparse
 
 from evidentia_core.config import load_config
-from evidentia_core.network_guard import (
-    LOCAL_LLM_PREFIXES,
-    is_loopback_or_private,
-)
+from evidentia_core.network_guard import inspect_llm_endpoint
 from fastapi import APIRouter
 
 from evidentia_api.rbac_dependency import require_role
@@ -101,59 +97,13 @@ async def check_air_gap() -> AirGapCheckResponse:
     telemetry. Raw model and endpoint values are omitted.
     """
     checks: list[AirGapCheck] = []
-    any_leaks = False
 
     cfg = load_config()
     model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg.llm else None) or "gpt-4o"
-    api_base = os.environ.get("EVIDENTIA_LLM_API_BASE") or os.environ.get("OPENAI_API_BASE")
 
     # Subsystem: LLM client
-    if any(model.lower().startswith(p) for p in LOCAL_LLM_PREFIXES):
-        checks.append(
-            AirGapCheck(
-                subsystem="llm_client",
-                status="ok",
-                detail="A local model prefix is configured; completion routing is checked when a call runs.",
-            )
-        )
-    elif api_base:
-        try:
-            host = urlparse(api_base).hostname or ""
-        except ValueError:
-            host = ""
-        if is_loopback_or_private(host):
-            checks.append(
-                AirGapCheck(
-                    subsystem="llm_client",
-                    status="ok",
-                    detail=(
-                        "A local/private endpoint is configured; effective completion options are not fully checked."
-                    ),
-                )
-            )
-        else:
-            any_leaks = True
-            checks.append(
-                AirGapCheck(
-                    subsystem="llm_client",
-                    status="would_leak",
-                    detail=(
-                        "The diagnostic endpoint is not local/private. Configure a supported local inference server."
-                    ),
-                )
-            )
-    else:
-        any_leaks = True
-        checks.append(
-            AirGapCheck(
-                subsystem="llm_client",
-                status="would_leak",
-                detail=(
-                    "No local endpoint was found in diagnostic configuration. "
-                    "Configure a supported local inference server."
-                ),
-            )
-        )
+    llm_is_local, detail = inspect_llm_endpoint(model)
+    checks.append(AirGapCheck(subsystem="llm_client", status="ok" if llm_is_local else "would_leak", detail=detail))
 
     # Subsystem: catalog loader (v0.4.0 has no URL-based catalog import yet)
     checks.append(
@@ -191,4 +141,4 @@ async def check_air_gap() -> AirGapCheckResponse:
         )
     )
 
-    return AirGapCheckResponse(air_gapped=not any_leaks, checks=checks)
+    return AirGapCheckResponse(air_gapped=llm_is_local, checks=checks)

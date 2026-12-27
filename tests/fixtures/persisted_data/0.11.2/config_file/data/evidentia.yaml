@@ -1,0 +1,14 @@
+# Example settings
+organization: Example Corp
+system_name: Prüfsystem
+frameworks:
+  - example-baseline
+  - soc2-tsc
+llm:
+  model: example-model
+  temperature: 0.25
+version: '1'
+storage:
+  path: .evidentia
+logging:
+  level: info

@@ -1,0 +1,29 @@
+{
+  "id": "36d69fa7-f533-41a5-aa7d-26358f4126a5",
+  "title": "Example evidence 1",
+  "description": null,
+  "evidence_type": "configuration",
+  "source_system": "example-system",
+  "collected_at": "2026-08-17T12:00:03.123456Z",
+  "collected_by": "collector@example.com",
+  "content": {
+    "index": 0
+  },
+  "content_hash": null,
+  "content_format": "json",
+  "file_path": null,
+  "file_size_bytes": null,
+  "control_mappings": [],
+  "sufficiency": "sufficient",
+  "sufficiency_rationale": null,
+  "missing_elements": [],
+  "validator_confidence": null,
+  "validated_at": null,
+  "validated_by": null,
+  "expires_at": null,
+  "tags": [],
+  "metadata": {},
+  "version": 1,
+  "lineage_id": null,
+  "predecessor_id": null
+}

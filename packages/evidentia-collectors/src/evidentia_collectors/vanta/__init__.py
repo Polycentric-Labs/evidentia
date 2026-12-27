@@ -23,10 +23,11 @@ Public surface::
 
     with VantaCollector(api_token=os.environ["VANTA_API_TOKEN"]) as c:
         findings, manifest = c.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
-Or the legacy ``collect()`` shortcut returning just findings::
-
-    findings = VantaCollector(api_token="...").collect()
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 The API token is sourced from the ``VANTA_API_TOKEN`` env var per
 the secret-handling protocol — Vanta supports both Personal Access

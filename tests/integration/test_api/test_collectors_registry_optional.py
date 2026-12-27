@@ -215,7 +215,9 @@ if mode in absent_modes:
         unauthorized = client.post("/api/collectors/registry", content=b"{")
         app.state.rbac_policy = RBACPolicy(default_role=Role.DENY)
         denied = client.post("/api/collectors/registry", content=b"{", headers=headers)
-    with TestClient(create_app(trust_proxy_headers=False)) as client:
+    # Without a provider the route itself answers only a local caller.
+    local = {"base_url": "http://127.0.0.1:8000", "client": ("127.0.0.1", 50000)}
+    with TestClient(create_app(trust_proxy_headers=False), **local) as client:
         unconfigured = client.post("/api/collectors/registry", content=b"{", headers=headers)
     statuses = [available.status_code, unconfigured.status_code, unauthorized.status_code, denied.status_code]
     assert statuses == [503, 403, 401, 403]

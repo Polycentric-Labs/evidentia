@@ -18,6 +18,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 
+from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
@@ -39,7 +40,9 @@ router = APIRouter()
         }
     ),
 )
-async def explain(
+# Not async: FastAPI then runs it in a thread. The first import of evidentia-ai takes seconds, because it loads
+# LiteLLM, and other requests are answered meanwhile.
+def explain(
     framework: str,
     control_id: str,
     refresh: bool = Query(False, description="Bypass the on-disk cache and re-generate."),
@@ -65,6 +68,8 @@ async def explain(
     registry = FrameworkRegistry.get_instance()
     try:
         catalog = registry.get_catalog(framework)
+    except NewerFormatError:
+        raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(
             404,

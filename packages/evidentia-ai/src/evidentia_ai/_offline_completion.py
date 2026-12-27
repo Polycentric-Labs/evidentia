@@ -18,7 +18,7 @@ from typing import Any, NoReturn
 import httpx
 import litellm
 import litellm.exceptions as llm_errors
-from evidentia_core.network_guard import OfflineViolationError
+from evidentia_core.network_guard import OfflineViolationError, llm_endpoint_from_env
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
 from evidentia_ai import _offline_transport as transport
@@ -121,19 +121,13 @@ def _prepare(args: tuple[Any, ...], kwargs: dict[str, Any]) -> _Request:
         _refuse("api_base and base_url disagree.")
     explicit = base_url if base_url is not None else api_base
     global_base = getattr(litellm, "api_base", None)
+    _, env_base = llm_endpoint_from_env(provider)
     ollama = provider in {"ollama", "ollama_chat"}
     if ollama:
         if global_base and explicit is not None and global_base != explicit:
             _refuse("The global Ollama endpoint conflicts with the per-call endpoint.")
-        base = global_base or (
-            explicit if explicit is not None else os.environ.get("OLLAMA_API_BASE") or "http://localhost:11434"
-        )
+        base = global_base or (explicit if explicit is not None else env_base)
     else:
-        env_base = (
-            os.environ.get("HOSTED_VLLM_API_BASE")
-            if provider in {"vllm", "hosted_vllm"}
-            else (os.environ.get("OPENAI_API_BASE") or os.environ.get("OPENAI_BASE_URL"))
-        )
         base = explicit if explicit is not None else global_base or env_base
     if not isinstance(base, str) or not base:
         _refuse("Configure an explicit local API base for this model server.")

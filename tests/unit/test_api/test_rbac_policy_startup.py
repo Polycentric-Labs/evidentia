@@ -1,8 +1,7 @@
-"""The API fails closed when EVIDENTIA_RBAC_POLICY_FILE cannot be loaded (v0.13.0 review H1).
+"""The API reads EVIDENTIA_RBAC_POLICY_FILE once, at startup, and refuses to start when it cannot (v0.13.0 review H1).
 
-Before v0.13.0 an unloadable policy file logged one line and fell back to
-the permissive default, which maps every identity to admin. The CLI
-already refused to run in the same situation; the API now does too.
+The CLI refuses to run in the same situation. ``test_roles.py`` covers what each caller may do once the
+server is up.
 """
 
 from __future__ import annotations
@@ -50,10 +49,12 @@ def test_valid_policy_file_is_honoured(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert policy.default_role == Role.READER
 
 
-def test_unset_variable_keeps_the_default_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_without_the_variable_there_is_no_policy(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    """Above all not the permissive DEFAULT_POLICY of the CLI, which makes everybody an admin."""
     monkeypatch.delenv("EVIDENTIA_RBAC_POLICY_FILE", raising=False)
+    if value is not None:
+        monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", value)
     from evidentia_api.app import create_app
-    from evidentia_core.rbac import DEFAULT_POLICY
 
-    app = create_app()
-    assert app.state.rbac_policy is DEFAULT_POLICY
+    assert create_app().state.rbac_policy is None

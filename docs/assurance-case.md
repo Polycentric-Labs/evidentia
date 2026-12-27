@@ -70,7 +70,7 @@ principles:
 | Principle | How v0.7.9 applies it |
 |---|---|
 | **Least privilege** | GitHub Actions workflows default to `permissions: contents: read`, with per-job elevation (`contents: write` only on `publish-pypi` + `publish-container`); collector API tokens scoped to read-only (Vanta `vendors:read`, Drata vendor-inventory only, BitSight + SSC at the operator's API-key scope). |
-| **Fail-safe defaults** | Pydantic `extra="forbid"` rejects unknown fields by default; offline mode is default-on for the AI module unless explicitly opted-in; security-headers middleware defaults OFF on localhost binds + auto-ON on non-loopback (operator opted into network exposure). |
+| **Fail-safe defaults** | The REST API answers a request that it cannot place with a 401. Without a token, only a caller on the server's own machine gets in, as `editor` and not as admin, and just the health, version and schema paths and the files of the console are open to everybody (since v0.14.0; the [threat model](threat-model.md#serve-posture-who-gets-in-t3) has the whole rule, and `test_every_operation_outside_the_allowlist_refuses_a_stranger` in `tests/unit/test_api/test_caller.py` tries every operation of the API). Pydantic `extra="forbid"` rejects unknown fields by default; in offline mode, which the operator turns on, the AI module refuses every model that it does not know to be local; security-headers middleware defaults OFF on localhost binds + auto-ON on non-loopback (operator opted into network exposure). |
 | **Complete mediation** | Every external input passes through Pydantic validation OR the `validate_within()` path-traversal sanitizer before reaching business logic; vendor inventory validates UUID-shape IDs at the storage layer; manual `HTTPException(400, ...)` per the v0.7.8 F-V08-DAST-3 invariant ensures runtime body errors are mediated through the API's typed error schema (since 2026-07-06, the structured `{error, ..., message}` detail convention of `evidentia_api.errors`). |
 | **Separation of privilege** | Sigstore keyless OIDC + Trusted Publisher OIDC (no long-lived secrets to compromise); vendor-risk-collector tokens never flow through CLI args or REST request bodies (env-var only); release workflow's job split ensures publish-pypi and publish-container can be revoked independently. |
 | **Defense in depth** | ruff + mypy strict + CodeQL + osv-scanner + Scorecard + manual `/security-review` per release. The /pre-release-review v4 skill mandates `/security-review` invocations at three step boundaries (Step 3, Step 4, Step 6.C). v0.7.9 ran 4 Continuous-variant runs + 1 final Pre-tag run, each surfacing distinct findings. CSV-injection defenses (CWE-1236) on TPRM concentration-report + DD-questionnaire CSV/XLSX render paths. |
@@ -90,7 +90,7 @@ specific closures:
 |---|---|---|
 | CWE-22 (path traversal) | OSCAL artifact path inputs, vendor-store IDs, SQLite collector paths | `evidentia_core.security.paths.validate_within`; UUID-shape validation in `vendor_store`; mandatory `safe_root` on the SQLite collector REST surface (closed in v0.7.7 P0.5 S1) |
 | CWE-78 (OS command injection) | subprocess calls in release-pipeline + git-helper paths | All subprocess calls use `shell=False` + argv-list invocation; no shell interpolation of operator-controlled strings |
-| CWE-89 (SQL injection) | Snowflake INFORMATION_SCHEMA queries (defensive even though Snowflake doesn't allow `"` in identifiers by convention) | `_quote_snowflake_identifier()` static helper escapes literal `"` per Snowflake's documented double-up convention (v0.7.9 carry-over fix) |
+| CWE-89 (SQL injection) | Snowflake collector queries | Every statement is constant text and the login history window and row limit are bound parameters, so no name read from the account reaches a statement (`test_nothing_read_from_the_account_reaches_a_statement`) |
 | CWE-117 (log injection) | New collectors + integrations (v0.7.8 + v0.7.9) | `%r` format on user-controlled values in `_log` calls (v0.7.8 P0.5 S2); _scrub continues to redact secret-shaped patterns |
 | CWE-200 (info disclosure) | Stack-trace + URI quoting on error paths | F-002 / F-003 (v0.7.7) closed stack-trace exposure on REST error paths; collectors return `type(e).__name__` driver-class-name only, never the raw exception body |
 | CWE-209 (error-message disclosure) | Same as CWE-200 | Same closure |
@@ -150,18 +150,22 @@ elements:
 
 ## Compliance framework cross-mapping
 
-The assurance case satisfies (in addition to the OpenSSF Silver
-`assurance_case` criterion):
+The OpenSSF Silver `assurance_case` criterion is recorded as met. The
+evidence is also relevant to the requirements below. This mapping is the
+project's own reading; no assessor has confirmed it:
 
 - **NIST SSDF v1.1**: PS.3.1 (protect releases from unauthorized
   changes), RV.1.1 (identify + confirm vulnerabilities prior to
   release), RV.1.3 (analyze vulnerabilities + identify root
   causes)
-- **SLSA Level 3**: build provenance, build platform isolation
+- **SLSA v1.0 Build Level 2**: signed build provenance from a hosted
+  build platform, the level that
+  [GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+  for its artifact attestations
 - **ISO 27001:2022**: Annex A 8.25 (secure development lifecycle),
   8.28 (secure coding)
-- **SOC 2 Type II**: CC7.1 (vulnerability management), CC8.1
-  (change management)
+- **SOC 2 Trust Services Criteria**: CC7.1 (vulnerability management),
+  CC8.1 (change management). There is no SOC 2 report.
 - **DORA (EU 2022/2554)**: Article 9(4) (operational resilience
   testing), Article 28(7) (third-party risk register —
   materially advanced by the v0.7.9 TPRM module)

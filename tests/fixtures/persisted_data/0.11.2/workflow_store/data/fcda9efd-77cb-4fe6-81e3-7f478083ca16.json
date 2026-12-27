@@ -1,0 +1,94 @@
+{
+  "id": "fcda9efd-77cb-4fe6-81e3-7f478083ca16",
+  "name": "Example workflow 2",
+  "template": "example-template",
+  "description": "An invented approval.",
+  "subject": "example-policy",
+  "steps": [
+    {
+      "name": "Step 1",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "required_role": "reviewer",
+      "status": "pending",
+      "sla_days": 5,
+      "history": [
+        {
+          "occurred_at": "2026-08-17T12:00:01.123456Z",
+          "actor": "reviewer@example.com",
+          "from_status": "pending",
+          "to_status": "pending",
+          "note": "Example note"
+        }
+      ]
+    },
+    {
+      "name": "Step 2",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "required_role": "reviewer",
+      "status": "in_progress",
+      "sla_days": 5,
+      "history": [
+        {
+          "occurred_at": "2026-08-17T12:00:02.123456Z",
+          "actor": "reviewer@example.com",
+          "from_status": "pending",
+          "to_status": "in_progress",
+          "note": "Example note"
+        }
+      ]
+    },
+    {
+      "name": "Step 3",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "required_role": "reviewer",
+      "status": "approved",
+      "sla_days": 5,
+      "history": [
+        {
+          "occurred_at": "2026-08-17T12:00:03.123456Z",
+          "actor": "reviewer@example.com",
+          "from_status": "pending",
+          "to_status": "approved",
+          "note": "Example note"
+        }
+      ]
+    },
+    {
+      "name": "Step 4",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "required_role": "reviewer",
+      "status": "rejected",
+      "sla_days": 5,
+      "history": [
+        {
+          "occurred_at": "2026-08-17T12:00:04.123456Z",
+          "actor": "reviewer@example.com",
+          "from_status": "pending",
+          "to_status": "rejected",
+          "note": "Example note"
+        }
+      ]
+    },
+    {
+      "name": "Step 5",
+      "description": "Prüfung abgeschlossen, 確認済み.",
+      "required_role": "reviewer",
+      "status": "skipped",
+      "sla_days": 5,
+      "history": [
+        {
+          "occurred_at": "2026-08-17T12:00:05.123456Z",
+          "actor": "reviewer@example.com",
+          "from_status": "pending",
+          "to_status": "skipped",
+          "note": "Example note"
+        }
+      ]
+    }
+  ],
+  "status": "in_progress",
+  "initiator": "initiator@example.com",
+  "created_at": "2026-08-17T12:00:06.123456Z",
+  "updated_at": "2026-08-17T12:00:08.123456Z",
+  "evidentia_version": "0.11.2"
+}

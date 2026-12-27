@@ -153,7 +153,7 @@ installed in VS Code, click "Reopen in Container" after
 cloning and you get:
 
 - Python 3.12 (the primary CI matrix version + `[tool.ruff]` target; CI also
-  runs a 3.14 leg since the v0.12.1 cap lift)
+  runs the suite on 3.14 and 3.15)
 - Node 20 (matches release.yml + test.yml `actions/setup-node` pin)
 - `uv` (Astral) — primary Python package + project manager
 - `gh` (GitHub CLI) — for the publishing-authority workflow

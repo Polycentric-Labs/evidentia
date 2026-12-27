@@ -71,6 +71,7 @@ from evidentia_core.models.common import (
     utc_now,
 )
 from evidentia_core.models.tprm import Vendor
+from evidentia_core.schema_version import refuse_newer_format
 from evidentia_core.tprm.concentration import _csv_safe
 
 # v0.7.13 P3 L-4: module-level logger for SIG BYO debug diagnostics.
@@ -890,6 +891,7 @@ def _parse_completed_json(path: Any) -> CompletedQuestionnaire:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("Completed questionnaire JSON must be an object (matching the Questionnaire shape).")
+    refuse_newer_format(raw, str(path))
     responses: dict[str, str] = {}
     for q in raw.get("questions", []):
         if not isinstance(q, dict):

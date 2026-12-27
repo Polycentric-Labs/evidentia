@@ -1,0 +1,197 @@
+{
+  "profile": {
+    "uuid": "fade7e25-3d37-4471-8232-916d9e91c336",
+    "metadata": {
+      "title": "Example matrix",
+      "last-modified": "2026-08-17T12:00:01Z",
+      "version": "0.12.1",
+      "oscal-version": "1.2.1",
+      "props": [
+        {
+          "name": "matrix-type",
+          "ns": "https://evidentia.dev/ns/oscal/traceability",
+          "value": "control-threat-traceability"
+        },
+        {
+          "name": "crosswalk-source",
+          "ns": "https://evidentia.dev/ns/oscal/traceability",
+          "value": "self-attested"
+        }
+      ]
+    },
+    "imports": [
+      {
+        "href": "catalogs/example-baseline.json",
+        "include-controls": [
+          {
+            "with-ids": [
+              "ex-1",
+              "ex-3"
+            ]
+          }
+        ]
+      }
+    ],
+    "merge": {
+      "as-is": true
+    },
+    "modify": {
+      "alters": [
+        {
+          "control-id": "ex-1",
+          "adds": [
+            {
+              "position": "ending",
+              "props": [
+                {
+                  "name": "threat-id",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "T1078"
+                },
+                {
+                  "name": "threat-framework",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "mitre-attack"
+                },
+                {
+                  "name": "coverage",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "full"
+                },
+                {
+                  "name": "mapping-id",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "urn:uuid:37f63150-c0de-5a6d-b870-3a12577d116a"
+                },
+                {
+                  "name": "crosswalk-source",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "self-attested"
+                }
+              ],
+              "links": [
+                {
+                  "href": "#d844570b-d3cc-529c-8a9a-c0eb55b71c76",
+                  "rel": "mitigates",
+                  "text": "Valid Accounts"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "control-id": "ex-3",
+          "adds": [
+            {
+              "position": "ending",
+              "props": [
+                {
+                  "name": "threat-id",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "CWE-287"
+                },
+                {
+                  "name": "threat-framework",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "cwe"
+                },
+                {
+                  "name": "coverage",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "full"
+                },
+                {
+                  "name": "mapping-id",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "urn:uuid:b585638b-3fee-5b38-bd70-7020b81a7943"
+                },
+                {
+                  "name": "crosswalk-source",
+                  "ns": "https://evidentia.dev/ns/oscal/traceability",
+                  "value": "self-attested"
+                }
+              ],
+              "links": [
+                {
+                  "href": "#7b591d64-7895-5a34-9196-85817f2abb27",
+                  "rel": "mitigates",
+                  "text": "cwe:CWE-287"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "back-matter": {
+      "resources": [
+        {
+          "uuid": "d844570b-d3cc-529c-8a9a-c0eb55b71c76",
+          "title": "Valid Accounts",
+          "props": [
+            {
+              "name": "threat-id",
+              "ns": "https://evidentia.dev/ns/oscal/traceability",
+              "value": "T1078"
+            },
+            {
+              "name": "threat-framework",
+              "ns": "https://evidentia.dev/ns/oscal/traceability",
+              "value": "mitre-attack"
+            }
+          ],
+          "rlinks": [
+            {
+              "href": "#d844570b-d3cc-529c-8a9a-c0eb55b71c76",
+              "media-type": "application/json",
+              "hashes": [
+                {
+                  "algorithm": "SHA-256",
+                  "value": "0b03bddc19f72fd87871dfa2a28cd7afd2b5ed27741c968de2fdde28a00a9d29"
+                }
+              ]
+            }
+          ],
+          "base64": {
+            "filename": "mitre-attack-T1078.json",
+            "media-type": "application/json",
+            "value": "eyJ0aHJlYXQtZnJhbWV3b3JrIjoibWl0cmUtYXR0YWNrIiwidGhyZWF0LWlkIjoiVDEwNzgiLCJ0aHJlYXQtbmFtZSI6IlZhbGlkIEFjY291bnRzIn0="
+          }
+        },
+        {
+          "uuid": "7b591d64-7895-5a34-9196-85817f2abb27",
+          "title": "cwe:CWE-287",
+          "props": [
+            {
+              "name": "threat-id",
+              "ns": "https://evidentia.dev/ns/oscal/traceability",
+              "value": "CWE-287"
+            },
+            {
+              "name": "threat-framework",
+              "ns": "https://evidentia.dev/ns/oscal/traceability",
+              "value": "cwe"
+            }
+          ],
+          "rlinks": [
+            {
+              "href": "#7b591d64-7895-5a34-9196-85817f2abb27",
+              "media-type": "application/json",
+              "hashes": [
+                {
+                  "algorithm": "SHA-256",
+                  "value": "08a93cd8fbd2065cff71da1bdb6d99551dc6566c09a99ceead036826d462c4ed"
+                }
+              ]
+            }
+          ],
+          "base64": {
+            "filename": "cwe-CWE-287.json",
+            "media-type": "application/json",
+            "value": "eyJ0aHJlYXQtZnJhbWV3b3JrIjoiY3dlIiwidGhyZWF0LWlkIjoiQ1dFLTI4NyIsInRocmVhdC1uYW1lIjpudWxsfQ=="
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,27 +1,26 @@
 [project]
 name = "evidentia-workspace"
 version = "0.13.3"
-# Upper bound tracks the TRUE runnable ceiling of the workspace, which is set by the
-# tightest transitive Python cap: litellm (a hard dep of evidentia-ai, pinned
-# >=1.83.7,<2.0) declares requires_python "<3.15,>=3.10" (raised from <3.14 by litellm
-# 1.98.x; the v0.13 lift followed a real trial with the cap removed: `uv lock` resolved
-# 257 packages exit 0, and `uv sync --python 3.14 --all-packages` resolved the full
-# set). Beyond honesty, the cap is load-bearing for RESOLUTION: without it, uv's
-# universal resolver (which Dependabot runs) explores a python_full_version>=3.15 fork
-# where py-ocsf-models (via evidentia-collectors[ocsf]; it capped cryptography<47
-# until 0.10.0 lifted the cap, and the range was widened to <0.11.0 in v0.11.1)
-# collided with the newest cryptography the open floor selects -> "requirements
-# unsatisfiable" -> every Dependabot update run errors and NO dependency PR can rebase
-# or auto-merge. Capping requires-python prunes that fork DURING resolution (uv PR
-# #8403), which keeps Dependabot unblocked; matching litellm's own declaration
-# (<3.15, never unbounded) is what preserves that pruning. uv workspaces take the
-# INTERSECTION of all members' requires-python, so this root cap governs the whole
-# workspace. Plain comparator (NOT ~=, which breaks Dependabot's graph --
-# dependabot-core#14883). REMOVAL TRIGGER: litellm raises its requires_python past
-# <3.15 (watched weekly by .github/workflows/python-ceiling-watch.yml, which opens a
-# tracking issue); lift only after a real `uv lock` trial at >=3.15 passes (a
-# transitive like redisvl may still gate).
-requires-python = ">=3.12,<3.15"
+# Upper bound: the newest Python that the tightest transitive cap allows. That cap is
+# litellm's, a hard dependency of evidentia-ai. It declares requires_python
+# "<3.16,>=3.10" since 1.109.0; before that it was <3.15 (from 1.98.x) and <3.14.
+#
+# The bound is also load-bearing for RESOLUTION. Without it, uv's universal resolver,
+# which Dependabot runs, also solves for Python versions that nothing here supports. One
+# such fork had no solution: py-ocsf-models capped cryptography<47 until 0.10.0, below the
+# newest cryptography that the open floor selects. Every Dependabot run then failed, and
+# NO dependency PR could rebase or auto-merge. Capping requires-python prunes that fork
+# DURING resolution (uv PR #8403). uv workspaces take the INTERSECTION of all members'
+# requires-python, so this root bound governs the whole workspace. It is a plain
+# comparator, NOT ~=, which breaks Dependabot's graph (dependabot-core#14883).
+#
+# REMOVAL TRIGGER: litellm raises its requires_python past <3.16. The weekly
+# .github/workflows/python-ceiling-watch.yml opens a tracking issue when it does. Lift the
+# bound only after a real trial on the new Python: `uv lock`, `uv sync --locked
+# --all-extras --all-packages` and the full test suite. Look at requires_python of every
+# locked package as well: uv ignores the upper bound of a dependency, pip enforces it.
+# Then go through the python entries in scripts/version_limits.yaml.
+requires-python = ">=3.12,<3.16"
 description = "Workspace root for the Evidentia GRC tool monorepo"
 
 [tool.uv]
@@ -36,8 +35,14 @@ description = "Workspace root for the Evidentia GRC tool monorepo"
 # CVE-2026-48990 (fixed in 1.6.7), GHSA-gg9x-qcx2-xmrh (1.6.8), GHSA-jpxq-7h8p-2q76
 # (1.7.5) and GHSA-9pg5-8c7x-5hfx (1.7.6). Checked 2026-12-25: moto 5.2.7 still asks only
 # for joserfc>=0.9.0. REMOVAL TRIGGER: moto raises its own floor to 1.7.6 or later.
-# Re-validate by 2027-06-25.
+# Review date: entry joserfc in scripts/version_limits.yaml.
 constraint-dependencies = ["joserfc>=1.7.6"]
+# compliance-trestle (dev group) requires cmarkgfm, which has no wheel for Python 3.15,
+# so an install there would need a C compiler. trestle uses it only to read markdown,
+# which our tests do not do. An override applies to this workspace only and never
+# reaches published wheel metadata. REMOVAL TRIGGER: a cmarkgfm wheel for Python 3.15,
+# or a compliance-trestle release without cmarkgfm.
+override-dependencies = ["cmarkgfm>=2025.10.22 ; python_version < '3.15'"]
 
 [tool.uv.workspace]
 members = [
@@ -166,9 +171,9 @@ dev = [
     # (`evidentia-core[ocsf]`); mirrored here in dev-deps so the
     # dev/CI venv runs the OCSF round-trip tests without activating
     # the extra — same pattern as boto3 / azure / gcs above. Range
-    # mirrors packages/evidentia-core/pyproject.toml [ocsf] (widened to
-    # <0.11.0 in v0.11.1 — see the rationale there).
-    "py-ocsf-models>=0.9.0,<0.11.0",
+    # and marker mirror packages/evidentia-core/pyproject.toml [ocsf],
+    # where a comment gives the reasons.
+    "py-ocsf-models>=0.9.0,<0.11.0 ; python_version < '3.15'",
     # WS-D Q1 (OpenSSF Scorecard "Fuzzing" lift): atheris drives the
     # coverage-guided fuzz harnesses in tests/fuzz/fuzz_*.py, built + run
     # by ClusterFuzzLite (.clusterfuzzlite/) in CI and graduating to
@@ -178,8 +183,10 @@ dev = [
     # NEVER a hard dependency of any shipped evidentia-* package (it lives
     # only in this dev group). The cross-platform Hypothesis complement in
     # tests/fuzz/test_parser_robustness.py rides on the existing
-    # `hypothesis` dev dep above and needs no Linux marker.
-    "atheris>=2.3.0 ; sys_platform == 'linux'",
+    # `hypothesis` dev dep above and needs no Linux marker. The Python
+    # marker is there because atheris 3.1.0 has no wheel for 3.15 and no
+    # source archive.
+    "atheris>=2.3.0 ; sys_platform == 'linux' and python_version < '3.15'",
     "pytest-codspeed>=5.0.3",
 ]
 docs = [
@@ -220,10 +227,11 @@ evidentia-eval = { workspace = true }
 # of a published wheel, and no shipped package depends on compliance-trestle.
 # REMOVAL TRIGGER: the first compliance-trestle release after 5.2.2 that does not require
 # orjson. Delete the line, raise the dev floor to that release and re-lock.
-# Re-validate by 2027-01-31.
+# Review date: entry trestle-commit in scripts/version_limits.yaml.
 compliance-trestle = { url = "https://github.com/oscal-compass/compliance-trestle/archive/43d36ecb8cc2bddeae8ebca136d02316a4b3b1bd.tar.gz" }
 
 [tool.ruff]
+# The oldest supported Python, so that no rule asks for newer syntax.
 target-version = "py312"
 line-length = 120
 # scripts/catalogs/ are build-time catalog generators with long one-liner
@@ -277,6 +285,7 @@ ignore = [
 "tests/fuzz/*.py" = ["SIM105"]
 
 [tool.mypy]
+# The oldest supported Python, so that mypy reports whatever 3.12 does not have yet.
 python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
@@ -290,6 +299,9 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets every suite import the shared helpers in tests/ (tests/loopback.py),
+# whichever way pytest is started and whichever files it collects first.
+pythonpath = ["tests"]
 asyncio_mode = "auto"
 # v0.9.5 P1.2: tests/dast/ is opt-in. Default pytest runs skip
 # the DAST suite (Schemathesis + Playwright); operators invoke
@@ -351,8 +363,6 @@ tests_dir = "tests/"
 #   - `evidentia/cli/{gap,risk,oscal,explain,integrations,init,collect}.py`
 #
 #  Environmental dependencies that pytest cannot reliably exercise:
-#   - `evidentia_api/cli.py`: launcher entry point; exercised only
-#     via `evidentia serve` E2E (not in pytest scope)
 #   - `evidentia_core/oscal/{signing,sigstore}.py`: require Sigstore
 #     keyless OIDC env (not available in pytest CI by design;
 #     exercised only via release.yml + pre-tag manual signing)
@@ -403,7 +413,6 @@ source_pkgs = [
 ]
 omit = [
     # Environmental dependencies
-    "*/evidentia_api/cli.py",
     "*/evidentia_core/oscal/signing.py",
     "*/evidentia_core/oscal/sigstore.py",
     # Display-layer CLI wrappers (library tested elsewhere)

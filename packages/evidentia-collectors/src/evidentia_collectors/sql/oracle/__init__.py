@@ -12,12 +12,17 @@ Public surface::
         connection_uri="oracle://user@host:1521/service_name",
         password=os.environ["EVIDENTIA_ORACLE_PASSWORD"],
     )
-    findings = collector.collect()
+    findings, manifest = collector.collect_v2()
+    if not manifest.is_complete:
+        print(manifest.incomplete_reason)
 
 Or via context manager::
 
     with OracleCollector(connection_uri=..., password=...) as c:
         findings, manifest = c.collect_v2()
+
+``collect()`` returns the findings alone, without the record of what the
+run could not read.
 
 The connection URI MUST NOT embed a password — pass it explicitly
 via the ``password`` kwarg, sourced from the

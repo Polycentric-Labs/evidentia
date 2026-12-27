@@ -31,6 +31,11 @@ IDs you care about (for example `nist-800-53-rev5-moderate`, `soc2-tsc`). You ca
 analyze against several at once — Evidentia will also surface cross-framework
 efficiency opportunities (one control that closes gaps in 3+ frameworks).
 
+A gap analysis compares controls, so every framework has to be a catalog of the
+category `control`. `evidentia catalog list --category=control` lists them. The
+command refuses the others, which hold obligations (`eu-gdpr`), techniques
+(`mitre-attack-enterprise`) or vulnerabilities (`cisa-kev`).
+
 To inspect a single framework before committing:
 
 ```bash
@@ -169,6 +174,106 @@ Each finding is hashed (SHA-256) and cross-referenced from observations that
 share a control ID. Passing `--findings` with any other format prints a note and
 ignores the file. (To convert collector findings to OCSF directly, see
 [Ingest OCSF](ingest-ocsf.md) and `evidentia collect convert`.)
+
+### Whether the evidence is complete
+
+Findings cannot show what their collection missed. A list that the source refused
+looks like an empty one. The run record can show it. `evidentia collect` writes
+that record next to the findings, as `findings.json.manifest.json`, and
+`gap analyze` reads it from there.
+[When a run is incomplete](run-collectors.md#when-a-run-is-incomplete) describes
+the record and how to close a gap.
+
+The Assessment Result holds the record with its own SHA-256 digest, like a
+finding, and answers the question in the property `collection-completeness`:
+
+| Value | Meaning | Exit code |
+|---|---|---|
+| `complete` | Every run behind the evidence read everything it set out to read. | 0 |
+| `incomplete` | A run failed in part or was cut short, or the file holds another number of findings than the run reported. An exact copy of a finding does not count. | 4 |
+| `not-recorded` | The document cannot tell, because some findings came without a run record or because a record does not say whether a limit stopped its run. Do not read this as complete. | 0, with a note |
+
+You find the property on every embedded finding, on every run record, and once in
+`results[0].props` for the whole result. There its `remarks` name the runs and the
+reasons. If one run is incomplete and another has no record, the whole result is
+`incomplete`. `evidentia oscal verify` works the answer out again from the records
+and fails when a property says something else
+([a complete verification recipe](sign-and-verify-evidence.md#a-complete-verification-recipe)).
+
+Records written by v0.13 or earlier say nothing about limits, and such a run could
+stop at one and still call itself complete. Collect again to settle the question.
+
+Exit code 4 does not hold back the report. It is written, and the output says
+what is missing:
+
+```text
+Loaded 5 finding(s) from all-findings.json for AR evidence embedding.
+github-repo-scan run 01KDAGQ4T9V0M3S1Y7Z8XWNR5B: complete, 3 finding(s).
+okta-scan run 01KDAH2C6E8GJKM0N2P4Q6R8SA: incomplete. MFA factors: stopped at max_mfa_users=500, the source has more
+Report exported: assessment-results.json (oscal-ar)
+The report is written, but some of its evidence is missing. Exiting 4. Use --allow-incomplete to exit 0 instead.
+```
+
+Use `--allow-incomplete` for a gap that you know and accept. It changes the exit
+code and nothing in the document.
+
+The findings in this example come from two runs and sit in one file. In that case
+name the run records yourself, one option for each run:
+
+**Bash / Linux / macOS**
+
+```bash
+evidentia gap analyze \
+  --inventory=my-controls.yaml \
+  --frameworks=nist-800-53-rev5-moderate \
+  --findings=all-findings.json \
+  --collection-manifest=records/github.json \
+  --collection-manifest=records/okta.json \
+  --format=oscal-ar \
+  --output=assessment-results.json
+```
+
+**PowerShell (Windows)**
+
+```powershell
+evidentia gap analyze `
+  --inventory=my-controls.yaml `
+  --frameworks=nist-800-53-rev5-moderate `
+  --findings=all-findings.json `
+  --collection-manifest=records/github.json `
+  --collection-manifest=records/okta.json `
+  --format=oscal-ar `
+  --output=assessment-results.json
+```
+
+Pass the record of a run without findings too. If that run was complete, its record
+shows that the source was read and there was nothing to report. If the source refused
+everything, the record is the only trace of it, and it makes the whole result
+`incomplete`. A report without that record reads as if the source had never been in
+scope.
+
+If a record cannot be used, the command writes no report and exits 1, with or
+without `--allow-incomplete`. That happens when:
+
+- the record next to the findings file is left over from another run
+- a record from `--collection-manifest` fits none of the findings, although its
+  run found something
+- two different records describe the same run
+- a file is not a run record
+
+`--collection-manifest` with any format other than `oscal-ar` is a usage error (2).
+
+Over REST, `POST /api/gap/export` with the format `oscal-ar` takes the same
+evidence: the findings in `findings` and their run records in
+`collection_manifests`. The collector routes return both with
+`?include_manifest=true`. An incomplete run still gives status 200, so read
+`collection-completeness` in the document. A record that cannot be used gives 400.
+
+Only the Assessment Result embeds findings. The OSCAL POA&M and the traceability
+profile hold none, so they take no run records.
+
+The run record and these properties are provisional. They are public and
+documented, but outside the freeze, so a minor release can change them.
 
 ## Signing the OSCAL output
 

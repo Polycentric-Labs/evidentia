@@ -91,7 +91,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/base.json
-          key: evidentia-baseline-${{ github.base_ref }}
+          key: evidentia-baseline-${{ github.base_ref || github.ref_name }}
           restore-keys: |
             evidentia-baseline-main
 
@@ -132,8 +132,19 @@ jobs:
 
 ## How the exit code works
 
-`evidentia gap diff --fail-on-regression` exits with code 1 if any
-of the following is true:
+`evidentia gap diff --fail-on-regression` ends with one of these codes:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The two reports were compared and nothing got worse. |
+| 1 | The reports could not be compared: one is missing or is not a gap report, or the gap store holds fewer than two. |
+| 2 | An argument is wrong, for example an unknown `--format`. |
+| 3 | A regression. |
+| 4 | Nothing got worse, but the head report leaves out a framework of the base report. The gaps of that framework were not compared. |
+
+The [exit code page](../exit-codes.md) covers the other commands.
+
+A regression means that at least one of the following is true:
 
 - **Opened** count > 0 (a new gap appeared in head that wasn't in base)
 - **Severity increased** count > 0 (an existing gap got worse)
@@ -141,8 +152,12 @@ of the following is true:
 Severity decreases and gap closures do **not** fail the build — those
 are good things.
 
-Without `--fail-on-regression`, the command always exits 0 regardless
-of diff content. Useful for reporting-only runs.
+Without `--fail-on-regression`, a regression is reported and the command
+still exits 0. Useful for reporting-only runs.
+
+Any non-zero code fails the step, so the workflows on this page need no
+special handling. Versions before v0.14.0 exited 1 for a regression too,
+and counted the gaps of a framework that head left out as closed.
 
 ## Required permissions
 
@@ -165,9 +180,10 @@ on the Checks page) instead of a PR comment:
             --fail-on-regression
 ```
 
-Each opened gap becomes a `::error::` line; each severity increase
-becomes a `::warning::`; each closure becomes a `::notice::`. GitHub
-surfaces all three inline on the workflow summary page.
+Each opened gap becomes a `::error::` line; each severity increase and
+each framework that was not compared becomes a `::warning::`; each
+closure becomes a `::notice::`. GitHub surfaces all three inline on the
+workflow summary page.
 
 ## Reusable composite action (v0.7.0+)
 
@@ -194,11 +210,26 @@ for the diff.
 
 ## Troubleshooting
 
-**"need two gap reports to diff"** — the cache didn't restore a baseline
-and the current run isn't a push to `main`. Either run the workflow
+**"cannot read the gap report /tmp/base.json"**: the cache didn't restore a
+baseline and the current run isn't a push to `main`. Either run the workflow
 manually on `main` once to seed the cache, or commit a pre-generated
 `/tmp/base.json` to the repo (not recommended — keeps drift-prone
 baseline in version control).
+
+**Exit code 4 after a framework was removed**: the cached baseline still
+covers that framework, so the pull request that removes it cannot pass the
+gate. Deleting the caches first does not help: the gate then has no baseline
+and exits 1. If you removed the framework on purpose:
+
+1. Take `--fail-on-regression` out of the workflow in that pull request. The
+   reports are still compared, and the comment names the framework that was
+   left out.
+2. After the merge, delete the `evidentia-baseline-*` caches of the
+   repository (Actions, then Caches) and re-run the latest run of the
+   workflow on `main`. It stores a baseline for the new list.
+3. Put `--fail-on-regression` back in the next pull request.
+
+If your branch rules let you merge with a failed check, step 2 is enough.
 
 **PR comment has no content** — check that `pull-requests: write` is
 granted in the workflow's `permissions:` block. GitHub 2023-03 tightened

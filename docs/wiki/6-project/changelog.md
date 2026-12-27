@@ -12,6 +12,181 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`evidentia serve --loopback-role`.** Sets what a browser or program on the server's own
+  machine may do while neither a token nor a policy file is configured: `deny`, `reader`,
+  `editor` (the default) or `admin`. `EVIDENTIA_API_LOOPBACK_ROLE` and
+  `create_app(loopback_role=...)` do the same for a server started with uvicorn or gunicorn.
+  An unknown value stops the server at startup.
+- **`GET /api/health` has a `loopback_role` field.** It tells a local caller without a token
+  which role it has. For everybody else it is `null`. `auth_configured` is unchanged.
+- **The image is checked from outside.** `scripts/check_container_access.py` starts an image
+  with its defaults and requires a 401 on a data route and a 200 on `/api/health`, then starts
+  it with a token file and requires a 200 with the token and a 401 without. The container
+  workflow and the release workflow run it, the latter before anything is published.
+- **Each exit code has one meaning.** 0 is a yes, 1 says that the command could not do its
+  job, 2 that an argument is wrong, 3 is a no (a regression, an overdue cycle, a signature
+  that does not verify), 4 says that part of the evidence is missing, 5 that nothing was
+  checked and 77 that the role policy refused. [`docs/exit-codes.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md)
+  lists what every checking command answers, which commands can exit 77, and how to branch on
+  the code in bash, PowerShell and GitHub Actions. In Python the numbers are
+  `evidentia_core.exit_codes.ExitCode`.
+- **Verifiers accept the identifiers of both domains.** Evidentia names its OSCAL properties
+  and its signing predicate with URIs on `evidentia.dev`, a domain that belongs to somebody
+  else. This release still writes them. v0.15.0 will write the same paths on
+  `evidentiagrc.com`, and `oscal verify` accepts either predicate type from now on, the old one
+  with no end date. Upgrade the machines that verify before the machines that sign: an older
+  verifier refuses the new value. The UUIDs in traceability exports no longer depend on the
+  namespace, so the move will not change them. Documents that 0.11.2, 0.12.1 and 0.13.3 signed
+  with a key are part of the test suite now, and they still verify. See
+  [`docs/verification.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/verification.md).
+- **`oscal verify` reports what it did not check.** `status` is `verified`, `failed` or
+  `not_verified`. `skipped_checks` names every check that was due and did not run, with the
+  reason, for example evidence that is only linked or Sigstore in offline mode. Both are in
+  `--json`, `POST /api/oscal/verify`, the MCP tool `verify_signed_artifact` and
+  `VerifyReport`. All older fields stay. `overall_valid` is still true when nothing was
+  checked, so read `status` instead.
+- **More reports name what they leave out.** `gap diff` has the field
+  `frameworks_missing_from_head`, in its JSON, in `POST /api/gap/diff` and in the MCP tool.
+  `poam calendar --json` has `unreadable_records`, the number of records it could not read.
+  `conmon check` and `conmon health` have that number too, together with `unreadable_files`,
+  the names of those records, and `left_out_slugs`, the cadences whose stored evidence does
+  not count. `POST /api/conmon/check` and `POST /api/conmon/health` return the same three.
+- **`conmon series` names the evidence that it could not read.** `--json`,
+  `POST /api/conmon/series` and the MCP tool `conmon_series` have two new fields,
+  `unreadable_records` and `unreadable_files`, which mean the same as in `conmon check`. They
+  cover each record whose current version cannot be read and that may belong to the cadence:
+  an older version is linked to it, the file still names it, or the file does not say where it
+  belongs. If an older version of such a record stays in the series, its
+  `newer_version_unreadable` is true and the table marks it with `*`. The text output names at
+  most 20 files. The verdict stays what the readable records show. Library code gets the same
+  evidence from `evidentia_core.conmon.read_series_evidence`.
+- **`UnusableFrameworkError` in `evidentia_core.gap_analyzer`.** `GapAnalyzer.analyze` raises
+  it for a framework that a gap analysis cannot use. It is a `ValueError`, so existing
+  handlers still catch it, and it carries the framework ID and the kind of the catalog.
+- **Every collection says whether it is complete.** With `--output PATH`, each `collect`
+  command that writes a findings list, except `collect ocsf`, also writes the record of that
+  run to `PATH.manifest.json`. The record says whether the run read everything it set out to
+  read, what is missing and why, and which limit stopped it. Its warnings, such as text that
+  was shortened, also go to stderr and leave the exit code alone. A later `collect` command
+  that replaces `PATH` replaces or removes the record, except when `collect convert` converts
+  the file in place. If the file cannot be replaced, the earlier findings keep their record.
+  This holds for one run at a time, so give concurrent jobs their own output paths. The record
+  is PROVISIONAL: a minor release can change it.
+- **Exit code 4 for missing evidence, and `--allow-incomplete`.** A `collect` command that
+  wrote its result but missed some of the requested evidence prints the reason on stderr and
+  exits 4. The flag turns only that 4 into 0. The reason is still printed and recorded.
+- **Completeness over REST.** The 15 collector routes that return a findings list send the
+  header `X-Evidentia-Collection-Complete`, and for an incomplete run also
+  `X-Evidentia-Collection-Reason` with at most 512 ASCII characters. With
+  `include_manifest=true` they answer `{"findings": [...], "manifest": {...}}`. The list that
+  they return by default is unchanged.
+- **Three limits that could not be set before.** The new options are
+  `collect aws --max-findings`, `collect okta --max-mfa-users` and
+  `collect snowflake --login-history-max-rows`. The REST routes of these collectors take the
+  optional body fields `max_findings`, `max_mfa_users` and `login_history_max_rows`, from 1 to
+  100000. A command that a limit stopped names the option to raise, if that option accepts a
+  higher value.
+- **An Assessment Result says whether its evidence is complete.** An `oscal-ar` export embedded
+  collector findings and said nothing about the runs behind them, so a collection that lost half
+  of its sources looked like one that read everything. The run records are now embedded next to
+  the findings, each with its own SHA-256 digest. The property `collection-completeness` says
+  `complete`, `incomplete` or `not-recorded` on every embedded finding, on every record and once
+  for the whole result, where its remarks name the runs and the reasons. A run is also
+  `incomplete` when the document holds fewer findings than its record reports. Two different
+  findings that share an id count as two, while a copy of the same finding does not count. A
+  finding without a record is `not-recorded`, never `complete`. So is a run whose record leaves
+  open whether a limit stopped it. Most records written by v0.13 do, so collect again where the
+  answer matters. A source that refused everything leaves no finding, but its record can be
+  embedded and makes the whole result `incomplete`. In the library, `gap_report_to_oscal_ar` and
+  `export_report` take the records as `collection_manifests`. The POA&M and the traceability
+  profile embed no findings, so they take none.
+- **`evidentia gap analyze` reads the run records of its findings.** `--findings FILE` picks up
+  `FILE.manifest.json`, the record that `evidentia collect` writes next to its findings.
+  `--collection-manifest PATH` names a record yourself and can be repeated, for findings merged
+  from several runs. The command prints for each run whether it was complete. When some of the
+  embedded evidence is missing, the report is still written and the command exits 4, or 0 with
+  `--allow-incomplete`, which changes nothing in the document. A record that belongs to other
+  findings, cannot be read or is no run record stops the command with exit 1 before anything is
+  written. Findings without a record keep exit 0 and get a note.
+- **`POST /api/gap/export` takes evidence.** The optional fields `findings` (up to 100,000) and
+  `collection_manifests` (up to 1,000) take what a collect route returns, for `oscal-ar` only.
+  Evidence with another format, or a record that does not belong to the findings, gives 400.
+- **`evidentia oscal verify` checks what a document says about its completeness.** No digest
+  covers a property, so the verifier works the answer out again from the embedded records and
+  findings, which do have digests. It fails when the document says something else, leaves the
+  answer out, or names a run whose record is not there. It also compares the `evidence-digest`
+  property with the content, which nothing did before. An authentic document with incomplete
+  evidence passes, and documents of earlier releases pass as `not-recorded`. The JSON, REST and
+  MCP reports have the result in `collection_completeness`. Only a signature shows that a record
+  was removed together with every reference to it.
+- **Run records say more.** Entra and Microsoft 365 records fill `truncated`, `truncated_by` and
+  `validation`. The AWS record counts the Config rules by result, and its `filters_applied` says
+  whether AWS Config and Security Hub were asked. The evidence artifacts of Greenbone and Nessus
+  imports carry `is_complete` and `incomplete_reason`.
+- **Stored data from v0.11, v0.12 and v0.13 is tested with every change.**
+  `tests/fixtures/persisted_data/` holds the stores and files that v0.11.2, v0.12.1 and
+  v0.13.3 wrote, recorded with the packages from PyPI. The unit tests load, verify and update
+  them, and read files that only commands use through those commands. A new store needs a
+  recording or a written reason, otherwise the tests fail.
+- **`docs/api-stability.md` says which stored data an upgrade keeps.** The new "Persisted
+  data" section covers upgrades, the step from 0.x to 1.0.0, going back to an earlier release
+  and files of a later version. The deprecation calendar says how to replace the two former
+  names in stored files, and the rollback runbook says what to do with the stores.
+- **Python 3.15.** Every package now supports Python 3.12 to 3.15 (`requires-python` is
+  `>=3.12,<3.16`), and CI runs the tests on 3.15 on Linux, Windows and macOS. Two libraries
+  cannot be used there yet. The extras that need them install without an error but leave the
+  library out, and so does `evidentia-collectors[all]`:
+  - `[ocsf]` of `evidentia-core` and `evidentia-collectors`: `py-ocsf-models` has no release
+    for Python 3.15.
+  - `evidentia-collectors[snowflake]`: Evidentia supports `snowflake-connector-python` below
+    version 5, and none of those releases has a wheel for Python 3.15.
+
+  A command, REST route or MCP tool that needs one of them gives this reason and says to use
+  Python 3.14 or earlier. The installation page lists them. The container image stays on
+  Python 3.13.
+- **Version limits have a reason and a review date.** `scripts/version_limits.yaml` has an
+  entry for the caps, exact pins, overrides, security floors and tool versions in the
+  repository: why each exists, what ends it, which role checks it, and by when.
+  `scripts/check_version_limits.py` compares the entries with the files on every pull request
+  and before every push. It fails when a limit has no entry, when an entry has no limit, when
+  the two name different versions, and when only the run knows a version. A review date that
+  has passed fails the release gate and a weekly workflow, never a pull request.
+  `docs/engineering-practices.md` explains the register and names what it leaves out.
+- **Release candidates.** A tag `vX.Y.ZrcN` now goes through the same jobs, checks and approvals
+  as a final release. Its image gets only its own tag, its GitHub Release is marked as a
+  pre-release, and the page begins with what a candidate is and with the install commands for
+  pip and uv. `pip install evidentia`, an image pull without a tag and the latest Release stay on
+  the last final release.
+
+  The version tooling can cut `X.Y.ZrcN` (tag `vX.Y.ZrcN`) and 1.x
+  releases, which it refused or misread before. While a candidate is out, the packages, the
+  pins between them, `uv.lock`, the console and the changelog carry its version, and every line
+  that tells a reader which release to install stays at the latest final release. A new field
+  in `scripts/version_tracked_files.yaml` says which of the two a line follows, and the
+  consistency check enforces both. Step 2.B of `docs/release-checklist.md` describes the way
+  from the first candidate to the final release. A unit test takes a copy of the repository
+  through ten version steps, up to 1.1.0, and runs the quick consistency checks after each one.
+- **The resolved requirements of the container are a Release asset.** Every Release carries
+  `evidentia-container-requirements.txt`, the pinned and hashed list that its image was built
+  from, so the dependencies of two releases can be compared.
+- **Gap reports name their system.** `GapAnalysisReport` and the rows of `GET /api/gap/reports`
+  have a new field, `system_name`, so the reports of two systems in one organization can be told
+  apart. It is `null` for a report without a system name and for every report that an earlier
+  version stored. The console shows it wherever it lists reports, and its Integrations page
+  shows the date as well.
+- **`skipped_checks` names what stands beside the OSCAL model.** Apart from a `$schema`
+  reference, OSCAL allows one object at the top level of a file. `oscal verify` lists any other
+  one, such as `Assessment-Results`, because it checked no digest in there. Such an object
+  changes neither the status nor the exit code.
+- **The OpenAPI document names the answers that the server gives in place of a route.** These are
+  the 401, the 403 of the role check, and the new 409 `newer_schema_version` in the areas that
+  keep data. Until now most operations left out the 401 and many the 403. A client that is
+  generated from the document knows all three. The answers themselves do not change with this.
+- **A Deployment for Kubernetes.** The
+  [installation page](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/1-getting-started/installation.md#kubernetes) shows one that keeps
+  the API token in a Secret and mounts it as a single file with `subPath`. With a whole mounted
+  Secret volume the server does not start: the files in it are symbolic links, and the server
+  refuses a token file that is one.
 - **The weekly rescan reads the committed container pins.** `post-publish-rescan.yml` has a
   separate job that runs osv-scanner on `docker/requirements.txt` and fails on a known
   advisory. The drift script and `docs/dockerfile-pinning.md` already described this check,
@@ -21,13 +196,195 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Dependency sweep (supersedes Dependabot PRs 448, 466, 484, 488, 497, 499 to 501 and 509
-  to 515).** The Python lock moves 47 packages, among them pydantic 2.14.4, FastAPI 0.165.0,
-  httpx 0.29.0, litellm 1.113.4, huggingface-hub 2.8.0, sigstore 4.6.0, securesystemslib
-  1.6.0, databricks-sdk 0.176.0, paramiko 5.1.0 and pytest 9.2.0. The console moves to vite
-  8.4.4, vitest 5.1.2, eslint 10.16.0 and current TanStack, Tailwind and Playwright releases.
-  The reviewed exact pins (boto3, botocore, signxml, httpcore) and the MCP, Snowflake, typer
-  and rich caps do not move.
+- **A policy file without `default_role` now denies whoever it does not list.** The omitted
+  value used to mean `admin`. This applies to single-tenant and multi-tenant policies, in the
+  API and in the CLI. In the API a denied caller gets a 403 from every route that touches
+  data. In the CLI only the 13 commands that check a role ask the policy file, `evidence save`
+  and `catalog import` among them; all others run whatever it says. "What a policy covers" in
+  `docs/wiki/3-concepts/rbac-and-multi-tenancy.md` has the list. The CLI without a policy file
+  stays as it is. Migration: see Security.
+- **`detail` in a 401 is an object.** It was the string `Authentication required` and is now
+  `{"error": "authentication_required", "message": "..."}`, the envelope that the other errors
+  use. The message names the settings that let a caller in. `reason` and `provider` still stand
+  beside `detail` when a token is configured, and the answer keeps its
+  `WWW-Authenticate: Bearer` header.
+- **`evidentia serve` says at startup who gets in.** A bind off loopback without a token logs
+  one warning that callers from outside will be refused, and names the fix. A bind to loopback
+  logs the role of local callers. With a policy file, that is the role the file gives them, and
+  the line says that `--loopback-role` has no effect. All of 127.0.0.0/8 now counts as loopback
+  in this check.
+- **The deprecation policy has a security exception.** When a default exposes data or control
+  to an unauthenticated caller, the fix takes effect in the release that announces it, and the
+  changelog entry carries the migration recipe. This release is the first to use it.
+- **Commands that check something answer with their exit code.** 1 used to mean both "the
+  command broke" and "the answer is no", and several commands exited 0 whatever they found. A
+  script that tests for 1 to find a regression or a bad signature has to test for 3 now, and a
+  job that runs a command which used to exit 0 can fail. These are the changes, old number
+  first; the [migration table](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md#moving-from-a-version-before-v0140) has them
+  one by one:
+  - `gap diff`: a regression with `--fail-on-regression` 1 to 3, a report that does not exist
+    2 to 1, an unknown `--format` 1 to 2. The gap-analysis GitHub Action and the documented
+    workflows test for any code other than 0 and keep working.
+  - `oscal verify`: a failed check 1 to 3. Nothing to check, or every check skipped, 0 to 5,
+    and the text says NOT VERIFIED where it used to say PASS. A document that does not exist
+    2 to 1, JSON that is not an OSCAL document 0 to 1, and `--expected-identity` without
+    `--expected-issuer`, or the reverse, 0 or 1 to 2. A Sigstore bundle in offline mode counts
+    as skipped and no longer as failed, so the other checks decide.
+  - `eval verify`: a signature that is not valid 1 to 3, offline mode 2 to 5, no Sigstore
+    library installed 2 to 1.
+  - `eval stub-smoke` and `eval risk-determinism`: a failed check 1 to 3. For the second one
+    also a report without gaps 2 to 5, and an input file that it cannot read or a model client
+    that it cannot set up 2 to 1.
+  - `conmon check`, `conmon health` and `poam calendar`: something overdue 0 to 3, nothing to
+    check 0 to 5, a malformed `--today` 1 to 2. An unknown cadence, a record that cannot be
+    read, or a cadence whose stored evidence does not count 0 to 4.
+  - `conmon series` and `conmon release-series`: a gap 0 to 3, too few observations 0 to 4.
+    `conmon watch`: alerts without `--alert-dedup-file` 1 to 2.
+  - `doctor --check-air-gap`: a row that says `REVIEW CONFIG` 0 to 3. `mcp doctor`: a missing
+    tool, or no framework installed, 1 to 3.
+- **`conmon series` exits 4 if a continuous series is missing evidence that could not be
+  read.** A record that was damaged, or written by a later release, was skipped with a log
+  line, an older version of it counted in its place, and the command exited 0. A gap exits 3
+  either way. `--emit-findings` now writes a low-severity finding for such a series instead of
+  an empty array, which reads as an all-clear. `conmon release-series` already exited 1 on a
+  store that holds a record it cannot read, and still does.
+- **`gap analyze` refuses a framework that has no controls to compare.** An empty catalog, a
+  catalog whose controls are all withdrawn, and a list of blank names used to give a report
+  with 100% coverage and exit 0. Each now ends in a message and exit 1. The MCP tools refuse
+  an empty list of frameworks as well.
+- **Exit code 1 of a `collect` command now means that the command itself failed.**
+  `entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry` and
+  `release-cadence` also exited 1 for partial or unavailable evidence. That case is 4 now. The
+  other commands exited 0 for an incomplete run and now exit 4 as well, among them `nessus`
+  and `greenbone` for an unfinished scan, and `scap` when the selected assessment holds no
+  evaluated outcome. A job that accepts known gaps passes `--allow-incomplete`.
+- **`collect okta --max-users` refuses a value below 1** as a usage error, like the other
+  limits.
+- **PROVISIONAL has one meaning in the stability contract**: public and documented, but
+  outside the freeze, so a minor release can change the surface. The run record has this
+  status, and so has the gap store handle of v0.12.0. The register of v1.0 freeze candidates,
+  which called it "FREEZE (provisional)", now uses the same word.
+- **An MFA check passes or fails only when the users it could not check cannot change the result.**
+  Otherwise it is `UNKNOWN`. Okta's enrollment check judged a sample of at most 100 active users
+  and counted a user whose factors it could not read as having none. Google Workspace's two 2-Step
+  Verification checks judged the part of the user list that `max_users` let through, so a list that
+  was cut after one enrolled user read "1/1 active users (100.0%)" and passed. A Google Workspace
+  list without an active super admin now makes the run incomplete, because every account has one.
+  An account without an active user is an open question and no longer a resolved finding.
+  `source_finding_id` stays the same.
+- **The GitHub checks read rulesets.** A branch that only a ruleset protects was reported as open
+  to direct pushes, and it failed the OSPS checks AC-03.01, AC-03.02 and QA-03.01. The collector
+  and these checks now read both classic branch protection and the rulesets. Required reviews and
+  status checks count from either one, and a workflow that a ruleset requires counts as a check.
+  GitHub shows who may bypass a ruleset only to a token that may edit it, so every branch with a
+  ruleset gets a new finding, `ruleset_bypass`, with the result `UNKNOWN`. Warnings in the run
+  record say so and name the rule types that the collector does not judge. An OSPS check passes
+  when either source meets the control. When neither does and one of them could not be read, it is
+  `UNKNOWN`. A server without the rules endpoint gives an incomplete run.
+- **The AWS collectors use two more permissions.** `config:DescribeConfigRuleEvaluationStatus`
+  tells a Config rule that found nothing in its scope from one that never ran. Without it, such
+  rules count as a gap. `access-analyzer:GetAnalyzer` tells whether the analyzer still works.
+  Without it, the run warns and does not attest that there was nothing to find.
+- **Library examples keep the run record.** Thirteen docstrings showed `collect()`, or
+  `collect_all()` for AWS, which return the findings alone. They now show `collect_v2()` and
+  `collect_all_v2()` and what to do with the record. The older methods stay as they are.
+- **Data with a higher `schema_version` than this version knows is refused with the reason.**
+  Until now a strict reader reported an unexpected field, and a lenient one read the part it
+  understood. A command that needs the file ends with an error that gives the reason, the REST
+  API answers with the new error key `newer_schema_version` (409 for stored data, 400 for data
+  in the request), an MCP tool returns the reason, and a list leaves the record out with a
+  warning. While the manifest of the imported catalogs is newer, no framework can be looked
+  up, bundled ones included, because an import can replace any of them. `GET /api/metrics`
+  goes on without the values of the ConMon daemon. `evidentia version`, `doctor` and `init` go
+  on with a warning when `evidentia.yaml` is newer. `doctor --check-air-gap` then says
+  `REVIEW CONFIG` for the LLM client unless `EVIDENTIA_LLM_MODEL` is set, because the model in
+  the file is not known. The exit code is 1 for a DLP export (was 2) and an incident clock
+  profile file (was 77) of a later version.
+- **In a stored file `schema_version: 1` is accepted and means the same as no number**, also
+  written as `1.0`, and also in the file for `eval risk-determinism --source-clauses-file`,
+  which took it for a prompt id. Any other value, such as `v1` or a date, is an unknown field
+  as before.
+- **A file of a later version is not overwritten** unless you ask for it, for example with
+  `--force`. This covers the stores, saved gap reports, the file storage plugin, the settings
+  page, the idempotency keys of the AI registry and the alert deduplication file. A record
+  type of the file storage plugin may have a `schema_version` field of its own. Then a file is
+  kept only if its version is later and the type cannot read it. The explanation cache and the
+  status file of the ConMon daemon are still replaced, because Evidentia can produce them
+  again. An AI system registration with an idempotency key answers 409 until the upgrade,
+  because without the keys a repeated request would register the system twice. Alerts are
+  still sent, and the running process remembers them. `gap analyze` on the command line still
+  writes its report and says that it left the stored snapshot alone.
+- **Locked packages with wheels for Python 3.15.** Sixteen packages move to their first
+  release that has one, among them cffi 2.1.0, greenlet 3.5.1, rpds-py 2026.5.1, scipy 1.18.1,
+  torch 2.15.0 and uvloop 0.23.0. On Python 3.15 the lock takes tiktoken 0.14.0; older
+  versions keep 0.12.0. Nine of the sixteen also move in `docker/requirements.txt`.
+- **The Python ceiling watcher needs no edit after a lift.** It compared litellm's bound with
+  a fixed version. It now reads our bound from `pyproject.toml` and reports when litellm
+  allows the first Python version that the bound excludes.
+- **Tool versions that had drifted.** The pre-commit ruff hook moves to 0.17.8, the version in
+  `uv.lock`. The weekly mutation run uses the uv version of the other workflows instead of the
+  newest. Dependabot no longer ignores rich 15, because the locked instructor allows it.
+- **`scripts/bump_version.py` changes every file or none.** It works out all edits before it
+  writes the first one, and it now also moves the changelog block, the roadmap headings and the
+  workspace versions in `uv.lock`. It stops, and says what to do, on a tree with uncommitted
+  changes, a version that is not higher than the current one, a candidate of a version that is
+  already released, and a skipped number.
+- **A release stops when its tag, its packages and its changelog name different versions.**
+  `scripts/check_release_tag.py` compares them before anything is built.
+- **The checks after publication look at every package, and at candidates.** The smoke test
+  installs with pip and with uv and checks the version of each Evidentia package. For a candidate
+  it also checks that the last final release is still the current one. The weekly rescan includes
+  a candidate that is newer than the last final release, and the check of the published
+  verification commands can be started for any released version.
+- **`OSPS-AC-03.01` reads what a branch protection rule says.** Any rule used to pass, even one
+  that only asks for status checks and so accepts direct pushes. A rule now has to ask for a pull
+  request, lock the branch or let nobody push. A repository that passed without one of these, and
+  without a ruleset that closes the gap, fails now. A pass also names who may still push directly:
+  administrators and custom roles that may bypass the rule, unless the rule includes them, and the
+  people, teams and apps that may skip the pull request. Its title then ends in "with exceptions",
+  and `raw_data` has the full list as `protection_exceptions`. GitHub's answer does not show who
+  may bypass a ruleset. A pass that rests on one says so, its title ends in "with possible
+  exceptions", and `raw_data` has the same under `ruleset_exceptions`. The
+  [self-assessment guide](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/osps-self-assessment.md) explains the settings.
+- **The report of an uploaded inventory no longer shows a path on the server.** For an inventory
+  in the request, `POST /api/gap/analyze` recorded the path of a temporary file as the source.
+  `inventory_source` is `null` for such a report now, and the new field `inventory_sha256` has
+  the SHA-256 of the text. The store keeps the report under its text, organization, system name
+  and frameworks: a changed inventory gets a report of its own, as before, and a second run of
+  the same one replaces the report instead of adding another copy. An inventory that is a file
+  on the server counts by its path. Reports that are stored already keep their keys.
+
+  **The links to Jira issues and ServiceNow records go with a report that is replaced.**
+  Evidentia does not look for the tickets of an earlier report, so the next push creates a ticket
+  for every open gap again. The
+  [integration guide](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/push-to-integrations.md#when-you-analyze-the-inventory-again)
+  says how to keep them.
+- **`GET /api/collectors/status` calls a collector installed only if a run can start.** AWS
+  without boto3 counted as installed, and every run failed. Snowflake with version 5 or later of
+  its driver does not count either, because the collector now refuses it.
+- **Two deprecation warnings refer to the calendar.** The warnings for the nested list
+  `frameworks.default` in `evidentia.yaml` and for the former model-risk cadence slug in a state
+  file named v0.5.0 and v1.0.0 as the releases that remove them, and both were wrong. Now only
+  [`docs/deprecation-calendar.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/deprecation-calendar.md) gives the release.
+  `frameworks.default` has a row there, with v2.0.0 as the target.
+- **`evidentia mcp serve --stdio/--no-stdio` no longer announces a removal.** None is planned. The
+  help says what the two flags do.
+- **The error for an unsuitable `cross_tenant_admin_role` gives the reason**: with a lower role,
+  everybody who holds it in a tenant could do there what only an admin may.
+- **The documentation build fails on a link to a heading that does not exist.** A test checks the
+  links of the wiki by GitHub's rule as well, because GitHub and the site make different anchors
+  from a heading with a dash.
+- **The test jobs try a refused catalog download again.** Three pinned source files come from
+  the publisher's repository, which refuses shared runner addresses now and then. The download
+  now makes up to six attempts and waits as long as the server asks, at most a minute. A
+  missing file and changed bytes still fail at once.
+- **Dependency sweep (supersedes Dependabot PRs 448, 466, 484, 488, 497, 499 to 501, 509 to
+  515, 517, 518, 520 and 521).** The Python lock moves to current releases, among them pydantic
+  2.14.4, FastAPI 0.165.0, httpx 0.29.0, litellm 1.114.2, huggingface-hub 2.8.0, sigstore
+  4.6.0, securesystemslib 1.6.0, databricks-sdk 0.178.0, paramiko 5.1.0 and pytest 9.2.0. The
+  console moves to vite 8.4.5, vitest 5.1.2, eslint 10.16.0 and current TanStack, Tailwind and
+  Playwright releases. The reviewed exact pins (boto3, botocore, signxml, httpcore) and the
+  MCP, Snowflake, typer and rich caps do not move.
 - **The container pin check covers every package and can fix what it finds.**
   `scripts/check_requirements_drift.py` compared nine named packages, so
   `docker/requirements.txt` gathered 31 open advisories in two others while the check passed.
@@ -44,9 +401,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   class, and the other 43 are optional (MAY) for Class A, six of them for Class B too. The
   guide, `docs/fedramp-ksi.md`, now has a table by class. `fedramp-frr-2026` goes from 179 to
   177 rules. Added: `CDS-TRC-NAA`, `CDS-TRC-NDA` and `FRC-CLA-KSI`. Removed: `CDS-UTC-AAD`,
-  `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and `FRC-CLA-RFR`. **If a `conmon ksi` status
-  file uses one of the five removed ids, delete that entry**; the command now rejects it as an
-  unknown requirement. Also check the entries for rules you implement only in part:
+  `FRC-CLA-IVV`, `FRC-CLA-MFR`, `FRC-CLA-OFR` and `FRC-CLA-RFR`. A `conmon ksi` status file
+  that uses one of the five removed ids still loads: the command names them in a warning and
+  does not count them. Delete those entries once you no longer need them. Also check the
+  entries for rules you implement only in part:
   `SDR-CSO-FRR` now asks for both how the rule is implemented and the reason and customer risk
   for the part that is not. The SDR schema is re-vendored byte-identical at 1.1.2, which
   changes only the status values of the `securityControls` block. Evidentia does not emit that
@@ -59,7 +417,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Program path, Class A.", and both CR26 catalogs give the force by class. The catalog version
   strings follow upstream's new release names: `CR26.v33` instead of `2026.11.02.01 (CR26)`.
   Coverage in `conmon ksi` still counts the whole catalog, whatever class you are seeking.
-- **Workflow tools (supersedes Dependabot PR 505).** Eight action pins move, among them
+- **Workflow tools (supersedes Dependabot PRs 505 and 519).** The action pins move, among them
   setup-uv 10.4.2, setup-node 7.2.0, CodeQL 4.39.7 and cosign-installer 4.1.4. Every workflow
   that installs uv now pins 0.13.17, except `uv-pilot-watch.yml`, which tests the newest
   release on purpose. The scanner downloads in the rescan and recipe workflows retry after a
@@ -70,6 +428,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails its test. The other 155 findings are kept on purpose. Most of them are assignments that
   release a value as soon as it is no longer needed, and handlers that catch every exception so
   that cleanup also runs when a collection is cancelled.
+- **The way to v1.0 is written down.**
+  `docs/releases/plans/v0.14-plan.md` covers secure defaults, honest results and release
+  machinery. `docs/releases/plans/v0.15-plan.md` decides everything that the v1.0 freeze would
+  lock. New catalogs, collectors and emitters move to the 1.x minor releases.
+- **v1.0.0 removes two surfaces, not five.** They are `evidentia conmon check
+  --last-completed-file` and the OMB M-24-10 command, REST route and request model. The library
+  symbols `OMBImpactCategory`, `omb_impact` and `crosswalk_from_legacy()` stay, with no removal
+  scheduled. The class name `SecurityFinding`, the framework id `occ-sr-26-02` and the cadence
+  key `occ-2026-13a-model-risk` now target v2.0.0.
+- **Deprecations announced from v0.14.0 on get a longer notice period**: two minor releases and
+  at least 180 days, whichever is later. A removal targeted at vX.0.0 may land in that
+  version's release candidates.
+- **The v1.0 acceptance gates are settled.** A walk-through by a domain expert and a run by an
+  independent operator are required and cannot be waived. OpenSSF Gold is not a gate. The final
+  release is checked against its last candidate, because a re-tag is not possible.
+- **The MCP tool contract no longer names an SDK version.** It covers tool names and input
+  schemas, and both only grow. The results of the tools stay outside it for now, apart from the
+  models that the contract freezes itself. v0.15 gives `verify_signed_artifact` a typed result.
 
 ### Removed
 
@@ -80,6 +456,341 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A bearer token with a character outside ASCII gets a 401 instead of a 500.**
+- **The browser opens the right address after `evidentia serve --host 0.0.0.0`.** It opened
+  `http://0.0.0.0:8000`, which is not an address to visit. It now opens `127.0.0.1`.
+- **`gap diff` no longer counts the gaps of a dropped framework as closed.** When the head
+  report left out a framework of the base report, the command said PASS and called those gaps
+  resolved, although nobody had looked at them. Every output format now names the framework,
+  and `--fail-on-regression` exits 4. A pull request that drops a framework on purpose fails
+  the gate too, as long as the stored baseline covers it; the
+  [GitHub Action guide](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/github-action/README.md) has the steps to merge it. A damaged
+  report gives a message with its name and no longer a traceback.
+- **The eval commands do not pass a run that they could not judge.**
+  - `eval risk-determinism --check-faithfulness` names each gap without a scored claim and
+    exits 4. One scored claim in one gap used to be enough for PASS.
+  - One sample per gap has nothing to be compared with. Such a run exits 5 unless it asked for
+    another check.
+  - `eval stub-smoke` fails when a replay gives a different output. It used to print the
+    difference and pass.
+  - A threshold has to be a number from 0 to 1. `nan` turned the gate off, and a wrong
+    `--faithfulness-threshold` came to light only after the model calls. Fewer than one sample
+    and a negative `--limit`, which dropped gaps without a word, are refused as well. All of
+    these exit 2.
+- **`doctor --check-air-gap` judges the server that offline completions use.** The command and
+  `POST /api/doctor/check-air-gap` looked at `EVIDENTIA_LLM_API_BASE`, which no completion
+  reads, and passed every model with a local prefix, so a public `OLLAMA_API_BASE` went
+  unnoticed. They now read the variable of the selected provider: `OLLAMA_API_BASE`,
+  `HOSTED_VLLM_API_BASE`, or `OPENAI_API_BASE` and then `OPENAI_BASE_URL`. The rule for a local
+  address is the one that the completion code applies.
+- **The cycle and milestone checks no longer print an all-clear for something that they did not
+  check.** `conmon check`, `conmon health` and `poam calendar` say so when there was nothing to
+  check, and `poam calendar` reports records that it cannot read, which it used to leave out in
+  silence. A state file that cannot be read ended in a traceback in some cases; the message now
+  names the file. An unknown cadence name with markup in it, which could end in a traceback as
+  well, is printed as plain text.
+- **Evidence that cannot be used no longer hides a cadence.** With `--evidence-store`,
+  `conmon check` and `conmon health` dropped a cadence in silence when its only evidence could
+  not be read, came from a scan that did not finish, was dated by the importer or lay after the
+  day of the check. One field from a later release was enough to make an overdue cycle vanish
+  from the report. Both commands now name what they left out and exit 4. The
+  [runbook](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/conmon-runbook.md) says which evidence counts. Without `--today`, evidence
+  counts up to the current day in UTC. The local date used to decide, so west of UTC a scan
+  from the evening did not count until the next day.
+- **`oscal verify` gives the right reason.** Trouble with one signature no longer keeps the
+  others from being checked, and an invalid GPG signature comes with GPG's own message.
+  `--no-check-sigstore --require-signature` no longer says that no signature was found when a
+  bundle lies next to the document. A Sigstore trust root that cannot be fetched is a check
+  that could not run, here and in `eval verify`, and no longer an invalid signature. A document
+  or an envelope that is not UTF-8 gives a message instead of a traceback.
+- **The demo verifies evidence that exists.** Its last command, `oscal verify`, ran on an
+  export without evidence and checked nothing. The Meridian example now has two synthetic
+  findings. The demo script embeds them, and the example README shows the two commands.
+- **Four documentation pages are corrected.** The Sigstore quickstart said that a bundle can
+  be verified in air-gap mode, but that check is skipped there. The evidence integrity guide
+  and the financial sector overlay each showed a command that does not exist in that form. The
+  workflow printed in the GitHub Action guide stored its baseline under a key that no pull
+  request looks for. If you copied it from that page, and not from `workflow-example.yml`, end
+  the `key` of its cache step with `${{ github.base_ref || github.ref_name }}`.
+- **A change to `docs/catalog-currency.md` reaches the published wiki.** The sync workflow did
+  not list the page.
+- **`gap analyze` says which framework it cannot use, and why.** With `eu-gdpr`, or any other
+  obligation, technique or vulnerability catalog, it ended in a traceback that named a Python
+  function. It now prints one message with the framework, the kind of its catalog and what to
+  do instead, and names `evidentia.yaml` if the framework comes from there. An unknown
+  framework and a catalog that is missing or damaged get a message too. The exit code stays 1.
+  `POST /api/gap/analyze` answers 400 with the same words, and the MCP tools `gap_analyze` and
+  `gap_analyze_sarif`, which gave their client no reason, now pass it on. Any other error of
+  the analysis is a bug: the REST API answers 500, where a 400 used to blame the frameworks.
+- **`gap analyze` names the inventory or configuration file that it cannot read.** A damaged
+  file, or one with a missing or wrong value, ended in a traceback. It now gives one message
+  with the file and the reason, and the exit code stays 1. This holds for every inventory
+  format (Evidentia YAML and JSON, CSV, OSCAL component definitions, CISO Assistant exports)
+  and for `evidentia.yaml`, which every command reads. The message never shows what a `${VAR}`
+  in `evidentia.yaml` stands for, because that may be a secret. Three kinds of input are read
+  differently now:
+  - `frameworks: soc2-tsc` in `evidentia.yaml`, written as text and not as a list, names that
+    framework, and commas separate several. The text used to be taken apart into letters.
+  - `{}` or an empty text no longer counts as an empty list of `controls`, nor as any of the
+    lists in an OSCAL component definition or a CISO Assistant export. Such a file used to
+    pass with exit 0, and an OSCAL control with such `props` counted as implemented. It is
+    refused with exit 1.
+  - A CSV line that ends before the control ID, such as a total, is skipped like a line with
+    an empty ID. It used to end the command in a traceback; now the analysis runs and exits 0.
+- **The Meridian v2 example runs as its README shows it.** Its `evidentia.yaml` listed
+  `eu-gdpr`, so `evidentia gap analyze` without `--frameworks` ended in a traceback. The entry
+  is gone, and the examples and guides no longer say that a gap analysis takes obligation
+  catalogs. A new test runs every command on that page except the five that ask a model. The
+  page now also says correctly where a gap ID comes from, what happens without an API key and
+  which gaps the sample pull request opens.
+- **`collect convert` replaces its output file in one step.** It wrote straight into the
+  file, so an interrupted conversion in place could leave the findings cut short. An output
+  that cannot be written, for example in a folder that does not exist, is now one line with
+  exit code 1 and no longer a traceback.
+- **The help and the guides described `--output` wrongly.** They said that the findings go to
+  stdout without it. The `collect` commands concerned print only a summary then, and the text
+  says so now.
+- **A failed or partial read no longer passes or fails a control.** These collectors reported a
+  complete run, and often a verdict, for something they had not read. What could not be read is
+  now an error in the run record, which makes the run incomplete, and a check that depends on it
+  is `UNKNOWN`. Collect again to replace evidence from earlier versions.
+  - AWS Config: rules that never gave a result, and failed rules without details, ended as "zero
+    non-compliant rule evaluations (attested empty)". So did a region without any rule, which is
+    a warning now.
+  - IAM Access Analyzer: a resource that AWS could not analyze was reported as external access,
+    and an analyzer that no longer works read as "zero active findings".
+  - GitHub: a token without admin rights gets a 404 for the branch protection rule, and that
+    counted as "no branch protection". An answer that was not JSON, or a 404 that GitHub had not
+    written, counted as that too, and as "CODEOWNERS missing". For a default branch whose name
+    contains `#` or `%`, the collector asked about another branch, so an unprotected one could count
+    as protected. Dependabot alerts that a filter left out no longer count as matched.
+  - Google Workspace: an answer without a user list passed the check of the super admins with "0
+    of 0". A sign-in time that could not be read counted as "never signed in".
+  - Okta: a factor in `PENDING_ACTIVATION` counted as MFA. These users now count as without MFA,
+    and the finding gives their number. Active users whose `lastLogin` cannot be read are counted
+    in the run record.
+  - Snowflake: a password state of NULL was read as "no password", so the user never got an MFA
+    finding. The masking and row access policy queries asked for views that do not exist and were
+    reported as empty; they now read `SNOWFLAKE.ACCOUNT_USAGE`. The record says when
+    `login_history_max_rows` cut the login history.
+  - Databricks: audit logs, table lineage and network policies were attested as empty, although
+    the collector never reads them. A service principal without an active flag and a cluster
+    without a runtime version are no longer judged.
+  - Oracle: the encryption check failed when the wallet view could not be read.
+  - SQL Server: a login without `VIEW ANY DEFINITION` or `VIEW ANY DATABASE` sees fewer rows and no
+    error, which failed the audit check and passed the encryption check. The collector now asks
+    for both permissions first. Databases that are being decrypted no longer pass, and a server
+    without user databases has no encryption to judge.
+  - MySQL and MariaDB: a variable that the server does not have counted as "disabled", so every
+    MySQL 8.4 server failed the TLS check. `require_secure_transport` and `tls_version` decide
+    there now, and the record names the variables that are absent. A `general_log` that was read
+    as `0`, which means off, no longer passes the audit check.
+  - PostgreSQL: a setting that the server did not list was judged by its empty value. The empty
+    `log_connections` of PostgreSQL 18 now counts as off.
+  - Vanta: the collector expected another answer than the one Vanta documents and could not read
+    the real service. It also looked for risk levels in fields that Vanta does not document. A
+    vendor whose `inherentRiskLevel` or `residualRiskLevel` is `HIGH` or `CRITICAL` now gets the
+    high-risk finding, and a warning counts the vendors without a level that can be read.
+  - Vanta and BitSight answers without a vendor list no longer read as an empty register, and list
+    entries that are no objects are counted, also for Drata and SecurityScorecard.
+  - Greenbone: a stopped or interrupted scan, and a report that holds only one page of its results,
+    counted as a whole scan.
+  - Greenbone and Nessus: results without a readable severity became informational findings, and
+    nothing said so. They are counted now.
+- **An embedded finding no longer breaks the OSCAL schema.** The exporter named the attachment
+  after the finding id, and OSCAL refuses a file name that starts with a digit, which most ids do.
+  The name now starts with `finding-`. Content and digest stay the same.
+- **A large gap export no longer holds up the server.** `POST /api/gap/export` and
+  `POST /api/oscal/verify` did their work on the event loop, so every other request, the health
+  check included, waited until they were done. Both run in a worker thread now. Reading a large
+  request body can still delay the others for a moment.
+- **`evidentia oscal verify --json` no longer stops with an encoding error** in a pipe that is not
+  UTF-8. It escapes text that is not ASCII now.
+- **The SQL guide names the database versions that its queries target** and no longer calls them
+  tested. The adapters are checked against recorded or authored responses.
+- **`conmon ksi` accepts status files of earlier releases again.** A file may name the former
+  cadence slug `occ-2026-13a-model-risk` and rules that FedRAMP has removed since. The command
+  keeps such statements in the SDR, does not count them toward coverage and names them in a
+  warning. Before, it rejected the whole file.
+- **`gap analyze` loads the inventory of the `empty` preset.** `evidentia init` writes
+  `controls:` with only a comment below it for that preset, and the loader stopped with a
+  `TypeError`.
+- **`gap diff` compares reports across a renamed framework id.** A report on `occ-sr-26-02`
+  from before v0.12.1 and a later one on `occ-sr-26-2` showed every gap as closed and opened
+  again, so `--fail-on-regression` failed without a regression.
+- **Commands read the `system-context.yaml` that `evidentia init` writes.** A key without a
+  value keeps its default instead of failing validation.
+- **A catalog imported under a former framework id stays in use.** After v0.12.1 renamed
+  `occ-sr-26-02` to `occ-sr-26-2`, the bundled catalog took its place without a message.
+- **The former model-risk cadence slug is recognized in every stored file.** The MCP tool
+  `conmon_check_state` left the cadence out, and an alert that was already sent could be sent
+  again. `conmon dedup-list` shows such an alert under the current slug, and `--slug` accepts
+  either one.
+- **`evidentia gap analyze` prints the reason when the OCSF library is missing.** The formats
+  `ocsf` and `ocsf-detection` ended with a traceback, on every Python version. The exit code
+  is still 1.
+- **The MCP tool `collect_ocsf` says why it refuses a file.** A client read only "Error
+  executing tool collect_ocsf" when the file was malformed or the library was missing. It now
+  gets the collector's own message. A path outside `--allow-root` and a missing file keep the
+  generic text.
+- **Two statements in the documentation.** The OCSF page named an old version range for
+  `py-ocsf-models`, and the warehouse page called the Snowflake driver pure Python, while it
+  contains compiled code.
+- **The version checks no longer go blind at 1.0.** The scan for stale versions and the guard
+  against a version written into the console saw only 0.x numbers, so any 1.x number would have
+  passed. The check of the pins between the packages read `1.0.0rc1` as `1.0.0`.
+- **Every line of the release checklist is checked for broken links again.** An exemption tied
+  to a line number had come to cover an unrelated line.
+- **Collectors leave open what they cannot tell.** These checks passed or failed on an answer that
+  did not settle the question, or overlooked one that did. A check without a clear answer is
+  `UNKNOWN` now, and the run record names what is missing. Collect again to replace evidence from
+  earlier versions.
+  - GitHub: a refusal, such as the 404 for a token that may not look, counted as "Dependabot alerts
+    are off" (`OSPS-VM-05.03`) or "code scanning is off" (`OSPS-VM-06.02`). The two checks now fail
+    only when GitHub's message says so, and quote its reason otherwise. A proxy that answered with
+    its sign-in page passed the second check.
+  - Dependabot alerts: when the filters left out every alert, the run attested that the repository
+    has none. A warning now gives the number of alerts for each state.
+  - Google Workspace: a user record without one of the flags for suspended and archived accounts,
+    admin roles and 2-Step Verification counted as a "no". The findings now count these accounts
+    separately, the run is incomplete, and the 2-Step Verification checks pass or fail only when
+    these accounts cannot change the result. Neither check passes while no active super admin is
+    known. One login entry in an unexpected form ended the whole run. Such entries are counted now.
+    The login finding closes only when the whole list was read and shows nothing suspicious, so it
+    stays open when `--max-login-events` cut the list short.
+  - Okta: a list entry that is no JSON object counted as an administrator, or ended the MFA check
+    for all users. A list with such an entry now counts as not read.
+  - Databricks: every cluster was reported as running an outdated runtime, because the collector
+    looked for names that the API does not use. It now reads the release from the name and compares
+    it with Databricks' lists of supported and ended releases, as they stood in December 2026. A
+    runtime that is on neither list, or has no release in its name, gets the new finding "runtime
+    not determined". Entries such as `20.x-lts` in `DATABRICKS_EXTRA_LTS_RUNTIMES` match real
+    clusters now.
+  - MySQL: the encryption-at-rest check knew only a keyring plugin that MySQL 8.4 no longer has. It
+    now asks the server for any active keyring plugin or component, and fails when there is none.
+    The login may need one more grant, see [`docs/sql-collectors.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/sql-collectors.md).
+  - Oracle: the network encryption check failed when `V$PARAMETER` did not show
+    `sqlnet.encryption_server`, which it normally does not. The result is `UNKNOWN` now, and a
+    warning says where the setting is. The finding also named the wrong default. It is `ACCEPTED`,
+    not `REJECTED`.
+  - PostgreSQL 18: `log_connections` with only `receipt` or `setup_durations` passed the audit-log
+    check, although the log then does not say who signed in. It fails now.
+  - Drata: the collector did not know `impactLevel`, so a vendor with a `MAJOR` or `CRITICAL`
+    inherent risk got no high-risk finding. It now reads that field, and asks Drata for the level
+    names in `inherentRiskLevel` and `residualRiskLevel`. A warning counts the vendors without a
+    level that can be read.
+  - Drata and Vanta: a second warning counts the vendors with a level in only some of their
+    ratings, and shows the others, such as `UNSCORED` or a level on your organization's own scale.
+    A low rating used to hide them.
+- **`collect drata` reads the vendor list to its last page.** The collector asked for an address
+  and a way of paging that Drata does not document. It read only the first page and overlooked the
+  cursor for the next one, so a run could call itself complete without the rest of the list. It now
+  follows the cursor of `/public/v2/vendors` to the end, and when it has read fewer vendors than
+  Drata reports, the run is incomplete. The token needs the permission `Vendors: List Vendors`.
+  Collect again to replace evidence from earlier versions.
+- **`SnowflakeCollector` logs in once per run.** Python code that calls `collect_v2()` without a
+  `with` block logged in again for each part of the run. One wrong password meant six failed logins,
+  and Snowflake locks a user after five in a row. Now one error in the run record names the parts
+  that were not read. The command and the REST route logged in once already.
+- **Vendor lists keep what was read before an error.** Vanta, Drata, BitSight and SecurityScorecard
+  send their lists in pages. When a later page failed, the vendors before it were dropped, and a
+  token that expired on the way ended the command without any output. The findings stay now, the run
+  record says that the list is incomplete and why, and the command exits 4.
+- **Nessus and Greenbone imports count an exact copy once.** An export can list the same entry
+  twice. Both became findings, while an Assessment Result counts a copy once and so called the run
+  incomplete. The copy is left out now, and a warning gives the number. Two entries that differ
+  anywhere stay two findings: `entry_sha256` in `raw_data` is a hash of the whole entry, including
+  the parts that the import does not read. In a Nessus file, the scan time and the other properties
+  of the host are part of it. The id of a Greenbone result is not. Greenbone findings also have the
+  result's own description there, as `result_description`. It says what was found on the host, and
+  where.
+- **A Nessus finding has the time of its own scan.** One file can hold two scans of a host, or two
+  hosts with the same name. All their findings got the time of the last one.
+- **Findings that share an id no longer break an OSCAL export.** A source can report two things
+  under one id, for example two problems that one plugin found on one port. Two runs of one source
+  give the same ids as well. The Assessment Result then had one uuid twice, which compliance-trestle
+  rejects. Each of these findings now gets a uuid made from its content, which stays the same from
+  run to run while the finding does. The new property `finding-id` (PROVISIONAL) holds the id that
+  they share. A finding with an id of its own keeps it as its uuid.
+- **The collect routes check every limit before they send anything.** A limit that makes no sense
+  gets a 400 that names the field. In four routes a 0 turned into the default without a word, so
+  a `score_threshold` of 0 for SecurityScorecard became 70, and text ended in a 500. `true` and
+  1.9 both counted as 1, and `max_users: -1` was a 503 that blamed Okta.
+  `inactive_threshold_days` ends at 100,000 for Okta and Google Workspace now. For Google
+  Workspace, a number too large for a date ended in a 500 after the requests had been sent.
+- **A Jira push over REST keeps to its limit.** A `max_issues` that was not a JSON integer, such
+  as `"1"`, was ignored, and the push created an issue for every open gap. It is a 400 now, and
+  nothing is sent to Jira.
+- **`oscal verify` and `POST /api/oscal/verify` have an answer for content that Python cannot
+  handle.** JSON that is nested too deeply or holds a number with more than 4,300 digits, and
+  text with half of a surrogate pair, ended in a traceback or a 500. That was so for the document
+  and for the envelope of a key signature. A document that cannot be read is now reported as
+  such, over REST with a 400 `verification_failed`. An envelope that cannot be read fails its
+  check, and a question mark stands for half of a pair.
+- **More long requests no longer hold up the server.** The routes that analyze, list and compare
+  gap reports, load a framework, run a collector or report its status, and talk to Jira,
+  ServiceNow, Tableau or Power BI work in a thread now. The first load of the AI libraries does
+  too. Before, every other request, the health check included, waited for a slow Okta or Jira,
+  and the first page of the largest catalog, `au-ism`, held them up for 18 seconds. Analyses
+  still run one after the other. So do pushes to an outside system, because two at once could
+  create the same issue twice. If a new analysis replaces the report while a Jira push is
+  running, the new report stays, and only the answer to the push lists the issue keys. Every
+  thread that a process starts after `create_app()` gets a stack of at least 16 MB, except on
+  Windows, because deeply nested JSON needs more than the 1 MB that a thread has in the container
+  image. That is address space and not memory in use.
+- **`POST /api/collectors/ocsf/collect` refuses JSON that is nested too deeply with a 400.** For a
+  document behind a URL it was a 500 without a reason, and from Python 3.14 on for content in the
+  request too.
+- **A gap report that cannot be saved leaves the stored one intact.** The file was written in
+  place, so a full disk left half a report.
+- **The `system_name` in an Evidentia inventory file is read.** The reference page described the
+  key, but the reader ignored it. `--system-name`, `evidentia.yaml` and the field of the request
+  still come first.
+- **`GET /api/llm-status` finds the model server that completions use.** It looked at
+  `EVIDENTIA_LLM_API_BASE`, which no completion reads. Now `OLLAMA_API_BASE` and
+  `HOSTED_VLLM_API_BASE` count, and `OPENAI_API_BASE` and `OPENAI_BASE_URL` when they hold a local
+  address. Nothing reads `EVIDENTIA_LLM_API_BASE` any more, so the reference page drops it.
+- **Listing AI systems no longer warns about a file of its own.** After a registration with an
+  idempotency key, every listing called `_idempotency.json` malformed and wrote one of the stored
+  keys into the log.
+- **Retries no longer use a parameter that tenacity 9.2 deprecates.** The waits stay the same.
+- **The stability contract matches the code.** [`docs/api-stability.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md)
+  left out the commands `init`, `doctor`, `version` and `traceability`, the option
+  `--rbac-tenant`, the variable `EVIDENTIA_API_AUTH_TOKEN_FILE` and the address prefixes
+  `/api/version` and `/api/collect`. It listed the option `--health-score-weights`, which no
+  release had. One row of its revision history now names the additions of this release.
+- **The documentation says what a tenant separates.** With a policy file that has tenants, the
+  tenant decides the role of a caller, not which records the role applies to: all tenants share
+  the same stores. Only release cadence keeps the evidence of each tenant apart. The threat model
+  said that the separation is enforced end to end. To keep the data of two organizations apart,
+  run a server for each. `cross_tenant_admin_role: admin` grants nothing more than `deny`.
+- **The release cadence guide says who may use its two API operations.** It said that they refuse
+  every caller when the server has no policy file. In that case whoever has authenticated may use
+  both. A policy file that the server cannot read stops it at start.
+- **More statements about access and provenance are up to date.** Five older sections of the
+  threat model and a note at the top of the capability matrix point to the access rule of this
+  release. Four more documents no longer claim or promise SLSA Level 3.
+- **The page on scanner imports describes the files that the collectors accept.** `gvm-cli` prints
+  the whole answer of the server, and `evidentia collect greenbone` refuses that file.
+  [The page](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/vuln-scan-collectors.md) shows how to take the report out of it. The format of
+  `source_finding_id` there includes the host name, and the collector guide links the cases in
+  which a Nessus or Greenbone run is incomplete.
+- **The ConMon guide lists all 12 bundled cadences.** Five were missing, and one had its former
+  name. The ConMon pages use `--state-file` instead of the deprecated option.
+- **Nine links to headings lead to them again**, on GitHub and on the site. They are in the
+  roadmap and in four guides.
+- **Two promises that were too large.** The MCP reference promised stable results, which the
+  contract does not cover yet. The assurance case said that offline mode is on by default for the
+  AI module, while the operator turns it on.
+- **The console says what it could not check.** After a cadence check, the ConMon page names
+  the cadences and records that were left out, and the cadence evidence panel names the records
+  that could not be read. Both answers had this information, but the page showed only the
+  counts and the verdict, which could read as an all-clear.
+- **On Windows, two writers can start a new store at the same moment.** If one of them created
+  the store's folder while the other was checking its own path, the check could refuse that
+  path as outside the store, and the record was not saved. For evidence, the message said that
+  the lineage ID "would escape store root". The check now asks Windows again. A path that
+  really leads outside is refused as before.
 - **Requirements that vary by class were missing text.** `fedramp-frr-2026` dropped the lists
   and notes that upstream records only per class. `IEC-CSO-IIR` and `IEC-CSO-OIR` ended in
   "for each item:" with nothing after it, `SDR-CSX-KMT` lacked its Class B and Class C lists,
@@ -112,9 +823,169 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The keyword sweep in the commit hook blocks the commit when it cannot scan a file.** A
   failed `grep` used to count as "no match". The refusal text also ran the command that it
   mentions, because its heredoc was not quoted.
+- **Claims without public evidence are corrected or gone.** The documents said SLSA Level 3;
+  GitHub documents Build Level 2 for its artifact attestations. A SOC 2 examination "in
+  progress", a percentage for the OSPS Baseline and a list of control mappings are struck.
+  `docs/OSPS-CONFORMANCE.md` says that it is a self-assessment.
+- **Counts that had fallen behind.** The positioning page, the integration survey and the
+  marketplace README named 13 or 14 MCP tools and 15 collectors. There are 15 tools and 19
+  collectors, and the positioning page now describes all 19.
+- **Instructions that led nowhere.** Questions go to GitHub issues, because Discussions are
+  disabled. The v1.0 review protocol named two commands that do not exist. The ConMon runbook
+  called `evidentia conmon watch` future work, although it has shipped since v0.9.3. Six wiki
+  links to the OSPS self-assessment and four entries in the index of
+  `docs/positioning-and-value.md` work again.
 
 ### Security
 
+- **The API refuses callers from the network unless they send the token, and only
+  authenticated callers are admins by default (CWE-306, CWE-1188).** Through v0.13.3 the
+  published container served the REST API on every interface, authentication was optional, and
+  without a policy file every caller was an admin. Anybody who could reach the port could read
+  and change the data.
+  Now the server decides for each request who is calling, whatever address it is bound to, so
+  the rule is the same under `evidentia serve`, uvicorn, gunicorn and in the container:
+  - **With a token** (`--auth-token-file` or `EVIDENTIA_API_AUTH_TOKEN_FILE`), every `/api/*`
+    route except the open ones below needs `Authorization: Bearer <token>`, also from the same
+    machine. The token holder is an admin unless a policy file says otherwise.
+  - **Without a token**, only a program or browser on the server's own machine gets in. It is
+    an `editor`, which reads and writes but cannot delete records or save the settings, or has
+    the policy file's `default_role` if there is one. The peer address and the `Host` header
+    must both be loopback. A forwarding header, HTTP/1.0, a foreign `Origin` or the browser's
+    mark for a cross-site request rules a caller out. That stops DNS rebinding and requests from
+    other web sites, and it recognizes a proxy by the traces it leaves. A forged
+    `X-Forwarded-For` does not help a caller, not even with `EVIDENTIA_TRUST_PROXY_HEADERS=1`.
+  - **Everybody else gets a 401.** Open to all are only `/api/health`, `/api/version`,
+    `/api/openapi.json`, `/api/docs`, `/api/redoc` and the static files of the console. The
+    server log now gives the reason for each 401. The answer gives one only while a token is
+    configured, as it did before.
+
+  **What the server cannot see:** a proxy on the same machine that adds no forwarding header,
+  sets `Host` to a loopback name and speaks HTTP/1.1 looks like a local program. nginx 1.29.7
+  and later do exactly that with a bare `proxy_pass http://127.0.0.1:8000;`. A proxy that passes
+  on the client's `Host` and a plain TCP forwarder, such as HAProxy in TCP mode, `socat` or an
+  nginx `stream` block, have the same effect, because the client can write `Host: localhost`.
+  A server behind any of them needs a token or `--loopback-role deny`. With a policy file, its
+  `default_role` takes the place of the loopback role.
+
+  **Migration**
+
+  - **You run the container.** A request through a published port needs a token now, also from
+    the same computer. Create one and mount it:
+
+    ```bash
+    (umask 077 && openssl rand -base64 32 > evidentia-token)
+
+    docker run --rm -p 127.0.0.1:8000:8000 \
+        -v "$PWD/evidentia-token:/run/evidentia/token:ro" \
+        -e EVIDENTIA_API_AUTH_TOKEN_FILE=/run/evidentia/token \
+        -e EVIDENTIA_API_OFFLINE=1 \
+        ghcr.io/polycentric-labs/evidentia
+    ```
+
+    On Linux, let gid 65532 read the file (`sudo chgrp 65532 evidentia-token` and
+    `chmod 640 evidentia-token`). It must not be a symbolic link. Leave out
+    `EVIDENTIA_API_OFFLINE=1` if you run collectors. Scripts then send
+    `Authorization: Bearer <token>`. The console sends no token itself, so for browsers put a
+    proxy in front that adds it, as in the next point. If you are the only user of a Linux
+    computer, you need neither, because its own browser gets in like this:
+
+    ```bash
+    docker run --rm --network host ghcr.io/polycentric-labs/evidentia \
+        serve --host 127.0.0.1
+    ```
+
+  - **You run `evidentia serve` behind a proxy.** Start it with `--auth-token-file` and let the
+    proxy sign people in and add the token. "Several people behind nginx" in
+    `docs/air-gapped.md` has a complete configuration, tested with nginx 1.28 and 1.31. If you
+    copied the example that stood there before, replace it: its `auth_request` named a location
+    that the example did not define, so nginx let everybody in. Until the token is in place,
+    start the server with `--loopback-role deny`. A policy file overrides that flag. If you have
+    one, its `default_role` must be `deny` or missing.
+  - **Your policy file has no `default_role`.** Add `default_role: admin` (in a multi-tenant
+    file, to each tenant) to keep the old behavior. Better, list who needs a role: the API token
+    signs in as `local-operator`, and the CLI takes its name from `--rbac-identity` or
+    `EVIDENTIA_RBAC_IDENTITY`. A CLI call without a name gets `default_role`. A command that
+    checks a role exits with code 77 when the policy file denies the caller.
+  - **Your policy file has tenants but no `default_tenant`.** The API token and a caller without
+    a name belong to no tenant. The API now refuses both, and no `default_role` changes that.
+    Through v0.13.3 they could read nearly everything, but not write or delete. To let the token
+    read again, set `default_tenant` to one of your tenants and list `local-operator` there as a
+    `reader`. A caller without a name then gets the `default_role` of that tenant, so do not set
+    it to `admin` for the token's sake.
+  - **Your own application wraps `create_app()` in a login.** While no token is configured, the
+    API lets a caller from the network in only if your middleware has written a name to
+    `request.state.identity`. Without a policy file, whoever has a name is an `admin`. Pass
+    `create_app(loopback_role="deny")`, so that a caller without a name is refused on the
+    server's own machine too. A policy file overrides that role, and its `default_role` then
+    decides about such a caller. So leave `default_role` out or set it to `deny`, and list
+    everybody who may read. Refuse names that contain `@@`, unless your own code adds the
+    tenant: with a multi-tenant policy file, the part after `@@` picks one. "A login of your
+    own" in `docs/wiki/3-concepts/rbac-and-multi-tenancy.md` has an example and its limits.
+  - **You work alone with `evidentia serve`.** Nothing to do for reading and writing. To delete
+    records or save the settings, start it with `evidentia serve --loopback-role admin`.
+- **A caller that the policy file denies can no longer read data through the API (CWE-862).**
+  In v0.13.3, three of the 51 `GET` operations behind the token checked the role of whoever
+  sent it. The other 48, the vendors and the POA&M items among them, answered even a token
+  holder with the role `deny`. Now every route that touches data asks the policy file first. A
+  client that is meant to read, such as a dashboard with the token, needs at least `reader`.
+- **A token file counts even if the server runs no startup code.** `uvicorn --lifespan off` and
+  an application that mounts this one skip that code. In that case v0.13.3 ignored
+  `EVIDENTIA_API_AUTH_TOKEN_FILE` without a word and let everybody in without the token. Now the
+  server reads the file at the first request for data. If it cannot, it refuses every such
+  request and logs why.
+- **`oscal verify` no longer passes a document with damaged, removed or hidden evidence.** When
+  the content of one record could not be read, or had been taken out, an intact record next to
+  it was enough for PASS. Rewritten evidence went unchecked when another top-level key with a
+  `back-matter` stood in front of the OSCAL model. All three are failed checks now (exit code
+  3). A signature covers the whole file, so a document that was changed after it was signed
+  failed before, too. Run the check again on documents that you accepted on their digests
+  alone.
+- **Text in a document cannot forge the output of `oscal verify`.** An evidence title with a
+  line break, markup or a terminal code could add a result line of its own or stop the command.
+  Such text is printed as plain characters now.
+- **The Snowflake collector refuses version 5 and later of its driver.** From version 5 on,
+  `snowflake-connector-python` looks up the Snowflake host in compiled code, where Evidentia's
+  protection against DNS rebinding cannot reach it. The `[snowflake]` extra keeps such a
+  version out, but nothing checked one that another package had installed, and the collector
+  connected with it. It now reads the installed version before it imports the driver, on every
+  Python version.
+- **Links could hide a way out of a permitted folder (CWE-22, CWE-59).** Evidentia checked the
+  path that Python had resolved. On Linux and macOS, Python gives up without a word when a path
+  gets longer than the system allows, and Python 3.12 also at a link that leads back to itself.
+  The rest of the path then stays as it is. If a link in it led out of the folder, Evidentia
+  opened the file outside. Such links had to be in the folder already, as in a cloned repository
+  that serves as the working folder of `evidentia serve` or as the `--allow-root` of the MCP
+  server. A path is now refused as long as a link is left in it below the permitted folder. The
+  lookup of imported catalogs uses the same check. On Linux, two kinds of paths ended in an
+  error 500. An address with a NUL character, such as `/%00`, now gets the start page of the
+  console like any other unknown address. Half of a surrogate pair, which JSON can carry, gets
+  a 400 from `POST /api/gap/analyze` in `inventory_path`.
+- **The GitHub collectors and their client accept only repository names that GitHub allows
+  (CWE-918).** With `owner/x/../../../user` as the repository, the collector asked the GitHub API
+  for `/user` with the token of the server. The host could not be changed, and the findings did
+  not repeat such an answer, but a caller of `POST /api/collectors/github/collect` could try out
+  addresses that way. With `owner/repo/../other`, the findings about one repository were filed
+  under the name of another. Now no request goes out, the REST route answers 400 `missing_field`,
+  and `evidentia collect github` ends with 1. `GitHubClient.get_contents()` escapes the path of
+  the file and refuses `..` in it.
+- **The release image is signed with cosign 2.6.6.** It fixes GHSA-m887-h3mp-ww97 and
+  GHSA-vv3j-mww7-7h5p, both flaws in verifying old-format attestations, not in signing.
+- **`oscal verify` refuses a document that programs can read in two ways.** JSON readers keep one
+  of two equal names in an object, and not all of them keep the same one. Digests and key
+  signatures are computed from the parsed document. So both still fitted after somebody added a
+  second value to a signed file, and a program that keeps the other value showed evidence that
+  nobody had checked. A document that repeats a name in an object, or holds two OSCAL models, is
+  now `not_verified` with exit code 1. The library function `sign_oscal_file()` does not sign one
+  that repeats a name. GPG and Sigstore signatures cover the bytes of the file and were not
+  affected. Run the check again on documents that you accepted on their digests or on a key
+  signature alone.
+- **A 401 quotes no part of the `Authorization` header.** If a client left out `Bearer` and its
+  token had a space in it, the answer repeated the first part of the token as the name of an
+  unknown scheme. The reason in the server log does not quote it either.
+- **The console's build uses js-yaml 4.3.3** (GHSA-2xrw-5p2q-h55j, high). Earlier releases need
+  far too much time for some documents. Evidentia uses the parser only while it builds the
+  console, not in the console itself.
 - **All 38 open dependency alerts are cleared.** They concern the workspace lock, the
   console's build tools and the committed container preview. The weekly rescan of the
   published v0.13.3 packages and image was green through 2026-12-21.

@@ -95,9 +95,9 @@ posture **after v0.10.5 Phase 10** lands.
 | `AwsCollector` (Config) | Full enumeration via boto3 paginator. No cross-run state. | `f"{rule_name}:{resource_id}"` per non-compliant evaluation. | GAP — `id` random | PASS — `id` derived from (`aws-config`, `rule_name:resource_id`) |
 | `AwsCollector` (Security Hub) | Full enumeration via boto3 paginator + `max_findings` cap. | Native AWS finding ARN (`raw["Id"]`). | GAP — `id` random | PASS — `id` derived from (`aws-security-hub`, `<ARN>`) |
 | `AccessAnalyzerCollector` | Full enumeration via boto3 paginator. | Native Access Analyzer `finding_id`. | GAP — `id` random | PASS — `id` derived from (`aws-access-analyzer`, `<finding_id>`) |
-| `GitHubCollector` (visibility / branch protection / CODEOWNERS) | Single-shot REST calls (no pagination). | `f"{slug}:visibility"`, `f"{slug}:{branch}:{rule}"`, `f"{slug}:codeowners"` — all deterministic from repo coordinates. | GAP — `id` random | PASS — `id` derived from (`github`, `<above>`) |
-| `DependabotCollector` | Page-number pagination (`?page=N`) with 100-page safety cap. | Native `alert.number` (string). | GAP — `id` random | PASS — `id` derived from (`github-dependabot`, `<alert.number>`) |
-| `OktaCollector` | Link-header pagination (`rel="next"`) on `/api/v1/users`; single-shot elsewhere; capped at `max_users=10_000`. | `f"user-inventory:{source_system_id}"`, `f"inactive-accounts:{source_system_id}"`, `f"admin-accounts:{source_system_id}"`, `f"mfa-enrollment:{source_system_id}"`, etc. — all deterministic from the org URL. | GAP — `id` random | PASS — `id` derived from (`okta`, `<above>`) |
+| `GitHubCollector` (visibility / branch protection / CODEOWNERS) | Single-shot REST calls. The rules of the rulesets are a list, read to its last page (the `Link` header's `rel="next"`). | `f"{slug}:visibility"`, `f"{slug}:{branch}:{rule}"`, `f"{slug}:codeowners"`, all deterministic from repo coordinates. | GAP: `id` random | PASS: `id` derived from (`github`, `<above>`) |
+| `DependabotCollector` | Cursor pagination (the `Link` header's `rel="next"`), up to `max_pages=100` pages of 100 alerts. | Native `alert.number` (string). | GAP: `id` random | PASS: `id` derived from (`github-dependabot`, `<alert.number>`) |
+| `OktaCollector` | Every list is read to its last page, through the Link header (`rel="next"`) or, for admin assignments, `_links.next`; one factor lookup per active user. Capped at `max_users=10_000` and the optional `max_mfa_users`. | `f"user-inventory:{source_system_id}"`, `f"inactive-accounts:{source_system_id}"`, `f"admin-accounts:{source_system_id}"`, `f"mfa-enrollment:{source_system_id}"`, etc., all deterministic from the org URL. | GAP: `id` random | PASS: `id` derived from (`okta`, `<above>`) |
 | `GoogleWorkspaceCollector` (v0.13 batch 7) | `nextPageToken` pagination on both the Directory API (`/admin/directory/v1/users`) and the Reports API (login activity); capped at `max_users=10_000` / `max_login_events=10_000`. | `f"user-inventory:{source_system_id}"`, `f"inactive-accounts:{source_system_id}"`, `f"admin-accounts:{source_system_id}"`, `f"admin-2sv:{source_system_id}"`, `f"2sv-enrollment:{source_system_id}"`, `f"login-activity:{source_system_id}"`, all deterministic from the customer id. | N/A, added after Phase 10; ships with deterministic ids from its first release | PASS: `id` derived from (`google-workspace`, `<above>`) |
 | `VantaCollector` | Cursor-token pagination + stuck-cursor guard + `max_vendors` cap. | `f"vendor-inventory:{vendor_id}"`, `f"vendor-high-risk:{vendor_id}"`. | GAP — `id` random | PASS — `id` derived from (`vanta-vendors`, `<above>`) |
 | `DrataCollector` | Cursor-token pagination + stuck-cursor guard + `max_vendors` cap. | `f"vendor-inventory:{vendor_id}"`, `f"vendor-high-risk:{vendor_id}"`. | GAP — `id` random | PASS — `id` derived from (`drata-vendors`, `<above>`) |
@@ -134,11 +134,12 @@ posture **after v0.10.5 Phase 10** lands.
 Added v0.10.5 Phase 10 in `evidentia_core.models.common`:
 
 ```python
-# Project-scoped DNS namespace for deterministic SecurityFinding IDs.
-# Generated via uuid.uuid5(uuid.NAMESPACE_DNS, "finding.evidentia.dev").
+# Project-scoped namespace for deterministic SecurityFinding IDs.
+# The literal is the definition: uuid5 of "finding.evidentia.dev" gives
+# a different UUID, so never derive it again.
 # Fixed forever; rotating would re-key every finding ID in existence
 # and break every cached OSCAL Assessment Results document.
-NAMESPACE_EVIDENTIA_FINDING = UUID("c2c9c8c8-...")  # see common.py
+NAMESPACE_EVIDENTIA_FINDING = UUID("c81bcb44-9b41-5b18-9f10-72b3b9b4d3d6")
 
 
 def deterministic_finding_id(

@@ -1,7 +1,6 @@
-"""Tests for ``scripts/check_python_ceiling.py`` — the self-lift watcher for
-the ``requires-python<3.15`` cap (litellm currently declares
-``requires_python "<3.15,>=3.10"``; when it relaxes past 3.15 the cap can
-lift again).
+"""Tests for ``scripts/check_python_ceiling.py``, the self-lift watcher for the upper
+bound of ``requires-python``. litellm declares such a bound too; when it allows the
+first Python version that ours excludes, ours can lift.
 
 Detect-and-nudge, fail-soft: a PyPI fetch failure or malformed payload must
 never turn this sentinel red (mirrors ``check_workflow_liveness.py``). All
@@ -14,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import tomllib
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -38,23 +38,23 @@ def cpc() -> Any:
 
 
 def test_ceiling_allows_false_when_still_capped_below_target(cpc: Any) -> None:
-    assert cpc.ceiling_allows("<3.15,>=3.10") is False
+    assert cpc.ceiling_allows("<3.15,>=3.10", target="3.15.0") is False
 
 
 def test_ceiling_allows_true_when_relaxed_past_target(cpc: Any) -> None:
-    assert cpc.ceiling_allows("<3.16,>=3.10") is True
+    assert cpc.ceiling_allows("<3.16,>=3.10", target="3.15.0") is True
 
 
 def test_ceiling_allows_true_when_unbounded_above(cpc: Any) -> None:
-    assert cpc.ceiling_allows(">=3.10") is True
+    assert cpc.ceiling_allows(">=3.10", target="3.15.0") is True
 
 
 def test_ceiling_allows_false_when_none(cpc: Any) -> None:
-    assert cpc.ceiling_allows(None) is False
+    assert cpc.ceiling_allows(None, target="3.15.0") is False
 
 
 def test_ceiling_allows_false_when_empty_string(cpc: Any) -> None:
-    assert cpc.ceiling_allows("") is False
+    assert cpc.ceiling_allows("", target="3.15.0") is False
 
 
 def test_ceiling_allows_respects_custom_target(cpc: Any) -> None:
@@ -65,11 +65,30 @@ def test_ceiling_allows_respects_custom_target(cpc: Any) -> None:
 def test_ceiling_allows_false_on_malformed_specifier(cpc: Any) -> None:
     # An unexpected/non-spec PyPI value must not crash the sentinel (exit-0
     # detect-and-nudge doctrine) — "can't tell" means no nudge.
-    assert cpc.ceiling_allows("not-a-specifier") is False
+    assert cpc.ceiling_allows("not-a-specifier", target="3.15.0") is False
 
 
 def test_ceiling_allows_false_on_malformed_target(cpc: Any) -> None:
     assert cpc.ceiling_allows("<3.14,>=3.10", target="garbage") is False
+
+
+# --- first_excluded_python ----------------------------------------------------
+
+
+def _pyproject(tmp_path: Path, requires_python: str) -> Path:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(f'[project]\nrequires-python = "{requires_python}"\n', encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("requires_python", [">=3.12,<3.15", "<3.15,>=3.12", "<3.15"])
+def test_first_excluded_python_is_the_upper_bound(cpc: Any, tmp_path: Path, requires_python: str) -> None:
+    assert cpc.first_excluded_python(_pyproject(tmp_path, requires_python)) == "3.15"
+
+
+def test_first_excluded_python_reports_a_missing_upper_bound(cpc: Any, tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="no upper bound"):
+        cpc.first_excluded_python(_pyproject(tmp_path, ">=3.12"))
 
 
 # --- fetch_requires_python ---------------------------------------------------
@@ -144,6 +163,7 @@ def test_fetch_requires_python_none_on_missing_info(cpc: Any) -> None:
 
 
 def test_main_writes_nudge_when_ceiling_allows(cpc: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(cpc, "first_excluded_python", lambda: "3.15")
     monkeypatch.setattr(cpc, "fetch_requires_python", lambda package, opener=None: "<3.16,>=3.10")
     out = tmp_path / "ceiling-findings.md"
     rc = cpc.main(["--output", str(out)])
@@ -151,14 +171,33 @@ def test_main_writes_nudge_when_ceiling_allows(cpc: Any, monkeypatch: pytest.Mon
     text = out.read_text(encoding="utf-8")
     assert text.strip() != ""
     assert "litellm" in text
+    assert "Python 3.15" in text
 
 
 def test_main_writes_empty_file_when_still_capped(cpc: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(cpc, "first_excluded_python", lambda: "3.15")
     monkeypatch.setattr(cpc, "fetch_requires_python", lambda package, opener=None: "<3.15,>=3.10")
     out = tmp_path / "ceiling-findings.md"
     rc = cpc.main(["--output", str(out)])
     assert rc == 0
     assert out.read_text(encoding="utf-8") == ""
+
+
+def test_main_watches_the_version_that_the_root_pyproject_excludes(
+    cpc: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The workflow passes no --target, so a lift of the cap must move the watcher along.
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    cap = project["requires-python"].rpartition("<")[2]
+    out = tmp_path / "ceiling-findings.md"
+
+    monkeypatch.setattr(cpc, "fetch_requires_python", lambda package, opener=None: f"<{cap},>=3.10")
+    assert cpc.main(["--output", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == ""
+
+    monkeypatch.setattr(cpc, "fetch_requires_python", lambda package, opener=None: ">=3.10")
+    assert cpc.main(["--output", str(out)]) == 0
+    assert f"allows Python {cap}" in out.read_text(encoding="utf-8")
 
 
 def test_main_writes_empty_file_and_exit_0_when_fetch_none(

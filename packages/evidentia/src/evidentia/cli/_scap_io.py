@@ -9,6 +9,11 @@ from typing import Never
 
 import typer
 
+from evidentia.cli._collection_io import OutputError, without_earlier_record
+
+# The diagnostics of an assessment that holds no evaluated outcome.
+_NO_EVIDENCE = {"no_selected_outcome_evidence", "selected_outcomes_not_evaluated"}
+
 
 def _exit(message: str, code: int) -> Never:
     typer.echo(message, err=True)
@@ -34,8 +39,11 @@ def run_scap(
     asserted_by: str | None = None,
     output: Path | None = None,
     output_view: str = "result",
-) -> None:
-    """Read guarded local inputs and publish exact bytes without saving evidence."""
+) -> list[str]:
+    """Read guarded local inputs and publish exact bytes without saving evidence.
+
+    Returns why the published assessment holds no evidence, or an empty list.
+    """
     try:
         from evidentia_collectors.scap import _files, collector
         from evidentia_collectors.scap._json import load_json
@@ -78,10 +86,15 @@ def run_scap(
         source_raw = _files.read_source(source_path, operation.budget)
         accepted = operation.consume(source_raw)
         source_raw = claim_raw = b""
+        missing: list[str] = [entry.message for entry in accepted.result.diagnostics if entry.code in _NO_EVIDENCE]
         wire = accepted.output_bytes(output_view)
         _files.check_paths(source_path, claim_path, output_path)
         if output_path is not None:
-            _files.publish_file(output_path, wire, accepted.budget)
+            try:
+                with without_earlier_record(output_path):
+                    _files.publish_file(output_path, wire, accepted.budget)
+            except OutputError:
+                raise ScapFailure("publication_failed") from None
         else:
             try:
                 stream = sys.stdout.buffer
@@ -95,3 +108,4 @@ def run_scap(
         _exit(failure.message, failure.cli_exit)
     finally:
         del source_raw, claim_raw
+    return missing

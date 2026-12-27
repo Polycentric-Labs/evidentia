@@ -1,0 +1,87 @@
+{
+  "id": "90838ad4-9226-4a4a-bed9-2ad6af21132a",
+  "framework": "example-baseline",
+  "control_id": "EX-2",
+  "control_title": "Example control 2",
+  "control_description": "An invented control.",
+  "control_family": "Access control",
+  "gap_severity": "high",
+  "implementation_status": "missing",
+  "gap_description": "Reviews are late. Prüfung abgeschlossen, 確認済み.",
+  "status": "in_progress",
+  "equivalent_controls_in_inventory": [
+    "EX-7"
+  ],
+  "cross_framework_value": [
+    "example-baseline:EX-7"
+  ],
+  "remediation_guidance": "Keep the signed record.",
+  "implementation_effort": "medium",
+  "priority_score": 7.25,
+  "jira_issue_key": "EXAMPLE-1",
+  "servicenow_ticket_id": "INC0000001",
+  "poam_milestones": [
+    {
+      "id": "719e9496-c11d-4ce0-a4c4-a70c3d73fb52",
+      "target_date": "2026-09-01",
+      "description": "Step 1. Prüfung abgeschlossen, 確認済み.",
+      "status": "planned",
+      "evidence_ref": "evidence-1",
+      "created_at": "2026-08-17T12:00:01.123456Z",
+      "updated_at": "2026-08-17T12:00:02.123456Z",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com"
+    },
+    {
+      "id": "b3bbf74c-775f-439b-a355-38888f10d4ba",
+      "target_date": "2026-10-01",
+      "description": "Step 2. Prüfung abgeschlossen, 確認済み.",
+      "status": "in_progress",
+      "evidence_ref": "evidence-2",
+      "created_at": "2026-08-17T12:00:03.123456Z",
+      "updated_at": "2026-08-17T12:00:04.123456Z",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com"
+    },
+    {
+      "id": "b9be0ba7-1107-4700-a0c1-9ae1a7d38457",
+      "target_date": "2026-10-31",
+      "description": "Step 3. Prüfung abgeschlossen, 確認済み.",
+      "status": "overdue",
+      "evidence_ref": "evidence-3",
+      "created_at": "2026-08-17T12:00:05.123456Z",
+      "updated_at": "2026-08-17T12:00:06.123456Z",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com"
+    },
+    {
+      "id": "c5bf439b-a015-4956-964e-a0ce9d1a0cf4",
+      "target_date": "2026-11-30",
+      "description": "Step 4. Prüfung abgeschlossen, 確認済み.",
+      "status": "completed",
+      "evidence_ref": "evidence-4",
+      "created_at": "2026-08-17T12:00:07.123456Z",
+      "updated_at": "2026-08-17T12:00:08.123456Z",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com"
+    },
+    {
+      "id": "1c05e3ce-7117-453e-80e8-6fc553aad75d",
+      "target_date": "2026-12-30",
+      "description": "Step 5. Prüfung abgeschlossen, 確認済み.",
+      "status": "verified",
+      "evidence_ref": "evidence-5",
+      "created_at": "2026-08-17T12:00:09.123456Z",
+      "updated_at": "2026-08-17T12:00:10.123456Z",
+      "owner": "owner@example.com",
+      "reviewer": "reviewer@example.com"
+    }
+  ],
+  "created_at": "2026-08-17T12:00:11.123456Z",
+  "remediated_at": "2026-08-01T09:30:00Z",
+  "assigned_to": "owner@example.com",
+  "tags": [
+    "example",
+    "quarterly"
+  ]
+}

@@ -15,10 +15,8 @@ from evidentia_core.models.gap import (
     Milestone,
     POAMState,
 )
-from evidentia_core.oscal.poam_exporter import (
-    EVIDENTIA_OSCAL_NS,
-    gap_report_to_oscal_poam,
-)
+from evidentia_core.oscal.identifiers import OSCAL_PROPERTY_NS
+from evidentia_core.oscal.poam_exporter import gap_report_to_oscal_poam
 
 
 def _make_gap(
@@ -148,7 +146,7 @@ class TestPoamItemStructure:
         report = _make_report([_make_gap("AC-2", GapSeverity.HIGH)])
         doc = gap_report_to_oscal_poam(report)
         item = doc["plan-of-action-and-milestones"]["poam-items"][0]
-        ev_props = [p for p in item["props"] if p.get("ns") == EVIDENTIA_OSCAL_NS]
+        ev_props = [p for p in item["props"] if p.get("ns") in OSCAL_PROPERTY_NS]
         assert ev_props
         # framework + control-id + severity + milestone-count
         names = {p["name"] for p in ev_props}

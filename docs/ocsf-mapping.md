@@ -35,7 +35,7 @@ control mappings and `CollectionContext` provenance — which the OCSF
 | `class_uid` | `2003` |
 | `category_uid` | `2` (Findings) |
 | OCSF schema (current) | 1.8.0 (released 2026-03-18) |
-| `py-ocsf-models` version pinned | `>=0.9.0,<0.10.0` |
+| `py-ocsf-models` version pinned | `>=0.9.0,<0.11.0` |
 | OCSF schema modelled by that library | 1.5.0 |
 
 The Compliance Finding class is **stable across OCSF 1.1+**, so the
@@ -71,6 +71,10 @@ so:
 
 Calling `finding_to_ocsf` / `finding_from_ocsf` without the extra
 installed raises `OCSFMappingError` with an actionable install hint.
+
+On Python 3.15 the extra is empty, because `py-ocsf-models` 0.10.0 declares
+`requires_python <3.15`. There the error names that reason instead of the
+install hint. Use Python 3.14 or earlier for OCSF.
 
 ## 4. Field mapping — `SecurityFinding` → OCSF
 

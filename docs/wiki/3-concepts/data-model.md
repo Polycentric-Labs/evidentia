@@ -67,7 +67,7 @@ This is identity-derivation only, **not** a trust boundary: a hostile collector 
 
 ### The `Finding` alias
 
-`finding.py` ends with `Finding = SecurityFinding`. The v0.10.1 rename made `Finding` the canonical name (aligned with OCSF's "Finding" terminology) while keeping `SecurityFinding` as a backward-compatible alias. **Both names refer to the exact same class** — `isinstance` checks against either succeed, JSON serialization is identical. The `SecurityFinding` alias is retained for at least one minor cycle per the deprecation policy; its earliest removal is v1.0.0.
+`finding.py` ends with `Finding = SecurityFinding`. Since v0.10.1 `Finding` is the canonical name (aligned with OCSF's "Finding" terminology), and `SecurityFinding` stays as the older name. **Both names refer to the exact same class**: `isinstance` checks succeed against either one, and the JSON output is identical. The older name keeps working through the 1.x line and starts to warn before v1.0. Its target removal is v2.0.0, as the [deprecation calendar](../6-project/deprecation-policy.md) says.
 
 ### ComplianceStatus and FindingStatus enums
 

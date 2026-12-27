@@ -67,3 +67,8 @@ def test_parse_envelope_strict_rejects(bad: str):
 def test_parse_envelope_rejects_deeply_nested_json():
     with pytest.raises(dsse.DSSEError):
         dsse.parse_envelope("[" * 60000 + "]" * 60000)
+
+
+def test_parse_envelope_rejects_a_number_that_python_does_not_read():
+    with pytest.raises(dsse.DSSEError):
+        dsse.parse_envelope('{"payloadType": ' + "7" * 5_000 + "}")

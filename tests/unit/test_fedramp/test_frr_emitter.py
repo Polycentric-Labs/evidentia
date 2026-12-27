@@ -23,9 +23,11 @@ from typing import Any
 import pytest
 from evidentia_core.fedramp import (
     FRR_CATALOG_ID,
+    REMOVED_FRR_IDS,
     build_sdr_document,
     frr_coverage,
     load_frr_catalog,
+    removed_requirements,
     validate_sdr_document,
 )
 from evidentia_core.models.fedramp_ksi import KsiStatusDocument
@@ -166,6 +168,24 @@ class TestEmitFrrBlock:
                 _status(requirements={"ZZZ-CSO-NOPE": {"implementation": ["x"]}}),
                 last_updated=LAST_UPDATED,
             )
+
+    @pytest.mark.parametrize("frr_id", sorted(REMOVED_FRR_IDS))
+    def test_a_rule_that_an_earlier_catalog_had_is_still_emitted(self, frr_id: str) -> None:
+        """An upgrade must not refuse the status file because FedRAMP removed a rule."""
+        status = _status(requirements={frr_id: {"implementation": ["x"]}})
+        doc = build_sdr_document(status, last_updated=LAST_UPDATED)
+        assert [item["frrID"] for item in doc["fedRampRequirements"]] == [frr_id]
+        assert validate_sdr_document(doc) == []
+
+    def test_removed_rules_are_named_and_do_not_count_as_coverage(self) -> None:
+        status = _status(
+            requirements={
+                "FRC-CSX-MOT": {"implementation": ["x"]},
+                A_REAL_FRR_ID: {"implementation": ["y"]},
+            }
+        )
+        assert removed_requirements(status) == ("FRC-CSX-MOT",)
+        assert frr_coverage(status).addressed == 1
 
     def test_no_requirements_still_emits_an_empty_array(self) -> None:
         """The schema requires the key; v0.11 files keep validating."""

@@ -1,0 +1,42 @@
+{
+ "6ffb8ddee62c57f9": {
+  "common_misconceptions": "Prüfung abgeschlossen, 確認済み.",
+  "control_id": "EX-1",
+  "control_title": "Example control",
+  "effort_estimate": "About one day per quarter.",
+  "framework_id": "example-baseline",
+  "generation_context": {
+   "attempts": 2,
+   "credential_identity": "example-identity",
+   "evidentia_version": "0.12.1",
+   "generated_at": "2026-08-17T12:00:01.123456Z",
+   "instructor_max_retries": 4,
+   "model": "example-model",
+   "prompt_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "run_id": "01J00000000000000000000000",
+   "temperature": 0.25
+  },
+  "plain_english": "Someone has to check every quarter who may open the system.",
+  "what_to_do": [
+   "List the accounts.",
+   "Ask the owner.",
+   "Remove what is not needed."
+  ],
+  "why_it_matters": "People change jobs. Without a check they keep the access they had before, and nobody notices."
+ },
+ "df28b82c6d34dc37": {
+  "common_misconceptions": null,
+  "control_id": "EX-2",
+  "control_title": "Example control",
+  "effort_estimate": "About one day per quarter.",
+  "framework_id": "example-baseline",
+  "generation_context": null,
+  "plain_english": "Someone has to check every quarter who may open the system.",
+  "what_to_do": [
+   "List the accounts.",
+   "Ask the owner.",
+   "Remove what is not needed."
+  ],
+  "why_it_matters": "People change jobs. Without a check they keep the access they had before, and nobody notices."
+ }
+}

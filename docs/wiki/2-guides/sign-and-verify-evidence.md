@@ -162,12 +162,43 @@ identity is the whole point.
 evidentia oscal verify assessment-results.json --require-signature
 ```
 
-`--require-signature` fails verification if no `.asc` is present next to the
-file (the default is opportunistic: verify the signature if present, pass on
-digests alone if absent). A signature *mismatch* is reported as a failure, not a
-crash. To verify against a specific keyring rather than `~/.gnupg`, pass
-`--gnupghome`. Use `--json` for a machine-readable report (the exit code still
-reflects pass/fail).
+`--require-signature` fails verification unless at least one signature (GPG,
+Sigstore or DSSE) was checked and is valid. By default signatures are checked
+when they are present, and an unsigned document passes on its digests alone. A
+signature *mismatch* is reported as a failure, not a crash. To verify against a
+specific keyring rather than `~/.gnupg`, pass `--gnupghome`. Use `--json` for a
+machine-readable report; the exit code is the same.
+
+### Read the result
+
+| Result | Exit code | `status` in JSON | Meaning |
+|---|---|---|---|
+| `PASS` | 0 | `verified` | At least one check ran, and all of them passed |
+| `FAIL` | 3 | `failed` | A digest or a signature did not pass, or a required signature is missing |
+| `NOT VERIFIED` | 5 | `not_verified` | There was nothing to check, or every check was skipped |
+| `NOT VERIFIED` | 1 | `not_verified` | The file could not be read, is not an OSCAL document, repeats a name in an object, or a check could not run |
+
+"Skipped checks" lists every check that was due and did not run, with the
+reason: the digest of evidence that is linked and not embedded, a Sigstore
+bundle in `--offline` mode, or a key or signer that you named although the
+document has no such signature. In JSON the same list is `skipped_checks`.
+
+The list also names whatever stands beside the OSCAL model at the top level of
+the file, apart from `$schema`. OSCAL allows nothing else there, and no digest in
+it is checked. Look into such a file before you rely on it: a program that ignores
+the case of names can read an object called `Assessment-Results` in place of the
+one that passed.
+
+Damaged evidence is not on that list. If the document embeds a record and its
+content cannot be read or was taken out, the digest of that record fails.
+
+A file in which one object has the same name twice is refused, signed or not.
+Programs that read JSON keep one of the two values, and not all of them keep the
+same one, so a passed check would say nothing about the other.
+
+Scripts should act on the exit code or on `status`. `overall_valid` is still in
+the JSON for older scripts, and it stays `true` when nothing was checked.
+[Exit codes](../4-reference/exit-codes.md) covers the other commands.
 
 ## Sign with Sigstore (keyless)
 
@@ -208,12 +239,15 @@ The Sigstore bundle is written to `assessment-results.json.sigstore.json` by
 default. `--sign-with-sigstore` coexists with `--sign-with-gpg` — sign with both
 for two independent trust paths. Verify the Sigstore bundle, pinning the
 expected identity and issuer (always pin both in an audit pipeline; an unpinned
-verify accepts *any* signer and warns):
+verify accepts *any* signer and warns). Keep `--require-signature`: without it,
+a document whose bundle was removed passes on its digests, and the missing
+bundle shows up only under "Skipped checks".
 
 **Bash / Linux / macOS**
 
 ```bash
 evidentia oscal verify assessment-results.json \
+  --require-signature \
   --expected-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.10.6' \
   --expected-issuer https://token.actions.githubusercontent.com
 ```
@@ -222,6 +256,7 @@ evidentia oscal verify assessment-results.json \
 
 ```powershell
 evidentia oscal verify assessment-results.json `
+  --require-signature `
   --expected-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.10.6' `
   --expected-issuer https://token.actions.githubusercontent.com
 ```
@@ -350,8 +385,21 @@ To hand an auditor a fully verifiable package:
    above) to confirm *who* signed and *when*.
 4. If findings were folded in (`--findings`), the auditor recomputes the SHA-256
    of each OSCAL back-matter resource and confirms it matches the embedded
-   digest.
-5. For chain-of-custody over time, the evidence store's `history` shows the full
+   digest. `evidentia oscal verify` does this for findings and run records alike.
+5. The auditor reads whether the evidence is all there. `evidentia oscal verify`
+   works that out again from the embedded run records and prints it as
+   `Collection completeness`
+   ([the three values](run-gap-analysis.md#whether-the-evidence-is-complete)).
+   Verification fails when the property `collection-completeness` says something
+   else, or when a finding names a run whose record is not in the document. An
+   `incomplete` document passes. It is authentic, and it admits what is missing.
+6. The auditor insists on a signature. The digests cover the embedded findings and
+   run records and nothing else in the file. Titles, severities, remarks and all
+   other properties are protected by a signature only. So is the record of a run:
+   if somebody takes it out together with every reference to it, the rest looks
+   like a document that was exported without it. It passes as `not-recorded`, and
+   a run without findings leaves no trace at all.
+7. For chain-of-custody over time, the evidence store's `history` shows the full
    append-only lineage; the cloud-WORM backend proves no version was deleted.
 
 ## What's next
@@ -366,6 +414,9 @@ To hand an auditor a fully verifiable package:
 
 ## Got stuck?
 
+- **`NOT VERIFIED` and exit code 5**: the document has no embedded evidence and
+  no signature beside it, or every check was skipped. Export it with
+  `--findings`, sign it, or do both.
 - **`GPGNotAvailableError`** — `gpg` is not on your PATH. Install GnuPG 2.x.
 - **`--sign-with-sigstore` errors in offline mode** — Sigstore needs Fulcio +
   Rekor; it is refused under `--offline`. Use `--sign-with-gpg` or
@@ -384,6 +435,7 @@ To hand an auditor a fully verifiable package:
 - **DSSE verify fails: "subject digest mismatch"** — the artifact file was
   modified after signing. Re-sign the current content or verify the original
   signed copy.
-- **DSSE verify fails: "DSSE envelope not found"** — the `.dsse.json` sidecar
-  file is missing. Ensure both `<output>.json` and `<output>.json.dsse.json`
-  are co-located when passing to `oscal verify`.
+- **Verify fails: "Signature required but none found"**: the `.dsse.json`,
+  `.sigstore.json` or `.asc` file is missing. Keep it next to the document when
+  you run `oscal verify`, for example `<output>.json` and
+  `<output>.json.dsse.json`.

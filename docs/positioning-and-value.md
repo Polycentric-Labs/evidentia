@@ -19,16 +19,16 @@
 
 1. [Executive summary](#1-executive-summary)
 2. [What Evidentia is, and why it exists](#2-what-evidentia-is-and-why-it-exists)
-3. [Current capabilities (v0.7.0)](#3-current-capabilities-v070)
+3. [Current capabilities](#3-current-capabilities)
 4. [Intellectual ancestry — the four research streams Evidentia stands on](#4-intellectual-ancestry)
 5. [Competitive landscape — five tiers, two unicorns, one OSS surge](#5-competitive-landscape)
 6. [Where Evidentia genuinely differentiates / is at parity / is behind](#6-differentiation-parity-and-honest-gaps)
-7. [The six unclaimed gaps Evidentia fills](#7-the-six-unclaimed-gaps)
+7. [The eight unclaimed gaps Evidentia fills](#7-the-eight-unclaimed-gaps-evidentia-fills-refreshed-v078)
 8. [Industry tailwinds — three forcing-function dates in 2026](#8-industry-tailwinds)
 9. [Industry headwinds — what could undermine the positioning](#9-industry-headwinds)
-10. [Positioning frame — direct enumerated claims](#10-positioning-frame)
+10. [Positioning frame: direct enumerated claims](#10-positioning-frame--direct-enumerated-claims)
 11. [AI posture — foundational vs bleeding edge vs gaps](#11-ai-posture)
-12. [Industry voices — to cite, to follow, to pitch](#12-industry-voices)
+12. [Industry voices: to cite, to follow, to pitch](#12-industry-voices--to-cite-to-follow-to-pitch)
 13. [The 12-month direction — where Evidentia should go](#13-the-12-month-direction)
 14. [Risk register — what could derail the positioning](#14-risk-register)
 15. [Sources](#15-sources)
@@ -39,8 +39,8 @@
 
 > **Section summary.** Evidentia is the only
 > open-source, Python-first, library-first, OSCAL-native GRC tool
-> with bundled multi-framework catalogs (97), supply-chain-hardened
-> evidence integrity (Sigstore + SLSA L3 + PEP 740 + cosign-signed
+> with bundled multi-framework catalogs (107), supply-chain-hardened
+> evidence integrity (Sigstore + SLSA provenance + PEP 740 + cosign-signed
 > container), and an air-gap-capable deployment model. It sits in a
 > near-empty competitive niche, on the right side of a stacked
 > multi-year regulatory mandate runway (EU CRA reporting 2026-09-11;
@@ -58,14 +58,14 @@
 - **Evidentia is the OSCAL-native, library-first, AI-optional, supply-chain-hardened, evidence-attesting GRC primitive that didn't exist in OSS until April 2026.** Eight unclaimed gaps in the OSS GRC ecosystem map directly onto Evidentia's surface (see §7).
 - **The closest commercial peer with overlapping OSCAL claims is RegScale** ($30M Series B Sept 2025, donated OSCAL Hub to the foundation Dec 2025) — proprietary and Beltway-focused. **Optro (formerly AuditBoard, rebranded March 9, 2026)**, Vanta (now ships OSCAL **export** for FedRAMP 20x as of February 2026 — the first of the Tier-1 SOC 2 automation platforms to do so, though commercial OSCAL tooling predates it: RegScale, Telos, Paramify, C1Secure), Drata, OneTrust, ServiceNow IRM, MetricStream all still have OSCAL gaps (see §5).
 - **One firm regulatory forcing function lands in Q4 2026, on a stacked multi-year mandate runway** (re-based 2026-07-18; the prior "two in Q4 2026" framing predated the CMMC Phase 2 suspension, and the earlier "four" predated the FedRAMP supersession): **EU CRA reporting obligations** (24/72-hour incident + 14-day vulnerability reporting for any digital product placed on the EU market, **2026-09-11**). **CMMC Phase 2 was suspended 2026-07-13** (DoD CIO memo: the Level 2 C3PAO / Level 3 government assessments originally set for **2026-11-10** are halted pending a 60-day CMMC Reform Task Force review, report due ~2026-09-11; Phase 1 self-assessments, SPRS affirmations, NIST SP 800-171 Rev 2, and DFARS 252.204-7012 all remain binding for the ~220K-company DIB — an indefinite self-assessment-first regime that favors free self-service tooling even as the certification-deadline urgency softens). **Maryland MODPA** (strictest US privacy law, sale-of-sensitive-data prohibition) has been effective since **2025-10-01**, and the **FedRAMP machine-readable mandate** moved to **2027-11-01** for Class D (High) CSPs per NTC-0009 (2026-03-25), with FedRAMP Ready retiring 2026-07-28. HIPAA Security Rule final-rule target window: May 2026 (missed as of June 2026; still pending). Evidentia is positioned well ahead of where most commercial vendors deliver native OSCAL emit (see §8).
-- **The OSS GRC space remains structurally fragmented.** CISO Assistant (intuitem; 4,008 stars, AGPL+commercial; daily commits) is the most serious direct OSS competitor — but lacks OSCAL emit, Sigstore evidence chain, and SLSA L3 release artifacts. Comp AI remains pre-seed-funded — **$2.6M, announced 2025-08-01, co-led by OSS Capital + Grand Ventures** — targeting the SaaS-startup SOC 2 self-serve market. Eramba effectively exited OSS — application code is closed-source as of recent years; only Docker helpers and templates remain on GitHub (see §5).
+- **The OSS GRC space remains structurally fragmented.** CISO Assistant (intuitem; 4,008 stars, AGPL+commercial; daily commits) is the most serious direct OSS competitor, but it lacks OSCAL emit, a Sigstore evidence chain and SLSA provenance on its release artifacts. Comp AI remains pre-seed-funded (**$2.6M, announced 2025-08-01, co-led by OSS Capital + Grand Ventures**), targeting the SaaS-startup SOC 2 self-serve market. Eramba effectively exited OSS: application code is closed-source as of recent years; only Docker helpers and templates remain on GitHub (see §5).
 - **GRC remained the #1 sub-sector in cybersecurity M&A 2025** (82 deals, 5-year peak; SecurityWeek). **Vanta crossed $300M ARR April 2026** (3x in two years; +69% YoY logo growth; 16,000+ customers; $4.15B Series D valuation July 2025 — Sequoia, Wellington, Goldman Sachs Alternatives, JPM, Atlassian Ventures, CrowdStrike Ventures). **Drata ~$100M+ ARR early 2026; acquired SafeBase ~$250M February 11, 2025** (Trust Center expansion). **Diligent acquired 3rdRisk January 14 2026** for AI-native TPRM. **OneTrust active PE talks November 2025** ($4.5B last priced; $550M+ ARR; Thoma Bravo / Blackstone / Silver Lake / KKR). **Wiz → Google $32B closed March 2026** (largest VC-backed exit in history). Customer flight risk from this consolidation creates a real opening for OSS that has no acquisition exposure (see §5, §8).
 - **AI is now table-stakes parity in commercial GRC, not differentiation.** Every credible incumbent shipped (1) MCP server, (2) citation-grounded LLM output, and (3) agentic-with-checkpoint orchestration between Sept 2025 and April 2026 — Vanta AI Agent + remote MCP server (April 15, 2026); Drata Agentic TPRM + MCP server; Optro Unified AI Governance (built on FairNow acquisition); Workiva Intelligent Finance/GRC/Sustainability (March 2026); Hyperproof AI Guided Experiences (RSAC 2026); ServiceNow Now Assist for IRM. **The differentiation has collapsed into eval rigor + audit trails + OSS-friendly licensing** — exactly where Evidentia's Sigstore + PEP 740 + GenerationContext provenance + planned DFAH determinism harness sit (see §11).
 - **The Delve scandal (March 2026) is the segment-defining 2026 incident** validating the AI-feature-commoditization thesis. MIT-dropout founders; $32M Series A July 2025 led by Insight Partners at $300M valuation. March 2026 whistleblower disclosure ("DeepDelver") — analysis of leaked audit reports found **493/494 SOC 2 reports with byte-identical boilerplate and identical grammatical errors**. Customers migrating away (one to Vanta + Insight Assurance after a Vercel breach). **This is the cautionary baseline Evidentia's positioning copy should cite for "deterministic-where-it-must-be, AI-where-it-helps"** (see §11, §14).
 - **PCAOB's July 2024 Generative AI Spotlight (non-binding staff observations) + the 2024 AS 1105 amendments (technology-assisted analysis of electronic information) frame five AI-in-audit concerns; Evidentia maps its own capabilities onto all 5.** (1) Prompt + response capture — Evidentia v0.7.1 ✓; (2) Model-version tracking — v0.7.1 ✓; (3) Human-in-the-loop verification — DFAH addresses; (4) Immutable audit trails — DFAH addresses; (5) Explainability documentation — PRT addresses. **This mapping — Evidentia's own, not a PCAOB requirement — is among the strongest positioning claims Evidentia can make** in the v0.8.0 cycle (see §11).
 - **SR 11-7 superseded by SR 26-02 + OCC Bulletin 2026-13 (the "13a" PDF is the bulletin's guidance attachment) (April 17, 2026)** — and the new guidance **explicitly excludes generative AI and agentic AI**: *"Generative AI and agentic AI models are novel and rapidly evolving. As such, they are not within the scope of this guidance."* Banks are stranded with no regulatory framework for LLM deployments. **This is the precise opening for Evidentia's planned v0.7.9 model-risk module** to ship the SR-11-7-replacement-framework primitive ahead of any commercial vendor (see §7, §11).
-- **Positioning frame (revised 2026-05-25 per triple-validated procurement pressure-test): direct enumerated claims, no metaphor.** Three independent procurement-style reviewers (GPT-5.5 Fortune 500 procurement = 5/10; Grok-4.20-Multi-Agent federal-SI hostile TPRM = 2.5/10; Grok 4.3 heterodox marketing strategist = reject metaphor entirely) converged on the same diagnosis: the "Terraform/dbt of GRC" framing overclaims a multi-vendor consortium status a solo-vendor implementation cannot credibly own, and the "compliance kernel" alternative reads as developer-jargon to compliance buyers. The replacement positioning leads with six attestable supply-chain credentials (PEP 740 + Sigstore + SLSA L3 + cosign + CycloneDX 1.7 + OpenSSF Scorecard 6.5 + OpenSSF Silver MET + OSPS Baseline Maturity 2) + a concrete output enumeration (OSCAL + SARIF + OCSF Compliance Finding + OCSF Detection Finding + CycloneDX VEX) + a SOC 2 Type I in-progress signal + an honest acknowledgment of the OpenSSF Gold structural ceiling tied to the SOC 2 Type I program's segregation-of-duties controls. See §10 for the supporting messaging hierarchy.
-- **Honest gaps** (intentionally surfaced, not buried): no customer-facing trust center, no questionnaire-fill AI, **15 evidence collectors** vs Vanta's 375+ integrations (AWS, GitHub, Okta, Google Workspace, 5 SQL DB adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard; Azure + GCP remain roadmap — see §5/§6 honest gap), no auditor partnerships, no Forrester Wave / Gartner inclusion, no published reference customers, no formal SOC 2 of Evidentia itself, no IPO/exit narrative for vendor-longevity-paranoid buyers. Each has a planned remediation or an explicit "won't fix" rationale (see §6).
+- **Positioning frame: direct claims that a reader can check, and no metaphor.** An earlier "Terraform/dbt of GRC" framing was dropped. It claimed the standing of a consortium with many vendors, which a project with one maintainer does not have, and terms such as "compliance kernel" read as developer jargon to compliance buyers. The frame now names what each release publishes (PyPI attestations, a cosign signature on the container image, SLSA build provenance, a CycloneDX SBOM), the public records about the project (OpenSSF Scorecard, OpenSSF Best Practices Silver) and the output formats (OSCAL + SARIF + OCSF Compliance Finding + OCSF Detection Finding + CycloneDX VEX). It also says what is missing: there is no OpenSSF Gold badge and no third-party audit. See §10 for the supporting messaging hierarchy.
+- **Honest gaps** (intentionally surfaced, not buried): no customer-facing trust center, no questionnaire-fill AI, **19 evidence collectors** vs Vanta's 375+ integrations (AWS, GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL DB adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard; Azure + GCP remain roadmap, see §5/§6 honest gap), no auditor partnerships, no Forrester Wave / Gartner inclusion, no published reference customers, no formal SOC 2 of Evidentia itself, no IPO/exit narrative for vendor-longevity-paranoid buyers. Each has a planned remediation or an explicit "won't fix" rationale (see §6).
 - **Intellectual home**: an updated 30+ person community across NIST/GSA, OpenSSF, CISA-SBOM, Stanford CodeX, Bath/PRT, OSCAL Compass + OSCAL Foundation + Resilient Cyber / fwd:cloudsec / GRC-Engineering crowd. **NIST CSWP 53 *Charting the Course for NIST OSCAL*** (Iorga et al., December 2025 IPD) is now the canonical OSCAL strategic-direction citation, replacing older OSCAL references. Two outreach actions reach the entire community in one quarter (see §12).
 - **The 12-month direction** that compounds Evidentia's advantages: ship a DFAH-style determinism harness for risk-statement generation (academic prior art exists — Khatchadourian arXiv 2601.15322 March 2026 — but **no commercial vendor offers this**); publish the bundled multi-framework crosswalk dataset as a standalone artifact (`evidentia-catalogs`); add canonical scanner-JSON-to-OSCAL mappers; ship an MCP server (note: first-mover window for OSCAL primitives is **closed** as of Q1 2026 — IBM trestle-MCP, AWS Labs OSCAL MCP, Vanta MCP, Drata MCP, Optro MCP all live; **wide open** for SR-11-7 / FFIEC / SBOM / continuous-monitoring MCPs); ship the v0.7.9 federal-compliance overlay (TPRM + model risk + 7 new catalogs + governance primitives); pursue OSCAL Foundation membership; cut v0.8.x around AI evidence validation + multimodal evidence support; publish the **first standardized GRC LLM eval suite to Hugging Face** (HF Hub keyword searches confirm no substantive/eval-grade GRC datasets — zero OSCAL or SOC 2 hits; the lone NIST 800-53 hit is a sub-1K control-text dump — genuine first-in-class opportunity; see §13).
 
@@ -139,10 +139,11 @@ Meanwhile, the compliance workload keeps growing. A single fintech or healthcare
 > 104 coverable CLI leaves, with 13 further leaves `exempt` by design:
 > daemons, the server launcher, sidebar chrome, and the index-route
 > onboarding wizard) that
-> renders its own version live from the API, **14 read-mostly MCP tools**, six
-> Python packages with public APIs + the evidentia-ui frontend that bundles into
-> the API server, **15 credentialed evidence collectors**
-> (AWS, GitHub, Okta, Google Workspace, 5 SQL DB adapters [Postgres / MySQL /
+> renders its own version live from the API, **15 read-mostly MCP tools** (since
+> v0.13.0), six Python packages with public APIs + the evidentia-ui frontend that
+> bundles into the API server, **19 credentialed evidence collectors** since v0.13.0
+> (AWS, GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention,
+> enterprise retention, incident clocks, 5 SQL DB adapters [Postgres / MySQL /
 > SQLite / MSSQL / Oracle], Databricks, Snowflake, Vanta, Drata,
 > BitSight, SecurityScorecard — with a separate OCSF importer alongside),
 > **4 output integrations** (Jira, ServiceNow, Tableau publish, Power BI
@@ -151,10 +152,10 @@ Meanwhile, the compliance workload keeps growing. A single fintech or healthcare
 > prompt-hash + run-id), **107 bundled framework catalogs** (4 redistribution
 > tiers), bundled crosswalks, and **eight gap-output formats** including OSCAL
 > 1.2.1 Assessment Results with embedded SHA-256 evidence digests + Sigstore/Rekor
-> or GPG signing. Every release carries six independently attestable supply-chain
-> credentials (PEP 740 + Sigstore + SLSA L3 + a cosign-signed container at
-> `ghcr.io/polycentric-labs/evidentia` + a CycloneDX 1.7 SBOM + a public OpenSSF
-> Scorecard), and the parsers are continuously fuzzed (atheris / ClusterFuzzLite
+> or GPG signing. Every release publishes supply-chain evidence that anyone can check
+> (PEP 740 attestations, SLSA build provenance, a cosign-signed container at
+> `ghcr.io/polycentric-labs/evidentia` and a CycloneDX 1.7 SBOM), the OpenSSF Scorecard
+> result is public, and the parsers are continuously fuzzed (atheris / ClusterFuzzLite
 > + Hypothesis). The subsections below enumerate each surface.
 
 ### 3.1 CLI surface (Typer)
@@ -176,7 +177,7 @@ for the full subcommand set.
 | `evidentia risk generate` | LLM-generated NIST SP 800-30 risk statements with structured output. |
 | `evidentia explain control <fw> <id>` | Plain-English, LLM-generated translation of any control's text (on-disk cached). |
 | `evidentia integrations {jira,servicenow,tableau,powerbi}` | Output integrations — push gaps to Jira / ServiceNow and publish to Tableau / Power BI. |
-| `evidentia collect {aws,github,okta,google-workspace,…,ocsf}` | Run the 15 credentialed evidence collectors plus the OCSF importer path. |
+| `evidentia collect {aws,github,okta,google-workspace,…,ocsf}` | Run the 19 credentialed evidence collectors plus the OCSF importer path. |
 | `evidentia oscal {verify,sign}` | OSCAL integrity tooling — verify SHA-256 evidence digests and Sigstore/Rekor or GPG signatures on an Assessment Result. |
 | `evidentia tprm` | Third-Party Risk Management — vendor inventory, concentration risk, CAIQ/SIG questionnaires. |
 | `evidentia model-risk` | Model Risk Management — SR 11-7 model inventory and metadata. |
@@ -188,7 +189,7 @@ for the full subcommand set.
 | `evidentia evidence` | Evidence-artifact lineage — WORM-enforced, append-only versioning. |
 | `evidentia traceability` | Control↔Threat Traceability Matrix — emit a signed OSCAL Profile mapping controls to the threats they mitigate. |
 | `evidentia eval` | DFAH determinism harness — validates that AI-driven artifact generation is auditor-defensibly reproducible. |
-| `evidentia mcp` | Model Context Protocol server — exposes 13 read-mostly tools (gap analysis, control lookup, gap diff, and more) to MCP-aware AI clients. |
+| `evidentia mcp` | Model Context Protocol server. It exposes 15 read-mostly tools (gap analysis, control lookup, gap diff, and more) to MCP-aware AI clients. |
 
 Gap analysis emits **eight formats** from one engine: JSON, CSV, Markdown, OSCAL
 Assessment Results (OSCAL 1.2.1, with embedded SHA-256 evidence digests and
@@ -268,21 +269,24 @@ REST API at `/api/*` alongside the SPA at `/` — the same localhost-only /
 air-gap posture the CLI reports. Binding any routable interface is a deliberate
 opt-in (`--host`) that should be paired with a bearer-token file.
 
-**Auth posture (per the threat model §4(c)).** The API ships
-anonymous-by-default and RBAC-permissive: with no token configured, anything that
-can reach the local API can drive the console. The UI surfaces this honestly in
-two layers — (1) a soft, always-visible `SecurityPostureBanner` that warns
-*"Unsecured deployment"* whenever `auth_configured = false` and points at
-`EVIDENTIA_API_AUTH_TOKEN_FILE` as the fix; and (2) a UI guard that **disables
-the credentialed Run/Push buttons** on the two egress consoles — **Collect**
-and **Integrations** — until an auth token is set (a convenience guard, not a
-server-side control — the API endpoints stay open until an `AuthProvider` is
-configured). Read-only and local-store
+**Auth posture.** Without a token the API lets in its own machine and nobody
+else. The server decides this for every request, so a container that listens on
+every interface still refuses callers from outside it. A local caller is an
+`editor`: it reads and writes, while deletes and the project configuration need
+`admin` (`--loopback-role`). The console shows the state in two layers: (1) a
+soft, always-visible `SecurityPostureBanner` whenever `auth_configured = false`,
+which points at `EVIDENTIA_API_AUTH_TOKEN_FILE`; and (2) a UI guard that
+**disables the credentialed Run/Push buttons** on the two egress consoles,
+**Collect** and **Integrations**, until a token is set (a convenience guard, not
+a server-side control). Read-only and local-store
 consoles stay usable either way; the Settings console shows per-provider LLM
 presence as booleans only and never exposes a key value. Starting the server with
-`--auth-token-file` clears the banner, requires `Authorization: Bearer <token>`
-on every `/api/*` route (liveness probes excepted), and unlocks the credentialed
-buttons; `--security-headers` engages automatically for a non-loopback host.
+`--auth-token-file` clears the banner, enables the credentialed buttons and
+requires `Authorization: Bearer <token>` on every `/api/*` route (liveness probes
+excepted). The console sends no token itself, so a team works behind a proxy that
+signs people in and adds it
+([tested nginx configuration](air-gapped.md#several-people-behind-nginx)).
+`--security-headers` engages automatically for a non-loopback host.
 
 **Gap export (eight formats).** When a gap analysis finishes on Gap Analyze, an
 Export-format control in the results header offers the same eight formats the CLI
@@ -301,11 +305,16 @@ operator walkthroughs for every console live in the
 
 Every collector follows the same enterprise-grade pattern: a typed
 exception hierarchy, a `CollectionContext` threaded through every
-finding, a `CollectionManifest` returned by `collect_v2()` for
-completeness attestation, ECS-structured audit logging, lazy SDK import
-so the package loads without the optional driver installed, and an
-explicit `BLIND_SPOTS` list per adapter. All collectors are
-**read-only** and never mutate the source system.
+finding, a collection manifest returned by `collect_v2()` for
+completeness attestation, ECS-structured audit logging, and lazy SDK
+import so the package loads without the optional driver installed. Most
+collectors also publish an explicit `BLIND_SPOTS` list. The ones without
+are named after the list below.
+
+The collectors only read from the source system, with one exception: the
+PostgreSQL and MySQL collectors create a temporary table to test whether
+their login can write. v0.14 is planned to make that test opt-in (item
+V14-12 of the [v0.14 plan](releases/plans/v0.14-plan.md)).
 
 Two cross-cutting safety properties apply to the whole set:
 
@@ -322,7 +331,7 @@ Two cross-cutting safety properties apply to the whole set:
   environment variables / driver credential chains, never accepted as
   CLI flag values or echoed into logs or request bodies.
 
-There are **15 credentialed collectors**:
+There are **19 credentialed collectors**:
 
 - **AWS** (`[aws]` extra) — Config compliance rules + Security Hub findings + IAM Access Analyzer (5 explicit blind-spot disclosures: KMS grants, S3 ACL/BPA interactions, service-linked roles, unsupported resource types, finding-generation latency). Standard boto3 credential chain.
 - **GitHub** (`[github]` extra) — branch protection + CODEOWNERS + repo visibility + Dependabot alerts (100-page safety cap on pagination). `GITHUB_TOKEN` env var.
@@ -332,8 +341,14 @@ There are **15 credentialed collectors**:
 - **Databricks** (`[databricks]` extra) — PAT inventory + lifecycle (long-lived / never-expires findings); cluster compliance (runtime version + libraries + init scripts) → CM-2 / CM-3 / CM-8 / SI-2; service-principal inventory + active/inactive → AC-2 / AC-2(3) / AC-3; secret-scope inventory (Databricks-backed vs Azure Key Vault-backed) → SC-12 / IA-5. Auth via the `databricks-sdk>=0.30` unified resolver (PAT, OAuth M2M, Azure AD, AWS IAM, `.databrickscfg`). 7 documented blind spots.
 - **Snowflake** (`[snowflake]` extra) — LOGIN_HISTORY (per-user inventory + per-failed-login row over a 90-day window) → AC-7 / AU-2 / AU-3 / IR-4; USERS inventory + MFA enforcement + disabled-account + never-logged-in findings → AC-2 / AC-2(3) / IA-2(1)/(2); GRANTS_TO_USERS inventory + privileged-role grants (ACCOUNTADMIN / SECURITYADMIN / ORGADMIN) → AC-3 / AC-6 / AC-6(7); network-policy inventory + account-level baseline → SC-7 / SC-7(5); masking + row-access-policy inventory per database → AC-3 / AC-3(7) / SC-28; operator-attested key-rotation status → SC-12. Auth via `snowflake-connector-python>=3.10` (key-pair auth preferred for production; Snowflake is deprecating password auth). 7 documented blind spots.
 - **Vanta**, **Drata**, **BitSight**, **SecurityScorecard** — read-only TPRM / security-rating collectors that normalize each vendor's posture into Evidentia's `compliance_status` shape (the same field every collector now populates).
+- **Entra ID and Microsoft 365**: nine capabilities, namely Conditional Access policies, authentication-method registration, sign-ins, activated directory roles, managed devices, retention labels, the DLP configuration from an export, Defender alerts and Defender incidents. Pre-minted Microsoft Graph tokens via `ENTRA_M365_ACCESS_TOKEN` and, for retention labels, `ENTRA_M365_RETENTION_ACCESS_TOKEN`.
+- **Storage retention** (`[retention]` extra for S3): the retention configuration of the S3 buckets, Azure Blob containers or GCS buckets that a request names.
+- **Enterprise retention**: the configuration of selected Google Vault matters and holds, Splunk Enterprise indexes, or Elasticsearch ILM indexes and their policies. An operator-side profile says which source may be read.
+- **Incident clocks**: timestamps of one authorized ServiceNow, Jira Cloud or PagerDuty record and the exact time between them. Legal notification deadlines stay undetermined.
 
-Alongside the 15 collectors, **`evidentia collect ocsf`** ingests
+GitHub and the last four have no `BLIND_SPOTS` list. The results of the last four say what was read, what was not and what stays unassessed, and the [collector guide](wiki/2-guides/run-collectors.md) describes the limits of each of them.
+
+Alongside the 19 collectors, **`evidentia collect ocsf`** ingests
 third-party OCSF Compliance Finding (class 2003) and Detection Finding
 (class 2004) JSON — e.g. from Prowler or AWS Security Hub — and
 **`evidentia collect convert`** re-emits a `SecurityFinding` set into
@@ -365,7 +380,7 @@ network guard described in [§3.7](#37-supply-chain--security-hardening).
 - **Tableau publish** (`[tableau]` extra) — publishes 3 datasets to Tableau Server / Cloud as CSV-based data sources: `evidentia-gaps` (one row per ControlGap), `evidentia-risks` (NIST SP 800-30 shape with AI-provenance fields), and `evidentia-collection-runs` (the CollectionContext audit trail). PAT auth via the `TABLEAU_PAT_NAME` + `TABLEAU_PAT_SECRET` env vars (never accepted as flag values). `tableauserverclient>=0.30` (pure Python). A `.hyper`-extract publish path remains a roadmap enhancement under a separate `[tableau-hyper]` extra (it would require the heavyweight `tableauhyperapi` native binary).
 - **Power BI publish** (`[powerbi]` extra) — pushes the same 3 datasets as Power BI Push Datasets via the REST API + Azure AD service-principal OAuth2 (MSAL Python). Full-refresh semantics by default (clear-then-push), 10,000-row batching per Power BI's documented limit, and schema-declared dataset auto-creation via `ensure_dataset` (idempotent re-runs). Auth: a service principal with `Dataset.ReadWrite.All`; the client secret is read from `POWERBI_CLIENT_SECRET` server-side and never appears in request bodies. `msal>=1.31` driver.
 
-### 3.6 Bundled framework catalogs (97 total, four redistribution tiers)
+### 3.6 Bundled framework catalogs (107 total, four redistribution tiers)
 
 **107 catalogs** verified by the canonical
 `scripts/check_doc_counts.py` gate, which counts every `frameworks:`
@@ -424,16 +439,15 @@ cannot drift from the README's "bundled catalogs" claim without failing CI.
 
 ### 3.7 Supply-chain & security hardening
 
-Evidentia's supply-chain and security story is end-to-end and verifiable
-by anyone, not asserted. The headline is **six independently attestable
-release credentials** on every published artifact:
+Evidentia's supply-chain evidence is public, so anyone can check it without
+asking the project:
 
-1. **PEP 740 attestations** — Sigstore attestations on every wheel + sdist, logged to Rekor and served through PyPI's integrity API. Verify with `pypi-attestations verify pypi`.
-2. **Sigstore / Rekor signing** — keyless OIDC signing of release artifacts; the transparency-log entry is the public, append-only proof.
-3. **SLSA L3 build provenance** — generated in GitHub Actions under an OIDC identity via `actions/attest-build-provenance`, restoring `gh attestation verify` as a working verifier alongside the PyPI path.
-4. **cosign-signed container image** (`ghcr.io/polycentric-labs/evidentia`) — keyless OIDC signing + SLSA L3 build provenance bound to the image digest.
-5. **CycloneDX 1.7 SBOM** — attached to every GitHub Release; `osv-scanner --sbom` runs the published SBOM as a release gate.
-6. **OpenSSF Scorecard** — a scheduled workflow publishing the project's posture to `securityscorecards.dev`.
+1. **PEP 740 attestations**: Sigstore attestations on every wheel + sdist, logged to Rekor and served through PyPI's integrity API. Verify with `pypi-attestations verify pypi`.
+2. **Sigstore / Rekor**: the keyless OIDC signing behind every signature in this list. Each transparency-log entry is public and append-only.
+3. **SLSA build provenance** (Build Level 2): generated in GitHub Actions under an OIDC identity via `actions/attest-build-provenance`. Verify with `gh attestation verify`, alongside the PyPI path.
+4. **cosign-signed container image** (`ghcr.io/polycentric-labs/evidentia`): keyless OIDC signing, plus SLSA build provenance bound to the image digest.
+5. **CycloneDX 1.7 SBOM**: attached to every GitHub Release; `osv-scanner --sbom` runs the published SBOM as a release gate.
+6. **OpenSSF Scorecard**: a scheduled workflow publishes the result, which [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/Polycentric-Labs/evidentia) shows.
 
 The same artifact discipline carries into the product's own evidence
 output: every OSCAL Assessment Results document gets a SHA-256 evidence
@@ -462,12 +476,14 @@ Beyond release attestation, the current security posture includes:
   `/api/collectors` router, and the Tableau integration publish
   endpoint — defense-in-depth that shrinks the SSRF blast radius rather
   than serving as the primary access control.
-- **Honest auth-default disclosure.** The CLI binds the web UI to
-  `127.0.0.1` by default. The threat model documents — plainly — that
-  with no auth token set, the `/api/*` surface is unauthenticated, so an
-  operator who deliberately binds a routable interface must set
-  `--auth-token-file` (or `EVIDENTIA_API_AUTH_TOKEN_FILE`) and can pass
-  `--offline` to enable checks at supported network call sites. Enforce
+- **Closed to the network by default.** The CLI binds the web UI to
+  `127.0.0.1`. With no auth token set, the API refuses every data request
+  that does not come from its own machine, in the container too. An
+  operator who wants to serve other machines sets `--auth-token-file` (or
+  `EVIDENTIA_API_AUTH_TOKEN_FILE`), and can pass
+  `--offline` to enable checks at supported network call sites. The server
+  cannot recognize every proxy or TCP forwarder on its own machine, and the
+  threat model says which ones it misses. Enforce
   network isolation separately and review the threat-model limits.
 - **Air-gap mode.** The `--offline` flag enforces supported call-site
   restrictions. Sigstore declines and directs operators to GPG.
@@ -646,7 +662,7 @@ The OSS GRC tier kept surging through 2025-26. **None of these is a permissively
 
 | Project | Stars / Activity (May 2026) | Shape | License | Evidentia adjacency |
 |---|---|---|---|---|
-| **intuitem/ciso-assistant-community** | **4,119 stars (2026-06-10); daily commits** | Full-platform GRC web app (Django + SvelteKit); 186 framework objects ship in the OSS core; ships TPRM module + a full MCP server (`cli/ca_mcp`) | AGPL-3.0 community core; commercial code now lives in the community repo (`enterprise/` dir; GitHub license shows NOASSERTION) | **Most serious direct OSS competitor.** Zero OSCAL and zero Sigstore/cosign code through v3.17.3 (2026-06-09) — lacks OSCAL emit, Sigstore, SLSA L3. French startup intuitem; well-staffed; Evidentia's window to differentiate is "quarters, not years" |
+| **intuitem/ciso-assistant-community** | **4,119 stars (2026-06-10); daily commits** | Full-platform GRC web app (Django + SvelteKit); 186 framework objects ship in the OSS core; ships TPRM module + a full MCP server (`cli/ca_mcp`) | AGPL-3.0 community core; commercial code now lives in the community repo (`enterprise/` dir; GitHub license shows NOASSERTION) | **Most serious direct OSS competitor.** Zero OSCAL and zero Sigstore/cosign code through v3.17.3 (2026-06-09): it lacks OSCAL emit, Sigstore and SLSA provenance. French startup intuitem; well-staffed; Evidentia's window to differentiate is "quarters, not years" |
 | **oscal-compass/compliance-trestle** (migrated from IBM to the oscal-compass org ~Dec 2023–Jan 2024; OSCAL Compass is a CNCF Sandbox project) | 258 stars (2026-06-10); v4.0.3 | Opinionated CI/CD-driven OSCAL document authoring + workflow engine; OSCAL transformations / governance | Apache-2.0 | Closest Python rival but workflow-first; founding team Anca Sailer / Lou Degenaro / Vikas Agarwal at IBM Research; **complementary** (Evidentia could integrate as upstream OSCAL transformer) |
 | **complytime/complyctl** + **complyscribe** | 31 + 22 | Red Hat–led Go + Python CLI for end-to-end OSCAL compliance workflows | Apache-2.0 | Direct philosophical neighbor; Go-first |
 | **defenseunicorns-labs/lula1** + **defenseunicorns/lula** (Lula 2) | 29 (lula1) | lula1 = the original OSCAL compliance validator, now in maintenance mode (its own README: "not receiving active updates or new features"); Lula 2 = a GitOps compliance webapp (v0.9.5, 2026-02-23) — a different shape | Apache-2.0 | Adjacent vertical; complement |
@@ -760,7 +776,7 @@ Evidentia's existing MCP / CIMD scope-enforcement substrate.
 > collection from cloud APIs, CycloneDX SBOM, Sigstore signing, and
 > conventional commit + semver discipline. It is **honestly behind**
 > on the surviving honest gaps (trust center; AI questionnaire
-> fill; integration breadth — 15 evidence collectors vs
+> fill; integration breadth, with 19 evidence collectors vs
 > Vanta's 375+; auditor partnerships; analyst inclusion; reference
 > customers; formal SOC 2 attestation; IPO/exit longevity
 > narrative — TPRM and the risk-register primitive have since
@@ -848,7 +864,7 @@ have."
 
 - **AI-assisted control mapping** — Vanta AI Agent, SafeBase AI, RegScale all do this. Evidentia at parity, not advantage.
 - **Multi-framework crosswalking** — Hyperproof's Hyperintelligence and Drata's framework engine are mature. Evidentia at 107 catalogs is at parity in coverage; quality of the crosswalk graph needs more validation.
-- **Evidence collection from cloud APIs** — Tier 1 vendors and CSPM tools both do this well. Evidentia's 15 collectors (AWS, GitHub, Okta, Google Workspace, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard) are at parity for the integrations shipped, behind on coverage breadth.
+- **Evidence collection from cloud APIs**: Tier 1 vendors and CSPM tools both do this well. Evidentia's 19 collectors (AWS, GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard) are at parity for the integrations shipped, behind on coverage breadth.
 - **CycloneDX SBOM output** — Industry standard now (Anchore, Chainguard, Snyk). Parity, not ahead.
 - **Sigstore/Rekor signing of releases** — Increasingly table-stakes (Chainguard pioneered, Anchore + others adopting). Parity.
 - **Conventional commits + semver release automation** — Table-stakes in modern OSS. Parity.
@@ -865,7 +881,7 @@ These are the gaps that will get a sales-eng on a Vanta/Drata bake-off to win, a
 |---|---|---|
 | 1 | **No customer-facing trust-center module** (SafeBase / Conveyor / Vanta Trust Center are now table-stakes for B2B SaaS buyers) | v0.8.x candidate — could be a `evidentia trust-center` static-site generator that emits Sigstore-attested trust pages from Evidentia's own evidence |
 | 2 | **No questionnaire-fill AI** (Conveyor's Sue, Drata/SafeBase, Vanta Questionnaire Automation are mature) | Won't ship — explicit positioning choice; Evidentia is library-first, not RFP-fill-first |
-| 3 | **Integration breadth** (Vanta has 375+; Evidentia has 15 collectors today) | Roadmap: Azure, GCP collectors planned; community-pluggable collector pattern is documented |
+| 3 | **Integration breadth** (Vanta has 375+; Evidentia has 19 collectors today) | Roadmap: Azure, GCP collectors planned; community-pluggable collector pattern is documented |
 | 4 | **No formalized auditor partnerships / no in-platform auditor handoff** | v0.8.x candidate — `evidentia oscal export --bundle-for-auditor` workflow + curated partnership list |
 | 5 | **No published Forrester Wave / Gartner Magic Quadrant inclusion** | Realistic only after a commercial sponsor exists; OSS projects don't typically get on these without one |
 | 6 | ~~No third-party risk (TPRM) module~~ — **shipped v0.7.9** (`evidentia tprm`: vendor inventory, concentration risk, CAIQ/SIG questionnaires + BitSight / SecurityScorecard collectors) | Residual gap: TPRM data-source breadth vs dedicated TPRM suites |
@@ -888,13 +904,13 @@ These are the gaps that will get a sales-eng on a Vanta/Drata bake-off to win, a
 
 1. **A maintained Python OSCAL library.** `oscal-pydantic` is 2+ years stale (last push 2024-04-06, 23 stars). Compliance-trestle is opinionated workflow software, not a library. Nothing else fills the `pip install evidentia-core; from evidentia_core import GapAnalyzer` shape.
 
-2. **Bundled multi-framework crosswalk dataset.** NIST publishes 800-53 in OSCAL. CIS publishes Controls v8. ISO 27001 OSCAL ports are fragmented and unofficial. **Nobody bundles 97 frameworks with vetted crosswalks**. Evidentia could publish `evidentia-catalogs` as a separate Apache/CC0 repo and become the *de facto* multi-framework reference dataset, the way `oscal-content` is for NIST 800-53 alone. Includes the niche GovReady-Q left dormant (210 stars; default-branch commits end 2023-06; last push 2024-12).
+2. **Bundled multi-framework crosswalk dataset.** NIST publishes 800-53 in OSCAL. CIS publishes Controls v8. ISO 27001 OSCAL ports are fragmented and unofficial. **Nobody bundles 107 frameworks with vetted crosswalks**. Evidentia could publish `evidentia-catalogs` as a separate Apache/CC0 repo and become the *de facto* multi-framework reference dataset, the way `oscal-content` is for NIST 800-53 alone. Includes the niche GovReady-Q left dormant (210 stars; default-branch commits end 2023-06; last push 2024-12).
 
-3. **Apache-2.0 alternative to AGPL CISO Assistant + Comp AI.** Many enterprises (defense contractors, SaaS vendors who would distribute the code, federal sub-primes) categorically refuse AGPL. There is no other permissively-licensed, library-first, OSCAL-native, multi-framework Python GRC toolkit with a cryptographically-signed evidence chain in active development today — the nearest exception at the platform level is theopenlane/core (Openlane): Apache-2.0, full-stack, Go (zero Python), very active, but its OSCAL support is schema-named fields only (no full OSCAL read/write) and it has no air-gap story. **Sharpened in v0.7.8**: CISO Assistant pulls 4,008 stars + daily commits + dual-license commercial paid SKUs; Comp AI raised a $2.6M pre-seed (announced 2025-08-01, co-led by OSS Capital + Grand Ventures) — the AGPL incumbents are well-staffed and ship daily. Evidentia's Apache 2.0 + Sigstore + SLSA L3 is the differentiable moat against them.
+3. **Apache-2.0 alternative to AGPL CISO Assistant + Comp AI.** Many enterprises (defense contractors, SaaS vendors who would distribute the code, federal sub-primes) categorically refuse AGPL. There is no other permissively-licensed, library-first, OSCAL-native, multi-framework Python GRC toolkit with a cryptographically-signed evidence chain in active development today. The nearest exception at the platform level is theopenlane/core (Openlane): Apache-2.0, full-stack, Go (zero Python), very active, but its OSCAL support is schema-named fields only (no full OSCAL read/write) and it has no air-gap story. **Sharpened in v0.7.8**: CISO Assistant pulls 4,008 stars + daily commits + dual-license commercial paid SKUs; Comp AI raised a $2.6M pre-seed (announced 2025-08-01, co-led by OSS Capital + Grand Ventures). The AGPL incumbents are well-staffed and ship daily. Evidentia's Apache 2.0 + Sigstore + SLSA provenance is the differentiable moat against them.
 
 4. **Standardized bridge from CSPM/IaC scan results → OSCAL Assessment Results.** Prowler/Checkov/Trivy emit JSON. Nobody has canonical mappers to OSCAL `assessment-results` / `observation`. Evidentia's collectors layer is the right shape to fill this. **MITRE/saf** does heterogeneous-scan-to-OHDF — Evidentia could absorb the pattern.
 
-5. **Library-callable evidence chain with cryptographic provenance.** Evidentia's Sigstore/Rekor signing of evidence + CycloneDX SBOM + PEP 740 attestations + cosign container signing + SLSA L3 build provenance make it the only OSS GRC tool that puts supply-chain integrity *on the evidence itself*, not just on the binary distribution. **Cross-stream confirmation**: Stream 2 + Stream 5 both report no commercial GRC vendor stores AI provenance with cryptographic attestation; MAIF (Nov 2025; arXiv 2511.15097) is the closest academic prior art. Evidentia already ships PEP 740 + SLSA L3; extending Sigstore-signing to AI invocations + risk statements (planned v0.8.0) is mostly plumbing.
+5. **Library-callable evidence chain with cryptographic provenance.** Evidentia's Sigstore/Rekor signing of evidence + CycloneDX SBOM + PEP 740 attestations + cosign container signing + SLSA build provenance make it the only OSS GRC tool that puts supply-chain integrity *on the evidence itself*, not just on the binary distribution. **Cross-stream confirmation**: Stream 2 + Stream 5 both report no commercial GRC vendor stores AI provenance with cryptographic attestation; MAIF (Nov 2025; arXiv 2511.15097) is the closest academic prior art. Evidentia already ships PEP 740 + SLSA provenance; extending Sigstore-signing to AI invocations + risk statements (planned v0.8.0) is mostly plumbing.
 
 6. **DFAH-style determinism harness for AI compliance outputs (NEW v0.7.8).** Khatchadourian (arXiv 2601.15322, March 2026) names this exact framework. **No commercial GRC vendor ships it.** Vanta + Drata + Optro + OneTrust + Workiva + ServiceNow + Anecdotes all shipped some form of AI agent + MCP + citation-grounded output between Sept 2025 and April 2026, but **none ship deterministic-replay verification**. PCAOB AS 1105 (2024 amendments) + the Generative AI Spotlight (July 2024 — non-binding staff observations) surface immutable audit trails + human-in-the-loop verification as central concerns for AI-influenced audit information; Evidentia's planned v0.8.0 P0.1 `evidentia eval` CLI is the precise affordance.
 
@@ -995,7 +1011,7 @@ These are the gaps that will get a sales-eng on a Vanta/Drata bake-off to win, a
 > gravity wells; regulatory complexity demanding maintenance; AI hype
 > risk. None is fatal but each shapes positioning choices.
 
-1. **Vanta + Drata + Optro + OneTrust have AI moats from scale.** Hundreds of integrations, customer corpora to fine-tune AI agents, 35+ pre-mapped frameworks. An OSS tool with 15 evidence collectors looks small by comparison. **Mitigation**: lean into OSCAL/sovereign/air-gap/cryptographic-evidence-attestation angles where SaaS can't follow; federate (let users plug Evidentia into existing SaaS GRC via the v0.7.8 Tableau / Power BI publish surfaces); position as the substrate that AI agents validate against (signed evidence, OSCAL artifacts, DFAH replay).
+1. **Vanta + Drata + Optro + OneTrust have AI moats from scale.** Hundreds of integrations, customer corpora to fine-tune AI agents, 35+ pre-mapped frameworks. An OSS tool with 19 evidence collectors looks small by comparison. **Mitigation**: lean into OSCAL/sovereign/air-gap/cryptographic-evidence-attestation angles where SaaS can't follow; federate (let users plug Evidentia into existing SaaS GRC via the v0.7.8 Tableau / Power BI publish surfaces); position as the substrate that AI agents validate against (signed evidence, OSCAL artifacts, DFAH replay).
 
 2. **NEW: AI feature commoditization (Q1 2026 universal launches).** Vanta, Drata, Optro, OneTrust, Hyperproof, Workiva, ServiceNow, Anecdotes all shipped agentic AI + MCP server + citation-grounded LLM output between Sept 2025 and April 2026. **The differentiation is collapsing rapidly** into eval rigor, audit-trail quality, and OSS license posture — not "we have AI." **Mitigation**: accelerate the v0.8.0 DFAH + PRT + MCP + plugin-contract differentiators before they become parity items.
 
@@ -1005,7 +1021,7 @@ These are the gaps that will get a sales-eng on a Vanta/Drata bake-off to win, a
 
 5. **Big-vendor PE consolidation will accelerate.** Hg, Vista, Thoma Bravo, Blackstone, KKR, Silver Lake are all active in GRC M&A. They'll bundle, cross-sell, undercut. OSS competes on different axes (sovereignty, transparency, cost) but loses on inertia and procurement gravity.
 
-6. **NEW: AGPL OSS competitor velocity.** CISO Assistant (intuitem; 4,008 stars; daily commits; well-staffed French startup; 130+ frameworks) + Comp AI ($2.6M pre-seed announced 2025-08-01, co-led by OSS Capital + Grand Ventures; AGPL; 1,620 stars as of 2026-06-10; daily commits; "AI-native" positioning) are well-staffed and ship-velocity-matched. **Mitigation**: Evidentia's permissive Apache 2.0 + Sigstore + SLSA L3 + bundled multi-framework catalogs + cryptographic evidence chain is the differentiable moat against them; the gap won't naturally close because adding cryptographic provenance + OSCAL emit + signed-evidence-bundle surfaces requires substantial rearchitecture.
+6. **NEW: AGPL OSS competitor velocity.** CISO Assistant (intuitem; 4,008 stars; daily commits; well-staffed French startup; 130+ frameworks) + Comp AI ($2.6M pre-seed announced 2025-08-01, co-led by OSS Capital + Grand Ventures; AGPL; 1,620 stars as of 2026-06-10; daily commits; "AI-native" positioning) are well-staffed and ship-velocity-matched. **Mitigation**: Evidentia's permissive Apache 2.0 + Sigstore + SLSA provenance + bundled multi-framework catalogs + cryptographic evidence chain is the differentiable moat against them; the gap won't naturally close because adding cryptographic provenance + OSCAL emit + signed-evidence-bundle surfaces requires substantial rearchitecture.
 
 7. **Regulatory complexity itself.** 19 US state privacy laws (Maryland MODPA new high-water mark 2026-10-01), NIS2's 27 EU member-state transpositions (22 with adopted legislation as of May 2026; France, Ireland, Luxembourg, Netherlands, Spain outstanding; 19 reasoned-opinion infringement actions issued 2025-05-07), India DPDP phasing, EU AI Act tiers, China cross-border, FFIEC CAT sunset (Aug 2025) requiring CRI Profile / CSF migration — keeping catalogs current is a real engineering cost. SaaS vendors have compliance teams; OSS relies on community + maintainer effort. **Mitigation**: bundled-catalog-as-a-product approach (the v0.8.0 P2.2 `evidentia-catalogs` standalone repo split); community contribution channel for Tier-D statutory frameworks (uncopyrightable).
 
@@ -1023,52 +1039,55 @@ These are the gaps that will get a sales-eng on a Vanta/Drata bake-off to win, a
 
 ## 10. Positioning frame — direct enumerated claims
 
-> **Section summary (revised 2026-05-25).** The original "Terraform / dbt
-> of GRC" frame was dropped after triple-validated procurement pressure-
-> test by three independent procurement-style reviewers (GPT-5.5 Fortune
-> 500 procurement officer; Grok-4.20-Multi-Agent federal-SI hostile
-> TPRM; Grok 4.3 heterodox marketing strategist). All three converged
-> on rejection: the metaphor overclaims a multi-vendor consortium
-> status a solo-vendor implementation cannot credibly own, and reads
-> to compliance buyers as developer-jargon. The replacement positioning
-> leads with **direct enumeration of attestable credentials and concrete
-> output formats**, mapped explicitly to NIST SSDF / NIST 800-53 / CISA
-> Secure-by-Design Pledge frameworks. No analogies, no metaphors, no
-> "X of Y" framing until reference customers exist.
+> **Section summary.** Evidentia is described by claims that a reader can
+> check: what each release publishes, the public records about the project
+> and its output formats. The original "Terraform / dbt of GRC" frame was
+> dropped. It claimed the standing of a consortium with many vendors, which
+> a project with one maintainer does not have, and it reads as developer
+> jargon to compliance buyers. No analogies, no metaphors, no "X of Y"
+> framing until reference customers exist.
 
 ### 10.1 Why direct enumeration beats analogy at this stage
 
-- **Reference customers don't yet exist.** The Terraform / dbt / OpenTelemetry / Bazel analogs all WON via reference-customer testimony of pain removed, not via marketing positioning. Metaphor-first positioning without reference customers usually forces a later repositioning when real usage data arrives (Grok 4.3).
-- **Solo-vendor vs multi-vendor consortium mismatch.** OpenTelemetry succeeded as a CNCF-governed multi-vendor consortium; Polycentric Labs LLC is a single-vendor implementation. Claiming the "OpenTelemetry of compliance" frame invites "who certified you?" questions OTel never faced after CNCF graduation.
+- **Reference customers don't yet exist.** The Terraform / dbt / OpenTelemetry / Bazel analogs all WON via reference-customer testimony of pain removed, not via marketing positioning. Metaphor-first positioning without reference customers usually forces a later repositioning when real usage data arrives.
+- **One maintainer is not a consortium.** OpenTelemetry succeeded as a CNCF-governed multi-vendor consortium; Evidentia is one project with one maintainer. Claiming the "OpenTelemetry of compliance" frame invites "who certified you?" questions OTel never faced after CNCF graduation.
 - **Compliance buyers respond to attestable credentials, not metaphors.** The Fortune 500 CISO procurement officer + the federal-SI procurement officer + the 3PAO assessor all evaluate vendors against frameworks (SIG, CAIQ v4, SCF, HITRUST, FedRAMP) — not against analogies to other categories. Direct claims map to questionnaire fields; metaphors don't.
 - **The dev-tools-for-compliance trend is real but already crowded.** Chainguard, Snyk, Anchore, Aikido, Tetragon/Cilium all claim it. Borrowing their frame doesn't differentiate Evidentia from them.
 
 ### 10.2 Direct-claims pull-quote candidates for marketing (no metaphors)
 
-> *"Evidentia produces six attestable supply-chain credentials per release: PEP 740 attestations on every wheel, Sigstore-based signing, SLSA Level 3 build provenance, cosign-signed container images, CycloneDX 1.7 SBOMs, OpenSSF Scorecard 6.5+. OpenSSF Best Practices Silver MET, OSPS Baseline Maturity 2 MET. SOC 2 Type I examination in progress. Polycentric Labs LLC, Virginia."*
+> *"Anyone can check an Evidentia release: PEP 740 attestations on the wheels and source archives, a cosign signature on the container image, SLSA build provenance (Build Level 2) and a CycloneDX 1.7 SBOM. The OpenSSF Scorecard result and the OpenSSF Best Practices Silver badge are public records."*
 
-> *"Gap analysis in five interchange formats: OSCAL Assessment Results (1.2.1), SARIF 2.1.0, OCSF Compliance Finding (class_uid 2003), OCSF Detection Finding (class_uid 2004), CycloneDX 1.6 VEX. One toolkit, five SIEM / GRC platform / supply-chain ingestion paths. 97 bundled framework catalogs."*
+> *"Gap analysis in five interchange formats: OSCAL Assessment Results (1.2.1), SARIF 2.1.0, OCSF Compliance Finding (class_uid 2003), OCSF Detection Finding (class_uid 2004), CycloneDX 1.6 VEX. One toolkit, five SIEM / GRC platform / supply-chain ingestion paths. 107 bundled framework catalogs."*
 
-> *"The puck is moving from PDFs of evidence toward signed JSON streams of evidence. Evidentia is sitting almost exactly where the regulatory and market vectors are converging in the next 12-18 months — and unlike SaaS GRC dashboards, every output artifact is independently verifiable against NIST SP 800-218 SSDF, NIST 800-53 SR/SA controls, and the CISA Secure-by-Design Pledge."*
+> *"The puck is moving from PDFs of evidence toward signed JSON streams of evidence. Evidentia is sitting almost exactly where the regulatory and market vectors are converging in the next 12-18 months. Unlike a SaaS GRC dashboard, a signed Evidentia output can be verified without access to the system that produced it."*
 
 > *"AI is now table-stakes in commercial GRC, not differentiation. The new wedge is evidence quality, traceability, and auditor acceptance. Evidentia's DFAH determinism + faithfulness assurance harness is the first (and only known) OSS GRC-toolkit implementation of the Khatchadourian 2026 framework."*
 
 ### 10.3 The supporting messaging hierarchy (no metaphors)
 
-- **Primary**: *"Open-source (Apache 2.0) Python GRC toolkit by Polycentric Labs LLC (Virginia). 107 bundled framework catalogs. OSCAL 1.2.1-native. Six attestable supply-chain credentials per release (PEP 740 + Sigstore + SLSA L3 + cosign + CycloneDX 1.7 + OpenSSF Scorecard 6.5+) mapped to NIST SSDF + 800-53 + CISA SbD. Air-gap capable. AI-optional."*
-- **Secondary**: *"Five gap-analysis interchange formats: OSCAL AR + SARIF + OCSF Compliance + OCSF Detection + CycloneDX VEX. 13-tool MCP server with CIMD scope + SignedToolOutput envelope. DFAH determinism + PRT policy-reasoning-traces eval rigor (first — and only known — OSS GRC-toolkit implementation of the Khatchadourian / Imperial 2026 academic frameworks)."*
-- **Tertiary** (proof points): *"OpenSSF Best Practices Silver tier MET. OSPS Baseline Maturity 2 MET (~95% conforming, with explicit honest-gap declared for OSPS-AC-04.01/02 + OSPS-QA-07 + OSPS-GV-04 — the three solo-maintainer-structurally-unreachable controls). SOC 2 Type I examination in progress with Polycentric Labs LLC as the service organization, scope locked to development lifecycle + release pipeline + vendor management + internal IT controls. 17+ consecutive PROCEED-CLEAN releases of the v0.7.x → v0.10.x line. 4,900+ tests; mypy strict 0 issues across 292 source files; ruff clean."*
-- **Honest disclaimer** (builds credibility): *"Not a Vanta replacement for SOC-2-only buyers who want a SaaS dashboard + auditor handoff bundled together. Evidentia is the OSS toolkit for security/compliance engineers who want every evidence artifact independently verifiable. OpenSSF Gold tier is structurally unreachable for a solo maintainer (Gold requires ≥2 unassociated significant contributors + bus factor 2+; no documented exception path); this gap is being resolved through the additional governance + segregation-of-duties controls implemented as part of the in-progress SOC 2 Type I program."*
+- **Primary**: *"Open-source (Apache 2.0) Python GRC toolkit. 107 bundled framework catalogs. OSCAL 1.2.1-native. Every release has PyPI attestations, a signed container image, SLSA build provenance and a CycloneDX 1.7 SBOM. Air-gap capable. AI-optional."*
+- **Secondary**: *"Five gap-analysis interchange formats: OSCAL AR + SARIF + OCSF Compliance + OCSF Detection + CycloneDX VEX. 15-tool MCP server with per-client scopes and a SignedToolOutput envelope. DFAH determinism + PRT policy-reasoning-traces eval rigor (the first and only known OSS GRC-toolkit implementation of the Khatchadourian / Imperial 2026 academic frameworks)."*
+- **Tertiary** (proof points): *"OpenSSF Best Practices Silver badge. A published self-assessment against the OSPS Baseline that names its gaps. Tests, type checks and lint on every pull request."*
+- **Honest disclaimer** (builds credibility): *"Not a Vanta replacement for SOC-2-only buyers who want a SaaS dashboard + auditor handoff bundled together. Evidentia is the OSS toolkit for security/compliance engineers who want every evidence artifact independently verifiable. No third party has audited the project. It does not hold the OpenSSF Gold badge, which asks for a second maintainer and for reviews by a second person."*
 
-### 10.4 The acceptance-gate paragraph (procurement-ready, Fortune 500 + federal-SI dual-audience)
+### 10.4 The acceptance-gate paragraph: what a reviewer can check
 
-Recommended single-paragraph language for v1.0 acceptance-gate documentation, vendor-security questionnaire long-form responses, federal-SI subcontract evidence packets, and procurement diligence packages. Triple-validated against GPT-5.5 (Fortune 500 procurement reviewer) + Grok-4.20-Multi-Agent (federal-SI hostile TPRM) + Grok 4.3 (heterodox marketing strategist) 2026-05-25. **Synthesizes the six positive supply-chain attestations, the OpenSSF Silver MET + OSPS-M2 conformance, the SOC 2 Type I in-progress signal, and the honest Gold-structural-ceiling acknowledgment** into one defensible block:
+This paragraph is for vendor questionnaires, procurement files and the [v1.0 acceptance gates](v1.0-transition.md#acceptance-gates-for-v10). One rule governs it: a claim stays only while public evidence proves it. The table below says where to look.
 
-> *Polycentric Labs LLC (Virginia) produces the following six positive supply-chain attestations for all releases: (1) PEP 740 attestations mapped to NIST SP 800-218 PW.4 and RV.2, NIST SP 800-53 SA-10 and SR-5, supporting CISA SbD verifiable builds and transparency goal; (2) Sigstore-based signing mapped to NIST SP 800-218 PW.5, NIST SP 800-53 SA-12 and SR-11, supporting CISA SbD provenance and integrity goal; (3) SLSA Level 3 conformance mapped to NIST SP 800-218 PW.1 and PS.2, NIST SP 800-53 SA-15 and SR-3, supporting CISA SbD secure design and dependency management goal; (4) cosign artifact signing mapped to NIST SP 800-218 PW.6, NIST SP 800-53 SA-10 and SR-4, supporting CISA SbD artifact integrity goal; (5) CycloneDX 1.7 SBOM generation mapped to NIST SP 800-218 RV.1 and PW.7, NIST SP 800-53 SA-11 and SR-6, supporting CISA SbD transparency and vulnerability exchange goal; (6) OpenSSF Scorecard 6.5+ mapped to NIST SP 800-218 PO.3, NIST SP 800-53 SA-8 and SR-1, supporting CISA SbD risk management and measurement goal. OpenSSF Best Practices Silver tier is fully MET. The project conforms to OSPS Baseline Maturity Level 2. A SOC 2 Type I examination is in progress for Polycentric Labs LLC with scope locked to development lifecycle, release pipeline, vendor management, and internal IT controls; observation period started [DATE — fill in when locked with auditor] with no committed report delivery date. The project explicitly acknowledges the OpenSSF Best Practices Gold tier structural ceiling (≥2 unassociated significant contributors + bus factor 2+ criteria at bestpractices.dev/en/criteria/2 — structurally unreachable for a solo maintainer); **this gap will be directly resolved through the additional governance, segregation of duties, and operational controls implemented as part of the SOC 2 Type I program**.*
+> *Every Evidentia release publishes evidence that anyone can check. The wheels and source archives on PyPI carry PEP 740 attestations. The container image is signed with cosign, using keyless Sigstore signing. GitHub build provenance in the SLSA v1 format covers the wheels, the source archives, the SBOM and the image; GitHub documents this kind of attestation as SLSA v1.0 Build Level 2. Each GitHub Release includes a CycloneDX 1.7 SBOM. The project publishes its OpenSSF Scorecard result and holds the OpenSSF Best Practices Silver badge. It does not hold the Gold badge, which asks for a second maintainer and for reviews by a second person. A self-assessment against the OpenSSF OSPS Baseline is in the repository, with its gaps named. No third party has audited the project.*
 
-**Critical framing shift from the prior draft**: the Gold gap is now tied to the **SOC 2 Type I program's own segregation-of-duties machinery** (procurement-acceptable: "we're addressing it through the same audit that produces the SOC 2") rather than to a vague "commercial-tier hiring milestone" (procurement red flag per GPT-5.5: "We will fix the structural control gap after commercial traction" was read as "asking procurement to fund the vendor into having basic operational maturity"). The substitution is the single most material wording change from the 2026-05-24 acceptance-gate draft.
+| Claim | Where to check it |
+|---|---|
+| PEP 740 attestations | PyPI's integrity API: `https://pypi.org/integrity/evidentia/<version>/<file>/provenance` |
+| cosign signature | The registry, next to the image `ghcr.io/polycentric-labs/evidentia`. `cosign verify` checks it, with cosign 3.1.6 or newer and `--new-bundle-format=false`. [verification.md](verification.md) has the full command. |
+| SLSA build provenance | `gh attestation verify <file> --repo Polycentric-Labs/evidentia`. The level comes from [GitHub's documentation](https://docs.github.com/en/actions/concepts/security/artifact-attestations). Level 3 needs a build in an isolated, reusable workflow, which the release does not use. |
+| CycloneDX SBOM | `evidentia-sbom.cdx.json` in each [GitHub Release](https://github.com/Polycentric-Labs/evidentia/releases) |
+| OpenSSF Scorecard | [The public result](https://scorecard.dev/viewer/?uri=github.com/Polycentric-Labs/evidentia) |
+| OpenSSF Best Practices | [The badge record](https://www.bestpractices.dev/projects/12724) |
+| OSPS Baseline self-assessment | [OSPS-CONFORMANCE.md](OSPS-CONFORMANCE.md). A CI job checks that its evidence links resolve. It does not check that a control is met, and the assessment has not been entered on the badge site. |
 
-**Source: triple-validation cross-check 2026-05-25.** GPT-5.5 (procurement reviewer): the additional artifact that moves Evidentia from borderline to approved in Fortune 500 procurement workflows is "a completed SOC 2 Type I report from an independent CPA firm, scoped to the Evidentia commercial service and SDLC." Grok-4.20-MA (federal-SI hostile TPRM): the additional artifacts to clear federal-SI gating are (a) US-incorporated entity (DONE — Polycentric Labs LLC, Virginia), (b) own CMMC L2 self-assessment + SPRS score, (c) accountable legal entity with cyber insurance + flow-down acceptance authority. Grok 4.3 (heterodox marketing): no metaphor, direct claims only.
+These artifacts serve two tasks of the NIST Secure Software Development Framework, SP 800-218: PS.2.1 (make software integrity verification information available to software acquirers) and PS.3.2 (collect, safeguard, maintain and share provenance data for the components of each release). The mapping is the project's own. Do not extend the paragraph to other controls or frameworks without evidence for each one.
 
 ---
 
@@ -1120,7 +1139,7 @@ Recommended single-paragraph language for v1.0 acceptance-gate documentation, ve
 - **Anthropic Computer Use for browser-agent questionnaire completion** — being demoed; not yet GA in GRC products
 - **Multimodal evidence validation** (DSE / MMDocRAG papers) — Optro pre-fills questionnaires from SOC 2 PDFs (document understanding only). Per competitor comparison materials, Delve markets agentic screenshot capture + validation; Screenata ships signed screenshot evidence (OCR + SHA-256 digests + RSA/ECDSA signatures + RFC 3161 timestamps + BYOK, per screenata.com — its Drata/Vanta integrations are vendor-claimed only). **True vision-LLM screenshot validation remains unproven across the vendor field** — still a largely open opportunity.
 - **Determinism-replay for audit defensibility (DFAH)** — DFAH framework defines the problem (Khatchadourian March 2026); **NO commercial GRC vendor ships this**. Evidentia's v0.7.1 GenerationContext (model + temperature + prompt-hash + run-id) is the substrate; planned v0.8.0 `evidentia eval` is the affordance.
-- **Cryptographic provenance for AI invocations** — **NO commercial GRC vendor stores AI provenance with cryptographic attestation**. MAIF (Nov 2025; arXiv 2511.15097) is the closest academic prior art. Evidentia already attests packages via PEP 740 + SLSA L3 since v0.7.1; extending to AI invocations is mostly plumbing.
+- **Cryptographic provenance for AI invocations**: **NO commercial GRC vendor stores AI provenance with cryptographic attestation**. MAIF (Nov 2025; arXiv 2511.15097) is the closest academic prior art. Evidentia already attests packages via PEP 740 + SLSA provenance; extending to AI invocations is mostly plumbing.
 - **Live-attestation Trust Center consumption by buyer agents** — Drata Agentic TPRM does this against SafeBase Trust Centers; Vanta Customer Trust Agent ingests vendor Trust Centers
 - **Insurance pricing tied to AI-governance compliance** (StackAware × Armilla AI)
 - **Frontier model FedRAMP authorization** (verified 2026-06-10): Anthropic Claude Sonnet 4.5 (FedRAMP High via Bedrock GovCloud — the top Claude model on that list); OpenAI ChatGPT Enterprise + API Platform (FedRAMP 20x Moderate, Jan 9 2026; FR2533155773); Azure OpenAI (DoD IL-6 authorized early Feb 2025, announced Apr 2025; also Top Secret); Gemini for Government (Jan 21 2026; FR2604952026); Perplexity Enterprise Pro (FedRAMP 20x Low, Feb 1 2026; FR2604643715). Evidentia's LiteLLM-routed AI works against any of these.
@@ -1207,8 +1226,8 @@ governance references that strengthen the academic posture beyond the
    2601.19138, January 2026) — formalizes autonomous agentic secure
    code review at pre-commit scope; positions Evidentia's
    `/security-review` integration alongside ICSE-quality academic
-   precedent. **Use:** §11 + v1.0 transition narrative as the
-   academic context for agentic-SCR-in-CI.
+   precedent. **Use:** §11 as the academic context for
+   agentic-SCR-in-CI.
 9. **"Reproducible, Explainable, and Effective Evaluations of Agentic
    AI for Software Engineering"** (arXiv 2604.01437, April 2026) — a
    guidelines paper analyzing 18 agentic-AI-evaluation papers and
@@ -1237,8 +1256,7 @@ for completeness):
   taxonomy of such tools will help guide and prioritize their
   development by the research community" — verified 2026-07-19; it
   does not use the phrase "OSS reference implementations");
-  Evidentia's v1.0 transition narrative positions itself as such an
-  implementation (see [v1.0-transition.md](v1.0-transition.md)).
+  Evidentia positions itself as such an implementation.
 
 ### 11.2.B GRC LLM eval-suite scaffolding (v0.9.7 P4)
 
@@ -1247,9 +1265,9 @@ results for OSCAL / NIST 800-53 / SOC 2 datasets** — Evidentia's
 planned eval suite is genuinely first-in-class. v0.9.7 ships
 scaffolding (not the full dataset publish) — see
 [`docs/hf-eval-suite-scaffolding.md`](hf-eval-suite-scaffolding.md)
-for the planned dataset structure + HF Hub publication path. Full
-publish is a v0.9.8 or v1.0 follow-up depending on dataset-curation
-cadence.
+for the planned dataset structure + HF Hub publication path. v0.9.8
+built the files. The step left is the upload, which is not a condition
+for v1.0.
 
 ### 11.3 The 8 ranked OSS contribution opportunities for Evidentia
 
@@ -1335,7 +1353,7 @@ Cross-stream verified searches (Streams 4 + 5; HF MCP `paper_search` + `hub_repo
 | 5 | **Pete Waterman** | FedRAMP Director (GSA) | [fedramp.gov](https://www.fedramp.gov) + MeriTalk | Owns "FedRAMP Cybersecurity Service" 2026 modernization — the federal compliance trajectory Evidentia rides |
 | 6 | **Brian Behlendorf** | Linux Foundation / OpenSSF General Manager | [openssf.org/people/brian-behlendorf](https://openssf.org/people/brian-behlendorf/) | Directs OpenSSF (Sigstore, SLSA, Scorecard, Gemara) — upstream tooling Evidentia integrates |
 | 7 | **Mike Privette** | Return on Security (founder, former CISO) | [returnonsecurity.com](https://www.returnonsecurity.com) | Tracks cybersecurity tooling market weekly; useful for understanding where OSS GRC fits in consolidation narrative |
-| 8 | **Trevor Rosen** | GitHub Artifact Attestations PM | [github.blog](https://github.blog) | Owns the GitHub Artifact Attestations product surface that Evidentia interoperates with via PEP 740 + SLSA L3; closest individual driver of attestation UX in the developer tools market |
+| 8 | **Trevor Rosen** | GitHub Artifact Attestations PM | [github.blog](https://github.blog) | Owns the GitHub Artifact Attestations product surface that Evidentia interoperates with via PEP 740 + SLSA provenance; closest individual driver of attestation UX in the developer tools market |
 | 9 | **AJ Yawn** | "GRC Engineering" movement founder; author *GRC Engineering for AWS* | [ajyawn.com](https://ajyawn.com) + LinkedIn | Coined the framing ("GRC engineering") that Evidentia's compliance-as-code positioning lives inside |
 | 10 | **Cole Grolmus** | Strategy of Security (founder) | [strategyofsecurity.com](https://strategyofsecurity.com) — Substack/blog + podcast | Maps cybersecurity industry structure rigorously; one of the few analysts who would write seriously about an OSS GRC entrant |
 
@@ -1420,12 +1438,15 @@ All 5: shipped content in last 90 days (verified Feb-Apr 2026 activity); cover O
 
 ## 13. The 12-month direction
 
+> **Status on 2026-12-25: a record.** This section is the plan of May 2026 for the
+> v0.7 to v0.9 lines. The current plan is [`ROADMAP.md`](ROADMAP.md).
+>
 > **Section summary.** The roadmap that compounds Evidentia's
 > advantages: ship a determinism harness (no commercial vendor has
 > this), publish the bundled multi-framework crosswalk dataset as a
 > standalone artifact, add canonical scanner-JSON-to-OSCAL mappers,
 > ship an MCP server, pursue OSCAL Foundation membership, harden
-> supply-chain story to SLSA L3, then begin a v0.8.x AI-evidence-
+> supply-chain story with SLSA provenance, then begin a v0.8.x AI-evidence-
 > validation cycle. None of this requires raising capital; all of it
 > compounds the seven existing differentiators.
 
@@ -1433,7 +1454,7 @@ All 5: shipped content in last 90 days (verified Feb-Apr 2026 activity); cover O
 
 **Status check at v0.7.8 ship time (vs. v0.7.0 plan):**
 - ✓ Tightened LiteLLM pin (v0.7.0)
-- ✓ SLSA L3 build provenance via `actions/attest-build-provenance@v2.4.0` (v0.7.3)
+- ✓ SLSA build provenance via `actions/attest-build-provenance@v2.4.0` (v0.7.3)
 - ✓ OpenSSF Scorecard weekly run live (v0.7.2)
 - ✓ Container image publish to `ghcr.io/polycentric-labs/evidentia` with cosign keyless OIDC (v0.7.5)
 - ✓ 5 SQL DB collectors (v0.7.7)
@@ -1464,13 +1485,11 @@ All 5: shipped content in last 90 days (verified Feb-Apr 2026 activity); cover O
 - ⏳ **Vanta + Drata + Vanta-MCP / Drata-MCP integrations** — push test results to their public APIs + consume their MCP servers (positions Evidentia as "the OSS evidence layer that feeds your existing GRC SaaS")
 - ⏳ **Scanner-to-OSCAL adapters**: canonical Prowler-to-OSCAL, Checkov-to-OSCAL, Trivy-to-OSCAL mappers. Slot into the OSCAL Compass + complytime ecosystems. **MITRE/saf** does the heterogeneous-scan-to-OHDF version — Evidentia could absorb the pattern.
 
-### 13.4 v1.0 — production-ready (12-month horizon)
+### 13.4 v1.0
 
-- 5 named reference customers (consultancies, FedRAMP CSPs, defense contractors)
-- Formalized auditor partnerships (or at least a documented `evidentia oscal export --bundle-for-auditor` workflow)
-- WebUI v2 with the v0.8 AI features surfaced
-- SECURITY.md kept current; monthly release cadence
-- Optional commercial sponsor entity for analyst inclusion (Forrester/Gartner) and SOC 2 attestation
+The list that stood here is superseded. v1.0 is scoped and has no date.
+[`ROADMAP.md`](ROADMAP.md) holds its scope, and
+[`v1.0-transition.md`](v1.0-transition.md) holds its acceptance gates.
 
 ### 13.5 Opportunistic / research-grade contributions
 
@@ -1497,10 +1516,10 @@ All 5: shipped content in last 90 days (verified Feb-Apr 2026 activity); cover O
 | 3 | **AI hallucination incident in Evidentia's risk-statement output** | **High** (was Medium; the **Delve scandal (March 2026)** — templated / pre-generated-report fraud per published investigative reporting (an anonymous Substack investigation, corroborated by Y Combinator's removal of Delve ~2026-04-03) — demonstrated fabricated compliance output failing at scale: 493/494 SOC 2 reports byte-identical) | Very high | Ship DFAH-style determinism harness in v0.8 (highest priority post-v0.7.8); cite Magesh/Ho 2025 + Delve scandal in the threat model; emit groundedness-gate refusals rather than confident hallucinations; surface the 5/5 capability mapping onto PCAOB AS 1105 + GenAI Spotlight concerns (Evidentia's own mapping) as proactive defense |
 | 4 | **OSCAL adoption stalls** (e.g., FedRAMP 20x slows; the 2026-07-13 CMMC Phase 2 suspension is the live case) | Low-Medium | Medium | Diversify positioning across multiple tailwinds — CRA 2026-09-11 stands alone, MODPA already effective, the FedRAMP machine-readable mandate on the 2027-11-01 horizon; the CMMC suspension validated the diversification (§8 risk 9 FIRED; positioning re-based 2026-07-18, five days after the memo) |
 | 5 | **Catalog maintenance burden** as 19 US states + 27 EU states + India + China + Australia + UK each evolve | High | Medium | Tier-D statutory framework community contribution channel; partner with OSCAL Foundation for catalog-maintenance shared infra; **the v0.8.0 P2.2 `evidentia-catalogs` standalone repo split** distributes the burden |
-| 6 | **Single-maintainer bus factor** (Allen Byrd as solo maintainer) | High | High | Document everything in `docs/`; prefer in-repo docs over private notes (the pattern is now codified in `~/.claude/CLAUDE.md`); cultivate 2-3 external committers in the first 6 months |
+| 6 | **Single-maintainer bus factor** (Allen Byrd as solo maintainer) | High | High | Document everything in `docs/`; prefer in-repo docs over private notes; cultivate 2-3 external committers in the first 6 months |
 | 7 | **Supply-chain attack on Evidentia's deps** (LiteLLM March 2026 was the canonical; **xz-Utils backdoor + ongoing social-engineering attacks against OSS maintainers per Linux Foundation April 2026** is the broader class) | Medium-High | Very high | Pin minor versions in pyproject.toml + commit `uv.lock`; subscribe to PyPI advisory feeds; Sigstore-verify all dep updates; pre-commit hooks (v0.7.3) run ruff + mypy; threat-model doc (`docs/threat-model.md`) refreshed within 180 days per pre-release-review v4 G5 gate |
 | 8 | **Premature "enterprise-grade" claim** that doesn't survive a real audit | Low | High | Acknowledge the 10 honest gaps publicly; classify each as won't-fix / planned / in-progress; honest framing builds credibility, oversold framing destroys it; cite Delve scandal as cautionary baseline |
-| 9 | **NEW: AGPL OSS competitor velocity** (CISO Assistant 4,008 stars + daily commits + commercial PRO; Comp AI $2.6M pre-seed (OSS Capital + Grand Ventures) + AGPL + 1,620 stars (2026-06-10) + daily commits) | High | Medium-High | Apache 2.0 + Sigstore + SLSA L3 + bundled multi-framework catalogs + cryptographic evidence chain is the differentiable moat; Evidentia must ship v0.8.0 differentiators (DFAH + PRT + MCP + plugin contracts) before AGPL incumbents do |
+| 9 | **NEW: AGPL OSS competitor velocity** (CISO Assistant 4,008 stars + daily commits + commercial PRO; Comp AI $2.6M pre-seed (OSS Capital + Grand Ventures) + AGPL + 1,620 stars (2026-06-10) + daily commits) | High | Medium-High | Apache 2.0 + Sigstore + SLSA provenance + bundled multi-framework catalogs + cryptographic evidence chain is the differentiable moat; Evidentia must ship v0.8.0 differentiators (DFAH + PRT + MCP + plugin contracts) before AGPL incumbents do |
 | 10 | **NEW: License-shift risk across VC-backed OSS-adjacent platforms** (HashiCorp BSL Aug 2023 + Elastic SSPL 2021 precedent; CISO Assistant + Comp AI both AGPL+commercial — either could flip restrictively) | Medium (OpenGRC and Eramba changed licence terms in 2024 and 2025; playbook well-established) | Medium | Apache 2.0 commitment is itself a competitive moat; surface it explicitly in positioning copy ("OSS = no acquisition risk + no license-shift risk; the code outlives any company") |
 | 11 | **NEW: Forrester Wave / Gartner Magic Quadrant exclusion** | High (OSS projects don't typically get inclusion without commercial sponsor) | Medium | Realistic only after a commercial sponsor entity exists; document differentiated positioning in independent venues (NIST CSWP collaboration; JOSS submission for academic citation; OSCAL Foundation membership; OpenSSF Best Practices Badge) |
 
@@ -1668,6 +1687,7 @@ Primary sources newly relied on by the 2026-06-10 refresh corrections
 | 2026-06-10 | Quarterly competitive/market refresh (standalone; no release) | Quarterly competitive/market refresh executed via multi-model fleet + hard-skeptic primary-source verification + 3× adversarial validation (~80 ledger rows; verification ledgers in `.local/labcoat/competitive-refresh-2026-06/`). **Headline corrections applied to this doc**: Credo AI self-host reframe (§5.6.A — official self-hosted, air-gap-capable deployment per docs.selfhost.credo.ai; the "every platform in this tier is SaaS-only" claim narrowed); **Snyk is PRIVATE** (the NASDAQ ticker previously shown in §5.6.A was fabricated; AI Trust Platform launch re-dated to 2025-05-28); **PCAOB framing reworked doc-wide** (the five-capability list is Evidentia's OWN mapping onto concerns observed in the July 2024 GenAI Spotlight — non-binding staff observations — never "PCAOB requires"); **CISO Assistant ships a full MCP server** (`cli/ca_mcp`) — the "only other OSS GRC MCP server" exclusivity claim corrected, 186 framework objects in the OSS core, zero OSCAL/Sigstore through v3.17.3; **Comp AI funding conflation struck** (the $20M Feb-2026 round previously attributed to Comp AI belonged to an unrelated Brazilian AI-HR startup named "Comp"; actual: $2.6M pre-seed, 2025-08-01, co-led by OSS Capital + Grand Ventures; 700+ companies per trycomp.ai); **FedRAMP NTC-0009 supersession** (§8.1 machine-readable row aligned to §11.2.A: 2027-11-01, Class D (High) only, finalized in CR26); CMMC population corrected (~80K need Level 2 of ~220K DIB; 103 C3PAOs + 759 CCAs per Cyber AB, Mar 2026); Vanta's first-to-ship-OSCAL claim narrowed to first-of-Tier-1 (RegScale / Telos / Paramify / C1Secure predate it); SafeBase acquisition pinned to Feb 11 2025; Maryland MODPA effective 2025-10-01; NIS2 at 22/27 adopted (May 2026); frontier-model FedRAMP roster re-verified (the unsupported Claude-Opus-on-Bedrock-GovCloud entry struck — Claude Sonnet 4.5 is the top Claude there); fabricated/misattributed arXiv citations fixed in §11.2.A.1 (one fabricated arXiv ID removed — former item 6; 2604.13767 re-titled to the real paper); DFAH claim re-worded to "first (and only known) OSS GRC-toolkit implementation". **The moat negatives RE-CONFIRMED**: CISO Assistant still ships zero OSCAL emit + zero Sigstore/cosign code; no commercial GRC vendor ships DFAH-style determinism replay; the open-source + air-gap + OSCAL + eval-rigor conjunction-quadrant holds. Scope note: only ledger-adjudicated rows were edited; untouched rows retain their prior verification stamps (no blanket re-stamp of §5). New primary sources recorded in §15.7. |
 | 2026-06-17 | v0.10.11 (skip-by-reuse) | Reviewed for v0.10.11 release on 2026-06-17 under `/pre-release-review` skill v5.2 (scope Q1.4: diff + 1-hop closure; right-sized per G29 — full Steps 3–7 on code surfaces, Step 2 reused). Scope: the **signed-OSCAL Control↔Threat Traceability Matrix** (net-new `models/traceability.py` + `oscal/traceability_exporter.py` profile emitter + `evidentia traceability emit` CLI verb wired to `--sign-with-gpg`/`--sign-with-sigstore`; `oscal/verify.py` generalized to any OSCAL model's back-matter), the **collector guard-before-driver-import** SSRF hardening (4 SQL collectors + zero-driver test refactor + CI no-extras smoke), and **demo/UI** work (FDA-index build mode, demo-gated OSCAL emit/verify console view, MetricCard DOM-nesting fix, vercel.json). All 6 skip-by-reuse criteria PASS: (1) positioning-and-value.md refreshed 2026-06-10 (7 days, well under 90); (2) v0.10.11 is a patch bump (0.10.10 → 0.10.11); (3) no new enterprise-grade-tier claim — the traceability emitter executes the already-roadmapped OSCAL-traceability direction (labcoat-LOCKED 2026-06-17 as a signed OSCAL Profile; same artifact family as `gap analyze --format oscal-ar`), illustrative self-attested example only (full CTID crosswalk ingest deferred to v0.11); the SSRF + demo work is hardening / presentation, not positioning surface; (4) no competitor category-defining feature in the 7 days since the 2026-06-10 quarterly competitive refresh; (5) industry-tailwind dates unchanged (EU AI Act Annex III Dec 2 2027; FedRAMP CR26 Jan 1 2027; RFC-0024 Nov 1 2027); (6) threat-model refreshed today 2026-06-17 (well under the 180-day G5 gate). **0 NEW POSITIONING CLAIMS** carried in. `traceability emit` GUI route deferred to v0.10.12 (logged `exempt` in `cli-gui-parity.yaml`). Side note: OSCAL is at 1.2.2 upstream; Evidentia tracks 1.2.1 — candidate bump for its own cycle. Per-run log: `.local/pre-release-review/runs/2026-06-17T16-37-21Z-v0.10.11.json`. Next full re-sync target: Q1 2027 unchanged. |
 | 2026-07-18 | Post-v0.11.0 targeted CMMC re-base (standalone; no release) | DoD suspended CMMC Phase 2 on 2026-07-13 (DoD CIO memo; 60-day Reform Task Force review, report ~2026-09-11; Phase 1 self-assessments + 800-171 + DFARS 7012 unchanged). Primary-source verified (official DoD release + Inside Defense + Cyber AB statement). Re-based §1 summary + forcing-functions bullet, §2 summary + §2.4 personas, §8 summary + §8.1 table row, §risk 9 (FIRED — mitigation held), §15 risk row 4. Net positioning read: certification-deadline urgency softens; the surviving self-assessment-first regime strengthens the free self-service fit; reform outcome added to the v0.12 fragility watches. |
+| 2026-12-25 | Claims check for the v0.14 cycle (standalone; no release) | §10 and every passage that repeats its claims now say only what public evidence proves. SLSA is stated as build provenance at Build Level 2. Statements without public evidence are gone: a SOC 2 examination, an OSPS maturity level with a percentage, the control mappings beyond two SSDF tasks, and the description of a legal entity. The counts of collectors (19), MCP tools (15) and catalogs (107) are current again. §3.4 names the collectors without a `BLIND_SPOTS` list and the two that write a temporary table. The older rows of this table keep their wording, as a record. |
 
 ---
 

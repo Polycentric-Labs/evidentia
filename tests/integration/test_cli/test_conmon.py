@@ -19,8 +19,8 @@ def _save_artifact(
     collected: datetime,
     slug: str = "pci-dss-11-6-1-weekly",
     source: str = "nessus",
-) -> None:
-    """Save one evidence artifact linked to ``slug`` at ``collected``."""
+) -> Path:
+    """Save one evidence artifact linked to ``slug`` at ``collected`` and return its file."""
     from evidentia_core.evidence_store import save_evidence
     from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 
@@ -35,7 +35,7 @@ def _save_artifact(
             "metadata": {"cadence_slug": slug},
         }
     )
-    save_evidence(artifact, evidence_store_dir=store)
+    return save_evidence(artifact, evidence_store_dir=store)
 
 
 def _normalize(output: str) -> str:
@@ -196,7 +196,7 @@ class TestConmonCheck:
                 "--json",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         body = json.loads(result.output)
         assert len(body["overdue"]) == 1
         assert body["overdue"][0]["slug"] == "nist-800-53-rev5-ca7"
@@ -271,7 +271,7 @@ class TestConmonCheck:
         assert "evidentia.conmon.cycle_due" not in captured_actions
         assert "evidentia.conmon.cycle_overdue" not in captured_actions
 
-    def test_unknown_slug_warned_not_errored(self, runner: CliRunner, tmp_path: Path) -> None:
+    def test_unknown_slug_is_reported_and_not_a_pass(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
         state_file.write_text(
             "totally-not-a-real-slug: 2026-04-01\n",
@@ -289,7 +289,7 @@ class TestConmonCheck:
                 "--json",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 4  # the only cycle in the file was not checked
         body = json.loads(result.output)
         assert "totally-not-a-real-slug" in body["unknown_slugs"]
 
@@ -350,7 +350,7 @@ class TestConmonCheck:
                 "2026-05-08",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         assert "OVERDUE" in result.output
 
     def test_clean_state_message(self, runner: CliRunner, tmp_path: Path) -> None:
@@ -500,7 +500,7 @@ class TestConmonWatchAlertingFlags:
                 # Missing --smtp-sender and --smtp-recipient
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert "--smtp-sender" in _normalize(result.output)
 
     def test_smtp_host_without_password_errors(
@@ -530,7 +530,7 @@ class TestConmonWatchAlertingFlags:
                 "to@example.com",
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 1
         assert "SMTP password" in _normalize(result.output)
 
     def test_webhook_without_secret_errors(
@@ -555,7 +555,7 @@ class TestConmonWatchAlertingFlags:
                 "https://1.1.1.1/in",
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 1
         assert "webhook" in _normalize(result.output).lower()
 
     def test_alerting_without_dedup_file_errors(
@@ -578,7 +578,7 @@ class TestConmonWatchAlertingFlags:
                 # Missing --alert-dedup-file
             ],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert "--alert-dedup-file" in _normalize(result.output)
 
     def test_no_password_value_flag(self, runner: CliRunner) -> None:
@@ -598,7 +598,7 @@ class TestConmonWatchAlertingFlags:
                     "anything",
                 ],
             )
-            assert result.exit_code != 0
+            assert result.exit_code == 2
             assert (
                 "no such option" in result.output.lower()
                 or "unexpected" in result.output.lower()
@@ -629,7 +629,7 @@ class TestConmonHealth:
                 "2026-05-15",
             ],
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 3  # nist-800-53-rev5-ca7 is overdue
         assert "CONMON health" in result.output
         assert "nist-800-53-rev5" in result.output
         assert "fedramp-rev5-mod" in result.output
@@ -733,7 +733,8 @@ class TestConmonSeries:
         )
         assert result.exit_code == 0, result.output
         body = json.loads(result.output)
-        assert set(body.keys()) == {"series", "description"}
+        assert set(body.keys()) == {"series", "description", "unreadable_records", "unreadable_files"}
+        assert (body["unreadable_records"], body["unreadable_files"]) == (0, [])
         assert body["series"]["slug"] == "pci-dss-11-6-1-weekly"
         assert body["series"]["verdict"] == "continuous"
         assert body["series"]["gaps"] == []
@@ -760,7 +761,7 @@ class TestConmonSeries:
                 "2026-06-22",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 3, result.output
         out = _normalize(result.output)
         assert "verdict: gapped" in out
         assert "Observations" in out
@@ -790,7 +791,7 @@ class TestConmonSeries:
                 str(findings_path),
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 3, result.output
         findings = json.loads(findings_path.read_text(encoding="utf-8"))
         assert len(findings) == 1
         assert findings[0]["source_system"] == "evidentia-cadence"
@@ -821,6 +822,41 @@ class TestConmonSeries:
         )
         assert result.exit_code == 0, result.output
         assert json.loads(findings_path.read_text(encoding="utf-8")) == []
+
+    def test_emit_findings_is_not_empty_when_evidence_could_not_be_read(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        store = tmp_path / "evidence"
+        start = datetime(2026, 6, 1, 9, tzinfo=UTC)
+        for i in range(3):
+            _save_artifact(store, start + timedelta(days=7 * i))
+        damaged = _save_artifact(store, start + timedelta(days=3))
+        damaged.write_text("{", encoding="utf-8")
+        findings_path = tmp_path / "findings.json"
+
+        result = runner.invoke(
+            app,
+            [
+                "conmon",
+                "series",
+                "pci-dss-11-6-1-weekly",
+                "--evidence-store",
+                str(store),
+                "--since",
+                "2026-06-01",
+                "--until",
+                "2026-06-15",
+                "--emit-findings",
+                str(findings_path),
+            ],
+        )
+        assert result.exit_code == 4, result.output
+        (finding,) = json.loads(findings_path.read_text(encoding="utf-8"))
+        assert finding["compliance_status"] == "unknown"
+        assert finding["severity"] == "low"
+        assert finding["source_finding_id"] == "pci-dss-11-6-1-weekly:2026-06-01:2026-06-15"
+        assert "could not be read" in finding["title"]
+        assert f"{damaged.parent.name}/v1.json" in finding["description"]
 
     def test_unknown_slug_exits_2(self, runner: CliRunner, tmp_path: Path) -> None:
         (tmp_path / "evidence").mkdir()
@@ -881,7 +917,7 @@ class TestConmonSeries:
                 "--json",
             ],
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 4, result.output  # the store is empty
         body = json.loads(result.output)
         assert body["series"]["window_start"].startswith("2026-06-01")
         assert body["series"]["window_end"] >= body["series"]["window_start"]
@@ -1337,3 +1373,42 @@ requirements:
         code, output, _ = self._emit(runner, tmp_path, bad)
         assert code == 2
         assert "unknown FRR" in output
+
+    def test_a_rule_that_an_earlier_catalog_had_is_kept_with_a_warning(self, runner: CliRunner, tmp_path: Path) -> None:
+        """v0.12 accepted FRC-CSX-MOT, and FedRAMP removed the rule afterwards."""
+        status = (
+            VALID_KSI_STATUS
+            + """\
+requirements:
+  FRC-CSX-MOT:
+    implementation: ["Metrics are published every month."]
+"""
+        )
+        code, output, doc = self._emit(runner, tmp_path, status)
+        assert code == 0, output
+        [item] = doc["fedRampRequirements"]
+        assert item["frrID"] == "FRC-CSX-MOT"
+        assert item["frrImplementation"] == ["Metrics are published every month."]
+        text = _normalize(output)
+        warning = text[text.index("Warning:") : text.index("Wrote SDR")]
+        assert "FRC-CSX-MOT" in warning
+        assert "FRR coverage: 0/" in text
+
+    def test_the_warning_about_a_removed_rule_shows_the_whole_path(self, runner: CliRunner, tmp_path: Path) -> None:
+        """Rich would take a part of this folder name for markup and leave it out."""
+        folder = tmp_path / "ksi[draft]"
+        folder.mkdir()
+        status = VALID_KSI_STATUS + 'requirements:\n  FRC-CSX-MOT:\n    implementation: ["Published every month."]\n'
+        code, output, _ = self._emit(runner, folder, status)
+        assert code == 0, output
+        text = "".join(output.split())
+        assert "ksi[draft]" in text[text.index("Warning:") : text.index("WroteSDR")]
+
+    def test_a_former_cadence_slug_still_names_the_cycle(self, runner: CliRunner, tmp_path: Path) -> None:
+        """v0.11 knew the model-risk cadence as occ-2026-13a-model-risk."""
+        status = VALID_KSI_STATUS.replace("nist-800-53-rev5-ca7", "occ-2026-13a-model-risk")
+        with pytest.warns(DeprecationWarning, match="occ-2026-13a-model-risk"):
+            code, output, doc = self._emit(runner, tmp_path, status)
+        assert code == 0, output
+        [entry] = doc["keySecurityIndicators"]
+        assert "(CONMON cadence `occ-2026-13-model-risk`)" in entry["ksiImplementation"][1]
