@@ -177,6 +177,12 @@ jobs:
 
       - name: Run tests (with coverage on Linux)
         if: matrix.os == 'ubuntu-latest'
+        env:
+          # From Python 3.14 on, coverage uses sys.monitoring by default. On
+          # 3.12 it has to be asked for. Without it, that leg took up to twice
+          # as long as the others, and every merge waited for it. This works
+          # only while `branch` is false in pyproject.toml.
+          COVERAGE_CORE: sysmon
         run: uv run --locked pytest tests/ -q --cov --cov-report=xml --cov-report=term
 
       - name: Run tests (no coverage on non-Linux)
