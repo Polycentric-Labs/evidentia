@@ -560,6 +560,13 @@ structurally dead trigger events and automatic triggers that have never
 produced a run (`scripts/check_workflow_liveness.py`), and the same strict CI
 check that guards tool availability validates install-spec extras against the
 package manifests.
+The 2026 Q4 sweep found the same fault twice more, in jobs that did run. The
+weekly mutation run crashed while it loaded its settings, and `|| true` turned
+the crash into a pass. The weekly scan of the published image left out every
+package of the operating system after the base image had changed its name in
+`/etc/os-release`, and reported no advisories. So a scheduled check also **says
+how much it examined and fails when that is nothing**, and a sweep reads that
+number and not only the result.
 
 **10. An open-ended version bound let the resolver explore an impossible
 world.** The project declared its Python floor with no upper bound, while a

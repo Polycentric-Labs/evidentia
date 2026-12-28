@@ -3907,8 +3907,30 @@ remains.
 
 Each signed tool result costs one Fulcio issuance and one public Rekor entry,
 so the signing identity, the time and the SHA-256 of the output become public.
-A long-running server keeps the identity token it started with; once it
-expires, results arrive unsigned with `signature=None` (v0.13.1 item).
+Until v0.13.3 a long-running server kept the identity token it started with, and
+results arrived unsigned with `signature=None` once that expired. Since v0.14.0
+the signer gets a new token from the environment. A token passed as
+`identity_token=` is never replaced. Each answer says whether it is signed, in
+the metadata key `evidentia/signature-status`.
+
+## v0.14.0 attack-surface delta (PRE-TAG 2026-12-28)
+
+This release adds no parser and no new kind of outgoing connection. It narrows the boundaries that
+v0.13.0 left open, and the text above describes them as they are now. This table says where.
+
+| Boundary | Up to v0.13.3 | Since v0.14.0 | Section |
+|---|---|---|---|
+| Who may call the API | everybody who reaches the port | callers with a token; local ones by their role | [Serve posture](#serve-posture-who-gets-in-t3) |
+| The host in a request | any public host gets the server's credential | hosts of the vendor and of the operator's list | [The host in a request](#the-host-in-a-request-v0140) |
+| The name of a model | can hold an address | a plain name | [The host in a request](#the-host-in-a-request-v0140) |
+| Commands | 13 of them ask the role policy | each one does | [Authorization](#authorization-on-the-rest-surface-decision-d8) |
+| Outcome of an operation | no event after most failures | one event for each outcome | [Authorization](#authorization-on-the-rest-surface-decision-d8) |
+| The token in a browser | cannot be sent | in the memory of the page, no inline scripts | [The token in a browser](#the-token-in-a-browser) |
+
+New input to trust: `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`, `EVIDENTIA_COLLECTOR_KEY_DIR`,
+`EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`, `EVIDENTIA_TRUSTED_PROXIES`, `EVIDENTIA_API_CONFIG_FILE`
+and `EVIDENTIA_EVIDENCE_STORE_MODE`. All six come from the environment of the server, so whoever can
+set them already controls it.
 
 ---
 

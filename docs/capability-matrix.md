@@ -1,4 +1,4 @@
-# Evidentia capability matrix (v0.7.0 baseline · re-validated through v0.13.0)
+# Evidentia capability matrix (v0.7.0 baseline · re-validated through v0.14.0)
 
 > Step-4 deliverable from the v0.7.0 comprehensive review (2026-04-25).
 > Functional + code-review + adversarial smoke testing of every public
@@ -19,6 +19,40 @@
 > bar), [positioning-and-value.md](positioning-and-value.md) (where this
 > sits in the market), [testing-playbook.md](testing-playbook.md) (the
 > operational test loop).
+
+---
+
+## Re-validation snapshot 2026-12-28 (v0.14.0 PRE-TAG): secure defaults and honest results
+
+v0.14.0 adds no catalog, collector or emitter. It changes what the existing surfaces do by default and
+what they say when they do not know something. Unchanged subsystems are REUSED from the v0.13.0 matrix
+below; this snapshot covers the difference.
+
+### Surface delta: changed or new in v0.14.0
+
+| # | Surface | Kind | Verification |
+|---|---|---|---|
+| 1 | Who may call the API: a token for every caller from another machine, `--loopback-role` for local ones | API/CLI/container | installed package and image tested from inside and outside (`check_container_access.py`) |
+| 2 | Sign-in of the console, a content security policy without inline scripts, views of partial and unverified answers | UI | 25 browser tests against the real server with a real token file |
+| 3 | A role for every command (`evidentia_core.operations`), exit code 77 for a refusal | CLI | the table is compared with the command tree and the routes; a command without a row needs `admin` |
+| 4 | An audit event for the outcome of each operation, also after a failure or a refusal; the caller is named | CLI/API | table-driven tests over every row; the log of a real server process |
+| 5 | The run record of a collection, exit code 4, `--allow-incomplete`, the statement in the OSCAL Assessment Result | CLI/API/OSCAL | every collector has a record; `oscal verify` computes the statement again |
+| 6 | One meaning per exit code ([exit-codes.md](exit-codes.md)) | CLI | a test per code and command that scripts branch on |
+| 7 | Allowed hosts, key folder, AWS profiles and trusted proxies ([threat model](threat-model.md#the-host-in-a-request-v0140)) | API | route tests with made-up tokens; the address is checked before a credential is looked up |
+| 8 | Alerts per channel, checked at each delivery | Daemon | redirect, second name resolution, offline mode, one failed channel out of two |
+| 9 | One set of rules for POA&M changes; a lock per store from the read to the write | CLI/API | brute-force comparison of milestone changes; eight processes with 80 changes to one item |
+| 10 | Rights of a SQL login read from the catalog, without a write | Collector | PostgreSQL, MySQL and MariaDB servers; "not determined" is an incomplete run |
+| 11 | Status words of OSCAL and CISO Assistant, inventory entries that claim the same control | Core | the order of the entries does not change the report |
+| 12 | Stores of 0.11.2, 0.12.1 and 0.13.3 as fixtures; files of a later version refused by name | Core | loaded, updated in a copy and listed in the test suite |
+| 13 | The gap analysis action installs its own release and compares with the base commit | Action | runs on a clean runner in CI |
+| 14 | Release candidates; `evidentia-acceptance-kit.py` on the release page | Release | rehearsed locally; the kit runs on the packages of each pull request |
+| 15 | Python 3.15 | Platform | the whole suite runs on it |
+
+### Parity baseline (G27 cross-surface walk)
+
+`check_parity` is green on all 5 checks: **116 full / 0 api-only / 0 cli-only / 13 exempt = 100.0% GUI
+coverage**. The API has 142 operations on 122 paths, the command line 33 groups with 129 commands, and
+the MCP server 15 tools.
 
 ---
 

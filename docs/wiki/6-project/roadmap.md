@@ -3,7 +3,7 @@
 
 # Evidentia roadmap
 
-**Last updated: 2026-12-25; the v0.14 cycle is open (current release v0.13.3).**
+**Last updated: 2026-12-28; the v0.14 cycle is open and in its release candidate (current release v0.13.3).**
 
 > **Engineering practices**, how Evidentia is built, tested, and shipped (the
 > PR-flow + merge-queue gate, atomic releases, supply-chain integrity, and the
