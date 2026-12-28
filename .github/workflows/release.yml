@@ -565,9 +565,17 @@ jobs:
           docker save evidentia:rc | gzip > evidentia-image.tar.gz
           echo "Saved image: $(du -h evidentia-image.tar.gz | cut -f1)"
 
+      # The file that an operator runs on the published release (docs/acceptance-kit.md),
+      # under a name that says where it comes from.
+      - name: Prepare the acceptance kit
+        run: |
+          cp scripts/acceptance_kit.py evidentia-acceptance-kit.py
+          sha256sum evidentia-acceptance-kit.py > evidentia-acceptance-kit.py.sha256
+
       # release-dist: wheels + sdists (dist/) at the same layout publish-pypi's
-      # provenance + publish steps expect, plus the SBOM and the image requirements
-      # at the root. download with path:. in the publish jobs restores all of it.
+      # provenance + publish steps expect, plus the SBOM, the image requirements and
+      # the acceptance kit at the root. download with path:. in the publish jobs
+      # restores all of it.
       - name: Upload release-dist (wheels + sdists + SBOM + image requirements)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -580,6 +588,8 @@ jobs:
             dist/
             evidentia-sbom.cdx.json
             evidentia-container-requirements.txt
+            evidentia-acceptance-kit.py
+            evidentia-acceptance-kit.py.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -643,9 +653,9 @@ jobs:
           ls -la dist/
           uvx --from twine==7.0.0 twine check dist/*
 
-      # SLSA build provenance over the wheels + sdists + SBOM. The subject
-      # files were downloaded above into the same layout the previous single-job
-      # design produced (dist/ subdir + root-level SBOM).
+      # SLSA build provenance over the wheels + sdists + SBOM + acceptance kit. The
+      # subject files were downloaded above into the same layout the previous
+      # single-job design produced (dist/ subdir + root-level SBOM).
       - name: Generate SLSA build provenance attestation
         id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
@@ -654,6 +664,7 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             evidentia-sbom.cdx.json
+            evidentia-acceptance-kit.py
 
       # Hand the provenance bundle to publish-container (which creates the
       # Release) under a stable, recognizable filename.
@@ -880,6 +891,13 @@ jobs:
 
           See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
           for every recipe and what its output means.
+
+          ### Acceptance kit
+
+          `evidentia-acceptance-kit.py` installs this release in an environment of its own, runs it
+          and writes a report that you can hand back.
+          [docs/acceptance-kit.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/acceptance-kit.md)
+          says how to use it and how to read the report.
           STANZA
           # Any other release got no :latest tag above, so its page does not list one.
           if [ "${LATEST}" != "true" ]; then
@@ -938,6 +956,8 @@ jobs:
             evidentia-sbom.cdx.json
             evidentia.intoto.jsonl
             evidentia-container-requirements.txt
+            evidentia-acceptance-kit.py
+            evidentia-acceptance-kit.py.sha256
           fail_on_unmatched_files: false
 
       # Not with the action above: it publishes a pre-release first and uploads the
@@ -958,4 +978,6 @@ jobs:
             --notes-file release-body.md \
             evidentia-sbom.cdx.json \
             evidentia.intoto.jsonl \
-            evidentia-container-requirements.txt
+            evidentia-container-requirements.txt \
+            evidentia-acceptance-kit.py \
+            evidentia-acceptance-kit.py.sha256

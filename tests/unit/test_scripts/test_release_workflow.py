@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
 import shutil
@@ -21,6 +22,7 @@ CANONICAL = "Polycentric-Labs/evidentia"
 IMAGE = "ghcr.io/polycentric-labs/evidentia"
 DIGEST = "sha256:" + "ab" * 32
 REQUIREMENTS_ASSET = "evidentia-container-requirements.txt"
+KIT_ASSETS = ["evidentia-acceptance-kit.py", "evidentia-acceptance-kit.py.sha256"]
 BUILD_BACKEND = ".github/workflows/requirements/release-build.txt"
 
 
@@ -383,5 +385,31 @@ def test_both_kinds_of_release_carry_the_same_files(tmp_path: Path) -> None:
     final = release_steps()["false"]["with"]
     assert final["body_path"] == "release-body.md"
     files = final["files"].split()
-    assert files == ["evidentia-sbom.cdx.json", "evidentia.intoto.jsonl", REQUIREMENTS_ASSET]
-    assert create_candidate(tmp_path)[-3:] == files
+    assert files == ["evidentia-sbom.cdx.json", "evidentia.intoto.jsonl", REQUIREMENTS_ASSET, *KIT_ASSETS]
+    assert create_candidate(tmp_path)[-5:] == files
+
+
+def test_the_acceptance_kit_of_the_tag_reaches_the_release(tmp_path: Path) -> None:
+    script = tmp_path / "work/scripts/acceptance_kit.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes(b"print('the kit')\n")
+    outcome = run_step(tmp_path, RELEASE, "build", "Prepare the acceptance kit")
+    assert outcome.returncode == 0, outcome.log
+    kit, checksum = (tmp_path / "work" / name for name in KIT_ASSETS)
+    assert kit.read_bytes() == script.read_bytes()
+    # Git Bash marks a binary file with an asterisk.
+    assert checksum.read_text(encoding="utf-8").replace("*", "").split() == [
+        hashlib.sha256(script.read_bytes()).hexdigest(),
+        KIT_ASSETS[0],
+    ]
+    carried = find_step(RELEASE, "build", "Upload release-dist")["with"]["path"].split()
+    assert set(KIT_ASSETS) < set(carried)
+    attested = find_step(RELEASE, "publish-pypi", "Generate SLSA")["with"]["subject-path"].split()
+    assert KIT_ASSETS[0] in attested
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_the_page_points_to_the_guide_of_the_kit(tmp_path: Path, version: str) -> None:
+    body = release_body(tmp_path, version)
+    assert f"`{KIT_ASSETS[0]}`" in body
+    assert f"/blob/v{version}/docs/acceptance-kit.md)" in body

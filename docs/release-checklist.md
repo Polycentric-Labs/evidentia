@@ -968,7 +968,7 @@ A tag `vX.Y.ZrcN` goes through the same jobs, checks and approvals as `vX.Y.Z`. 
 |---|---|---|
 | Image tags | `:vX.Y.Z`, and `:latest` unless a newer release is out | `:vX.Y.ZrcN` only |
 | GitHub Release | the latest one, unless a newer release is out | marked as a pre-release; the first lines say what it is and how to install it |
-| `post-publish-smoke.yml` | installs the packages and runs the image | the same, and checks that the final release is still the current one |
+| `post-publish-smoke.yml` | installs the packages, runs the image, and runs the [acceptance kit](acceptance-kit.md) on both | the same, and checks that the final release is still the current one |
 | `post-publish-rescan.yml`, every week | scans the latest one | scans the newest one while it is newer than the final release |
 | `verify-recipes.yml`, every week | checks the latest one | checks one only when a dispatch names it |
 | `container-build.yml` | builds the latest one | never builds one |

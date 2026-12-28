@@ -17,7 +17,8 @@
 # one the first job says so and the others are skipped. After a tag push the
 # workflow waits for the packages/image to propagate, then installs the packages
 # with pip and with uv into clean environments, checks the version of every one,
-# and runs `evidentia version` there and in the image. For a release candidate it
+# and runs `evidentia version` there and in the image. Then it runs the acceptance
+# kit of the release on the packages and on the image. For a release candidate it
 # also checks that the latest final release is still the current one everywhere.
 # On failure it goes red so a maintainer is notified.
 # Auto-yank is intentionally NOT automated: yank-vs-hotfix is a human
@@ -36,7 +37,8 @@ name: post-publish smoke
 # with justification: this workflow checks out NO code, every job waits for
 # `resolve`, which gates on conclusion=='success' + a push + a head_branch that
 # is exactly a release tag, and head_branch is consumed exclusively via env vars
-# (no template injection into run:).
+# (no template injection into run:). The acceptance kit is a file of the Release,
+# and it runs only after its checksum and its attestation are verified.
 on: # zizmor: ignore[dangerous-triggers]
   workflow_run:
     workflows: [release]
@@ -218,6 +220,75 @@ jobs:
           echo "$OUT"
           grep -Fxq "Evidentia v${VERSION}" <<< "$OUT" \
             || { echo "::error::container 'evidentia version' did not report ${VERSION}"; exit 1; }
+
+  # What an operator does with a release: take the acceptance kit from its page and run it
+  # on what is live. The report of a red run is among the artifacts, and docs/acceptance-kit.md
+  # says how to read it.
+  acceptance-kit:
+    name: Acceptance kit (${{ matrix.target }}, ${{ matrix.os }})
+    needs: [resolve, pypi-install-smoke, container-smoke]
+    if: ${{ needs.resolve.outputs.version != '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [packages, image]
+        os: [ubuntu-latest, windows-latest]
+        exclude:
+          # Docker on the Windows runners has Windows containers only.
+          - target: image
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Get the kit from the Release page
+        id: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A dispatch can name a release from before the kit.
+          before_the_kit='^0\.([0-9]|1[0-3])\.'
+          if [[ "$VERSION" =~ $before_the_kit ]]; then
+            echo "::notice::Release v${VERSION} has no acceptance kit. The first one with a kit is v0.14.0."
+            exit 0
+          fi
+          kit=evidentia-acceptance-kit.py
+          for file in "$kit" "$kit.sha256"; do
+            curl --fail --silent --show-error --location --retry 5 --output "$file" \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${file}"
+          done
+          sha256sum --check --strict "$kit.sha256"
+          gh attestation verify "$kit" -R "$GITHUB_REPOSITORY"
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run the kit
+        if: ${{ steps.kit.outputs.present == 'true' }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            packages) what=(--install "$VERSION") ;;
+            image) what=(--image "ghcr.io/polycentric-labs/evidentia:v${VERSION}") ;;
+          esac
+          python evidentia-acceptance-kit.py "${what[@]}" --report-dir acceptance-report
+
+      - name: Upload the report
+        if: ${{ always() && steps.kit.outputs.present == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: acceptance-report-${{ matrix.target }}-${{ matrix.os }}
+          path: acceptance-report
+          if-no-files-found: error
 
   # After the install smoke, because a plain install proves something only once the
   # candidate is on PyPI. A red install smoke does not skip this job.

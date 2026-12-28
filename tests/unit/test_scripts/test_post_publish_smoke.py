@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -62,6 +63,7 @@ def test_each_job_waits_for_the_version_that_it_tests() -> None:
     assert {name: job["if"] for name, job in jobs.items() if name != "resolve"} == {
         "pypi-install-smoke": "${{ needs.resolve.outputs.version != '' }}",
         "container-smoke": "${{ needs.resolve.outputs.version != '' }}",
+        "acceptance-kit": "${{ needs.resolve.outputs.version != '' }}",
         "candidate-stays-apart": "${{ !cancelled() && needs.resolve.outputs.prerelease == 'true' }}",
     }
 
@@ -231,6 +233,71 @@ def test_an_image_with_a_similar_version_fails(tmp_path: Path, version: str, rep
     outcome = run_the_image(tmp_path, version, reported)
     assert outcome.returncode != 0
     assert "::error::" in outcome.log
+
+
+KIT = "evidentia-acceptance-kit.py"
+
+
+def get_the_kit(root: Path, version: str, *, content: str = "the kit", curl: str = "", gh: str = ":") -> Outcome:
+    """Download the kit from a Release page whose checksum file belongs to the text "the kit"."""
+    digest = hashlib.sha256(b"the kit\n").hexdigest()
+    page = f"""
+        while [ "$1" != "--output" ]; do shift; done
+        case "$3" in
+          *.sha256) echo "{digest}  {KIT}" > "$2" ;;
+          *) echo "{content}" > "$2" ;;
+        esac
+    """
+    given = {"needs.resolve.outputs.version": version, "github.token": "a-token"}
+    runner = {"GITHUB_REPOSITORY": "Polycentric-Labs/evidentia"}
+    tools = {"curl": curl or page, "gh": gh}
+    return run_step(root, SMOKE, "acceptance-kit", "Get the kit", given=given, runner=runner, tools=tools)
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1", "0.14.3", "0.20.0", "1.0.0"])
+def test_the_kit_comes_from_the_page_of_the_release(tmp_path: Path, version: str) -> None:
+    outcome = get_the_kit(tmp_path, version)
+    assert outcome.returncode == 0, outcome.log
+    page = f"https://github.com/Polycentric-Labs/evidentia/releases/download/v{version}"
+    assert [call[-1] for call in outcome.calls_of("curl")] == [f"{page}/{KIT}", f"{page}/{KIT}.sha256"]
+    assert outcome.calls_of("gh") == [["attestation", "verify", KIT, "-R", "Polycentric-Labs/evidentia"]]
+    assert outcome.outputs == {"present": "true"}
+
+
+@pytest.mark.parametrize("version", ["0.7.16", "0.9.1", "0.10.5", "0.13.3"])
+def test_a_release_from_before_the_kit_has_nothing_to_run(tmp_path: Path, version: str) -> None:
+    outcome = get_the_kit(tmp_path, version)
+    assert outcome.returncode == 0, outcome.log
+    assert "::notice::" in outcome.log
+    assert outcome.calls_of("curl") == []
+    assert outcome.outputs == {}
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        {"content": "another file"},
+        {"curl": "echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22"},
+        {"gh": "echo 'no attestations found' >&2; exit 1"},
+    ],
+    ids=["damaged", "not on the page", "not from the release workflow"],
+)
+def test_a_kit_that_is_not_the_one_of_the_release_fails(tmp_path: Path, fault: dict[str, str]) -> None:
+    outcome = get_the_kit(tmp_path, "0.14.0", **fault)
+    assert outcome.returncode != 0
+    assert outcome.outputs == {}
+
+
+@pytest.mark.parametrize(
+    ("target", "what"),
+    [("packages", ["--install", "0.14.0rc1"]), ("image", ["--image", f"{IMAGE}:v0.14.0rc1"])],
+)
+def test_the_answer_of_the_kit_is_the_answer_of_the_job(tmp_path: Path, target: str, what: list[str]) -> None:
+    given = {"needs.resolve.outputs.version": "0.14.0rc1", "matrix.target": target}
+    outcome = run_step(tmp_path, SMOKE, "acceptance-kit", "Run the kit", given=given, tools={"python": "exit 3"})
+    assert outcome.returncode == 3
+    assert outcome.calls_of("python") == [[KIT, *what, "--report-dir", "acceptance-report"]]
+    assert target in workflow(SMOKE)["jobs"]["acceptance-kit"]["strategy"]["matrix"]["target"]
 
 
 AFTER_A_GOOD_CANDIDATE = {

@@ -14,6 +14,9 @@ All four can be verified by consumers using standard open-source tooling.
 This doc covers the recipes. The last section covers something else: the
 OSCAL documents that Evidentia signs for you.
 
+The recipes show where a release comes from. To see whether it also works on
+your computer, run the [acceptance kit](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/acceptance-kit.md).
+
 ## Verifying PEP 740 attestations on PyPI wheels
 
 **Bash / Linux / macOS**

@@ -190,6 +190,20 @@
       "Install docs toolchain",
       "Build site (strict)"
     ],
+    "acceptance kit (wheels of this tree, ubuntu-latest)": [
+      "Checkout",
+      "Install uv",
+      "Set up Python",
+      "Build the wheels",
+      "Run the kit against the wheels"
+    ],
+    "acceptance kit (wheels of this tree, windows-latest)": [
+      "Checkout",
+      "Install uv",
+      "Set up Python",
+      "Build the wheels",
+      "Run the kit against the wheels"
+    ],
     "Build + smoke test": [
       "Checkout",
       "Determine whether container-relevant paths changed"
@@ -591,6 +605,48 @@
         "Set up uv",
         "Install docs toolchain",
         "Build site (strict)"
+      ]
+    },
+    {
+      "context": "acceptance kit (wheels of this tree, ubuntu-latest)",
+      "integration_id": 15368,
+      "workflow": ".github/workflows/consistency.yml",
+      "job_id": "acceptance-kit",
+      "paths": null,
+      "steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ],
+      "mandatory_steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ]
+    },
+    {
+      "context": "acceptance kit (wheels of this tree, windows-latest)",
+      "integration_id": 15368,
+      "workflow": ".github/workflows/consistency.yml",
+      "job_id": "acceptance-kit",
+      "paths": null,
+      "steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ],
+      "mandatory_steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
       ]
     },
     {
@@ -1335,7 +1391,7 @@
     ".github/workflows/cflite-pr.yml": "2b1c4503bbfcc6b30bd261fb0a42652cd7a08dea87a35adf9bc12df123472486",
     ".github/workflows/codeql.yml": "9fd1624f1db061d34a0ce9a13579a1c9cafb5f8b64463a72d66df44e3513ed38",
     ".github/workflows/codspeed.yml": "08120c6bebdd71ceadd45f2ba41ce17f3c342f998a21f3daf0401963a535bc56",
-    ".github/workflows/consistency.yml": "9894e26741db677c69ca30973b4963131c904c6e3e55c27dd57ae3222c3aeb20",
+    ".github/workflows/consistency.yml": "5432f9ba72e3a4471eefba9c9adb0fdaa2f14d629a57640e0f409eb7e4df9557",
     ".github/workflows/container-build.yml": "ac362098b189a9dc7eb2dc5f7778238b93b0a386f597ab6699d7d2289ca62e41",
     ".github/workflows/dast.yml": "15d72aafe6dd2b02177967e1941a529c4b19d75c516703d33274c3c455eac9f1",
     ".github/workflows/dependency-review.yml": "01e2051de73e7368ff6e3b26936af51c7734c6e0d93b303945571cecc6527f90",

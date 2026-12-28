@@ -99,3 +99,44 @@ jobs:
 
       - name: Build site (strict)
         run: uv run --no-sync mkdocs build --strict
+
+  # Runs the acceptance kit on wheels built from this tree, the way an operator
+  # runs it on a release. It fails when Evidentia answers differently than the
+  # kit expects of the next release.
+  acceptance-kit:
+    name: acceptance kit (wheels of this tree, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.17"
+          enable-cache: false
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Build the wheels
+        env:
+          EVIDENTIA_SKIP_FRONTEND_BUILD: "1"
+        run: uv build --all-packages --wheel --out-dir dist
+
+      # A build keeps the number of the last release, so --expect names the one it
+      # will become. The dependencies are the locked ones, because a new version of
+      # one of them must not fail an unrelated change.
+      - name: Run the kit against the wheels
+        shell: bash
+        run: |
+          uv export --quiet --locked --all-packages --no-emit-workspace --no-hashes --output-file "$RUNNER_TEMP/constraints.txt"
+          export PIP_CONSTRAINT="$RUNNER_TEMP/constraints.txt"
+          "$(uv python find --managed-python 3.12)" scripts/acceptance_kit.py --wheels dist --expect 0.14.0
