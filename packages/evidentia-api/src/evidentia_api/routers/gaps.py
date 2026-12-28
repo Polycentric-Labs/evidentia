@@ -46,6 +46,7 @@ from evidentia_core.security.paths import (
 )
 from fastapi import APIRouter, Response
 
+from evidentia_api._turns import catalog_turn, report_turn
 from evidentia_api.errors import api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import (
@@ -129,6 +130,7 @@ def create_stored_report_read_router(
         responses=_stored_report_read_responses(),
     )
     # Not async: FastAPI then runs it in a thread, and a large report does not hold up other requests.
+    @report_turn
     def get_report(key: str) -> GapAnalysisReport:
         """Load a saved gap report by its storage key."""
         return _load_stored_report(key, repository.load_by_key)
@@ -185,6 +187,7 @@ def _materialize_inventory_content(content: str, inventory_format: str) -> Path:
     ),
 )
 # Not async: FastAPI then runs it in a thread, and a large inventory does not hold up other requests.
+@catalog_turn
 def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
     """Run gap analysis and persist the result to the gap store.
 
@@ -260,8 +263,8 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             inventory.system_name = payload.system_name
 
         try:
-            # Several analyses at once would take so much processor time from a native catalog that it misses its
-            # clock. They are not faster side by side either.
+            # An analysis would take so much processor time from a native catalog that another thread reads that
+            # the catalog misses its clock.
             with native_turn:
                 report = GapAnalyzer().analyze(inventory, payload.frameworks)
         except UnusableFrameworkError as e:
@@ -435,6 +438,7 @@ def export(payload: GapExportRequest) -> Response:
 
 @router.get("/gap/reports")
 # Not async, for the same reason as `export`: it reads every report.
+@report_turn
 def get_reports() -> dict[str, object]:
     """List saved gap reports, newest first.
 
@@ -478,6 +482,7 @@ def get_reports() -> dict[str, object]:
     responses=_stored_report_read_responses(),
 )
 # Not async, for the same reason as `export`.
+@report_turn
 def get_report(key: str) -> GapAnalysisReport:
     """Load a saved gap report by its storage key."""
     return _load_stored_report(key, load_report_by_key)
@@ -496,6 +501,7 @@ def get_report(key: str) -> GapAnalysisReport:
     ),
 )
 # Not async, for the same reason as `export`.
+@report_turn
 def diff(payload: GapDiffRequest) -> GapDiff:
     """Compute a diff between two saved gap reports.
 

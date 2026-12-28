@@ -78,6 +78,7 @@ from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from evidentia_api._turns import evidence_turn
 from evidentia_api.errors import (
     RBAC_DENIED_403,
     api_error,
@@ -279,7 +280,8 @@ async def compute_next_due(body: NextDueRequest) -> NextDueResponse:
 
 
 @router.post("/conmon/check", dependencies=[require_role("read")])
-async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
+# Not async: FastAPI then runs it in a thread, and a large evidence store does not hold up other requests.
+def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
     """Batch attention-state check across multiple cadences.
 
     Returns cycles bucketed into overdue / due_soon / current.
@@ -301,7 +303,7 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
     unreadable_files: list[str] = []
     if body.use_evidence_store:
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
-        evidence = read_cadence_evidence(get_evidence_store_dir(), anchors, as_of=body.today)
+        evidence = evidence_turn(read_cadence_evidence)(get_evidence_store_dir(), anchors, as_of=body.today)
         anchors = evidence.anchors
         left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
         registered = [slug for slug in anchors if get_cadence(slug) is not None]
@@ -411,7 +413,9 @@ class SeriesResponse(BaseModel):
         }
     ),
 )
-async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
+# Not async, for the same reason as `check_conmon_cycles`.
+@evidence_turn
+def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     """Assert the cadence evidence series for a slug over a window.
 
     Reads the server's own configured evidence store
@@ -500,7 +504,8 @@ class HealthRequest(BaseModel):
 
 
 @router.post("/conmon/health", dependencies=[require_role("read")])
-async def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
+# Not async, for the same reason as `check_conmon_cycles`.
+def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
     """Aggregate CONMON framework health from a state payload.
 
     Mirrors the v0.9.3 P1.3 ``evidentia conmon health`` CLI output
@@ -512,7 +517,7 @@ async def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
     unreadable_files: list[str] = []
     if body.use_evidence_store:
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
-        evidence = read_cadence_evidence(get_evidence_store_dir(), state, as_of=body.today)
+        evidence = evidence_turn(read_cadence_evidence)(get_evidence_store_dir(), state, as_of=body.today)
         state = evidence.anchors
         left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
     report = compute_health(

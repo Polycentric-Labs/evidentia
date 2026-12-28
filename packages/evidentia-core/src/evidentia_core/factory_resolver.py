@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import threading
 from typing import Any
 
 __all__ = [
@@ -55,6 +56,11 @@ _factory_cache: dict[
     tuple[str, str, str | None, str | None],
     Any,
 ] = {}
+
+# Requests ask for a factory from threads of their own. Without the lock, every one that arrives
+# before the first call has ended would call the factory too. A factory may use this resolver
+# itself, so the lock lets the same thread in again.
+_factory_lock = threading.RLock()
 
 
 def clear_factory_cache() -> None:
@@ -121,6 +127,15 @@ def resolve_factory(
         _factory_cache[cache_key] = None
         return None
 
+    with _factory_lock:
+        # Another thread may have called the factory while this one was waiting.
+        if cache_key not in _factory_cache:
+            _factory_cache[cache_key] = _call_factory(gate_env_var, factory_env_var, factory_value, purpose)
+        return _factory_cache[cache_key]
+
+
+def _call_factory(gate_env_var: str, factory_env_var: str, factory_value: str | None, purpose: str) -> Any:
+    """Import the factory that ``factory_value`` names, and call it."""
     if not factory_value:
         raise RuntimeError(
             f"{gate_env_var} is set but {factory_env_var} is empty. "
@@ -146,6 +161,4 @@ def resolve_factory(
             f"{factory_value!r} did not resolve to a callable attribute in {module_path!r} (purpose: {purpose})."
         )
 
-    result = factory()
-    _factory_cache[cache_key] = result
-    return result
+    return factory()

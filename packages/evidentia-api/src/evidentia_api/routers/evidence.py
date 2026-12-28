@@ -46,8 +46,10 @@ from evidentia_core.evidence_store import (
     save_evidence,
 )
 from evidentia_core.models.evidence import EvidenceArtifact
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Response
+from pydantic import TypeAdapter
 
+from evidentia_api._turns import evidence_turn
 from evidentia_api.errors import (
     RBAC_DENIED_403,
     api_error,
@@ -57,6 +59,7 @@ from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
 _log = get_logger("evidentia.api.evidence")
+_HISTORY = TypeAdapter(dict[str, Any])
 
 
 # ── save ───────────────────────────────────────────────────────────
@@ -78,7 +81,8 @@ _log = get_logger("evidentia.api.evidence")
         }
     ),
 )
-async def save_evidence_artifact(
+# Not async: FastAPI then runs it in a thread, and other requests need not wait for the WORM mirror.
+def save_evidence_artifact(
     payload: EvidenceArtifact,
 ) -> dict[str, Any]:
     """Persist an evidence artifact (new lineage or new version).
@@ -151,6 +155,7 @@ async def save_evidence_artifact(
 
 @router.get(
     "/evidence/{lineage_id}/history",
+    response_model=dict[str, Any],
     dependencies=[require_role("read")],
     responses=error_responses(
         {
@@ -159,7 +164,9 @@ async def save_evidence_artifact(
         }
     ),
 )
-async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
+# Not async either: a long chain takes seconds to read.
+@evidence_turn
+def get_evidence_history(lineage_id: str) -> Response:
     """Walk a lineage chain — every persisted version, sorted ascending.
 
     A well-formed but unknown lineage id returns an empty envelope
@@ -186,10 +193,9 @@ async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
             "version_count": len(artifacts),
         },
     )
-    return {
-        "total": len(artifacts),
-        "items": [a.model_dump(mode="json") for a in artifacts],
-    }
+    # FastAPI would write out a returned dict on the event loop.
+    history = {"total": len(artifacts), "items": [a.model_dump(mode="json") for a in artifacts]}
+    return Response(_HISTORY.dump_json(history), media_type="application/json")
 
 
 # ── show ───────────────────────────────────────────────────────────
@@ -206,7 +212,8 @@ async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
         }
     ),
 )
-async def get_evidence_version(
+# Not async, so that nobody else has to wait for a slow disk.
+def get_evidence_version(
     lineage_id: str,
     version: int = Path(ge=1, description="Sequence number within the chain (>=1)."),
 ) -> EvidenceArtifact:

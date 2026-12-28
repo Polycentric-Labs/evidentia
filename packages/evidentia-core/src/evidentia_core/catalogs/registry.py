@@ -34,6 +34,11 @@ logger = logging.getLogger(__name__)
 native_turn = threading.RLock()
 
 
+def is_native(framework_id: str) -> bool:
+    """Whether the id belongs to a native catalog, bundled or to be imported."""
+    return framework_id in _CATALOG_IDS.values()
+
+
 def _build_framework_metadata(
     manifest: FrameworkManifest,
 ) -> dict[str, dict[str, str]]:
@@ -219,7 +224,7 @@ class FrameworkRegistry:
             return native
         if framework_id not in self._catalogs:
             # Requests that need the catalog at the same time wait for one load instead of loading it each.
-            with native_turn if framework_id in _CATALOG_IDS.values() else self._load_lock:
+            with native_turn if is_native(framework_id) else self._load_lock:
                 if framework_id not in self._catalogs:
                     self._catalogs[framework_id] = load_catalog(framework_id)
         return self._catalogs[framework_id]

@@ -256,6 +256,19 @@ def _version_path(
     return validate_within(candidate, store_root)
 
 
+def _create_lineage_dir(lineage_id: str, store_root: Path) -> Path:
+    """Create the directory of a lineage for a writer.
+
+    The store itself comes first. On Windows, a path can resolve to another spelling
+    while another writer is creating the directory above it. The check would then take
+    the lineage for one outside the store.
+    """
+    store_root.mkdir(parents=True, exist_ok=True)
+    lineage_dir = _lineage_dir(lineage_id, store_root)
+    lineage_dir.mkdir(exist_ok=True)
+    return lineage_dir
+
+
 def _resolve_auto_mirror_backend() -> tuple[object, object] | None:
     """Resolve the auto-mirror backend factory from env vars (v0.9.7 P1.1; v0.9.8 P2.2 delegates to factory_resolver).
 
@@ -404,8 +417,7 @@ def save_evidence(
         artifact.lineage_id = canonical_lineage
 
     store = get_evidence_store_dir(evidence_store_dir)
-    lineage_dir = _lineage_dir(canonical_lineage, store)
-    lineage_dir.mkdir(parents=True, exist_ok=True)
+    lineage_dir = _create_lineage_dir(canonical_lineage, store)
 
     out_path = _version_path(canonical_lineage, artifact.version, store)
     if out_path.exists():
@@ -503,8 +515,7 @@ def save_evidence_version_one(
         raise ValueError("Version-one storage requires a canonical root identity.")
     canonical_lineage = identifier
     store = get_evidence_store_dir(evidence_store_dir)
-    lineage_dir = _lineage_dir(canonical_lineage, store)
-    lineage_dir.mkdir(parents=True, exist_ok=True)
+    lineage_dir = _create_lineage_dir(canonical_lineage, store)
     out_path = _version_path(canonical_lineage, 1, store)
     if out_path.exists():
         return EvidenceVersionOneSaveResult("collided", out_path)

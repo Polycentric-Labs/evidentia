@@ -16,11 +16,14 @@ crosswalks are read-only and shared.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import stat
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -1004,6 +1007,36 @@ def test_api_publication_failure_reports_observed_state(after_replace, cat_admin
     assert retained.is_file()
 
 
+@pytest.mark.parametrize("second", ["import", "remove"])
+def test_two_changes_at_the_same_time_both_succeed(cat_admin_client, monkeypatch, second):
+    """The storage refuses a change while another one is under way. The requests take turns instead."""
+    from evidentia_core.catalogs import user_dir
+
+    assert cat_admin_client.post("/api/catalog/import", json=_import_payload()).status_code == 201
+    acquire = user_dir._NativeLock.acquire
+    first_holds_it, both_hold_it = threading.Event(), threading.Barrier(2)
+
+    def hold_for_a_second(lock, budget):
+        acquire(lock, budget)
+        first_holds_it.set()
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_hold_it.wait(timeout=1)
+
+    monkeypatch.setattr(user_dir._NativeLock, "acquire", hold_for_a_second)
+    changed = _import_payload(license_terms="Changed.") | {"force": True}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(cat_admin_client.post, "/api/catalog/import", json=changed)
+        assert first_holds_it.wait(timeout=10)
+        if second == "import":
+            answer = cat_admin_client.post("/api/catalog/import", json=_import_payload("acme-other"))
+        else:
+            answer = cat_admin_client.delete("/api/catalog/acme-internal")
+        assert first.result(timeout=10).status_code == 201
+    assert answer.status_code == {"import": 201, "remove": 204}[second], answer.text
+    left = {"import": ["acme-internal", "acme-other"], "remove": []}[second]
+    assert sorted(entry.id for entry in user_dir.load_user_manifest().frameworks) == left
+
+
 @pytest.mark.asyncio
 async def test_native_import_deadline_cancels_a_stalled_body(monkeypatch, tmp_path):
     import asyncio
@@ -1072,11 +1105,9 @@ def test_api_cleanup_preserves_active_base_exception(cat_client, monkeypatch):
 
     monkeypatch.setattr(catalog_router, "load_evidentia_catalog", validation)
     monkeypatch.setattr(catalog_router.shutil, "rmtree", cleanup)
-    import asyncio
-
     payload = catalog_router.CatalogImportPayload.model_validate(_import_payload())
     with pytest.raises(KeyboardInterrupt) as caught:
-        asyncio.run(catalog_router.import_catalog(payload))
+        catalog_router.import_catalog(payload)
     assert caught.value is primary
 
 

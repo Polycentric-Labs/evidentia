@@ -8,9 +8,11 @@ These endpoints feed the GUI's Frameworks browser page:
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from contextlib import nullcontext
 
-from evidentia_core.catalogs.registry import FrameworkRegistry, native_turn
+from evidentia_core.catalogs.registry import FrameworkRegistry, is_native, native_turn
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog
 from evidentia_core.models.open_corpora import (
     NativeBundle,
@@ -25,11 +27,23 @@ from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 from starlette.responses import Response
 
+from evidentia_api._turns import catalog_turn
 from evidentia_api.deps import get_registry
 from evidentia_api.errors import api_error, error_responses, log_newer_format
 
 router = APIRouter()
 _CATALOG = TypeAdapter(ControlCatalog)
+
+
+def _native_in_turn[**P, R](route: Callable[P, R]) -> Callable[P, R]:
+    """Let one request at a time work on a native catalog. The other catalogs need no turn."""
+    in_turn = catalog_turn(route)
+
+    @functools.wraps(route)
+    def work(*args: P.args, **kwargs: P.kwargs) -> R:
+        return (in_turn if is_native(str(kwargs["framework_id"])) else route)(*args, **kwargs)
+
+    return work
 
 
 @router.get("/frameworks")
@@ -60,6 +74,7 @@ async def list_frameworks(
 )
 # Not async: FastAPI then runs it in a thread. A large catalog takes seconds to load, and other requests are
 # answered meanwhile.
+@_native_in_turn
 def get_framework(
     framework_id: str,
     registry: FrameworkRegistry = Depends(get_registry),
@@ -98,6 +113,7 @@ def get_framework(
     ),
 )
 # Not async, for the same reason as `get_framework`.
+@_native_in_turn
 def get_control(
     framework_id: str,
     control_id: str,
@@ -162,6 +178,7 @@ def get_control(
     },
 )
 # Not async, for the same reason as `get_framework`.
+@_native_in_turn
 def get_native_source(
     framework_id: str,
     request: Request,
