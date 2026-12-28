@@ -28,7 +28,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import release_version as rv  # noqa: E402
-from release_version import Version  # noqa: E402
 
 # These three import the packages and take 15 to 40 seconds each, so they do not run after every
 # step. What they read is in READ_BY_THE_SLOW_CHECKS, and no step may touch it.
@@ -78,13 +77,13 @@ NOTES = """\
 """
 
 
-def chain_from(current: Version) -> list[Version]:
+def chain_from(current: rv.Version) -> list[rv.Version]:
     """A minor cycle with two candidates, a patch, and the same again for 1.0 and the start of 1.1.
 
     From a candidate, the chain finishes the release that the candidate is for.
     """
 
-    def cycle(final: Version, first: int = 1) -> list[Version]:
+    def cycle(final: rv.Version, first: int = 1) -> list[rv.Version]:
         candidates = [final._replace(final=False, candidate=number) for number in range(first, 3)]
         return [*candidates, final, final._replace(patch=final.patch + 1)]
 
@@ -94,7 +93,7 @@ def chain_from(current: Version) -> list[Version]:
     else:
         chain = cycle(current.next_minor)
     if current.major == 0:
-        chain += cycle(Version(1, 0, 0))
+        chain += cycle(rv.Version(1, 0, 0))
     last = chain[-1].next_minor
     return [*chain, last._replace(final=False, candidate=1), last]
 
@@ -208,7 +207,7 @@ def failing_checks() -> dict[str, str]:
 # ── What a maintainer does before a bump ───────────────────────────────
 
 
-def write_notes(target: Version) -> None:
+def write_notes(target: rv.Version) -> None:
     text = read("CHANGELOG.md")
     heading = "## [Unreleased]\n\n"
     assert text.count(heading) == 1
@@ -218,7 +217,7 @@ def write_notes(target: Version) -> None:
     Path("CHANGELOG.md").write_bytes(text.replace(heading, f"{heading}{notes}\n").encode())
 
 
-def plan_cycles(chain: list[Version]) -> None:
+def plan_cycles(chain: list[rv.Version]) -> None:
     """Give every cycle of the chain, and one after it, a roadmap heading and a plan.
 
     The first one is open. The roadmap itself may plan a cycle that the chain leaves out, so the
@@ -247,7 +246,7 @@ def plan_cycles(chain: list[Version]) -> None:
 
 @dataclass(frozen=True)
 class Step:
-    version: Version
+    version: rv.Version
     release_tags: list[str]
     locked: dict[str, str]
     open_cycles: list[str]
@@ -263,10 +262,10 @@ class Matrix:
     # By version: the commit of the bump and the files in it.
     bumps: dict[str, tuple[str, set[str]]]
 
-    def changed_by(self, version: Version) -> set[str]:
+    def changed_by(self, version: rv.Version) -> set[str]:
         return self.bumps[str(version)][1]
 
-    def back_to(self, version: Version) -> None:
+    def back_to(self, version: rv.Version) -> None:
         """Put the copy back to how the bump to ``version`` left it."""
         git(self.tree, "checkout", "-q", "--force", self.bumps[str(version)][0])
 
@@ -276,7 +275,7 @@ def open_cycles() -> list[str]:
     return [heading.cycle for heading in headings if heading.level == 2 and heading.status == "PLANNED"]
 
 
-def accepted_tags(versions: list[Version]) -> list[str]:
+def accepted_tags(versions: list[rv.Version]) -> list[str]:
     """The tags that would get past the first check of release.yml."""
     return [version.tag for version in versions if run_script("scripts/check_release_tag.py", version.tag)[0] == 0]
 

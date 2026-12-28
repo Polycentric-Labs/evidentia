@@ -178,10 +178,14 @@ def test_a_vendor_whose_risk_nobody_can_tell_is_named_in_a_warning() -> None:
     # Nothing was lost, so the run stays complete.
     assert manifest.is_complete is True
     assert manifest.warnings[1:] == [
-        "vendors: 4 of 7 have no risk level that this collector can read, so a high risk would not show: "
-        "Unscored Inc., Own Scale Inc., No Field Ltd., No Number Ltd.",
-        "vendors: 2 of 7 have a readable level in only some of their risk ratings, so a high one would not show in "
-        "the others: Rated Inc. (impactLevel: UNSCORED), Assessed Inc. (risk: NONE)",
+        (
+            "vendors: 4 of 7 have no risk level that this collector can read, so a high risk would not show: "
+            "Unscored Inc., Own Scale Inc., No Field Ltd., No Number Ltd."
+        ),
+        (
+            "vendors: 2 of 7 have a readable level in only some of their risk ratings, so a high one would not show in "
+            "the others: Rated Inc. (impactLevel: UNSCORED), Assessed Inc. (risk: NONE)"
+        ),
     ]
 
 

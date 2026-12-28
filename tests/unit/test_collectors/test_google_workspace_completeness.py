@@ -518,8 +518,10 @@ def test_an_old_sign_in_of_an_account_that_may_be_active_is_recorded() -> None:
     assert "inactive-accounts" not in findings
     assert manifest.errors == [
         "users: 1 of 2 listed users have no readable suspended, so nobody can tell whether it is true",
-        "inactive accounts: nobody can tell whether 1 of 2 listed users are inactive, "
-        "because they have no readable suspended or archived",
+        (
+            "inactive accounts: nobody can tell whether 1 of 2 listed users are inactive, "
+            "because they have no readable suspended or archived"
+        ),
     ]
 
 

@@ -485,6 +485,8 @@ def collect_sql(
 
     SQLite is special: no auth, no password env var. Pass the database
     file path via --connection-uri (e.g., --connection-uri /var/lib/app/data.db).
+    The database file never changes, but for one in WAL mode SQLite may leave
+    a -shm and an empty -wal file beside it.
     """
     one_of(adapter, ("postgres", "mysql", "sqlite", "mssql", "oracle"), "--adapter")
     if active_write_test and adapter not in ("postgres", "mysql"):

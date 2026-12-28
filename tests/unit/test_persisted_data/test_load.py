@@ -89,7 +89,7 @@ def test_a_field_that_a_file_leaves_out_keeps_its_meaning(version: str) -> None:
     current = readers.defaults()
 
     # v0.14.0 changed one meaning on purpose: a role policy without a default_role gave everybody admin and now denies.
-    assert recorded["RBACPolicy"].pop("default_role") == "admin"
+    assert recorded["RBACPolicy"]["default_role"] == "admin"
     recorded["RBACPolicy"]["default_role"] = "deny"
 
     # A field or a model that a later version added is not in the recording.

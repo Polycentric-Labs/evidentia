@@ -60,7 +60,6 @@ import extract_changelog_block
 import gen_readme_releases
 import release_version
 import sync_mirrors
-from release_version import Version
 
 # The declarative manifest that lists every file carrying the project
 # version (the ``tracked:`` section the bumper drives off) plus the
@@ -173,7 +172,7 @@ def cur_parts_str(version: str) -> str:
     return f"{parts[0]}.{parts[1]}"
 
 
-def pin_range(version: Version) -> str:
+def pin_range(version: release_version.Version) -> str:
     """The range in which a package at ``version`` asks for the other packages."""
     return f">={version},<{version.next_minor}"
 
@@ -262,7 +261,7 @@ def sibling_pins(pyproject_text: str, packages: list[str]) -> list[tuple[str, st
     return pins
 
 
-def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Version) -> list[str]:
+def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: release_version.Version) -> list[str]:
     """Name every requirement on a workspace package that does not have ``pin_range(version)``."""
     expected = SpecifierSet(pin_range(version))
     return [
@@ -272,7 +271,9 @@ def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Versio
     ]
 
 
-def pins_left_behind(before: str, after: str, packages: list[str], current: Version, target: Version) -> list[str]:
+def pins_left_behind(
+    before: str, after: str, packages: list[str], current: release_version.Version, target: release_version.Version
+) -> list[str]:
     """Name every pin between the packages that the bump would miss, and what to write instead.
 
     ``before`` and ``after`` are one pyproject.toml without and with the edits of the bump. A pin is
@@ -571,7 +572,7 @@ def apply_anchors(
 # ── The bump ───────────────────────────────────────────────────────────────
 
 
-def check_step(current: Version, target: Version, changelog_text: str) -> None:
+def check_step(current: release_version.Version, target: release_version.Version, changelog_text: str) -> None:
     """Raise ValueError unless ``target`` can be the next version after ``current``."""
     *others, last = map(str, release_version.successors(current))
     next_ones = f"after {current} comes {', '.join(others)} or {last}"
@@ -594,7 +595,9 @@ def check_step(current: Version, target: Version, changelog_text: str) -> None:
         )
 
 
-def plan_bump(current: Version, target: Version, bump_date: str) -> tuple[dict[Path, bytes], dict[Path, int]]:
+def plan_bump(
+    current: release_version.Version, target: release_version.Version, bump_date: str
+) -> tuple[dict[Path, bytes], dict[Path, int]]:
     """Work out the new content of every file a bump changes, and how many edits each one gets.
 
     Nothing is written here. When an edit cannot be made, or its result would fail a check, this

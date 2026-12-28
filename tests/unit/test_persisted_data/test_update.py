@@ -455,7 +455,8 @@ def test_an_update_keeps_everything_else(
     after, new_files = readers.read(store, data), files(data)
     differences = _differences(before, after)
     for place in [place for place, value in changed.values.items() if value is NOW]:
-        assert datetime.fromisoformat(differences.pop(place)) >= started
+        written = differences.pop(place)
+        assert datetime.fromisoformat(written) >= started
         del changed.values[place]
     assert differences == changed.values
     assert {name for name, content in new_files.items() if old_files.get(name) != content} == changed.files

@@ -35,7 +35,7 @@ def test_the_checks_of_a_candidate_stand_in_one_list() -> None:
 
 def test_the_file_that_shows_a_moved_dependency_has_its_name_in_both_steps() -> None:
     asset = "evidentia-container-requirements.txt"
-    assert asset in find_step("release.yml", "publish-container", "Create the GitHub pre-release")["run"]
+    assert asset in find_step("release.yml", "publish-container", "Create the GitHub Release")["run"]
     for heading in ("## Step 2.B", "### Step 9.7"):
         assert asset in section(CHECKLIST, heading), heading
 

@@ -284,7 +284,10 @@ Smallest surface — SQLite has no built-in user system, so the
 collector focuses on file + extension-level evidence:
 
 - File ACL probe (UNIX mode bits + uid/gid) — AC-3 evidence
-- Read-only enforcement at the SQLite level via `file:?mode=ro` URI
+- Read-only enforcement at the SQLite level via `file:?mode=ro` URI. The
+  database file never changes. If it is in WAL mode and the collector may
+  write to its folder, SQLite itself leaves a `-shm` and an empty `-wal`
+  file beside it, as for every other reader
 - `os.access(W_OK)` probe for AC-6 write-privilege detection
 - `PRAGMA journal_mode` + `synchronous` — durability evidence (SC-28)
 - `PRAGMA integrity_check(1)` + `PRAGMA foreign_key_check` — SI-7

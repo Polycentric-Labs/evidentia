@@ -117,10 +117,9 @@ def _render(version: str, block: str) -> str:
     """Wrap the CHANGELOG block in a release-body template with
     PEP 740 wheel verification stanza.
 
-    The container-image stanza is appended downstream by
-    ``publish-container`` (release.yml line 358) via
-    ``softprops/action-gh-release@... append_body: true``, so we
-    only emit the wheels half here.
+    The ``publish-container`` job of release.yml appends the sections on
+    the container image and the acceptance kit, so we only emit the
+    wheels half here.
     """
     return f"""## Highlights
 

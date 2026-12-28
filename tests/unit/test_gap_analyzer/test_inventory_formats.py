@@ -189,7 +189,7 @@ def test_a_wrong_value_never_ends_in_another_error(tmp_path: Path, document: dic
             try:
                 _load(tmp_path, _with(document, place, value))
             except ValueError:
-                pass
+                pass  # A refusal with a reason.
             except Exception as exc:
                 escaped.append((place, value, type(exc).__name__))
     assert escaped == []
