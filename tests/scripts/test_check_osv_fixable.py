@@ -345,3 +345,46 @@ def test_main_reports_to_stdout(capsys) -> None:
     out = capsys.readouterr().out
     assert "4" in out  # fixable count surfaced
     assert "libssh2" in out
+
+
+# --------------------------------------------------------------------------
+# --need-os-packages: a scan that skipped the operating system is no pass
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("ecosystem", "code"),
+    [
+        ("Debian:13", 0),
+        ("Debian", 0),
+        # What osv-scanner writes for a system that it does not know, as it did for ID=dhi.
+        ("", 2),
+        (None, 2),
+    ],
+)
+def test_a_scan_without_packages_of_the_system_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ecosystem: str | None, code: int
+) -> None:
+    packages = [_pkg("fastapi", "PyPI", "0.168.3", [])]
+    if ecosystem is not None:
+        packages.append(_pkg("glibc", ecosystem, "2.41-12", []))
+    scan = tmp_path / "scan.json"
+    scan.write_text(json.dumps(_scan(*packages)), encoding="utf-8")
+
+    assert c.main([str(scan), "--need-os-packages"]) == code
+
+    streams = capsys.readouterr()
+    assert ("no operating system package" in streams.err) == (code == 2)
+    assert c.main([str(scan)]) == 0, "only a scan of an image has to have them"
+
+
+def test_the_report_says_how_much_was_examined(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    scan, report = tmp_path / "scan.json", tmp_path / "summary.md"
+    packages = [
+        _pkg("glibc", "Debian:13", "2.41-12", []),
+        _pkg("expat", "Debian:13", "2.9.0", []),
+        _pkg("x", "PyPI", "1", []),
+    ]
+    scan.write_text(json.dumps(_scan(*packages, _pkg("y", "", "1", []))), encoding="utf-8")
+    assert c.main([str(scan), "--need-os-packages", "--summary-file", str(report)]) == 0
+    line = "Examined: 2 Debian:13, 1 PyPI, 1 without a source of advisories"
+    assert line in capsys.readouterr().out
+    assert line in report.read_text(encoding="utf-8")

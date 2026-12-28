@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ._releases import siblings
-from ._workflow_step import Outcome, run_step, workflow
+from ._workflow_step import Outcome, find_step, run_step, workflow
 
 RESCAN = "post-publish-rescan.yml"
 FULL = siblings("gui", "mcp")
@@ -101,3 +101,49 @@ def test_the_scanned_image_is_the_one_of_the_same_version(tmp_path: Path, versio
     outcome = run_step(tmp_path, RESCAN, "container-rescan", "Resolve image", given={"matrix.version": version})
     assert outcome.returncode == 0, outcome.log
     assert outcome.outputs == {"ref": f"ghcr.io/polycentric-labs/evidentia:v{version}"}
+
+
+DHI = 'NAME="Docker Hardened Images (Debian)"\nID="dhi"\nID_LIKE="debian"\nVERSION_ID="13"\n'
+DEBIAN = 'NAME="Debian GNU/Linux"\nVERSION_ID="13"\nID=debian\n'
+
+
+def name_the_system(root: Path, os_release: str) -> Outcome:
+    """Run the step with a docker that has one container with this /etc/os-release."""
+    (root / "os-release").write_text(os_release, encoding="utf-8", newline="\n")
+    kept = (root / "os-release").as_posix()
+    docker = f"""
+        case "$1 $2" in
+          "create "*) echo the-container ;;
+          "cp the-container:/etc/os-release") cp "{kept}" "$3" ;;
+          "cp "*) cp "$2" "{kept}" ;;
+          "commit the-container"|"rm the-container") ;;
+          *) exit 98 ;;
+        esac
+    """
+    given = {"steps.img.outputs.ref": "ghcr.io/polycentric-labs/evidentia:v0.14.0"}
+    return run_step(
+        root, RESCAN, "container-rescan", "Name the operating system", given=given, tools={"docker": docker}
+    )
+
+
+@pytest.mark.parametrize("before", [DHI, DEBIAN])
+def test_the_scanner_gets_a_system_that_it_knows(tmp_path: Path, before: str) -> None:
+    """osv-scanner takes the source of advisories from ID, and drops all packages of an ID that it does not know."""
+    outcome = name_the_system(tmp_path, before)
+    assert outcome.returncode == 0, outcome.log
+    after = (tmp_path / "os-release").read_text(encoding="utf-8").splitlines()
+    assert [line for line in after if line.startswith("ID=")] == ["ID=debian"]
+    assert 'VERSION_ID="13"' in after
+    [[container, image]] = outcome.calls_of("docker", "commit")
+    assert container == "the-container"
+    scan = find_step(RESCAN, "container-rescan", "osv-scan the image")
+    assert scan["env"]["IMAGE"] == image
+    assert "--all-packages" in scan["run"]
+    assert "--need-os-packages" in find_step(RESCAN, "container-rescan", "Gate on FIXABLE")["run"]
+
+
+def test_a_system_that_is_no_debian_stops_the_scan(tmp_path: Path) -> None:
+    outcome = name_the_system(tmp_path, 'ID="alpine"\nVERSION_ID="3.23"\n')
+    assert outcome.returncode != 0
+    assert "::error::" in outcome.log
+    assert outcome.calls_of("docker", "commit") == []

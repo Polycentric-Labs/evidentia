@@ -48,6 +48,9 @@ RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes --find-links /tmp/
 # reference /opt/venv/bin/python (the venv symlink), so repointing that
 # symlink + pyvenv.cfg is sufficient.
 FROM deps-${INSTALL_SOURCE} AS venv-fix
+# Evidentia never runs pip. Left in, it brings its own copies of urllib3, msgpack and
+# others, which get no update until the builder has a newer pip.
+RUN /opt/venv/bin/pip uninstall --yes pip
 RUN set -eux; \
     rm -f /opt/venv/bin/python /opt/venv/bin/python3 /opt/venv/bin/python3.13; \
     ln -s /usr/bin/python /opt/venv/bin/python; \

@@ -235,6 +235,27 @@ jobs:
           echo "Pulling ${IMAGE} ..."
           docker pull "${IMAGE}"
 
+      # osv-scanner takes the source of advisories from ID in /etc/os-release. Docker's hardened
+      # images say ID=dhi since 2026-11-29. The scanner does not know that name and drops every
+      # package of the system without an error, so this job was green for v0.13.3 while the image
+      # had fixable advisories. The packages are Debian's, so a copy of the image says so.
+      - name: Name the operating system for the scanner
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}
+        run: |
+          set -euo pipefail
+          container=$(docker create "$IMAGE")
+          docker cp "$container:/etc/os-release" os-release
+          if ! grep -qE '^(ID|ID_LIKE)="?debian"?$' os-release; then
+            echo "::error::The image is no longer based on Debian; choose the source of advisories again."
+            cat os-release
+            exit 1
+          fi
+          sed -i 's/^ID=.*/ID=debian/' os-release
+          docker cp os-release "$container:/etc/os-release"
+          docker commit "$container" evidentia-rescan:debian
+          docker rm "$container"
+
       # Capture the FULL advisory report as JSON; the policy step below decides
       # pass/fail. osv-scanner has no native fixable gate, so we cannot let it
       # set the job result directly — but we MUST distinguish "ran fine, found
@@ -249,11 +270,12 @@ jobs:
       # with continue-on-error. `--config` applies osv-scanner.toml so its
       # [[IgnoredVulns]] + `ignoreUntil` time-bound exceptions stay a single
       # definition (vuln-id-level accepts, applied on every scan surface).
-      # Default filtering is kept (no `--all-vulns`).
+      # Default filtering is kept (no `--all-vulns`). `--all-packages` also lists the
+      # packages without an advisory, so that the next step can tell what was examined.
       - name: osv-scan the image (capture JSON; fail closed on scanner error)
         id: scan
         env:
-          IMAGE: ${{ steps.img.outputs.ref }}
+          IMAGE: evidentia-rescan:debian
         run: |
           set -euo pipefail
           echo "Scanning ${IMAGE} (OS + language advisories) -> rescan.json ..."
@@ -262,6 +284,7 @@ jobs:
           osv-scanner scan image \
             --config=osv-scanner.toml \
             --format json \
+            --all-packages \
             --output-file rescan.json \
             "${IMAGE}" || rc=$?
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
@@ -285,6 +308,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/check_osv_fixable.py rescan.json \
+            --need-os-packages \
             --image "${IMAGE}" \
             --summary-file "$GITHUB_STEP_SUMMARY"
 
