@@ -14,7 +14,6 @@ them has been written, also after an error or a refusal:
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -146,7 +145,10 @@ def running_operation(
                 yield operation
             except BaseException as error:
                 if not operation.finished:
-                    stopped = isinstance(error, (KeyboardInterrupt, asyncio.CancelledError))
+                    # Imported here, because asyncio loads the network modules, and an import of the core must not.
+                    from asyncio import CancelledError
+
+                    stopped = isinstance(error, (KeyboardInterrupt, CancelledError))
                     operation.finish(Result.CANCELLED if stopped else Result.FAILED, error=type(error).__name__)
                 raise
             finally:

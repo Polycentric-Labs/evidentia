@@ -246,6 +246,7 @@ _NOT_OUR_VERSION = {
     "scripts/check_doc_counts.py": "a percentage in a badge URL",
     "scripts/verify_osps_conformance.py": "a control identifier such as OSPS-AC-01.01",
     "scripts/pre_push/check_gitleaks.py": "the version of the gitleaks tool",
+    "scripts/acceptance_kit.py": "the version ranges of any package, in a file that runs without the repository",
     # These read a tag name in a shell step, where scripts/ is not always checked out.
     ".github/workflows/release.yml": "the tag guard",
     ".github/workflows/post-publish-smoke.yml": "the tag guard",
