@@ -15,11 +15,15 @@ Reads ``CHANGELOG.md`` from the repo root, locates the
 next ``## [`` heading (or EOF), strips the heading line itself,
 and prints the captured block to stdout.
 
+A block that is too long for a release page is shortened: the introduction and the Security
+section stay as they are, and each other entry keeps its headline.
+
 Exit codes:
-- 0 — block found + emitted
-- 1 — no matching block found (release.yml fails fast; surfaces
-  as a CI failure rather than silently shipping a stub body)
-- 2 — CLI usage error
+- 0: block found + emitted
+- 1: no matching block found, or a block that is too long even when it
+  is shortened (release.yml fails fast; surfaces as a CI failure rather
+  than silently shipping a stub body)
+- 2: CLI usage error
 
 Self-test: see ``tests/unit/test_extract_changelog_block.py`` —
 the test exercises every shipped release block (v0.7.0 → v0.7.12)
@@ -31,6 +35,11 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+
+# GitHub takes at most 125,000 characters for the text of a release. The action that creates the page
+# cuts a longer text off at the end, where the security notes and the commands to verify the release
+# stand. The rest is room for what release.yml adds: the image, the kit and the note of a candidate.
+MAX_CHARS = 115_000
 
 
 def extract_block(changelog_text: str, version: str) -> str | None:
@@ -67,7 +76,44 @@ def extract_block(changelog_text: str, version: str) -> str | None:
     return block if block.strip() else None
 
 
+def _headline(entry: str) -> str:
+    """Return the bold beginning of an entry on one line, or its first sentence if it has none."""
+    text = " ".join(entry.split())
+    bold = re.match(r"- \*\*.+?\*\*(?= |$)", text)
+    return bold[0] if bold else re.split(r"(?<=[.!?]) ", text, maxsplit=1)[0]
+
+
+def shorten(version: str, block: str) -> str:
+    """Reduce each entry outside the introduction and the Security section to its headline."""
+    introduction, *sections = re.split(r"^(?=### )", block, flags=re.MULTILINE)
+    note = (
+        "This page has the headline of each entry, and the Security section in full. The other entries are in\n"
+        f"[CHANGELOG.md](https://github.com/Polycentric-Labs/evidentia/blob/v{version}/CHANGELOG.md).\n\n"
+    )
+    short = []
+    for section in sections:
+        heading, _, entries = section.partition("\n")
+        if heading.strip() != "### Security":
+            lines = [_headline(entry) for entry in re.split(r"^(?=- )", entries, flags=re.MULTILINE) if entry.strip()]
+            section = f"{heading}\n\n" + "\n".join(lines) + "\n\n"
+        short.append(section)
+    return introduction + note + "".join(short)
+
+
 def render_release_body(version: str, block: str) -> str:
+    """Return the text of the release page, shortened if the whole block does not fit."""
+    body = _render(version, block)
+    if len(body) > MAX_CHARS:
+        body = _render(version, shorten(version, block))
+    if len(body) > MAX_CHARS:
+        raise ValueError(
+            f"the release page of {version} would have {len(body)} characters, and at most {MAX_CHARS} fit; "
+            "shorten its Security section or its introduction in CHANGELOG.md"
+        )
+    return body
+
+
+def _render(version: str, block: str) -> str:
     """Wrap the CHANGELOG block in a release-body template with
     PEP 740 wheel verification stanza.
 
@@ -138,7 +184,11 @@ def main() -> int:
         )
         return 1
 
-    body = render_release_body(version, block)
+    try:
+        body = render_release_body(version, block)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     # Force UTF-8 encoding on stdout so Unicode chars (≈, →, etc.)
     # in CHANGELOG entries survive the Windows cp1252 default
     # encoding. release.yml runs on ubuntu-latest where this is a

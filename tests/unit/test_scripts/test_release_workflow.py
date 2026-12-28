@@ -318,6 +318,18 @@ def test_the_install_commands_of_a_candidate_name_every_package(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
+def test_a_long_changelog_leaves_room_for_the_commands(tmp_path: Path, version: str) -> None:
+    """GitHub takes 125,000 characters, and the action that makes the page cuts off the end of a longer text."""
+    entry = "- **A change that readers have to know.** " + "It takes many words to explain. " * 20 + "\n"
+    outcome = assemble_body(tmp_path, version, "### Changed\n\n" + entry * 300)
+    assert outcome.returncode == 0, outcome.log
+    body = (tmp_path / "work/release-body.md").read_text(encoding="utf-8")
+    assert len(body) <= 125_000
+    assert body.count("- **A change that readers have to know.**\n") == 300
+    assert f"cosign verify {IMAGE}:v{version} " in body
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.14.0rc1"])
 def test_the_commands_that_check_a_release_carry_its_own_version(tmp_path: Path, version: str) -> None:
     body = release_body(tmp_path, version)
     for published in (

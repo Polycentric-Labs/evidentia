@@ -20,6 +20,7 @@ Test plan:
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -160,3 +161,69 @@ def test_render_release_body_handles_synthetic_block() -> None:
     assert "## Highlights" in body
     assert "0.7.13" in body
     assert synthetic_block in body
+
+
+def _long_block(entries: int = 1200) -> str:
+    changed = "\n".join(
+        f"- **Change number {n}\n  has a headline.** It needs a long explanation. {'More words. ' * 8}\n  - A detail of {n}."
+        for n in range(entries)
+    )
+    return (
+        "**Theme**: *Something new.*\n\n**Before you upgrade.** Read this.\n\n- **You run a server.** Set a token.\n\n"
+        f"### Changed\n\n{changed}\n- An entry without a headline\n  over two lines. And more.\n\n"
+        "### Security\n\n- **A hole is closed.** Details.\n\n  **Migration**\n\n  1. Set the variable.\n"
+    )
+
+
+def test_a_page_that_fits_keeps_every_word() -> None:
+    block = _long_block(entries=20)
+    assert block in render_release_body("1.2.0", block)
+
+
+def test_a_page_that_is_too_long_keeps_what_an_upgrade_needs() -> None:
+    block = _long_block()
+    assert len(block) > _mod.MAX_CHARS
+
+    body = render_release_body("1.2.0", block)
+
+    assert len(body) <= _mod.MAX_CHARS
+    introduction, security = block.split("### Changed")[0], block[block.index("### Security") :].rstrip()
+    assert introduction in body
+    assert security in body
+    assert "pypi-attestations verify pypi" in body
+    # Each other entry is there with its headline, on one line, and a sentence says where the rest is.
+    assert body.count("has a headline.**\n") == 1200
+    assert "- **Change number 7 has a headline.**\n" in body
+    assert "long explanation" not in body
+    assert "A detail of" not in body
+    assert "- An entry without a headline over two lines.\n" in body
+    assert "https://github.com/Polycentric-Labs/evidentia/blob/v1.2.0/CHANGELOG.md" in body.split("### Changed")[0]
+
+
+def test_a_page_that_stays_too_long_is_refused() -> None:
+    block = "### Security\n\n" + "- **A hole.** Words.\n" * 8000
+    with pytest.raises(ValueError, match=r"1\.2\.0 would have \d+ characters.*at most"):
+        render_release_body("1.2.0", block)
+
+
+def test_the_command_refuses_such_a_page(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "## [1.2.0] - 2026-12-28\n\n### Security\n\n" + "- **A hole.** Words.\n" * 8000, encoding="utf-8"
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "argv", ["extract_changelog_block.py", "1.2.0", "--changelog", str(changelog)])
+        assert _mod.main() == 1
+    streams = capsys.readouterr()
+    assert streams.out == ""
+    assert "at most" in streams.err
+
+
+def test_every_block_of_the_changelog_fits_on_its_page() -> None:
+    for version in re.findall(r"^## \[(\d[^\]]*)\]", _CHANGELOG, re.MULTILINE):
+        assert len(render_release_body(version, extract_block(_CHANGELOG, version) or "")) <= _mod.MAX_CHARS, version
+
+
+def test_the_notes_of_the_next_release_fit_on_its_page() -> None:
+    block = extract_block(_CHANGELOG.replace("## [Unreleased]", "## [99.0.0] - 2026-12-28", 1), "99.0.0") or ""
+    assert len(render_release_body("99.0.0", block)) <= _mod.MAX_CHARS

@@ -311,6 +311,10 @@ There is one cumulative block per target version:
   entry that names it.
 - The text of a release page has to reach 1500 bytes, for a candidate as well.
   `verify-changelog.yml` and `release.yml` check that, and so does the version command.
+- GitHub takes at most 125,000 characters. If the block is longer than its page can be, the
+  page has the introduction, the headline of each entry and the whole Security section, with a
+  link to the rest. So begin each entry with a bold sentence that says what changed. If even
+  that is too long, the version command and `verify-changelog.yml` stop.
 
 ---
 
