@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _No changes yet._
 
-## [0.14.0rc1] - 2026-12-28
+## [0.14.0rc1] - 2026-12-29
 
 **Theme**: *Secure defaults, honest results and release candidates.*
 
