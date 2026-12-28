@@ -25,30 +25,29 @@ Storage layout:
 
 CRUD surface:
 
-  - :func:`save_poam` — write or overwrite a single POA&M record;
+  - :func:`create_poam`: write a new item and refuse to replace one
+  - :func:`update_poam`: replace a stored item by the rules of
+    :mod:`evidentia_core.poam.rules`
+  - :func:`save_poam`: write or overwrite an item without a check;
     refreshes any stale ``Milestone.updated_at`` on milestones whose
     state changed vs the on-disk version
-  - :func:`load_poam_by_id` — read a single POA&M by ID; returns
+  - :func:`load_poam_by_id`: read a single POA&M by ID; returns
     ``None`` for well-formed-but-unknown IDs;
     :class:`InvalidPoamIdError` on shape violations
-  - :func:`list_poams` — return every POA&M in the store, sorted by
+  - :func:`list_poams`: return every POA&M in the store, sorted by
     ``(gap_severity, target_date_of_next_open_milestone, control_id)``
     for ergonomic CLI output (high severity + earliest deadline first)
-  - :func:`delete_poam` — remove a POA&M file; returns ``True`` if a
+  - :func:`delete_poam`: remove a POA&M file; returns ``True`` if a
     record was actually removed, ``False`` if the well-formed ID had
     no record on disk
 
 Operational constraints:
 
-- **Single-writer per record**: Concurrent ``save_poam`` calls on
-  the same ``poam.id`` last-writer-wins via ``os.replace``. The
-  read-modify-write step inside ``save_poam`` (parse prior file →
-  refresh stale ``Milestone.updated_at`` → write) is NOT
-  serialized; multi-writer deployments must serialize at the
-  application layer (e.g., the API server's request handler) OR
-  accept that interleaved writes may produce non-deterministic
-  ``updated_at`` refreshes. Single-writer is the documented mode
-  and matches the v0.7.9 vendor_store invariant.
+- **Two writers**: every function here that changes a file holds the
+  lock of the store (:func:`evidentia_core.record_files.locked_store`).
+  A caller that loads an item, changes it and saves it holds the same
+  lock from the load to the save, or the change of another caller in
+  between is lost.
 - **Indicative scale ceiling**: tested cleanly through O(10^3)
   POA&M items. For larger registers, consider migrating to a
   SQLite-backed store via the v0.8.0 P0.4 ``StorageBackend``
@@ -70,16 +69,18 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import Final
 from uuid import UUID
 
 from platformdirs import user_data_dir
+from pydantic import BaseModel
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.gap import ControlGap, GapSeverity, POAMState
-from evidentia_core.schema_version import refuse_to_replace_newer
+from evidentia_core.poam.rules import check_poam_change, pair_milestones
+from evidentia_core.record_files import RecordFiles, StoreListing, locked_store
 from evidentia_core.security.paths import (
     PathTraversalError,
-    validate_within,
 )
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,18 @@ class InvalidPoamIdError(ValueError):
     Subclasses :class:`ValueError` so existing ``except ValueError``
     handlers continue to work.
     """
+
+
+class PoamExistsError(RuntimeError):
+    """The store has another item with this ID. The text names the ID."""
+
+
+class PoamUnreadableError(PoamExistsError):
+    """The store has a file for this ID, and nobody can read it. The text names the ID."""
+
+
+class PoamNotFoundError(LookupError):
+    """The store has no item with this ID, so there is nothing to update."""
 
 
 def _validate_id_shape(poam_id: str) -> str:
@@ -169,6 +182,10 @@ def get_poam_store_dir(
     return base / "tenants" / validate_tenant_id(tenant)
 
 
+def _files(poam_store_dir: Path | None) -> RecordFiles[ControlGap]:
+    return RecordFiles(get_poam_store_dir(poam_store_dir), ControlGap, "POA&M record")
+
+
 def save_poam(
     poam: ControlGap,
     poam_store_dir: Path | None = None,
@@ -182,54 +199,124 @@ def save_poam(
     framing, so an operator can edit it by hand if needed (and
     reload via :func:`load_poam_by_id`).
 
-    Atomic-write semantics (mirrors vendor_store v0.7.9 P0.1
-    Continuous-review M-1): writes to ``<id>.json.tmp`` first then
-    ``os.replace`` to the canonical name. ``os.replace`` is atomic
-    on both POSIX and Windows per the Python docs. A crash mid-
-    write leaves either the prior valid JSON intact OR the new
-    valid JSON in place — never a half-written file that
-    :func:`list_poams` would have to silently skip.
+    The file is replaced in one step
+    (:func:`evidentia_core.security.atomic_write.atomic_write_text`), so a
+    crash leaves the old record or the new one and never half of one.
+
+    This function checks no rule. A change that somebody asked for goes
+    through :func:`create_poam` or :func:`update_poam`.
     """
     # Canonicalize before path composition + rewrite poam.id so
     # the persisted record, OSCAL emit, and audit-event payloads
     # all agree on the canonical lowercase hyphenated form
-    # (v0.9.0 P5 F-V90-15). Concurrent-save invariant: this store
-    # is single-writer per record; multi-writer deployments must
-    # serialize at the application layer.
-    canonical_id = _validate_id_shape(poam.id)
-    if poam.id != canonical_id:
-        poam.id = canonical_id
-    store = get_poam_store_dir(poam_store_dir)
-    store.mkdir(parents=True, exist_ok=True)
+    # (v0.9.0 P5 F-V90-15).
+    poam.id = _validate_id_shape(poam.id)
+    files = _files(poam_store_dir)
+    with locked_store(files.directory):
+        try:
+            prior = files.load(poam.id)
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not parse prior POA&M record for milestone-timestamp refresh: %s", exc)
+            prior = None
+        return _write_poam(poam, files, prior)
 
+
+def _write_poam(poam: ControlGap, files: RecordFiles[ControlGap], prior: ControlGap | None) -> Path:
+    """Write an item with a canonical ID over ``prior``, the stored one. The caller holds the lock."""
     # Refresh milestone timestamps for any whose state changed vs
     # the on-disk version. A milestone that was edited (status
     # transition) gets a fresh updated_at; one that's unchanged
-    # keeps its prior timestamp. This is opportunistic — if there's
+    # keeps its prior timestamp. This is opportunistic: if there's
     # no on-disk version, we don't refresh (the milestone's
     # default_factory already stamped utc_now at construction).
-    candidate = store / f"{canonical_id}.json"
-    out_path = validate_within(candidate, store)
-    refuse_to_replace_newer(out_path)
-    if out_path.is_file():
-        try:
-            prior = ControlGap.model_validate_json(out_path.read_text(encoding="utf-8"))
-            prior_by_id = {m.id: m for m in prior.poam_milestones}
-            for milestone in poam.poam_milestones:
-                prior_m = prior_by_id.get(milestone.id)
-                if prior_m is not None and prior_m.status != milestone.status:
-                    milestone.updated_at = utc_now()
-        except Exception as exc:  # pragma: no cover — defensive
-            logger.warning(
-                "Could not parse prior POA&M record for milestone-timestamp refresh: %s",
-                exc,
-            )
+    if prior is not None:
+        for before, milestone in pair_milestones(prior.poam_milestones, poam.poam_milestones):
+            if before is not None and milestone is not None and before.status != milestone.status:
+                milestone.updated_at = utc_now()
 
-    tmp_path = store / f"{canonical_id}.json.tmp"
-    tmp_path.write_text(poam.model_dump_json(indent=2), encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("Saved POA&M record (atomic): %s", out_path)
-    return out_path
+    path = files.write(poam.id, poam)
+    logger.debug("Saved POA&M record (atomic): %s", path)
+    return path
+
+
+# What Evidentia fills in when the sender leaves it out.
+_STAMPS: Final = frozenset({"id", "created_at", "updated_at", "evidentia_version"})
+
+
+def _is_same(stored: BaseModel, sent: BaseModel) -> bool:
+    """Whether ``sent`` asks for what is stored. A stamp that the sender left out does not count."""
+    for name in type(sent).model_fields:
+        if name in _STAMPS and name not in sent.model_fields_set:
+            continue
+        ours, theirs = getattr(stored, name), getattr(sent, name)
+        if name == "poam_milestones":
+            if len(ours) != len(theirs) or not all(map(_is_same, ours, theirs)):
+                return False
+        elif ours != theirs:
+            return False
+    return True
+
+
+def create_poam(poam: ControlGap, poam_store_dir: Path | None = None) -> tuple[ControlGap, bool]:
+    """Write a new item, and never replace one.
+
+    Sending the same item twice is a retry and no conflict. The second call
+    writes nothing. A field that the sender leaves out has its default, and a
+    time or a version that Evidentia fills in is not compared.
+
+    Returns:
+        The stored item, and whether this call created it.
+
+    Raises:
+        PoamExistsError: The store has a different item with this ID.
+        PoamUnreadableError: The store has a file for it that cannot be read.
+        evidentia_core.poam.rules.PoamRuleError: The item breaks a rule.
+        InvalidPoamIdError: The ID is no UUID.
+    """
+    poam.id = _validate_id_shape(poam.id)
+    files = _files(poam_store_dir)
+    with locked_store(files.directory):
+        try:
+            stored = files.load(poam.id)
+        except (OSError, ValueError) as error:
+            files.refuse_newer(poam.id)
+            raise PoamUnreadableError(f"POA&M {poam.id} exists already and its file cannot be read.") from error
+        if stored is None:
+            check_poam_change(None, poam)
+            _write_poam(poam, files, None)
+            return poam, True
+    if not _is_same(stored, poam):
+        raise PoamExistsError(f"POA&M {poam.id} exists already and is different. An update can change it.")
+    return stored, False
+
+
+def update_poam(poam: ControlGap, poam_store_dir: Path | None = None) -> ControlGap:
+    """Replace a stored item if the rules allow the change.
+
+    The rules compare ``poam`` with what is on disk at this moment. The dates
+    of creation, of the item and of each milestone, stay as they are stored.
+
+    Returns:
+        The item as it was before.
+
+    Raises:
+        PoamNotFoundError: The store has no such item.
+        evidentia_core.poam.rules.PoamRuleError: The change breaks a rule.
+        InvalidPoamIdError: The ID is no UUID.
+    """
+    poam.id = _validate_id_shape(poam.id)
+    files = _files(poam_store_dir)
+    with locked_store(files.directory):
+        stored = files.load(poam.id)
+        if stored is None:
+            raise PoamNotFoundError(f"POA&M {poam.id} is not in the store.")
+        check_poam_change(stored, poam)
+        poam.created_at = stored.created_at
+        for before, milestone in pair_milestones(stored.poam_milestones, poam.poam_milestones):
+            if before is not None and milestone is not None:
+                milestone.created_at = before.created_at
+        _write_poam(poam, files, stored)
+    return stored
 
 
 def load_poam_by_id(
@@ -246,13 +333,7 @@ def load_poam_by_id(
     resolved-path violation (which the shape check should already
     have rejected — the path check is belt-and-suspenders).
     """
-    canonical_id = _validate_id_shape(poam_id)
-    store = get_poam_store_dir(poam_store_dir)
-    candidate = store / f"{canonical_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return None
-    return ControlGap.model_validate_json(path.read_text(encoding="utf-8"))
+    return _files(poam_store_dir).load(_validate_id_shape(poam_id))
 
 
 # Numeric ranks used to order GapSeverity values in
@@ -289,6 +370,19 @@ def _next_open_milestone_date(poam: ControlGap) -> tuple[int, str]:
     return (1, "")
 
 
+def read_poams(poam_store_dir: Path | None = None) -> StoreListing[ControlGap]:
+    """Read the whole store in the order of :func:`list_poams`, and say which files could not be read."""
+
+    def _sort_key(poam: ControlGap) -> tuple[int, int, str, str]:
+        severity_rank = _SEVERITY_RANK.get(poam.gap_severity, 99)
+        open_flag, next_date = _next_open_milestone_date(poam)
+        return (severity_rank, open_flag, next_date, poam.control_id)
+
+    listing = _files(poam_store_dir).read_all()
+    listing.records.sort(key=_sort_key)
+    return listing
+
+
 def list_poams(
     poam_store_dir: Path | None = None,
 ) -> list[ControlGap]:
@@ -304,27 +398,7 @@ def list_poams(
     REST listing. Empty list if the store directory doesn't exist
     or contains no records.
     """
-    store = get_poam_store_dir(poam_store_dir)
-    if not store.exists():
-        return []
-    poams: list[ControlGap] = []
-    for path in store.glob("*.json"):
-        try:
-            poams.append(ControlGap.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as exc:  # pragma: no cover — defensive
-            # A malformed file in the store shouldn't crash the
-            # listing of all the well-formed records. Log + skip.
-            # Operators can spot it via the warning + manually
-            # inspect.
-            logger.warning("Skipping malformed POA&M record %s: %s", path, exc)
-
-    def _sort_key(poam: ControlGap) -> tuple[int, int, str, str]:
-        severity_rank = _SEVERITY_RANK.get(poam.gap_severity, 99)
-        open_flag, next_date = _next_open_milestone_date(poam)
-        return (severity_rank, open_flag, next_date, poam.control_id)
-
-    poams.sort(key=_sort_key)
-    return poams
+    return read_poams(poam_store_dir).records
 
 
 def delete_poam(
@@ -337,24 +411,22 @@ def delete_poam(
     the well-formed ID had no file on disk. Raises
     :class:`InvalidPoamIdError` on shape violation.
     """
-    canonical_id = _validate_id_shape(poam_id)
-    store = get_poam_store_dir(poam_store_dir)
-    candidate = store / f"{canonical_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return False
-    path.unlink()
-    logger.debug("Deleted POA&M record: %s", path)
-    return True
+    return _files(poam_store_dir).delete(_validate_id_shape(poam_id))
 
 
 __all__ = [
     "POAM_STORE_ENV_VAR",
     "InvalidPoamIdError",
     "PathTraversalError",
+    "PoamExistsError",
+    "PoamNotFoundError",
+    "PoamUnreadableError",
+    "create_poam",
     "delete_poam",
     "get_poam_store_dir",
     "list_poams",
     "load_poam_by_id",
+    "read_poams",
     "save_poam",
+    "update_poam",
 ]

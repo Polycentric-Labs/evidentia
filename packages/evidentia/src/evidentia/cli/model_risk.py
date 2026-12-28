@@ -21,6 +21,7 @@ The `model` sub-group is the atomic foundation.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import tempfile
@@ -34,8 +35,9 @@ from evidentia_core.model_risk import (
 from evidentia_core.model_risk_store import (
     InvalidModelIdError,
     delete_model,
-    list_models,
+    get_model_store_dir,
     load_model_by_id,
+    read_models,
     save_model,
 )
 from evidentia_core.models.model_risk import (
@@ -44,13 +46,15 @@ from evidentia_core.models.model_risk import (
     Provenance,
     Tier,
 )
+from evidentia_core.record_files import locked_store
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from evidentia.cli._arguments import iso_date, one_of, refused, wrong_argument
 from evidentia.cli._console_text import plain, printable, write_data, write_json
-from evidentia.cli._editor import resolve_editor_or_exit
+from evidentia.cli._editor import exit_if_changed, resolve_editor_or_exit
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="Model Risk Management commands (SR 11-7 / SR 26-02).")
 model_app = typer.Typer(help="Model inventory commands.")
@@ -376,7 +380,7 @@ def model_list(
         one_of(tier_filter, [t.value for t in Tier], "--tier")
     if methodology_filter:
         one_of(methodology_filter, [m.value for m in Methodology], "--methodology")
-    models = list_models()
+    models = records_of(read_models(), "model record")
     if tier_filter:
         models = [m for m in models if m.tier == tier_filter]
     if methodology_filter:
@@ -482,46 +486,19 @@ def model_edit(
     lvd = iso_date(last_validation_date, "--last-validation-date")
     nvd = iso_date(next_validation_due, "--next-validation-due")
 
-    model = _load_model_or_exit(model_id)
+    _load_model_or_exit(model_id)  # The lock would create a store, even for an unknown ID.
+    store = get_model_store_dir()
+    edited_text = ""
+    # The editor stays open for as long as the person needs, so it does not hold the lock.
+    with contextlib.nullcontext() if editor else locked_store(store):
+        model = _load_model_or_exit(model_id)
+        loaded_at = model.updated_at
 
-    if from_yaml:
-        import yaml as yaml_mod
+        if from_yaml:
+            import yaml as yaml_mod
 
-        data = yaml_mod.safe_load(from_yaml.read_text(encoding="utf-8")) or {}
-        # Preserve identity + creation timestamp.
-        data["id"] = model.id
-        data["created_at"] = model.created_at.isoformat()
-        try:
-            model = ModelInventory.model_validate(data)
-        except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
-            raise typer.Exit(code=1) from e
-    elif editor:
-        import yaml as yaml_mod
-
-        # v0.7.11 P3 closure of v0.7.10 F-V10-S2: resolve $EDITOR
-        # via the shared allowlist-aware helper to mitigate the
-        # CWE-78 risk-amplifier path.
-        editor_argv = resolve_editor_or_exit()
-        with tempfile.NamedTemporaryFile(mode="w+", suffix=".yaml", delete=False, encoding="utf-8") as tmp:
-            tmp.write(
-                yaml_mod.safe_dump(
-                    model.model_dump(mode="json"),
-                    default_flow_style=False,
-                    sort_keys=False,
-                )
-            )
-            tmp_path = Path(tmp.name)
-        try:
-            subprocess.run([*editor_argv, str(tmp_path)], check=True)
-            edited_text = tmp_path.read_text(encoding="utf-8").strip()
-            if not edited_text:
-                console.print("[yellow]Editor returned empty content; aborting edit.[/yellow]")
-                raise typer.Exit(code=1)
-            data = yaml_mod.safe_load(edited_text)
-            if not isinstance(data, dict):
-                console.print("[red]Error:[/red] Edited content must be a YAML mapping.")
-                raise typer.Exit(code=1)
+            data = yaml_mod.safe_load(from_yaml.read_text(encoding="utf-8")) or {}
+            # Preserve identity + creation timestamp.
             data["id"] = model.id
             data["created_at"] = model.created_at.isoformat()
             try:
@@ -529,35 +506,71 @@ def model_edit(
             except Exception as e:
                 console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
                 raise typer.Exit(code=1) from e
-        finally:
-            tmp_path.unlink(missing_ok=True)
-    else:
-        # Atomic-flag mode — apply each provided field.
-        if name is not None:
-            model.name = name
-        if purpose is not None:
-            model.purpose = purpose
-        if methodology is not None:
-            model.methodology = methodology  # type: ignore[assignment]
-        if tier is not None:
-            model.tier = tier  # type: ignore[assignment]
-        if owner is not None:
-            model.owner = owner
-        if lvd is not None:
-            model.last_validation_date = lvd
-        if nvd is not None:
-            model.next_validation_due = nvd
-        if retirement_plan is not None:
-            model.retirement_plan = retirement_plan
-        if notes is not None:
-            model.notes = notes
+        elif editor:
+            import yaml as yaml_mod
 
-    # Re-compute next_validation_due if the anchor changed AND the
-    # operator didn't explicitly supply --next-validation-due.
-    if model.last_validation_date and next_validation_due is None:
-        model.next_validation_due = model.compute_next_validation_due()
+            # v0.7.11 P3 closure of v0.7.10 F-V10-S2: resolve $EDITOR
+            # via the shared allowlist-aware helper to mitigate the
+            # CWE-78 risk-amplifier path.
+            editor_argv = resolve_editor_or_exit()
+            with tempfile.NamedTemporaryFile(mode="w+", suffix=".yaml", delete=False, encoding="utf-8") as tmp:
+                tmp.write(
+                    yaml_mod.safe_dump(
+                        model.model_dump(mode="json"),
+                        default_flow_style=False,
+                        sort_keys=False,
+                    )
+                )
+                tmp_path = Path(tmp.name)
+            try:
+                subprocess.run([*editor_argv, str(tmp_path)], check=True)
+                edited_text = tmp_path.read_text(encoding="utf-8").strip()
+                if not edited_text:
+                    console.print("[yellow]Editor returned empty content; aborting edit.[/yellow]")
+                    raise typer.Exit(code=1)
+                data = yaml_mod.safe_load(edited_text)
+                if not isinstance(data, dict):
+                    console.print("[red]Error:[/red] Edited content must be a YAML mapping.")
+                    raise typer.Exit(code=1)
+                data["id"] = model.id
+                data["created_at"] = model.created_at.isoformat()
+                try:
+                    model = ModelInventory.model_validate(data)
+                except Exception as e:
+                    console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
+                    raise typer.Exit(code=1) from e
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        else:
+            # Atomic-flag mode — apply each provided field.
+            if name is not None:
+                model.name = name
+            if purpose is not None:
+                model.purpose = purpose
+            if methodology is not None:
+                model.methodology = methodology  # type: ignore[assignment]
+            if tier is not None:
+                model.tier = tier  # type: ignore[assignment]
+            if owner is not None:
+                model.owner = owner
+            if lvd is not None:
+                model.last_validation_date = lvd
+            if nvd is not None:
+                model.next_validation_due = nvd
+            if retirement_plan is not None:
+                model.retirement_plan = retirement_plan
+            if notes is not None:
+                model.notes = notes
 
-    save_model(model)
+        # Re-compute next_validation_due if the anchor changed AND the
+        # operator didn't explicitly supply --next-validation-due.
+        if model.last_validation_date and next_validation_due is None:
+            model.next_validation_due = model.compute_next_validation_due()
+
+        with locked_store(store):
+            if editor:
+                exit_if_changed(_load_model_or_exit(model_id).updated_at, loaded_at, edited_text, "model", console)
+            save_model(model)
     console.print(
         f"[green]Updated[/green] model [bold]{printable(model.name)}[/bold] (id: [dim]{printable(model.id)}[/dim])"
     )

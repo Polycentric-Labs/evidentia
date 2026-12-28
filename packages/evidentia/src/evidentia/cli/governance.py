@@ -20,8 +20,8 @@ import typer
 import yaml
 from evidentia_core.effective_challenge_store import (
     InvalidChallengeIdError,
-    list_challenges,
     load_challenge_by_id,
+    read_challenges,
     save_challenge,
 )
 from evidentia_core.governance import (
@@ -46,16 +46,19 @@ from evidentia_core.governance import (
 from evidentia_core.metric_store import (
     InvalidMetricIdError,
     delete_metric,
-    list_metrics,
+    get_metric_store_dir,
     load_metric_by_id,
+    read_metrics,
     save_metric,
 )
 from evidentia_core.models.common import enum_value
+from evidentia_core.record_files import locked_store
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
     delete_workflow,
-    list_workflows,
+    get_workflow_store_dir,
     load_workflow_by_id,
+    read_workflows,
     save_workflow,
 )
 from pydantic import ValidationError
@@ -64,6 +67,7 @@ from rich.table import Table
 
 from evidentia.cli._arguments import iso_date, member, one_of, refused, wrong_argument
 from evidentia.cli._console_text import plain, printable, write_data, write_json
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="Governance commands (3LOD + Effective Challenge + KRI/KPI/KGI + workflows).")
 challenge_app = typer.Typer(help="Effective Challenge log commands.")
@@ -296,7 +300,8 @@ def challenge_list(
     if outcome:
         one_of(outcome, [o.value for o in ChallengeOutcome], "--outcome")
 
-    challenges = list_challenges()
+    challenges = records_of(read_challenges(), "challenge record")
+    total = len(challenges)
     if subject_model_id:
         challenges = [c for c in challenges if c.subject_model_id == subject_model_id]
     if outcome:
@@ -307,7 +312,7 @@ def challenge_list(
         return
 
     if not challenges:
-        console.print(f"[dim]No challenges in the log ({len(list_challenges())} total without filter).[/dim]")
+        console.print(f"[dim]No challenges in the log ({total} total without filter).[/dim]")
         return
 
     table = Table(title=f"Effective Challenge log ({len(challenges)} matching)")
@@ -472,9 +477,11 @@ def metrics_observe(
         )
     except ValidationError as e:
         raise refused(e) from e
-    metric = _load_metric_or_exit(metric_id)
-    metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
-    save_metric(metric)
+    _load_metric_or_exit(metric_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_metric_store_dir()):
+        metric = _load_metric_or_exit(metric_id)
+        metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
+        save_metric(metric)
     console.print(
         f"[green]Recorded[/green] observation {value} {printable(metric.unit)} on "
         f"{printable(observed_at)} for [bold]{printable(metric.name)}[/bold]; "
@@ -490,7 +497,7 @@ def metrics_list(
     """List metrics (filterable by kind)."""
     if kind:
         one_of(kind, [k.value for k in MetricKind], "--kind")
-    metrics = list_metrics()
+    metrics = records_of(read_metrics(), "metric record")
     if kind:
         metrics = [m for m in metrics if m.kind == kind]
 
@@ -590,7 +597,7 @@ def metrics_report(
     ),
 ) -> None:
     """Generate a Markdown dashboard report across all metrics."""
-    metrics = list_metrics()
+    metrics = records_of(read_metrics(), "metric record")
     rendered = generate_metrics_report(metrics)
 
     if output is None:
@@ -719,19 +726,21 @@ def workflow_advance(
 ) -> None:
     """Transition a workflow step to a new status."""
     status_enum = member(WorkflowStepStatus, new_status, "--new-status")
-    wf = _load_workflow_or_exit(workflow_id)
-    try:
-        new_wf = advance_workflow_step(
-            wf,
-            step_index=step,
-            new_status=status_enum,
-            actor=actor,
-            note=note,
-        )
-    except WorkflowAdvanceError as e:
-        console.print(f"[red]Error:[/red] {printable(e)}")
-        raise typer.Exit(code=1) from e
-    save_workflow(new_wf)
+    _load_workflow_or_exit(workflow_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_workflow_store_dir()):
+        wf = _load_workflow_or_exit(workflow_id)
+        try:
+            new_wf = advance_workflow_step(
+                wf,
+                step_index=step,
+                new_status=status_enum,
+                actor=actor,
+                note=note,
+            )
+        except WorkflowAdvanceError as e:
+            console.print(f"[red]Error:[/red] {printable(e)}")
+            raise typer.Exit(code=1) from e
+        save_workflow(new_wf)
     console.print(
         f"[green]Advanced[/green] step {step} of [bold]{printable(wf.name)}[/bold] "
         f"to [cyan]{printable(new_status)}[/cyan]; workflow status: "
@@ -775,7 +784,7 @@ def workflow_list(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON array."),
 ) -> None:
     """List all workflows newest-first."""
-    workflows = list_workflows()
+    workflows = records_of(read_workflows(), "workflow record")
     if json_out:
         write_json(json.dumps([w.model_dump(mode="json") for w in workflows], indent=2))
         return

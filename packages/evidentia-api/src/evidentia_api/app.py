@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from evidentia_core.catalogs.user_dir import UnreadableManifestError
+from evidentia_core.evidence_store import EvidenceStoreModeError, check_evidence_store_mode
+from evidentia_core.record_files import StoreLockError
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.security.paths import (
     PathTraversalError,
@@ -47,11 +49,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evidentia_api import __version__
 from evidentia_api._collect_response import COMPLETE_HEADER, REASON_HEADER
+from evidentia_api._listing import UNREADABLE_HEADER
 from evidentia_api.errors import (
     body_parse_error_handler,
     damaged_manifest_handler,
+    evidence_store_mode_handler,
     newer_format_handler,
     request_validation_error_handler,
+    store_lock_handler,
 )
 
 if TYPE_CHECKING:
@@ -300,6 +305,11 @@ def create_app(
         ``"editor"`` or ``"admin"``. When None (default), reads the
         ``EVIDENTIA_API_LOOPBACK_ROLE`` env var, and without one uses
         ``"editor"``. Any other value raises ValueError.
+
+    Raises
+    ------
+    EvidenceStoreModeError
+        ``EVIDENTIA_EVIDENCE_STORE_MODE`` has a value that it does not know.
     """
     _give_threads_enough_stack()
 
@@ -319,6 +329,7 @@ def create_app(
     from evidentia_api.roles import resolve_loopback_role
 
     resolved_loopback_role = resolve_loopback_role(loopback_role)
+    check_evidence_store_mode()
 
     from evidentia_api._egress import check_settings
 
@@ -390,6 +401,8 @@ def create_app(
     app.add_exception_handler(NewerFormatError, newer_format_handler)
     app.add_exception_handler(ValidationError, newer_format_handler)
     app.add_exception_handler(UnreadableManifestError, damaged_manifest_handler)
+    app.add_exception_handler(StoreLockError, store_lock_handler)
+    app.add_exception_handler(EvidenceStoreModeError, evidence_store_mode_handler)
 
     # Pre-populate app.state.auth_provider with the explicit-injection
     # value (if any). The token file is only used while this is None.
@@ -419,7 +432,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
-        expose_headers=[COMPLETE_HEADER, REASON_HEADER],
+        expose_headers=[COMPLETE_HEADER, REASON_HEADER, UNREADABLE_HEADER],
     )
 
     # Always attached: it also decides who may come in while no

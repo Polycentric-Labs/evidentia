@@ -852,10 +852,18 @@ async def list_conmon_dedup(
     yields an empty result (CLI parity — the verb tolerates a
     not-yet-created file).
 
+    Only reads: a damaged file stays as it is, and the daemon sets
+    it aside when it next needs it.
+
     Returns:
-        200 with ``{"entries": [...], "count": N}``. Each entry is
-        ``{cadence_slug, state, last_dispatched_at,
+        200 with ``{"entries": [...], "count": N,
+        "unreadable_records": N, "file_unreadable": bool}``. Each entry
+        is ``{cadence_slug, state, channel, last_dispatched_at,
         suppression_remaining_minutes}``, newest-dispatched first.
+        ``channel`` is null in an entry of an earlier version, which
+        stands for every channel. ``unreadable_records`` counts the
+        entries that were left out. ``file_unreadable`` is true when the
+        whole file is damaged or cannot be opened.
         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
 
     Auth posture: needs the ``read`` action.
@@ -877,20 +885,26 @@ async def list_conmon_dedup(
         )
 
     deduper = AlertDeduper.from_hours(Path(dedup_file_env), suppression_hours)
-    raw_entries = deduper.list_entries(slug_filter=slug)
+    listing = deduper.read_entries(slug_filter=slug)
     now = datetime.now(tz=UTC)
     window = timedelta(hours=suppression_hours)
 
     entries: list[dict[str, Any]] = []
-    for entry_slug, state_name, ts in raw_entries:
-        remaining_seconds = max(0.0, (ts + window - now).total_seconds())
+    for entry in listing.entries:
+        remaining_seconds = max(0.0, (entry.last_dispatched + window - now).total_seconds())
         entries.append(
             {
-                "cadence_slug": entry_slug,
-                "state": state_name,
-                "last_dispatched_at": ts.isoformat(),
+                "cadence_slug": entry.slug,
+                "state": entry.state,
+                "channel": entry.channel,
+                "last_dispatched_at": entry.last_dispatched.isoformat(),
                 "suppression_remaining_minutes": round(remaining_seconds / 60.0, 1),
             }
         )
 
-    return {"entries": entries, "count": len(entries)}
+    return {
+        "entries": entries,
+        "count": len(entries),
+        "unreadable_records": listing.unreadable_records,
+        "file_unreadable": listing.file_unreadable,
+    }

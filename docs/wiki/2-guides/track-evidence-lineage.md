@@ -117,6 +117,13 @@ evidentia evidence history 8f14e45f-ceea-467d-9f8b-2a1c0b7c4d3e --json `
   | ConvertFrom-Json | ForEach-Object { $_.version }
 ```
 
+A version whose file is damaged, or that your account cannot open, is left out. A
+warning on stderr then names the file, such as
+`8f14e45f-ceea-467d-9f8b-2a1c0b7c4d3e/v3.json`, and the exit code stays 0. Read the
+warning before you rely on the list: if the newest version is missing, the last one
+shown is not the current evidence. The API gives the number of missing versions in
+`unreadable_records`.
+
 ## Step 3 — Inspect one specific version
 
 `show` renders a single version of a chain. The `--version` / `-V` flag is
@@ -184,6 +191,51 @@ evidentia evidence history 8f14e45f-ceea-467d-9f8b-2a1c0b7c4d3e
 $env:EVIDENTIA_EVIDENCE_STORE_DIR = ".\audit-2026-evidence"
 evidentia evidence history 8f14e45f-ceea-467d-9f8b-2a1c0b7c4d3e
 ```
+
+## Share a store between accounts
+
+On Linux and macOS only the account that saved a version can read it. If a person
+at the command line and a service account use one store, give the store folder a group
+that both belong to, and set `EVIDENTIA_EVIDENCE_STORE_MODE=group` for both of them.
+This is the setup on Linux, with the accounts `alice` and `scanner`:
+
+```bash
+sudo groupadd compliance
+sudo usermod -aG compliance alice
+sudo usermod -aG compliance scanner
+sudo mkdir -p /srv/evidence
+sudo chgrp compliance /srv/evidence
+sudo chmod 2770 /srv/evidence
+```
+
+Sign in again and restart the service, because a new group counts only from then on.
+Then set these two for each account, in the unit file of the service as well:
+
+```bash
+export EVIDENTIA_EVIDENCE_STORE_DIR=/srv/evidence
+export EVIDENTIA_EVIDENCE_STORE_MODE=group
+```
+
+A new version is now readable for its owner and the group (mode 0640), a new folder
+has mode 0750, and other accounts get no access to either. Both accounts can read all
+of the evidence and start new lineages. Only the account that started a lineage can add
+versions to it.
+
+The setting changes nothing that is in the store already. To open older evidence to the
+group as well:
+
+```bash
+sudo chgrp -R compliance /srv/evidence
+sudo find /srv/evidence -mindepth 1 -type d -exec chmod 2750 {} +
+sudo find /srv/evidence -type f -exec chmod 640 {} +
+```
+
+If the group cannot be set, for example because the account does not belong to it,
+nothing is saved and the message says so. The same happens with a value other than
+`owner`, which is the default, and `group`. A server does not start with such a value.
+If it cannot set the group later, a request to save evidence gets a 503, and the log of
+the server has the reason. On Windows `group` has no effect: a new file gets the access
+rules of its folder.
 
 ## Track lineage in the web console
 
@@ -253,6 +305,10 @@ A few console behaviours worth knowing:
 - **`history` returns nothing** — a well-formed but unknown lineage id returns
   an empty chain (not an error). Re-check the id against the `save` output; the
   store has no global list to fall back on.
+- **"No version of lineage … can be read"**: the lineage exists, but every file is
+  damaged or closed to your account. Check the access rights of the folder that the
+  warning names, or restore the files from a backup. The store never replaces a
+  version, so a restored file is the one that was saved.
 - **`show` errors about `--version`** — `--version` / `-V` is required and must
   be `>= 1`. Run `history` first to see which versions exist.
 - **Validation error on `save`** — the file must validate against the

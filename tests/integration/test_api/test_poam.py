@@ -83,6 +83,67 @@ class TestCreatePoam:
         assert r.status_code == 422
 
 
+class TestCreateDoesNotReplace:
+    """A second POST with the same id is a retry or a mistake, and never an update."""
+
+    def test_a_different_body_is_refused(self, api_client: TestClient, _isolated_poam_store: Path) -> None:
+        gap = _make_gap()
+        gap.poam_milestones.append(Milestone(target_date=date(2026, 6, 30), description="phase 1"))
+        path = save_poam(gap)
+        before = path.read_bytes()
+
+        r = api_client.post("/api/poam/items", json={**_make_payload(), "id": gap.id})
+
+        assert r.status_code == 409, r.text
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["resource"], detail["resource_id"]) == ("already_exists", "poam_item", gap.id)
+        assert "PUT" in detail["message"]
+        assert str(_isolated_poam_store) not in r.text
+        assert path.read_bytes() == before
+
+    def test_a_retry_returns_the_stored_item(
+        self, api_client: TestClient, caplog: pytest.LogCaptureFixture, _isolated_poam_store: Path
+    ) -> None:
+        body = {**_make_payload(), "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}
+        first = api_client.post("/api/poam/items", json=body)
+        assert first.status_code == 201
+        (path,) = _isolated_poam_store.glob("*.json")
+        before = path.read_bytes()
+        caplog.clear()
+
+        second = api_client.post("/api/poam/items", json=body)
+
+        assert second.status_code == 201
+        assert second.json() == first.json()
+        assert path.read_bytes() == before
+        assert not [record for record in caplog.records if "created via API" in record.getMessage()]
+
+    @pytest.mark.parametrize("content", [b"{", b"\xff"], ids=["damaged", "no text"])
+    def test_a_damaged_file_is_not_replaced(self, content: bytes, api_client: TestClient) -> None:
+        gap = _make_gap()
+        path = save_poam(gap)
+        path.write_bytes(content)
+
+        r = api_client.post("/api/poam/items", json=gap.model_dump(mode="json"))
+
+        assert (r.status_code, r.json()["detail"]["error"]) == (409, "already_exists")
+        assert "cannot be read" in r.json()["detail"]["message"]
+        assert "PUT" not in r.json()["detail"]["message"]  # PUT cannot read the item either.
+        assert path.read_bytes() == content
+
+    @pytest.mark.parametrize("status", ["completed", "verified"])
+    def test_a_finished_milestone_names_its_evidence(self, status: str, api_client: TestClient) -> None:
+        milestone = {"target_date": "2026-06-30", "description": "done elsewhere", "status": status}
+        r = api_client.post("/api/poam/items", json={**_make_payload(), "poam_milestones": [milestone]})
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["error"] == "invalid_body"
+        assert "evidence_ref" in r.json()["detail"]["message"]
+
+        milestone["evidence_ref"] = "CHG-1"
+        r = api_client.post("/api/poam/items", json={**_make_payload(), "poam_milestones": [milestone]})
+        assert r.status_code == 201, r.text
+
+
 # ── GET /api/poam/items ────────────────────────────────────────────
 
 
@@ -179,6 +240,118 @@ class TestReplacePoam:
         assert r.status_code == 404
 
 
+class TestReplaceFollowsTheRules:
+    """PUT cannot do what PATCH refuses."""
+
+    def _stored(self, *states: POAMState, **fields: object) -> dict[str, object]:
+        gap = _make_gap().model_copy(update=fields)
+        gap.poam_milestones.extend(
+            Milestone(target_date=date(2026, 6, 30), description=f"phase {number}", status=state)
+            for number, state in enumerate(states)
+        )
+        save_poam(gap)
+        return gap.model_dump(mode="json")
+
+    def _refused(self, api_client: TestClient, body: dict[str, object], text: str) -> None:
+        url = f"/api/poam/items/{body['id']}"
+        before = api_client.get(url).json()
+        r = api_client.put(url, json=body)
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["error"] == "invalid_body"
+        assert text in r.json()["detail"]["message"]
+        assert api_client.get(url).json() == before
+
+    def test_a_milestone_does_not_go_back(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.VERIFIED)
+        body["poam_milestones"][0]["status"] = "planned"  # type: ignore[index]
+        self._refused(api_client, body, "Invalid state transition verified → planned")
+
+    def test_a_finished_milestone_does_not_disappear(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.COMPLETED, POAMState.PLANNED)
+        body["poam_milestones"] = body["poam_milestones"][1:]  # type: ignore[index]
+        self._refused(api_client, body, "cannot be removed")
+
+    def test_the_item_does_not_go_back(self, api_client: TestClient) -> None:
+        body = self._stored(status="remediated")
+        body["status"] = "open"
+        self._refused(api_client, body, "Invalid state transition remediated → open")
+
+    def test_a_new_milestone_does_not_start_finished_without_evidence(self, api_client: TestClient) -> None:
+        body = self._stored()
+        body["poam_milestones"] = [{"target_date": "2026-06-30", "description": "x", "status": "verified"}]
+        self._refused(api_client, body, "evidence_ref")
+
+    def test_two_milestones_cannot_share_an_id(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.PLANNED)
+        step = body["poam_milestones"][0]  # type: ignore[index]
+        body["poam_milestones"] = [step, {**step, "description": "another"}]
+        self._refused(api_client, body, f"2 milestones have the ID {step['id']}")
+
+    def test_the_evidence_of_a_finished_milestone_is_not_cleared(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.PLANNED)
+        step = body["poam_milestones"][0]  # type: ignore[index]
+        url = f"/api/poam/items/{body['id']}/milestones/{step['id']}"
+        done = api_client.patch(url, json={"status": "completed", "evidence_ref": "CHG-1"})
+        assert done.status_code == 200, done.text
+
+        for change in ({"evidence_ref": None}, {"evidence_ref": None, "status": "verified"}):
+            body["poam_milestones"] = [{**done.json()["poam_milestones"][0], **change}]
+            self._refused(api_client, body, "cannot be cleared")
+        cleared = api_client.patch(url, json={"evidence_ref": ""})
+        assert (cleared.status_code, cleared.json()["detail"]["error"]) == (400, "invalid_body")
+        assert api_client.get(f"/api/poam/items/{body['id']}").json() == done.json()
+
+    def test_a_stored_twin_does_not_hide_a_finished_milestone(self, api_client: TestClient) -> None:
+        """An item from before the rule can hold an ID twice, and the last one is not finished here."""
+        step = Milestone(target_date=date(2026, 6, 30), description="phase 1")
+        gap = _make_gap()
+        gap.poam_milestones = [step, step.model_copy()]
+        save_poam(gap)
+        done = api_client.patch(
+            f"/api/poam/items/{gap.id}/milestones/{step.id}", json={"status": "completed", "evidence_ref": "CHG-1"}
+        )
+        assert done.status_code == 200, done.text
+
+        self._refused(api_client, gap.model_dump(mode="json"), "Invalid state transition completed → planned")
+
+    def test_a_removed_milestone_leaves_a_trace(self, api_client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+        caplog.set_level("INFO", logger="evidentia.api.poam")
+        body = self._stored(POAMState.OVERDUE, POAMState.PLANNED)
+        late, kept = body["poam_milestones"]  # type: ignore[misc]
+        url = f"/api/poam/items/{body['id']}"
+
+        for milestones, expected in (
+            ([late, kept], None),
+            ([kept], [{"milestone_id": late["id"], "state": "overdue"}]),
+        ):
+            caplog.clear()
+            assert api_client.put(url, json={**body, "poam_milestones": milestones}).status_code == 200
+            (event,) = [
+                record.ecs_record["evidentia"]
+                for record in caplog.records
+                if getattr(record, "ecs_record", {}).get("event", {}).get("action") == "evidentia.poam.updated"
+            ]
+            assert event.get("removed_milestones") == expected
+
+    def test_steps_forward_are_saved(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.PLANNED, POAMState.COMPLETED, POAMState.PLANNED)
+        milestones = body["poam_milestones"]
+        milestones[0]["status"] = "in_progress"  # type: ignore[index]
+        milestones[1]["status"] = "verified"  # type: ignore[index]
+        body["poam_milestones"] = milestones[:2]  # type: ignore[index]
+        body["status"] = "in_progress"
+        r = api_client.put(f"/api/poam/items/{body['id']}", json=body)
+        assert r.status_code == 200, r.text
+        assert [m["status"] for m in r.json()["poam_milestones"]] == ["in_progress", "verified"]
+        assert r.json()["status"] == "in_progress"
+
+    def test_the_answer_shows_the_stored_dates_of_creation(self, api_client: TestClient) -> None:
+        body = self._stored(POAMState.PLANNED)
+        created = body["poam_milestones"][0].pop("created_at")  # type: ignore[index]
+        r = api_client.put(f"/api/poam/items/{body['id']}", json=body)
+        assert r.json()["poam_milestones"][0]["created_at"] == created
+
+
 # ── DELETE /api/poam/items/{id} ────────────────────────────────────
 
 
@@ -226,6 +399,22 @@ class TestAddMilestone:
             },
         )
         assert r.status_code == 404
+
+
+class TestAddFinishedMilestone:
+    def test_it_names_its_evidence(self, api_client: TestClient) -> None:
+        gap = _make_gap()
+        save_poam(gap)
+        url = f"/api/poam/items/{gap.id}/milestones"
+        body = {"target_date": "2026-06-30", "description": "done elsewhere", "status": "completed"}
+
+        r = api_client.post(url, json=body)
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["error"] == "invalid_body"
+        assert "evidence_ref" in r.json()["detail"]["message"]
+        assert api_client.get(f"/api/poam/items/{gap.id}").json()["poam_milestones"] == []
+
+        assert api_client.post(url, json={**body, "evidence_ref": "CHG-1"}).status_code == 200
 
 
 class TestUpdateMilestone:
@@ -323,11 +512,11 @@ def test_poam_error_statuses_documented_in_openapi(
     schema = api_client.get("/api/openapi.json").json()
     expected: list[tuple[str, str, list[str]]] = [
         ("/api/poam/items", "get", ["400"]),
-        ("/api/poam/items", "post", ["422"]),
+        ("/api/poam/items", "post", ["409", "422", "503"]),
         ("/api/poam/items/{poam_id}", "get", ["404"]),
-        ("/api/poam/items/{poam_id}", "put", ["404"]),
-        ("/api/poam/items/{poam_id}", "delete", ["404"]),
-        ("/api/poam/items/{poam_id}/milestones", "post", ["404"]),
+        ("/api/poam/items/{poam_id}", "put", ["400", "404", "503"]),
+        ("/api/poam/items/{poam_id}", "delete", ["404", "503"]),
+        ("/api/poam/items/{poam_id}/milestones", "post", ["400", "404", "503"]),
         (
             "/api/poam/items/{poam_id}/milestones/{milestone_id}",
             "patch",

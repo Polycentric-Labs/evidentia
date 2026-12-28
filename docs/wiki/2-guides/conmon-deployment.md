@@ -184,7 +184,7 @@ evidentia conmon watch `
 
 Wire SMTP and/or webhook alerting so transitions reach a human. Alerting flags
 require an `--alert-dedup-file` so the same `(slug, state)` does not re-alert on
-every poll within the suppression window:
+the same channel at every poll within the suppression window:
 
 **Bash / Linux / macOS**
 
@@ -216,11 +216,20 @@ address is checked again for every alert, and a redirect is not followed, so giv
 the final URL of the receiver. The daemon connects to it directly and ignores
 `http_proxy` and `https_proxy`.
 
+Each channel counts by itself. If the mail goes out and the webhook fails, the next
+poll tries the webhook again and sends no second mail.
+
 Inspect the dedup state at any time:
 
 ```bash
 evidentia conmon dedup-list --alert-dedup-file /var/lib/evidentia/conmon-dedup.json
 ```
+
+The list has a line for each channel. An entry that a version before v0.14.0 wrote does
+not name one. It shows `all` and holds back every channel until its window is over. The
+command only reads: it reports a damaged file and leaves it as it is. The daemon sets
+such a file aside as `<name>.corrupt-<time>` at its next alert, starts a new one, and may
+repeat alerts because of that.
 
 ### Running under a service manager
 

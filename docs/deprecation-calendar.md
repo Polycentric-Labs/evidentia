@@ -100,9 +100,11 @@ version's release candidates, so that the people who test a candidate see
 the surface that will ship. The removals for v1.0.0 land in its first
 candidate.
 
-One case has no window: a default that exposes data or control to an
-unauthenticated caller is fixed in the release that announces it. See
-the security exception in the [policy](api-stability.md#deprecation-policy).
+Two cases have no window: a default that exposes data or control to an
+unauthenticated caller, and an operation that replaces or removes a stored
+record without telling the caller. Both are fixed in the release that
+announces them. See the exceptions in the
+[policy](api-stability.md#deprecation-policy).
 
 ---
 

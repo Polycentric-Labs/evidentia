@@ -358,7 +358,7 @@ def test_a_threshold_reaches_the_collector_and_has_its_default(
 def test_a_page_on_another_origin_may_read_the_headers(api_client: TestClient) -> None:
     response = api_client.get("/api/health", headers={"Origin": "http://localhost:8000"})
     exposed = response.headers["access-control-expose-headers"].split(", ")
-    assert set(exposed) == {COMPLETE, REASON}
+    assert sorted(exposed) == sorted([COMPLETE, REASON, "X-Evidentia-Unreadable-Records"])
 
 
 @pytest.mark.parametrize("route", ["sql/postgres", "sql/mysql"])

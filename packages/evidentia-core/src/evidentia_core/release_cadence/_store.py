@@ -25,6 +25,7 @@ from typing import cast
 from platformdirs import user_data_dir
 from pydantic import ValidationError
 
+from evidentia_core.evidence_store import EvidenceStoreModeError, make_evidence_folder
 from evidentia_core.models.evidence import EvidenceArtifact
 from evidentia_core.schema_version import NewerFormatError, newer_format_refusal, refuse_later_version
 
@@ -1039,15 +1040,22 @@ def prepare_write_root(binding: RootBinding, budget: Budget) -> RootBinding:
         raise ReleaseFailure("store_unavailable")
     _work(budget, 0)
     binding.verify()
+    store = binding.tenant_scope[0].parent if binding.tenant_scope else binding.path
     observed: list[tuple[Path, tuple[int, int, int] | None]] = []
     for component, expected in binding.components:
         _work(budget, 0)
         _parents_unchanged(tuple((parent, identity) for parent, identity in observed if identity is not None))
         if expected is None:
             try:
-                os.mkdir(component)
+                if component.is_relative_to(store):
+                    make_evidence_folder(component, store)
+                else:
+                    os.mkdir(component)
             except FileExistsError:
                 raise ReleaseFailure("store_changed") from None
+            except EvidenceStoreModeError as error:
+                logger.warning("%s", error)
+                raise ReleaseFailure("store_unavailable") from None
             except OSError:
                 raise ReleaseFailure("store_unavailable") from None
             info = component.lstat()

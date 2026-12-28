@@ -231,7 +231,7 @@ def _evidence_request(name: str, lineage: str) -> tuple[str, str, str, dict[str,
     read_all = f"{ROUTERS}.conmon.read_cadence_evidence"
     return {
         "save": (f"{ROUTERS}.evidence.save_evidence", "POST", "/api/evidence", EVIDENCE),
-        "history": (f"{ROUTERS}.evidence.list_lineage", "GET", f"/api/evidence/{lineage}/history", None),
+        "history": (f"{ROUTERS}.evidence.read_lineage", "GET", f"/api/evidence/{lineage}/history", None),
         "version": (f"{ROUTERS}.evidence.load_evidence_version", "GET", f"/api/evidence/{lineage}/versions/1", None),
         "check": (read_all, "POST", "/api/conmon/check", {"entries": [], "use_evidence_store": True}),
         "health": (read_all, "POST", "/api/conmon/health", {"state": {}, "use_evidence_store": True}),

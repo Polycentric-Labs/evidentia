@@ -105,7 +105,7 @@ class TestListVendors:
         r = api_client.get("/api/tprm/vendors")
         assert r.status_code == 200
         body = r.json()
-        assert body == {"total": 0, "skip": 0, "limit": 100, "vendors": []}
+        assert body == {"total": 0, "skip": 0, "limit": 100, "vendors": [], "unreadable_records": 0}
 
     def test_list_returns_pagination_envelope(self, api_client: TestClient) -> None:
         for n in ["A", "B", "C"]:

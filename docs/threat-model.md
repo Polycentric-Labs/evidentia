@@ -2106,7 +2106,12 @@ v0.9.0; the emitter has tracked `OSCAL_SCHEMA_VERSION` since —
   existing record with the same `id`. Documented as idempotent
   (re-POST safe). PUT is the explicit-replace verb with `id` +
   `created_at` server-pinned. The path-parameter authority
-  matches the v0.7.9 TPRM convention.
+  matches the v0.7.9 TPRM convention. Since v0.14.0 a POST does
+  not overwrite: the same item again returns the stored one, and
+  a different one gets a 409. One function,
+  `evidentia_core.poam.rules.check_poam_change`, checks POST, PUT,
+  PATCH and the CLI, so no route rewinds a status or drops a
+  finished milestone.
 - *Error normalization*: 400 for runtime body-content
   validation (per v0.7.8 F-V08-DAST-3 normalization); 404 for
   shape-violation + not-found IDs (per v0.7.9 P0.1 H-3
@@ -2232,7 +2237,10 @@ produces docs + data-corpus entries, not code).
   per-(slug, state) timestamp store. JSON; same atomic-replace
   pattern. v0.9.3 F-V93-Q10 review fix: corrupted state backs up
   to `.json.corrupt-<utc-iso>` with WARNING audit event before
-  reset (was silent reset previously).
+  reset (was silent reset previously). Since v0.14.0 the key
+  includes the channel, so a delivery on one channel cannot hide
+  a failure on another, and `dedup-list` leaves a corrupted file
+  where it is.
 - *SMTP relay* (outbound network): operator-supplied host + port.
   STARTTLS-only enforced via `SMTPConfig.__post_init__` reject of
   `use_starttls=False` AND runtime `has_extn("STARTTLS")` check
@@ -2627,6 +2635,11 @@ with the canonical recovery suggestion (call
 per lineage chain, one file per version. UUID canonicalization +
 `validate_within` path-traversal protection mirror the v0.9.0
 poam_store pattern.
+
+On POSIX only the account that saved a version can read it (mode
+0600). `EVIDENTIA_EVIDENCE_STORE_MODE=group`, new in v0.14.0, opens
+new files to the group of the store folder (0640, folders 0750) and
+to nobody else. If the group cannot be set, nothing is saved.
 
 `evidentia_core.evidence_store_worm` adds an optional cloud-WORM
 mirror composing with the existing `WORMBackend` ABC (S3 Object

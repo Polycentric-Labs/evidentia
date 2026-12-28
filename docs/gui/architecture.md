@@ -76,7 +76,7 @@ The server looks for the model of an LLM call in the request, then in `EVIDENTIA
 | Method | Path | Response | Purpose |
 |---|---|---|---|
 | POST | `/api/gap/analyze` | `GapAnalysisReport` | Run `GapAnalyzer.analyze()`, save to gap store |
-| GET | `/api/gap/reports` | `{total, reports: [...], store_dir}` | List saved reports, newest first |
+| GET | `/api/gap/reports` | `{total, reports: [...], store_dir, unreadable_records}` | List saved reports, newest first |
 | GET | `/api/gap/reports/{key}` | `GapAnalysisReport` | Load a report by SHA-16 hex key |
 | POST | `/api/gap/diff` | `GapDiff` | Compute diff between two saved reports |
 

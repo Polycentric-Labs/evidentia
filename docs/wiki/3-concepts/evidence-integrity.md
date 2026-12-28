@@ -74,6 +74,8 @@ Cryptographic signatures attest to a single artifact; the evidence store attests
 
 This layout buys three properties at once: versions are discoverable by a plain directory listing (no manifest to read); append-only enforcement is per-file (`save_evidence` refuses to overwrite an existing `v<N>.json`, and the `EvidenceArtifact.new_version()` helper always produces `v<N+1>`, so a normal "edit" is automatically a fresh file); and the directory *is* the lineage (no separate manifest to keep in sync — the largest version present is the chain head). Path resolution mirrors the POA&M store: explicit override → `EVIDENTIA_EVIDENCE_STORE_DIR` → `platformdirs` default, with UUID-shape validation and `validate_within` path-traversal protection throughout.
 
+On Linux and macOS only the account that saved a version can read it. An operator can open new evidence to a group, see [Share a store between accounts](../2-guides/track-evidence-lineage.md#share-a-store-between-accounts).
+
 The store's threat-model boundary is honest: WORM enforcement *here* is **application-layer** — a privileged operator can delete the JSON files with OS tools. For regulator-grade, hardware-enforced WORM, operators also wire a cloud-WORM backend.
 
 ### The WORM backend contract

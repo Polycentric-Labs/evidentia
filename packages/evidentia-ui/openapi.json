@@ -3493,6 +3493,13 @@
             "minimum": 0.0,
             "title": "Total Vendors",
             "type": "integer"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored vendor records could not be read, so that the percentages leave them out.",
+            "minimum": 0.0,
+            "title": "Unreadable Records",
+            "type": "integer"
           }
         },
         "required": [
@@ -9794,6 +9801,12 @@
           "count": {
             "description": "Number of tracked acquisitions.",
             "title": "Count",
+            "type": "integer"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored records could not be read and are left out of the answer.",
+            "title": "Unreadable Records",
             "type": "integer"
           }
         },
@@ -21536,6 +21549,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Register Acquisition",
@@ -21722,6 +21745,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Acquisition Phase",
@@ -21939,6 +21972,16 @@
               }
             },
             "description": "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Register",
@@ -21985,7 +22028,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -22124,6 +22175,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Delete System",
@@ -22326,6 +22387,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Update System",
@@ -22431,6 +22502,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Categorize Fips",
@@ -22516,6 +22597,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Retire System",
@@ -22621,6 +22712,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set High Impact",
@@ -22717,6 +22818,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Omb Impact",
@@ -22821,6 +22932,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Practice",
@@ -25151,7 +25272,7 @@
                 }
               }
             },
-            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``)."
+            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Greenbone Collect",
@@ -25631,7 +25752,7 @@
                 }
               }
             },
-            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``)."
+            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Nessus Collect",
@@ -28805,7 +28926,7 @@
     },
     "/api/conmon/dedup-list": {
       "get": {
-        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N}``. Each entry is\n    ``{cadence_slug, state, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: needs the ``read`` action.",
+        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nOnly reads: a damaged file stays as it is, and the daemon sets\nit aside when it next needs it.\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N,\n    \"unreadable_records\": N, \"file_unreadable\": bool}``. Each entry\n    is ``{cadence_slug, state, channel, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    ``channel`` is null in an entry of an earlier version, which\n    stands for every channel. ``unreadable_records`` counts the\n    entries that were left out. ``file_unreadable`` is true when the\n    whole file is damaged or cannot be opened.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: needs the ``read`` action.",
         "operationId": "list_conmon_dedup_api_conmon_dedup_list_get",
         "parameters": [
           {
@@ -29607,6 +29728,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Save Evidence Artifact",
@@ -29617,7 +29748,7 @@
     },
     "/api/evidence/{lineage_id}/history": {
       "get": {
-        "description": "Walk a lineage chain — every persisted version, sorted ascending.\n\nA well-formed but unknown lineage id returns an empty envelope\n(``total=0``). A malformed lineage id → 404 (shape-violation\nnormalized per the poam/TPRM precedent).",
+        "description": "Walk a lineage chain — every persisted version, sorted ascending.\n\nA well-formed but unknown lineage id returns an empty envelope\n(``total=0``). A malformed lineage id → 404 (shape-violation\nnormalized per the poam/TPRM precedent).\n\n``unreadable_records`` is the number of versions that could not be\nread and are left out. If it is not 0, the last version in the answer\nmay not be the current one.",
         "operationId": "get_evidence_history_api_evidence__lineage_id__history_get",
         "parameters": [
           {
@@ -30408,6 +30539,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Analyze",
@@ -30600,7 +30741,7 @@
     },
     "/api/gap/reports": {
       "get": {
-        "description": "List saved gap reports, newest first.\n\nEach entry includes the storage key, mtime, byte size, and a short\nsummary (organization, system name and framework list) so the UI can\nrender a listing without loading every report body. ``system_name`` is\nnull for a report that has none.",
+        "description": "List saved gap reports, newest first.\n\nEach entry includes the storage key, mtime, byte size, and a short\nsummary (organization, system name and framework list) so the UI can\nrender a listing without loading every report body. ``system_name`` is\nnull for a report that has none. ``unreadable_records`` is the number\nof reports that could not be read and are left out.",
         "operationId": "get_reports_api_gap_reports_get",
         "responses": {
           "200": {
@@ -30953,6 +31094,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Challenge",
@@ -31312,6 +31463,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Metric",
@@ -31333,7 +31494,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -31440,6 +31609,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Metric Record",
@@ -31618,6 +31797,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Observe Metric",
@@ -31788,6 +31977,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Run Workflow",
@@ -31864,6 +32063,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Workflow Record",
@@ -32048,6 +32257,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Advance Workflow",
@@ -32419,7 +32638,7 @@
                 }
               }
             },
-            "description": "Jira env configuration incomplete (``error: credentials_missing``)."
+            "description": "Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Jira Push",
@@ -32637,7 +32856,7 @@
                 }
               }
             },
-            "description": "Jira env configuration incomplete (``error: credentials_missing``)."
+            "description": "Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Jira Sync",
@@ -33407,6 +33626,16 @@
               }
             },
             "description": "Body-content semantic failure (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Model",
@@ -33483,6 +33712,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Model Endpoint",
@@ -33655,6 +33894,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Model",
@@ -34266,7 +34515,7 @@
         ]
       },
       "post": {
-        "description": "Create a POA&M item.\n\nBody shape is the full ControlGap model. Server fills id /\ncreated_at / evidentia_version via Pydantic default_factory\nwhen the client omits them. Idempotent: re-POSTing a body with\nthe same id overwrites (use PUT for explicit replace semantics).",
+        "description": "Create a POA&M item.\n\nBody shape is the full ControlGap model. Server fills id /\ncreated_at / evidentia_version via Pydantic default_factory\nwhen the client omits them.\n\nAn item that exists is not replaced. Sending the same item again\nis a retry: the answer is 201 with the stored item and nothing is\nwritten. A body that differs from the stored item gets a 409; PUT\nchanges an item. A milestone that is already ``completed`` or\n``verified`` must name its evidence in ``evidence_ref``, and each\nmilestone has an ID of its own.",
         "operationId": "create_poam_item_api_poam_items_post",
         "requestBody": {
           "content": {
@@ -34317,7 +34566,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "An item with this ``id`` exists and differs from the body, or its file cannot be read (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -34334,7 +34583,17 @@
                 }
               }
             },
-            "description": "Body-content semantic failure (``error: invalid_body``)."
+            "description": "Malformed ``id``, a milestone that is finished without an ``evidence_ref``, or two milestones with one ID (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Poam Item",
@@ -34411,6 +34670,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Poam Item",
@@ -34500,7 +34769,7 @@
         ]
       },
       "put": {
-        "description": "Full-replace a POA&M item.\n\nPreserves the original ``id`` + ``created_at`` even if the\nclient supplies different values (path param is authoritative\nfor identity; created_at is immutable once the record exists).\nMilestone timestamps refresh via poam_store.save_poam's\nstate-change-detection path.",
+        "description": "Full-replace a POA&M item.\n\nPreserves the original ``id`` + ``created_at`` even if the\nclient supplies different values (path param is authoritative\nfor identity; created_at is immutable once the record exists).\nThe same holds for the ``created_at`` of a milestone.\n\nThe change follows the rules of the milestone PATCH: no status\ngoes back, neither that of the item nor that of a milestone, and a\nmilestone that is ``completed`` or ``verified`` cannot be left\nout or lose its ``evidence_ref``. A new milestone with one of these\nstates names its evidence there, and no two milestones have the same\nID.",
         "operationId": "replace_poam_item_api_poam_items__poam_id__put",
         "parameters": [
           {
@@ -34534,6 +34803,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The change breaks a rule for POA&M items (``error: invalid_body``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -34583,6 +34862,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Poam Item",
@@ -34593,7 +34882,7 @@
     },
     "/api/poam/items/{poam_id}/milestones": {
       "post": {
-        "description": "Append a new milestone to an existing POA&M.",
+        "description": "Append a new milestone to an existing POA&M.\n\nOne that is already ``completed`` or ``verified`` names its evidence\nin ``evidence_ref``.",
         "operationId": "add_milestone_api_poam_items__poam_id__milestones_post",
         "parameters": [
           {
@@ -34627,6 +34916,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A milestone that is finished from the start without an ``evidence_ref`` (``error: invalid_body``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -34676,6 +34975,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Add Milestone",
@@ -34686,7 +34995,7 @@
     },
     "/api/poam/items/{poam_id}/milestones/{milestone_id}": {
       "patch": {
-        "description": "Update an existing milestone. Backward state transitions blocked.",
+        "description": "Update an existing milestone.\n\nThe status follows the state machine and never goes back. The\n``evidence_ref`` of a milestone that is ``completed`` or ``verified``\ncan be replaced but not cleared.",
         "operationId": "update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch",
         "parameters": [
           {
@@ -34737,7 +35046,7 @@
                 }
               }
             },
-            "description": "Backward/invalid state transition (``error: invalid_body``)."
+            "description": "The change breaks a rule for POA&M items (``error: invalid_body``)."
           },
           "401": {
             "content": {
@@ -34788,6 +35097,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Update Milestone",
@@ -34997,6 +35316,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Set Retention",
@@ -35018,7 +35347,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -35125,6 +35462,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Retention Record",
@@ -35309,6 +35656,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Extend Retention",
@@ -35412,6 +35769,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Transition Retention",
@@ -35924,6 +36291,16 @@
               }
             },
             "description": "Body-content semantic failure (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Vendor",
@@ -36000,6 +36377,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Vendor Endpoint",
@@ -36172,6 +36559,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Vendor",

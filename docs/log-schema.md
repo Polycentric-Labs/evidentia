@@ -234,6 +234,7 @@ Common evidentia-extension fields across the family:
 | `evidentia.milestone_id` | `str` (UUID) \| absent | Present on `milestone_reached`; identifies the specific milestone whose state changed. |
 | `evidentia.prior_state` | `POAMState` value \| absent | Present on `updated` + `closed` + `verified` + `milestone_reached`; the state BEFORE the transition. |
 | `evidentia.new_state` | `POAMState` value \| absent | Present alongside `prior_state`; the state AFTER the transition. |
+| `evidentia.removed_milestones` | list of objects \| absent | Present on `updated` when the new content of an item leaves out milestones. Each object has the `milestone_id` and the last `state`, which is never `completed` or `verified`. |
 
 State-transition validity is enforced by
 `evidentia_core.poam.state.is_valid_transition` — backward

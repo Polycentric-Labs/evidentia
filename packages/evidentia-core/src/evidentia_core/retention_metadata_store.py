@@ -22,12 +22,8 @@ from uuid import UUID
 from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
+from evidentia_core.record_files import RecordFiles, StoreListing
 from evidentia_core.retention.metadata import RetentionMetadata
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import (
-    PathTraversalError,
-    validate_within,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +34,12 @@ class InvalidRetentionIdError(ValueError):
     """Raised when a candidate retention metadata ID isn't a valid UUID."""
 
 
-def _validate_id_shape(retention_id: str) -> None:
+def _validate_id_shape(retention_id: str) -> str:
+    """Return the canonical form of an ID, or refuse text that is no UUID."""
     if not isinstance(retention_id, str) or not retention_id:
         raise InvalidRetentionIdError(f"Invalid retention ID: empty or non-string: {retention_id!r}")
     try:
-        UUID(retention_id)
+        return str(UUID(retention_id))
     except (ValueError, AttributeError, TypeError) as e:
         raise InvalidRetentionIdError(
             f"Invalid retention ID: not a UUID-shaped string: {retention_id!r} ({type(e).__name__}: {e})"
@@ -61,70 +58,46 @@ def get_retention_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", appauthor=False)) / "retention_store"
 
 
+def _files(override: Path | None) -> RecordFiles[RetentionMetadata]:
+    return RecordFiles(
+        get_retention_store_dir(override),
+        RetentionMetadata,
+        "retention file",
+        old_names=True,
+        outside=InvalidRetentionIdError,
+    )
+
+
 def save_retention(metadata: RetentionMetadata, *, override: Path | None = None) -> Path:
-    """Persist retention metadata. Atomic via os.replace."""
-    _validate_id_shape(metadata.id)
-    store_dir = get_retention_store_dir(override)
-    store_dir.mkdir(parents=True, exist_ok=True)
+    """Save a retention metadata record in one step, under the lock of the store.
 
+    A new record gets the canonical form of its ID, in ``metadata`` as well. The
+    file has the time of the save in ``updated_at``, and ``metadata`` does not.
+    """
     refreshed = metadata.model_copy(update={"updated_at": utc_now()})
-    payload = refreshed.model_dump_json(indent=2)
-
-    candidate = store_dir / f"{metadata.id}.json"
-    try:
-        out_path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidRetentionIdError(f"Invalid retention ID: path-traversal violation: {metadata.id!r}") from e
-    refuse_to_replace_newer(out_path)
-    tmp_path = store_dir / f"{metadata.id}.json.tmp"
-    tmp_path.write_text(payload, encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("saved retention metadata %s to %s", metadata.id, out_path)
-    return out_path
+    path = _files(override).write(_validate_id_shape(metadata.id), refreshed)
+    metadata.id = refreshed.id
+    logger.debug("saved retention metadata %s to %s", metadata.id, path)
+    return path
 
 
 def load_retention_by_id(retention_id: str, *, override: Path | None = None) -> RetentionMetadata | None:
-    """Load retention metadata by ID."""
-    _validate_id_shape(retention_id)
-    store_dir = get_retention_store_dir(override)
-    candidate = store_dir / f"{retention_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidRetentionIdError(f"Invalid retention ID: path-traversal violation: {retention_id!r}") from e
-    if not path.exists():
-        return None
-    return RetentionMetadata.model_validate_json(path.read_text(encoding="utf-8"))
+    """Load a retention metadata record by ID. Returns None for well-formed-unknown IDs."""
+    return _files(override).load(_validate_id_shape(retention_id))
+
+
+def read_retention(*, override: Path | None = None) -> StoreListing[RetentionMetadata]:
+    """Read the whole store, and say which files could not be read."""
+    listing = _files(override).read_all()
+    listing.records.sort(key=lambda m: (m.classification, m.created_at))
+    return listing
 
 
 def list_retention(*, override: Path | None = None) -> list[RetentionMetadata]:
     """List all retention records sorted by classification then created_at."""
-    store_dir = get_retention_store_dir(override)
-    if not store_dir.exists():
-        return []
-    items: list[RetentionMetadata] = []
-    for path in store_dir.glob("*.json"):
-        if path.name.endswith(".tmp"):
-            continue
-        try:
-            items.append(RetentionMetadata.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as e:
-            logger.warning("Skipping malformed retention file %s: %s", path, e)
-            continue
-    items.sort(key=lambda m: (m.classification, m.created_at))
-    return items
+    return read_retention(override=override).records
 
 
 def delete_retention(retention_id: str, *, override: Path | None = None) -> bool:
-    """Delete a retention metadata record. Returns True if removed."""
-    _validate_id_shape(retention_id)
-    store_dir = get_retention_store_dir(override)
-    candidate = store_dir / f"{retention_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidRetentionIdError(f"Invalid retention ID: path-traversal violation: {retention_id!r}") from e
-    if not path.exists():
-        return False
-    path.unlink()
-    return True
+    """Delete a retention metadata record by ID. Returns True if removed."""
+    return _files(override).delete(_validate_id_shape(retention_id))

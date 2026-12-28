@@ -102,6 +102,16 @@ def test_a_list_that_cannot_be_right_starts_nothing(
     result = CliRunner().invoke(cli, ["serve", "--no-browser"])
     assert result.exit_code == 1
     assert variable in result.output
+
+
+def test_an_unknown_mode_of_the_evidence_store_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_MODE", "everyone")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    assert 'EVIDENTIA_EVIDENCE_STORE_MODE must be "owner" or "group"' in " ".join(result.output.split())
+    assert "Nothing was saved" not in result.output
     assert spawned == []
 
 

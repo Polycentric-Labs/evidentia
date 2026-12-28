@@ -19,7 +19,8 @@ Endpoints:
     lineage id → 404.
   - ``GET /evidence/{lineage_id}/history`` — walk a lineage chain,
     returning every persisted version sorted by version ascending
-    (the store already sorts). Invalid lineage id → 404.
+    (the store already sorts), and how many could not be read.
+    Invalid lineage id → 404.
   - ``GET /evidence/{lineage_id}/versions/{version}`` — render one
     specific version; 404 when the version is absent OR the lineage
     id is malformed.
@@ -41,8 +42,8 @@ from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.evidence_store import (
     EvidenceWORMViolation,
     InvalidEvidenceIdError,
-    list_lineage,
     load_evidence_version,
+    read_lineage,
     save_evidence,
 )
 from evidentia_core.models.evidence import EvidenceArtifact
@@ -51,6 +52,7 @@ from pydantic import TypeAdapter
 
 from evidentia_api._turns import evidence_turn
 from evidentia_api.errors import (
+    EVIDENCE_STORE_MODE_503,
     RBAC_DENIED_403,
     api_error,
     error_responses,
@@ -78,6 +80,7 @@ _HISTORY = TypeAdapter(dict[str, Any])
                 "(``error: worm_violation``); ``detail`` carries the "
                 "canonical ``next_version`` recovery hint."
             ),
+            503: EVIDENCE_STORE_MODE_503,
         }
     ),
 )
@@ -172,9 +175,13 @@ def get_evidence_history(lineage_id: str) -> Response:
     A well-formed but unknown lineage id returns an empty envelope
     (``total=0``). A malformed lineage id → 404 (shape-violation
     normalized per the poam/TPRM precedent).
+
+    ``unreadable_records`` is the number of versions that could not be
+    read and are left out. If it is not 0, the last version in the answer
+    may not be the current one.
     """
     try:
-        artifacts = list_lineage(lineage_id)
+        lineage = read_lineage(lineage_id)
     except InvalidEvidenceIdError as exc:
         raise api_error(
             404,
@@ -184,6 +191,7 @@ def get_evidence_history(lineage_id: str) -> Response:
             resource_id=lineage_id,
         ) from exc
 
+    artifacts = lineage.versions
     _log.info(
         action=EventAction.EVIDENCE_LINEAGE_QUERIED,
         outcome=EventOutcome.SUCCESS,
@@ -194,7 +202,11 @@ def get_evidence_history(lineage_id: str) -> Response:
         },
     )
     # FastAPI would write out a returned dict on the event loop.
-    history = {"total": len(artifacts), "items": [a.model_dump(mode="json") for a in artifacts]}
+    history = {
+        "total": len(artifacts),
+        "items": [a.model_dump(mode="json") for a in artifacts],
+        "unreadable_records": len(lineage.unreadable),
+    }
     return Response(_HISTORY.dump_json(history), media_type="application/json")
 
 

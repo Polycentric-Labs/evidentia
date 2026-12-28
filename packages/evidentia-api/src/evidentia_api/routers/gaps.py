@@ -40,6 +40,7 @@ from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.gap_diff import GapDiff
 from evidentia_core.ocsf.finding_mapping import OCSFMappingError
 from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
+from evidentia_core.security.atomic_write import read_shared_text
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -47,7 +48,7 @@ from evidentia_core.security.paths import (
 from fastapi import APIRouter, Response
 
 from evidentia_api._turns import catalog_turn, report_turn
-from evidentia_api.errors import api_error, error_responses, newer_request_data
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import (
     GAP_EXPORT_FORMATS,
@@ -183,6 +184,7 @@ def _materialize_inventory_content(content: str, inventory_format: str) -> Path:
                 "Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``), or a "
                 "framework that is unknown or has no controls to compare (``error: invalid_field``)."
             ),
+            503: STORE_LOCKED_503,
         }
     ),
 )
@@ -445,16 +447,18 @@ def get_reports() -> dict[str, object]:
     Each entry includes the storage key, mtime, byte size, and a short
     summary (organization, system name and framework list) so the UI can
     render a listing without loading every report body. ``system_name`` is
-    null for a report that has none.
+    null for a report that has none. ``unreadable_records`` is the number
+    of reports that could not be read and are left out.
     """
     import json
     from datetime import datetime
 
     entries: list[dict[str, object]] = []
+    unreadable = 0
     for path in list_reports():
         try:
             with store_lock:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_shared_text(path))
                 status = path.stat()
             refuse_newer_format(data, "The report")
             entries.append(
@@ -470,10 +474,18 @@ def get_reports() -> dict[str, object]:
                     "coverage_percentage": data.get("coverage_percentage"),
                 }
             )
+        except FileNotFoundError:  # Deleted since the folder was read.
+            continue
         except Exception as e:
             logger.warning("Skipping malformed report %s: %s", path, e)
+            unreadable += 1
 
-    return {"total": len(entries), "reports": entries, "store_dir": str(get_gap_store_dir())}
+    return {
+        "total": len(entries),
+        "reports": entries,
+        "store_dir": str(get_gap_store_dir()),
+        "unreadable_records": unreadable,
+    }
 
 
 @router.get(

@@ -22,11 +22,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.effective_challenge import EffectiveChallenge
 from evidentia_core.models.common import utc_now
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import (
-    PathTraversalError,
-    validate_within,
-)
+from evidentia_core.record_files import RecordFiles, StoreListing
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +33,12 @@ class InvalidChallengeIdError(ValueError):
     """Raised when a candidate challenge ID isn't a valid UUID string."""
 
 
-def _validate_id_shape(challenge_id: str) -> None:
+def _validate_id_shape(challenge_id: str) -> str:
+    """Return the canonical form of an ID, or refuse text that is no UUID."""
     if not isinstance(challenge_id, str) or not challenge_id:
         raise InvalidChallengeIdError(f"Invalid challenge ID: empty or non-string: {challenge_id!r}")
     try:
-        UUID(challenge_id)
+        return str(UUID(challenge_id))
     except (ValueError, AttributeError, TypeError) as e:
         raise InvalidChallengeIdError(
             f"Invalid challenge ID: not a UUID-shaped string: {challenge_id!r} ({type(e).__name__}: {e})"
@@ -62,80 +59,47 @@ def get_challenge_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", appauthor=False)) / "challenge_store"
 
 
+def _files(override: Path | None) -> RecordFiles[EffectiveChallenge]:
+    return RecordFiles(
+        get_challenge_store_dir(override),
+        EffectiveChallenge,
+        "challenge file",
+        old_names=True,
+        outside=InvalidChallengeIdError,
+    )
+
+
 def save_challenge(challenge: EffectiveChallenge, *, override: Path | None = None) -> Path:
-    """Persist a challenge record. Atomic via os.replace.
+    """Save a challenge record in one step, under the lock of the store.
 
-    ID shape is validated up-front via :func:`_validate_id_shape`,
-    then the constructed path is independently validated to be
-    within the store directory via
-    :func:`evidentia_core.security.paths.validate_within` —
-    belt-and-suspenders barrier matching the v0.7.9 vendor_store +
-    v0.7.10 P0.6.1 model_risk_store patterns. v0.7.10 P3 closure
-    of v0.7.10 security-review F-V10-S1.
+    A new record gets the canonical form of its ID, in ``challenge`` as well. The
+    file has the time of the save in ``updated_at``, and ``challenge`` does not.
     """
-    _validate_id_shape(challenge.id)
-    store_dir = get_challenge_store_dir(override)
-    store_dir.mkdir(parents=True, exist_ok=True)
-
     refreshed = challenge.model_copy(update={"updated_at": utc_now()})
-    payload = refreshed.model_dump_json(indent=2)
-
-    candidate = store_dir / f"{challenge.id}.json"
-    try:
-        out_path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidChallengeIdError(f"Invalid challenge ID: path-traversal violation: {challenge.id!r}") from e
-    refuse_to_replace_newer(out_path)
-    tmp_path = store_dir / f"{challenge.id}.json.tmp"
-    tmp_path.write_text(payload, encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("saved challenge %s to %s", challenge.id, out_path)
-    return out_path
+    path = _files(override).write(_validate_id_shape(challenge.id), refreshed)
+    challenge.id = refreshed.id
+    logger.debug("saved challenge %s to %s", challenge.id, path)
+    return path
 
 
 def load_challenge_by_id(challenge_id: str, *, override: Path | None = None) -> EffectiveChallenge | None:
-    """Load a challenge by ID. Returns None for well-formed-unknown IDs."""
-    _validate_id_shape(challenge_id)
-    store_dir = get_challenge_store_dir(override)
-    candidate = store_dir / f"{challenge_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidChallengeIdError(f"Invalid challenge ID: path-traversal violation: {challenge_id!r}") from e
-    if not path.exists():
-        return None
-    return EffectiveChallenge.model_validate_json(path.read_text(encoding="utf-8"))
+    """Load a challenge record by ID. Returns None for well-formed-unknown IDs."""
+    return _files(override).load(_validate_id_shape(challenge_id))
+
+
+def read_challenges(*, override: Path | None = None) -> StoreListing[EffectiveChallenge]:
+    """Read the whole store, and say which files could not be read."""
+    listing = _files(override).read_all()
+    # Sort by challenge_date DESC (newest first), then id for stability
+    listing.records.sort(key=lambda c: (-c.challenge_date.toordinal(), c.id))
+    return listing
 
 
 def list_challenges(*, override: Path | None = None) -> list[EffectiveChallenge]:
     """List all challenges sorted by challenge_date DESC then id."""
-    store_dir = get_challenge_store_dir(override)
-    if not store_dir.exists():
-        return []
-    challenges: list[EffectiveChallenge] = []
-    for path in store_dir.glob("*.json"):
-        if path.name.endswith(".tmp"):
-            continue
-        try:
-            challenges.append(EffectiveChallenge.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as e:
-            logger.warning("Skipping malformed challenge file %s: %s", path, e)
-            continue
-    # Sort by challenge_date DESC (newest first), then id for stability
-    challenges.sort(key=lambda c: (-c.challenge_date.toordinal(), c.id))
-    return challenges
+    return read_challenges(override=override).records
 
 
 def delete_challenge(challenge_id: str, *, override: Path | None = None) -> bool:
-    """Delete a challenge by ID. Returns True if removed."""
-    _validate_id_shape(challenge_id)
-    store_dir = get_challenge_store_dir(override)
-    candidate = store_dir / f"{challenge_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidChallengeIdError(f"Invalid challenge ID: path-traversal violation: {challenge_id!r}") from e
-    if not path.exists():
-        return False
-    path.unlink()
-    return True
+    """Delete a challenge record by ID. Returns True if removed."""
+    return _files(override).delete(_validate_id_shape(challenge_id))

@@ -732,7 +732,8 @@ def conmon_watch(
             "Path to alerting deduplication state file (JSON). "
             "Required when any --smtp-* or --webhook-* flag is set. "
             "Prevents the same (slug, state) from re-alerting on "
-            "every poll within the suppression window."
+            "the same channel on every poll within the suppression "
+            "window."
         ),
     ),
     alert_suppression_hours: float = typer.Option(
@@ -740,7 +741,7 @@ def conmon_watch(
         "--alert-suppression-hours",
         min=0.0,
         help=(
-            f"Suppression window per (slug, state). Default: "
+            f"Suppression window per (slug, state, channel). Default: "
             f"{DEFAULT_SUPPRESSION_HOURS}h. Set to 0 to alert on "
             f"every detection (useful for testing; never in prod)."
         ),
@@ -893,8 +894,9 @@ def conmon_watch(
 
     Optional alerting (v0.9.3 P1.2): set ``--smtp-host`` and/or
     ``--webhook-url`` to dispatch alerts on due-soon / overdue
-    transitions. Alerts are deduplicated per (slug, state) within
-    ``--alert-suppression-hours`` (default 24h).
+    transitions. Alerts are deduplicated per (slug, state, channel)
+    within ``--alert-suppression-hours`` (default 24h). A channel whose
+    delivery failed is tried again at the next poll.
 
     Graceful shutdown: SIGINT (Ctrl+C) and SIGTERM trigger the
     shutdown event. The daemon finishes the current poll cycle,
@@ -1499,28 +1501,46 @@ def conmon_dedup_list(
 ) -> None:
     """Inspect the alert-dedup state file.
 
-    Lists (cadence_slug, state, last_dispatched_at,
+    Lists (cadence_slug, state, channel, last_dispatched_at,
     suppression_remaining_minutes) tuples sorted by
     ``last_dispatched_at`` descending. Useful for "why didn't I get
     an alert?" debugging — entries within the suppression window
-    are intentionally not re-alerted.
+    are intentionally not re-alerted on that channel. An entry
+    without a channel comes from an earlier version and stands for
+    every channel.
+
+    Only reads: a damaged file is reported on stderr and left as it is.
     """
     from datetime import UTC, datetime, timedelta
 
     deduper = AlertDeduper.from_hours(alert_dedup_file, suppression_hours)
-    entries = deduper.list_entries(slug_filter=slug)
+    listing = deduper.read_entries(slug_filter=slug)
+    entries = listing.entries
+    if listing.file_unreadable:
+        typer.echo(
+            f"Warning: {plain(alert_dedup_file)} cannot be read and was left as it is. The daemon sets a damaged "
+            "file aside at its next alert and starts a new one.",
+            err=True,
+        )
+    if listing.unreadable_records:
+        typer.echo(
+            f"Warning: {plain(listing.unreadable_records)} entry(s) could not be read and are left out: "
+            f"{plain(alert_dedup_file)}",
+            err=True,
+        )
     now = datetime.now(tz=UTC)
     window = timedelta(hours=suppression_hours)
 
     if output_json:
         rows = []
-        for s, st, ts in entries:
-            remaining_seconds = max(0.0, (ts + window - now).total_seconds())
+        for entry in entries:
+            remaining_seconds = max(0.0, (entry.last_dispatched + window - now).total_seconds())
             rows.append(
                 {
-                    "cadence_slug": s,
-                    "state": st,
-                    "last_dispatched_at": ts.isoformat(),
+                    "cadence_slug": entry.slug,
+                    "state": entry.state,
+                    "channel": entry.channel,
+                    "last_dispatched_at": entry.last_dispatched.isoformat(),
                     "suppression_remaining_minutes": round(remaining_seconds / 60.0, 1),
                 }
             )
@@ -1536,11 +1556,12 @@ def conmon_dedup_list(
     table = Table(title=f"Alert dedup state — {printable(alert_dedup_file)}")
     table.add_column("Slug", style="cyan")
     table.add_column("State", style="yellow")
+    table.add_column("Channel")
     table.add_column("Last dispatched (UTC)")
     table.add_column("Suppression remaining", justify="right")
 
-    for s, st, ts in entries:
-        remaining_seconds = (ts + window - now).total_seconds()
+    for entry in entries:
+        remaining_seconds = (entry.last_dispatched + window - now).total_seconds()
         if remaining_seconds <= 0:
             remaining_label = "[dim]elapsed[/dim]"
         else:
@@ -1549,7 +1570,9 @@ def conmon_dedup_list(
                 remaining_label = f"{remaining_minutes / 60:.1f}h"
             else:
                 remaining_label = f"{remaining_minutes:.1f}m"
-        table.add_row(printable(s), printable(st), ts.isoformat(), remaining_label)
+        channel = "all" if entry.channel is None else printable(entry.channel)
+        dispatched = entry.last_dispatched.isoformat()
+        table.add_row(printable(entry.slug), printable(entry.state), channel, dispatched, remaining_label)
 
     console.print(table)
     console.print(f"\n[dim]{len(entries)} entry/entries.[/dim]")

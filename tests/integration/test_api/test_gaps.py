@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from unittest.mock import Mock
 
 import pytest
 from evidentia_core.gap_analyzer.reporter import export_report
-from evidentia_core.gap_store import list_reports
+from evidentia_core.gap_store import list_reports, save_report
 from evidentia_core.models.gap import GapAnalysisReport
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -213,6 +214,38 @@ class TestGapReports:
         path.write_text(json.dumps(report), encoding="utf-8")
         (row,) = api_client.get("/api/gap/reports").json()["reports"]
         assert (row["organization"], row["system_name"]) == (report["organization"], None)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to open a file that is being replaced")
+    def test_a_report_that_is_being_replaced_has_a_row(
+        self, api_client: TestClient, synthetic_vex_report: GapAnalysisReport, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = save_report(synthetic_vex_report)
+        original = Path.read_text
+        refused: list[Path] = []
+
+        def refuse_once(self: Path, *args: Any, **kwargs: Any) -> str:
+            if self == path and not refused:
+                refused.append(self)
+                raise PermissionError(13, "Permission denied", str(self))
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", refuse_once)
+
+        body = api_client.get("/api/gap/reports").json()
+
+        assert ([row["key"] for row in body["reports"]], refused) == ([path.stem], [path])
+
+    def test_a_report_that_is_deleted_meanwhile_is_not_missing(
+        self, api_client: TestClient, synthetic_vex_report: GapAnalysisReport, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from evidentia_api.routers import gaps as routes
+
+        path = save_report(synthetic_vex_report)
+        monkeypatch.setattr(routes, "list_reports", lambda: [path.with_name("a" * 16 + ".json"), path])
+
+        body = api_client.get("/api/gap/reports").json()
+
+        assert (body["total"], body["unreadable_records"]) == (1, 0)
 
 
 class TestGapExport:

@@ -62,7 +62,7 @@ evidentia collect release-cadence \
   --evidence-store ./release-evidence
 ```
 
-The local store base is chosen by `--evidence-store`, then `EVIDENTIA_EVIDENCE_STORE_DIR`, then the platform's Evidentia data directory. Tenant policy chooses the exact `tenants/{tenant}` child from the authenticated/local identity or configured default. API and browser requests cannot supply the store path or a tenant override.
+The local store base is chosen by `--evidence-store`, then `EVIDENTIA_EVIDENCE_STORE_DIR`, then the platform's Evidentia data directory. Tenant policy chooses the exact `tenants/{tenant}` child from the authenticated/local identity or configured default. API and browser requests cannot supply the store path or a tenant override. Who can read a new record is described under [Share a store between accounts](track-evidence-lineage.md#share-a-store-between-accounts). If two accounts save records for the same tenant, create the folder of the tenant yourself, with the group and the mode of the store folder.
 
 A first eligible release creates one stable version-one publication record. Its time is the source publication instant. Repeated identical source facts reuse validated stored evidence. Changed facts can create a separate source-observation record with a retrieval clock and an explicit parent-publication reference. Such observations do not create extra cadence events. Existing records are never overwritten, silently repaired or automatically versioned.
 

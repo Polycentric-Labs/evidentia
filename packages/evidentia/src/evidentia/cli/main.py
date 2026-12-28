@@ -17,8 +17,10 @@ import typer.core
 import yaml
 from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.config import EvidentiaConfig, find_config_file, load_config
+from evidentia_core.evidence_store import EvidenceStoreModeError
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import Role
+from evidentia_core.record_files import StoreLockError
 from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
 from pydantic import ValidationError
 from rich.console import Console
@@ -48,7 +50,7 @@ from evidentia.cli._former_names import announced
 
 
 class _RootGroup(TyperGroup):
-    """The command tree, with a message in place of a traceback for stored data that cannot be read."""
+    """The command tree, with a message in place of a traceback where stored data cannot be used."""
 
     def make_context(self, *args: Any, **extra: Any) -> Any:
         # Typer prints the help through Rich unless TYPER_USE_RICH=0 is set, and the texts of
@@ -68,7 +70,8 @@ class _RootGroup(TyperGroup):
             with announced():
                 return super().invoke(ctx)
         except Exception as error:
-            refusal = str(error) if isinstance(error, UnreadableManifestError) else newer_format_refusal(error)
+            expected = isinstance(error, (UnreadableManifestError, StoreLockError, EvidenceStoreModeError))
+            refusal = str(error) if expected else newer_format_refusal(error)
             if refusal is None:
                 raise
             typer.echo(f"Error: {plain(refusal)}", err=True)

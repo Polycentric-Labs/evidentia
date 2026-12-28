@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 import yaml
 from evidentia_core._python_support import missing_release
+from evidentia_core.record_files import LOCK_FILE_NAME
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -58,8 +59,10 @@ def expected(version: str, store: str) -> Any:
 
 
 def files(folder: Path) -> dict[str, bytes]:
-    """Every file below a folder with its bytes."""
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    """Every file below a folder with its bytes, apart from the empty lock file of a store."""
+    found = {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    assert found.pop(LOCK_FILE_NAME, b"") == b""
+    return found
 
 
 EMPTY = (None, False, "", [], {})

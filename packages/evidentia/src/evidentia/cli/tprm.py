@@ -26,6 +26,7 @@ foundation.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -40,6 +41,7 @@ from evidentia_core.models.tprm import (
     Vendor,
     VendorType,
 )
+from evidentia_core.record_files import locked_store
 from evidentia_core.tprm.concentration import (
     SUPPORTED_DIMENSIONS,
     compute_concentration,
@@ -56,8 +58,9 @@ from evidentia_core.tprm.questionnaire import (
 from evidentia_core.vendor_store import (
     InvalidVendorIdError,
     delete_vendor,
-    list_vendors,
+    get_vendor_store_dir,
     load_vendor_by_id,
+    read_vendors,
     save_vendor,
 )
 from pydantic import ValidationError
@@ -66,7 +69,8 @@ from rich.table import Table
 
 from evidentia.cli._arguments import iso_date, member, one_of, refused
 from evidentia.cli._console_text import plain, printable, write_data, write_json
-from evidentia.cli._editor import resolve_editor_or_exit
+from evidentia.cli._editor import exit_if_changed, resolve_editor_or_exit
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="Third-Party Risk Management commands.")
 vendor_app = typer.Typer(help="Vendor inventory commands.")
@@ -413,7 +417,7 @@ def vendor_list(
     if type_:
         one_of(type_, [t.value for t in VendorType], "--type")
 
-    vendors = list_vendors()
+    vendors = records_of(read_vendors(), "vendor record")
     if criticality_tier:
         vendors = [v for v in vendors if v.criticality_tier == criticality_tier]
     if type_:
@@ -542,85 +546,94 @@ def vendor_edit(
         regulatory_classification, RegulatoryClassification, "--regulatory-classification"
     )
 
-    vendor = _load_vendor_or_exit(vendor_id)
+    _load_vendor_or_exit(vendor_id)  # The lock would create a store, even for an unknown ID.
+    store = get_vendor_store_dir()
+    edited_text = ""
+    # The editor stays open for as long as the person needs, so it does not hold the lock.
+    with contextlib.nullcontext() if editor else locked_store(store):
+        vendor = _load_vendor_or_exit(vendor_id)
+        loaded_at = vendor.updated_at
 
-    if from_yaml:
-        import yaml as yaml_mod
+        if from_yaml:
+            import yaml as yaml_mod
 
-        data = yaml_mod.safe_load(from_yaml.read_text(encoding="utf-8")) or {}
-        # Preserve identity + creation timestamp.
-        data["id"] = vendor.id
-        data["created_at"] = vendor.created_at.isoformat()
-        try:
-            vendor = Vendor.model_validate(data)
-        except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid vendor data: {printable(e)}")
-            raise typer.Exit(code=1) from e
-    elif editor:
-        import yaml as yaml_mod
-
-        # v0.7.11 P3 closure of v0.7.10 F-V10-S2 (and parallel
-        # surface in this v0.7.9 TPRM CLI): resolve $EDITOR via
-        # the shared allowlist-aware helper to mitigate the
-        # CWE-78 risk-amplifier path.
-        editor_argv = resolve_editor_or_exit()
-        with tempfile.NamedTemporaryFile(mode="w+", suffix=".yaml", delete=False, encoding="utf-8") as tmp:
-            tmp.write(
-                yaml_mod.safe_dump(
-                    vendor.model_dump(mode="json"),
-                    default_flow_style=False,
-                    sort_keys=False,
-                )
-            )
-            tmp_path = Path(tmp.name)
-        try:
-            subprocess.run([*editor_argv, str(tmp_path)], check=True)
-            edited_text = tmp_path.read_text(encoding="utf-8").strip()
-            if not edited_text:
-                console.print("[yellow]Editor returned empty content; aborting edit.[/yellow]")
-                raise typer.Exit(code=1)
-            data = yaml_mod.safe_load(edited_text)
-            if not isinstance(data, dict):
-                console.print("[red]Error:[/red] Edited content must be a YAML mapping.")
-                raise typer.Exit(code=1)
+            data = yaml_mod.safe_load(from_yaml.read_text(encoding="utf-8")) or {}
+            # Preserve identity + creation timestamp.
             data["id"] = vendor.id
             data["created_at"] = vendor.created_at.isoformat()
-            vendor = Vendor.model_validate(data)
-        finally:
-            tmp_path.unlink(missing_ok=True)
-    else:
-        # Atomic-flag mode — apply each provided field.
-        if name is not None:
-            vendor.name = name
-        if type_ is not None:
-            vendor.type = type_  # type: ignore[assignment]
-        if criticality_tier is not None:
-            vendor.criticality_tier = criticality_tier  # type: ignore[assignment]
-        if owner is not None:
-            vendor.relationship_owner = owner
-        if ced is not None:
-            vendor.contract_end_date = ced
-        if lddr is not None:
-            vendor.last_due_diligence_review = lddr
-        if nrd is not None:
-            vendor.next_review_due = nrd
-        if region is not None:
-            vendor.region = region
-        if regulatory_classification is not None:
-            vendor.regulatory_classification = classifications  # type: ignore[assignment]
-        if residual_risk_score is not None:
-            vendor.residual_risk_score = residual_risk_score
-        if notes is not None:
-            vendor.notes = notes
+            try:
+                vendor = Vendor.model_validate(data)
+            except Exception as e:
+                console.print(f"[red]Error:[/red] Invalid vendor data: {printable(e)}")
+                raise typer.Exit(code=1) from e
+        elif editor:
+            import yaml as yaml_mod
 
-    # Re-compute next_review_due if the anchor changed AND the
-    # operator didn't explicitly supply --next-review-due. Atomic
-    # --next-review-due takes precedence over auto-recompute (the
-    # operator is asserting a manual cadence override).
-    if vendor.last_due_diligence_review and next_review_due is None:
-        vendor.next_review_due = vendor.compute_next_review_due()
+            # v0.7.11 P3 closure of v0.7.10 F-V10-S2 (and parallel
+            # surface in this v0.7.9 TPRM CLI): resolve $EDITOR via
+            # the shared allowlist-aware helper to mitigate the
+            # CWE-78 risk-amplifier path.
+            editor_argv = resolve_editor_or_exit()
+            with tempfile.NamedTemporaryFile(mode="w+", suffix=".yaml", delete=False, encoding="utf-8") as tmp:
+                tmp.write(
+                    yaml_mod.safe_dump(
+                        vendor.model_dump(mode="json"),
+                        default_flow_style=False,
+                        sort_keys=False,
+                    )
+                )
+                tmp_path = Path(tmp.name)
+            try:
+                subprocess.run([*editor_argv, str(tmp_path)], check=True)
+                edited_text = tmp_path.read_text(encoding="utf-8").strip()
+                if not edited_text:
+                    console.print("[yellow]Editor returned empty content; aborting edit.[/yellow]")
+                    raise typer.Exit(code=1)
+                data = yaml_mod.safe_load(edited_text)
+                if not isinstance(data, dict):
+                    console.print("[red]Error:[/red] Edited content must be a YAML mapping.")
+                    raise typer.Exit(code=1)
+                data["id"] = vendor.id
+                data["created_at"] = vendor.created_at.isoformat()
+                vendor = Vendor.model_validate(data)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        else:
+            # Atomic-flag mode — apply each provided field.
+            if name is not None:
+                vendor.name = name
+            if type_ is not None:
+                vendor.type = type_  # type: ignore[assignment]
+            if criticality_tier is not None:
+                vendor.criticality_tier = criticality_tier  # type: ignore[assignment]
+            if owner is not None:
+                vendor.relationship_owner = owner
+            if ced is not None:
+                vendor.contract_end_date = ced
+            if lddr is not None:
+                vendor.last_due_diligence_review = lddr
+            if nrd is not None:
+                vendor.next_review_due = nrd
+            if region is not None:
+                vendor.region = region
+            if regulatory_classification is not None:
+                vendor.regulatory_classification = classifications  # type: ignore[assignment]
+            if residual_risk_score is not None:
+                vendor.residual_risk_score = residual_risk_score
+            if notes is not None:
+                vendor.notes = notes
 
-    save_vendor(vendor)
+        # Re-compute next_review_due if the anchor changed AND the
+        # operator didn't explicitly supply --next-review-due. Atomic
+        # --next-review-due takes precedence over auto-recompute (the
+        # operator is asserting a manual cadence override).
+        if vendor.last_due_diligence_review and next_review_due is None:
+            vendor.next_review_due = vendor.compute_next_review_due()
+
+        with locked_store(store):
+            if editor:
+                exit_if_changed(_load_vendor_or_exit(vendor_id).updated_at, loaded_at, edited_text, "vendor", console)
+            save_vendor(vendor)
     console.print(
         f"[green]✓[/green] Updated vendor [bold]{printable(vendor.name)}[/bold] (id: [dim]{printable(vendor.id)}[/dim])"
     )
@@ -728,8 +741,10 @@ def concentration_report(
     for dimension in dimensions:
         one_of(dimension, sorted(SUPPORTED_DIMENSIONS), "--by")
 
-    vendors = list_vendors()
+    listing = read_vendors()
+    vendors = records_of(listing, "vendor record")
     report = compute_concentration(vendors, dimensions, threshold=threshold)
+    report.unreadable_records = len(listing.unreadable)
 
     if format_ == "json":
         rendered = json.dumps(report.model_dump(mode="json"), indent=2)

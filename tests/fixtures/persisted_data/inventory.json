@@ -1159,6 +1159,14 @@
       "reason": "They exist only while one command or request runs."
     },
     {
+      "what": "Lock file of a store",
+      "modules": [
+        "evidentia_core/record_files.py"
+      ],
+      "environment": [],
+      "reason": "The file .evidentia.lock in the folder of a store is empty and means nothing by itself. The module writes the records for the stores that this list names."
+    },
+    {
       "what": "Files that other programs write",
       "modules": [],
       "environment": [],

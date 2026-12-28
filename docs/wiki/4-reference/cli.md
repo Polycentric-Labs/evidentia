@@ -678,8 +678,8 @@ Long-running poll daemon for CONMON cycle attention-state.
 | `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates. Re-read each poll cycle so operators can mark cycles completed without daemon restart. Missing file is tolerated — the daemon logs + retries. |
 | `--poll-interval` | Seconds between poll cycles. Default: 3600s (1 hour). Minimum: 60s — sub-minute polling adds no signal for daily/weekly/monthly CONMON cadences. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
-| `--alert-dedup-file` | Path to alerting deduplication state file (JSON). Required when any --smtp-* or --webhook-* flag is set. Prevents the same (slug, state) from re-alerting on every poll within the suppression window. |
-| `--alert-suppression-hours` | Suppression window per (slug, state). Default: 24h. Set to 0 to alert on every detection (useful for testing; never in prod). |
+| `--alert-dedup-file` | Path to alerting deduplication state file (JSON). Required when any --smtp-* or --webhook-* flag is set. Prevents the same (slug, state) from re-alerting on the same channel on every poll within the suppression window. |
+| `--alert-suppression-hours` | Suppression window per (slug, state, channel). Default: 24h. Set to 0 to alert on every detection (useful for testing; never in prod). |
 | `--smtp-host` | SMTP server hostname. Enables SMTP alerting when set. |
 | `--smtp-port` | SMTP server port. Default: 587 (STARTTLS submission). |
 | `--smtp-username` | SMTP auth username. Omit for unauthenticated relays. |
@@ -758,7 +758,7 @@ Evidence-artifact lineage commands — WORM-enforced append-only versioning (v0.
 
 ### `evidentia evidence history`
 
-Walk a lineage chain — list every persisted version with timestamps.
+List every version of a lineage chain with timestamps.
 
 | Flag / argument | Description |
 | --- | --- |
@@ -1327,7 +1327,7 @@ Auto-generate POA&M items from a gap-analysis report.
 | --- | --- |
 | `--from-gap-report` | Path to a JSON-serialized GapAnalysisReport (from `evidentia gap analyze --output report.json` or the saved gap_store). Each contained gap becomes one POA&M item, subject to the severity filter below. |
 | `--all` | Materialize ALL gaps as POA&M items. Without this flag, only CRITICAL + HIGH gaps are materialized (the auditor-expected default per FedRAMP POA&M guidance: open POA&M items for material findings; document non-material gaps elsewhere). |
-| `--overwrite` | Re-materialize POA&M items even if one already exists with the same ID (gap.id). Without this flag, existing POA&Ms are skipped to preserve milestone history. |
+| `--overwrite` | Update a POA&M item that already exists with the same ID (gap.id) from the report. The rules of `poam update` apply: an item whose status would go back, or that would lose a finished milestone, is refused and stays. Without this flag, existing POA&Ms are skipped. |
 
 ### `evidentia poam delete`
 
@@ -1364,7 +1364,7 @@ Add a new milestone to an existing POA&M.
 | `--target-date` | ISO-8601 target completion date (YYYY-MM-DD). |
 | `--description, -d` | Human-readable milestone description. |
 | `--status` | Initial status. Default: planned. Valid: ['planned', 'in_progress', 'overdue', 'completed', 'verified']. |
-| `--evidence-ref` | Optional reference to the evidence artifact (URL/URI/Sigstore bundle path/Jira key/etc.). |
+| `--evidence-ref` | Reference to the evidence artifact (URL/URI/Sigstore bundle path/Jira key/etc.). Required with --status completed or verified. |
 
 ### `evidentia poam milestone update`
 
@@ -1395,7 +1395,7 @@ Edit a POA&M item's top-level fields.
 | Flag / argument | Description |
 | --- | --- |
 | `POAM_ID` | — |
-| `--status` | Set the gap-level status (open / in_progress / remediated / accepted / not_applicable). Forward-only for some transitions per the gap-store state machine. |
+| `--status` | Set the gap-level status (open / in_progress / accepted / remediated / not_applicable). It never goes back in this order, and the last two are final: file a new item to re-open work. |
 | `--assigned-to` | Set or clear the assigned-owner email/LDAP. |
 | `--remediation-guidance` | Replace the remediation_guidance text. |
 | `--add-tag` | Append a tag to the POA&M's tags list (deduplicated). |

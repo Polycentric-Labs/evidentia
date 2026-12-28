@@ -21,7 +21,9 @@ from typing import ClassVar
 from pydantic import BaseModel, RootModel
 
 from evidentia_core.plugins.storage._base import StorageBackend
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import NewerFormatError, refuse_to_replace_newer
+from evidentia_core.security.atomic_write import atomic_write_text, read_shared_text, while_in_use
 from evidentia_core.security.paths import validate_within
 
 
@@ -54,6 +56,12 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
     ``save`` does not replace a file of a later version. If
     ``schema_version`` is one of the fields of ``T``, any file that
     ``T`` can read is replaced, whatever its version is.
+
+    ``save`` and ``delete`` hold the lock of the folder, and ``save``
+    replaces a file in one step. To load a record, change it and save it
+    without losing the change of somebody else, hold
+    :func:`evidentia_core.record_files.locked_store` for the folder the
+    whole time.
 
     Args:
         base_dir: The directory where records live.
@@ -95,12 +103,13 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
 
     def save(self, *, record_id: str, record: T) -> None:
         path = self._path_for(record_id)
-        try:
-            refuse_to_replace_newer(path, own_version=_version(record))
-        except NewerFormatError:
-            if not self._reads_with_version(record_id):
-                raise
-        path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+        with locked_store(self._base):
+            try:
+                refuse_to_replace_newer(path, own_version=_version(record))
+            except NewerFormatError:
+                if not self._reads_with_version(record_id):
+                    raise
+            atomic_write_text(path, record.model_dump_json(indent=2))
 
     def _reads_with_version(self, record_id: str) -> bool:
         # A type without the field may read a later file as well, but the version means nothing to it.
@@ -115,7 +124,7 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
         if not path.exists():
             raise KeyError(f"No record at {record_id!r}")
         try:
-            return self._record_type.model_validate_json(path.read_text(encoding="utf-8"))
+            return self._record_type.model_validate_json(read_shared_text(path))
         except (json.JSONDecodeError, ValueError) as e:
             raise ValueError(f"Record {record_id!r} cannot be parsed as {self._record_type.__name__}: {e}") from e
 
@@ -125,9 +134,10 @@ class FilesystemStorageBackend[T: BaseModel](StorageBackend[T]):
 
     def delete(self, record_id: str) -> None:
         path = self._path_for(record_id)
-        if not path.exists():
-            raise KeyError(f"No record at {record_id!r}")
-        path.unlink()
+        with locked_store(self._base):
+            if not path.exists():
+                raise KeyError(f"No record at {record_id!r}")
+            while_in_use(path.unlink)
 
     def name(self) -> str:
         return "filesystem"

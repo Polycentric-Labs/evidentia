@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from evidentia_core.evidence_store import check_evidence_store_mode
 from evidentia_core.rbac import Role, TenantRBACPolicy, load_rbac_policy_auto
 
 from evidentia_api._egress import check_settings
@@ -102,7 +103,8 @@ def serve(
 
     Returns the child process exit code. Errors raised before spawn (a
     missing uvicorn install is an ``ImportError``, an unknown loopback role or
-    another setting that cannot be right a ``ValueError``) are for the caller to
+    another setting that cannot be right a ``ValueError``, an unknown mode of the
+    evidence store an ``EvidenceStoreModeError``) are for the caller to
     translate into a friendly message.
 
     ``security_headers`` is True for the full set of response headers and
@@ -126,6 +128,7 @@ def serve(
     role = resolve_loopback_role(loopback_role)
     check_settings()
     trusted_proxies()
+    check_evidence_store_mode()
 
     from evidentia_api.security_headers import SECURITY_HEADERS_ENV, should_enable_for_host
 

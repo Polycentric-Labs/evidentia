@@ -66,8 +66,8 @@ from typing import Any
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.effective_challenge_store import (
     InvalidChallengeIdError,
-    list_challenges,
     load_challenge_by_id,
+    read_challenges,
     save_challenge,
 )
 from evidentia_core.governance import (
@@ -90,26 +90,31 @@ from evidentia_core.governance import (
 from evidentia_core.metric_store import (
     InvalidMetricIdError,
     delete_metric,
-    list_metrics,
+    get_metric_store_dir,
     load_metric_by_id,
+    read_metrics,
     save_metric,
 )
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.models.common import enum_value as _enum_value
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
     delete_workflow,
-    list_workflows,
+    get_workflow_store_dir,
     load_workflow_by_id,
+    read_workflows,
     save_workflow,
 )
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from evidentia_api._listing import UNREADABLE_200, UNREADABLE_HEADER
 from evidentia_api.errors import (
     RBAC_DENIED_403,
+    STORE_LOCKED_503,
     api_error,
     error_responses,
 )
@@ -146,10 +151,11 @@ def _metric_with_status(metric: Metric) -> dict[str, Any]:
         {
             403: RBAC_DENIED_403,
             422: ("Client-supplied empty/malformed ``id`` (``error: invalid_body``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def create_challenge(payload: EffectiveChallenge) -> EffectiveChallenge:
+def create_challenge(payload: EffectiveChallenge) -> EffectiveChallenge:
     """Log a new effective-challenge record.
 
     Body shape is the full :class:`EffectiveChallenge` model. Server
@@ -219,7 +225,8 @@ async def list_challenge_records(
             outcome=outcome,
             valid=sorted(o.value for o in ChallengeOutcome),
         )
-    challenges = list_challenges()
+    listing = read_challenges()
+    challenges = listing.records
     if subject_model_id:
         challenges = [c for c in challenges if c.subject_model_id == subject_model_id]
     if outcome:
@@ -231,6 +238,7 @@ async def list_challenge_records(
         "skip": skip,
         "limit": limit,
         "items": [c.model_dump(mode="json") for c in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -287,10 +295,11 @@ class MetricObservationPayload(BaseModel):
         {
             403: RBAC_DENIED_403,
             422: ("Client-supplied empty/malformed ``id`` (``error: invalid_body``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def create_metric(payload: Metric) -> dict[str, Any]:
+def create_metric(payload: Metric) -> dict[str, Any]:
     """Define a new KRI / KPI / KGI metric.
 
     Body shape is the full :class:`Metric` model. Server fills
@@ -332,10 +341,11 @@ async def create_metric(payload: Metric) -> dict[str, Any]:
         {
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``metric_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def observe_metric(metric_id: str, payload: MetricObservationPayload) -> dict[str, Any]:
+def observe_metric(metric_id: str, payload: MetricObservationPayload) -> dict[str, Any]:
     """Append an observation + return the updated metric with computed status.
 
     Loads the metric (404 on unknown / malformed ID), appends a new
@@ -343,31 +353,32 @@ async def observe_metric(metric_id: str, payload: MetricObservationPayload) -> d
     with the recomputed ``status`` field spliced in (mirroring the
     CLI's ``current status: <evaluate_metric>`` surface).
     """
-    try:
-        metric = load_metric_by_id(metric_id)
-    except InvalidMetricIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Metric {metric_id!r} not found.",
-            resource="metric",
-            resource_id=metric_id,
-        ) from exc
-    if metric is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Metric {metric_id!r} not found.",
-            resource="metric",
-            resource_id=metric_id,
+    with locked_store(get_metric_store_dir()):
+        try:
+            metric = load_metric_by_id(metric_id)
+        except InvalidMetricIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Metric {metric_id!r} not found.",
+                resource="metric",
+                resource_id=metric_id,
+            ) from exc
+        if metric is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Metric {metric_id!r} not found.",
+                resource="metric",
+                resource_id=metric_id,
+            )
+        new_obs = MetricObservation(
+            observed_at=payload.observed_at,
+            value=payload.value,
+            note=payload.note,
         )
-    new_obs = MetricObservation(
-        observed_at=payload.observed_at,
-        value=payload.value,
-        note=payload.note,
-    )
-    metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
-    save_metric(metric)
+        metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
+        save_metric(metric)
     _log.info(
         action=EventAction.GOVERNANCE_METRIC_OBSERVED,
         outcome=EventOutcome.SUCCESS,
@@ -410,7 +421,8 @@ async def list_metric_records(
             kind=kind,
             valid=sorted(k.value for k in MetricKind),
         )
-    metrics = list_metrics()
+    listing = read_metrics()
+    metrics = listing.records
     if kind:
         metrics = [m for m in metrics if _enum_value(m.kind) == kind]
     total = len(metrics)
@@ -420,11 +432,12 @@ async def list_metric_records(
         "skip": skip,
         "limit": limit,
         "items": [_metric_with_status(m) for m in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
-@router.get("/governance/metrics/report", response_class=PlainTextResponse)
-async def metrics_report() -> str:
+@router.get("/governance/metrics/report", response_class=PlainTextResponse, responses=UNREADABLE_200)
+async def metrics_report(response: Response) -> str:
     """Return the Markdown KRI/KPI/KGI dashboard report as plain text.
 
     Declared BEFORE ``/governance/metrics/{metric_id}`` so the static
@@ -432,7 +445,9 @@ async def metrics_report() -> str:
     test asserts the ordering — ``report`` must not be parsed as an ID).
     Same content as ``evidentia governance metrics report``.
     """
-    return generate_metrics_report(list_metrics())
+    listing = read_metrics()
+    response.headers[UNREADABLE_HEADER] = str(len(listing.unreadable))
+    return generate_metrics_report(listing.records)
 
 
 @router.get(
@@ -474,10 +489,11 @@ async def get_metric(metric_id: str) -> dict[str, Any]:
         {
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``metric_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_metric_record(metric_id: str) -> None:
+def delete_metric_record(metric_id: str) -> None:
     """Delete a metric by ID. 204 on success, 404 on unknown/malformed."""
     try:
         removed = delete_metric(metric_id)
@@ -528,10 +544,11 @@ class WorkflowAdvancePayload(BaseModel):
         {
             403: RBAC_DENIED_403,
             422: ("Client-supplied empty/malformed ``id`` (``error: invalid_body``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def run_workflow(payload: Workflow) -> Workflow:
+def run_workflow(payload: Workflow) -> Workflow:
     """Instantiate + persist a workflow run.
 
     Unlike the CLI (which takes a YAML *file path*), this endpoint takes
@@ -585,10 +602,11 @@ async def run_workflow(payload: Workflow) -> Workflow:
             400: ("Workflow-rule violation on the step transition (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``workflow_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workflow:
+def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workflow:
     """Transition a workflow step to a new status.
 
     Loads (404 on unknown / malformed ID), calls
@@ -596,35 +614,36 @@ async def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) ->
     :class:`WorkflowAdvanceError` → 400 (rule violation), persists the
     new workflow, and returns it with the re-evaluated ``status``.
     """
-    try:
-        wf = load_workflow_by_id(workflow_id)
-    except InvalidWorkflowIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Workflow {workflow_id!r} not found.",
-            resource="workflow",
-            resource_id=workflow_id,
-        ) from exc
-    if wf is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Workflow {workflow_id!r} not found.",
-            resource="workflow",
-            resource_id=workflow_id,
-        )
-    try:
-        new_wf = advance_workflow_step(
-            wf,
-            step_index=payload.step_index,
-            new_status=payload.new_status,
-            actor=payload.actor,
-            note=payload.note,
-        )
-    except WorkflowAdvanceError as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
-    save_workflow(new_wf)
+    with locked_store(get_workflow_store_dir()):
+        try:
+            wf = load_workflow_by_id(workflow_id)
+        except InvalidWorkflowIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Workflow {workflow_id!r} not found.",
+                resource="workflow",
+                resource_id=workflow_id,
+            ) from exc
+        if wf is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Workflow {workflow_id!r} not found.",
+                resource="workflow",
+                resource_id=workflow_id,
+            )
+        try:
+            new_wf = advance_workflow_step(
+                wf,
+                step_index=payload.step_index,
+                new_status=payload.new_status,
+                actor=payload.actor,
+                note=payload.note,
+            )
+        except WorkflowAdvanceError as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
+        save_workflow(new_wf)
     _log.info(
         action=EventAction.GOVERNANCE_WORKFLOW_ADVANCED,
         outcome=EventOutcome.SUCCESS,
@@ -649,7 +668,8 @@ async def list_workflow_records(
     limit: int = Query(100, ge=1, le=1000, description="Max records (1-1000)."),
 ) -> dict[str, object]:
     """List workflows (newest-first). Standard envelope + pagination."""
-    workflows = list_workflows()
+    listing = read_workflows()
+    workflows = listing.records
     total = len(workflows)
     page = workflows[skip : skip + limit]
     return {
@@ -657,6 +677,7 @@ async def list_workflow_records(
         "skip": skip,
         "limit": limit,
         "items": [w.model_dump(mode="json") for w in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -736,10 +757,11 @@ async def workflow_log(workflow_id: str) -> str:
         {
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``workflow_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_workflow_record(workflow_id: str) -> None:
+def delete_workflow_record(workflow_id: str) -> None:
     """Delete a workflow by ID. 204 on success, 404 on unknown/malformed."""
     try:
         removed = delete_workflow(workflow_id)

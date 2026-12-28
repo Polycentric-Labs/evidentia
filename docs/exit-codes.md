@@ -196,6 +196,10 @@ several commands exited 0 whatever they found.
 | `conmon check`, `conmon health` | With `--evidence-store`, a record that cannot be read or a cadence whose evidence does not count | 0 | 4 |
 | `poam calendar` | A record it cannot read | 0 | 4 |
 | `conmon check`, `conmon health`, `poam calendar` | Nothing to check | 0 | 5 |
+| `poam create` | With `--overwrite`, an item that would lose its history | 0 | 1 |
+| `poam create`, `poam milestone add` | A milestone that is finished from the start and names no evidence | 0 | 1 |
+| `poam create` | An item with two milestones that have the same ID | 0 | 1 |
+| `poam update` | A status that goes back | 0 | 1 |
 | `conmon series`, `conmon release-series` | A gap in the series | 0 | 3 |
 | `conmon series`, `conmon release-series` | Too few observations | 0 | 4 |
 | `conmon series` | No gap, but a record that may belong to the series cannot be read | 0 | 4 |

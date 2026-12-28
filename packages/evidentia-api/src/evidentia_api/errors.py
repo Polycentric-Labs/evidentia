@@ -50,7 +50,8 @@ Key                          Meaning (typical status)
 ``idempotency_key_conflict`` Idempotency-key reuse with a different
                              body (409)
 ``already_exists``           Duplicate creation without an explicit
-                             force/overwrite flag (400)
+                             force/overwrite flag (400), or another
+                             record has the id already (409)
 ``worm_violation``           Evidence WORM version collision (409);
                              context: ``lineage_id``,
                              ``attempted_version``, ``next_version``
@@ -59,6 +60,8 @@ Key                          Meaning (typical status)
                              request (400)
 ``catalog_manifest_invalid`` The manifest of imported catalogs is
                              damaged (503)
+``store_locked``             Another program holds the lock of the store,
+                             or the lock cannot be taken (503)
 ``verification_failed``      Signed-artifact verification failed (400)
 ``feature_unavailable``      Optional dependency/extra not installed
                              or subsystem not configured (400/500/503)
@@ -117,6 +120,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from evidentia_core.catalogs.user_dir import UnreadableManifestError
+from evidentia_core.evidence_store import EvidenceStoreModeError
+from evidentia_core.record_files import StoreLockError
 from evidentia_core.schema_version import newer_format_refusal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -303,6 +308,18 @@ DAMAGED_MANIFEST_503 = (
 )
 """Shared ``responses`` description for the 503 of :func:`damaged_manifest_handler`."""
 
+STORE_LOCKED_503 = (
+    "Another program holds the lock of the store, or the lock cannot be taken "
+    "(``error: store_locked``). Nothing in the store was changed."
+)
+"""Shared ``responses`` description for the 503 of :func:`store_lock_handler`."""
+
+EVIDENCE_STORE_MODE_503 = (
+    "The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for "
+    "(``error: feature_unavailable``). Nothing was saved."
+)
+"""Shared ``responses`` description for the 503 of :func:`evidence_store_mode_handler`."""
+
 RATE_LIMITED_429 = "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
 """Shared ``responses`` description for rate-limited paths."""
 
@@ -372,6 +389,22 @@ async def damaged_manifest_handler(request: Request, exc: Exception) -> JSONResp
     logger.warning("%s %s: %s", request.method, request.url.path, exc)
     detail = {"error": "catalog_manifest_invalid", "message": exc.public}
     return JSONResponse(status_code=503, content={"detail": detail})
+
+
+async def store_lock_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 503 when a change could not lock its store. The log names the folder, the answer does not."""
+    if not isinstance(exc, StoreLockError):  # pragma: no cover - registration guarantees the type
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": {"error": "store_locked", "message": exc.public}})
+
+
+async def evidence_store_mode_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 503 when evidence cannot be saved with the access that the operator chose. The log has the reason."""
+    if not isinstance(exc, EvidenceStoreModeError):  # pragma: no cover - registration guarantees the type
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": {"error": "feature_unavailable", "message": exc.public}})
 
 
 def log_newer_format(error: BaseException) -> None:

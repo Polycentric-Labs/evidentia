@@ -38,6 +38,7 @@ from evidentia_core.models.tprm import (
     Vendor,
     VendorType,
 )
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.tprm.concentration import (
     SUPPORTED_DIMENSIONS,
@@ -54,14 +55,15 @@ from evidentia_core.tprm.questionnaire import (
 from evidentia_core.vendor_store import (
     InvalidVendorIdError,
     delete_vendor,
-    list_vendors,
+    get_vendor_store_dir,
     load_vendor_by_id,
+    read_vendors,
     save_vendor,
 )
 from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field
 
-from evidentia_api.errors import api_error, error_responses, newer_request_data
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -146,8 +148,8 @@ async def list_vendors_endpoint(
             valid=sorted(e.value for e in VendorType),
         )
 
-    all_vendors = list_vendors()
-    filtered = _filter_vendors(all_vendors, criticality_tier, type_)
+    listing = read_vendors()
+    filtered = _filter_vendors(listing.records, criticality_tier, type_)
     total = len(filtered)
     page = filtered[skip : skip + limit]
     return {
@@ -155,6 +157,7 @@ async def list_vendors_endpoint(
         "skip": skip,
         "limit": limit,
         "vendors": [v.model_dump(mode="json") for v in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -167,10 +170,11 @@ async def list_vendors_endpoint(
         {
             403: "Write permission denied (``error: rbac_denied``).",
             422: ("Body-content semantic failure (``error: invalid_body``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def create_vendor(payload: Vendor) -> Vendor:
+def create_vendor(payload: Vendor) -> Vendor:
     """Create a new vendor record.
 
     Body shape is the full Vendor model (resolved per §17.B2).
@@ -243,10 +247,11 @@ async def get_vendor(vendor_id: str) -> Vendor:
         {
             403: "Write permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``vendor_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def replace_vendor(vendor_id: str, payload: Vendor) -> Vendor:
+def replace_vendor(vendor_id: str, payload: Vendor) -> Vendor:
     """Replace a vendor record by ID (full update).
 
     Preserves the original ``id`` + ``created_at`` even if the
@@ -255,39 +260,40 @@ async def replace_vendor(vendor_id: str, payload: Vendor) -> Vendor:
     once the record exists. ``updated_at`` is refreshed by
     `vendor_store.save_vendor` regardless.
     """
-    try:
-        existing = load_vendor_by_id(vendor_id)
-    except InvalidVendorIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Vendor {vendor_id!r} not found.",
-            resource="vendor",
-            resource_id=vendor_id,
-        ) from exc
-    if existing is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Vendor {vendor_id!r} not found.",
-            resource="vendor",
-            resource_id=vendor_id,
-        )
-    # Authoritatively pin id + created_at via `model_copy` rather
-    # than mutating the FastAPI-parsed `payload` directly — closes
-    # v0.7.9 P0.1 Continuous-review H-3. Refresh `next_review_due`
-    # if the anchor changed (uses the about-to-be-saved values, not
-    # the existing record's, so a client update to either
-    # `criticality_tier` or `last_due_diligence_review` recomputes
-    # correctly).
-    update: dict[str, object] = {
-        "id": existing.id,
-        "created_at": existing.created_at,
-    }
-    if payload.last_due_diligence_review:
-        update["next_review_due"] = payload.compute_next_review_due()
-    vendor = payload.model_copy(update=update)
-    save_vendor(vendor)
+    with locked_store(get_vendor_store_dir()):
+        try:
+            existing = load_vendor_by_id(vendor_id)
+        except InvalidVendorIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Vendor {vendor_id!r} not found.",
+                resource="vendor",
+                resource_id=vendor_id,
+            ) from exc
+        if existing is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Vendor {vendor_id!r} not found.",
+                resource="vendor",
+                resource_id=vendor_id,
+            )
+        # Authoritatively pin id + created_at via `model_copy` rather
+        # than mutating the FastAPI-parsed `payload` directly — closes
+        # v0.7.9 P0.1 Continuous-review H-3. Refresh `next_review_due`
+        # if the anchor changed (uses the about-to-be-saved values, not
+        # the existing record's, so a client update to either
+        # `criticality_tier` or `last_due_diligence_review` recomputes
+        # correctly).
+        update: dict[str, object] = {
+            "id": existing.id,
+            "created_at": existing.created_at,
+        }
+        if payload.last_due_diligence_review:
+            update["next_review_due"] = payload.compute_next_review_due()
+        vendor = payload.model_copy(update=update)
+        save_vendor(vendor)
     return vendor
 
 
@@ -299,10 +305,11 @@ async def replace_vendor(vendor_id: str, payload: Vendor) -> Vendor:
         {
             403: "Admin permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``vendor_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_vendor_endpoint(vendor_id: str) -> None:
+def delete_vendor_endpoint(vendor_id: str) -> None:
     """Delete a vendor by ID.
 
     Returns 204 on successful delete, 404 on shape-violation OR
@@ -432,8 +439,10 @@ async def concentration(
             dimensions=bad,
             valid=sorted(SUPPORTED_DIMENSIONS),
         )
-    vendors = list_vendors()
-    return compute_concentration(vendors, dimensions, threshold=threshold)
+    listing = read_vendors()
+    report = compute_concentration(listing.records, dimensions, threshold=threshold)
+    report.unreadable_records = len(listing.unreadable)
+    return report
 
 
 # ── DD-questionnaire generation (v0.7.9 P0.2) ─────────────────────

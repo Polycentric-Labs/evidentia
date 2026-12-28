@@ -26,6 +26,7 @@ from datetime import date
 from pathlib import Path
 
 import typer
+from evidentia_core.record_files import locked_store
 from evidentia_core.retention import (
     RetentionClassification,
     RetentionLifecycleStage,
@@ -41,8 +42,9 @@ from evidentia_core.retention.metadata import (
 from evidentia_core.retention_metadata_store import (
     InvalidRetentionIdError,
     delete_retention,
-    list_retention,
+    get_retention_store_dir,
     load_retention_by_id,
+    read_retention,
     save_retention,
 )
 from pydantic import ValidationError
@@ -51,6 +53,7 @@ from rich.table import Table
 
 from evidentia.cli._arguments import iso_date, member, one_of, refused, wrong_argument
 from evidentia.cli._console_text import plain, printable, write_data, write_json
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="Audit chain-of-custody — retention metadata + WORM.")
 console = Console(emoji=False)
@@ -146,7 +149,7 @@ def retention_list(
     if lifecycle:
         one_of(lifecycle, [s.value for s in RetentionLifecycleStage], "--lifecycle")
 
-    items = list_retention()
+    items = records_of(read_retention(), "retention record")
     if classification:
         items = [m for m in items if m.classification == classification]
     if lifecycle:
@@ -224,19 +227,21 @@ def retention_extend(
 
     WORM-style retention only allows extending — never shortening.
     """
-    new_date = iso_date(new_lock_until, "--new-lock-until")
-    metadata = _load_retention_or_exit(retention_id)
-    if metadata.lock_until is not None and new_date < metadata.lock_until:
-        console.print(
-            f"[red]Error:[/red] WORM forbids shortening retention "
-            f"(current lock_until={metadata.lock_until}; "
-            f"requested={new_date.isoformat()})."
-        )
-        raise typer.Exit(code=1)
     from evidentia_core.models.common import utc_now
 
-    new_metadata = metadata.model_copy(update={"lock_until": new_date, "updated_at": utc_now()})
-    save_retention(new_metadata)
+    new_date = iso_date(new_lock_until, "--new-lock-until")
+    _load_retention_or_exit(retention_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_retention_store_dir()):
+        metadata = _load_retention_or_exit(retention_id)
+        if metadata.lock_until is not None and new_date < metadata.lock_until:
+            console.print(
+                f"[red]Error:[/red] WORM forbids shortening retention "
+                f"(current lock_until={metadata.lock_until}; "
+                f"requested={new_date.isoformat()})."
+            )
+            raise typer.Exit(code=1)
+        new_metadata = metadata.model_copy(update={"lock_until": new_date, "updated_at": utc_now()})
+        save_retention(new_metadata)
     console.print(
         f"[green]Extended[/green] retention id={printable(metadata.id[:8])}; "
         f"lock_until: {metadata.lock_until} → [cyan]{new_date.isoformat()}[/cyan]"
@@ -254,13 +259,15 @@ def retention_transition(
 ) -> None:
     """Transition a record's lifecycle stage."""
     stage_enum = member(RetentionLifecycleStage, new_stage, "--new-stage")
-    metadata = _load_retention_or_exit(retention_id)
-    try:
-        new_metadata = transition_lifecycle(metadata, stage_enum)
-    except RetentionTransitionError as e:
-        console.print(f"[red]Error:[/red] {printable(e)}")
-        raise typer.Exit(code=1) from e
-    save_retention(new_metadata)
+    _load_retention_or_exit(retention_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_retention_store_dir()):
+        metadata = _load_retention_or_exit(retention_id)
+        try:
+            new_metadata = transition_lifecycle(metadata, stage_enum)
+        except RetentionTransitionError as e:
+            console.print(f"[red]Error:[/red] {printable(e)}")
+            raise typer.Exit(code=1) from e
+        save_retention(new_metadata)
     console.print(
         f"[green]Transitioned[/green] retention id={printable(metadata.id[:8])}: "
         f"{metadata.lifecycle_stage} → [cyan]{printable(new_stage)}[/cyan]"
@@ -307,7 +314,7 @@ def retention_report(
     ),
 ) -> None:
     """Generate a Markdown retention-posture audit report."""
-    items = list_retention()
+    items = records_of(read_retention(), "retention record")
     rendered = generate_retention_report(items)
     if output is None:
         write_data(rendered)

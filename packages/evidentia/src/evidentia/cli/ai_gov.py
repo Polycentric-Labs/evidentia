@@ -56,12 +56,14 @@ from evidentia_core.ai_governance import (
 from evidentia_core.ai_governance.acquisition_store import InvalidAcquisitionIdError
 from evidentia_core.ai_governance.registry_store import InvalidAISystemIdError
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.record_files import locked_store
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from evidentia.cli._arguments import iso_date, member, refused, wrong_argument
 from evidentia.cli._console_text import printable, write_json
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="AI governance (EU AI Act + NIST AI RMF) — v0.9.3 P2.")
 console = Console(emoji=False)
@@ -283,7 +285,7 @@ def ai_gov_list(
     """List registered AI systems."""
     wanted = None if tier is None else member(EUAIActTier, tier, "--tier").value
     store = AIRegistryStore()
-    entries = store.list_all()
+    entries = records_of(store.read_all(), "AI system record")
 
     if wanted is not None:
         entries = [e for e in entries if e.classification.eu_ai_act_tier == wanted]
@@ -406,22 +408,24 @@ def ai_gov_update(
         )
 
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    # v0.9.5 F-V94-S12 closure: re-validate the merged dict through
-    # ``model_validate`` so field validators run on the partial-
-    # update path. ``model_copy(update={...})`` bypasses validators
-    # — an operator passing an invalid owner string (e.g., empty)
-    # would silently land in the registry. Validating via
-    # ``model_validate({**entry.model_dump(), **updates})`` runs
-    # all field validators on the merged input AND catches type-
-    # coercion edge cases (DeploymentStatus enum vs. raw string).
-    merged = {**entry.model_dump(mode="python"), **updates}
-    try:
-        updated = type(entry).model_validate(merged)
-    except ValidationError as exc:
-        raise refused(exc) from exc
-    store.save(updated)
+        # v0.9.5 F-V94-S12 closure: re-validate the merged dict through
+        # ``model_validate`` so field validators run on the partial-
+        # update path. ``model_copy(update={...})`` bypasses validators
+        # — an operator passing an invalid owner string (e.g., empty)
+        # would silently land in the registry. Validating via
+        # ``model_validate({**entry.model_dump(), **updates})`` runs
+        # all field validators on the merged input AND catches type-
+        # coercion edge cases (DeploymentStatus enum vs. raw string).
+        merged = {**entry.model_dump(mode="python"), **updates}
+        try:
+            updated = type(entry).model_validate(merged)
+        except ValidationError as exc:
+            raise refused(exc) from exc
+        store.save(updated)
 
     # v0.9.6 P3: optional SCR emit on the diff between prior + updated.
     if emit_scr is not None:
@@ -482,18 +486,20 @@ def ai_gov_retire(
     see the system's classification + ownership history.
     """
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    if entry.deployment_status == DeploymentStatus.RETIRED:
-        console.print(
-            f"[yellow]Already retired[/yellow]: AI system "
-            f"[bold]{printable(entry.descriptor.name)}[/bold] is already in "
-            f"deployment_status=retired"
-        )
-        return
+        if entry.deployment_status == DeploymentStatus.RETIRED:
+            console.print(
+                f"[yellow]Already retired[/yellow]: AI system "
+                f"[bold]{printable(entry.descriptor.name)}[/bold] is already in "
+                f"deployment_status=retired"
+            )
+            return
 
-    retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
-    store.save(retired)
+        retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
+        store.save(retired)
 
     _log.info(
         action=EventAction.AI_SYSTEM_RETIRED,
@@ -567,10 +573,12 @@ def ai_gov_categorize_fips(
         raise refused(exc) from exc
 
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    updated = entry.model_copy(update={"fips_199_categorization": cat})
-    store.save(updated)
+        updated = entry.model_copy(update={"fips_199_categorization": cat})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_FIPS_CATEGORIZED,
@@ -643,10 +651,12 @@ def ai_gov_set_omb_impact(
 
     omb_cat = member(OMBImpactCategory, category.lower(), "--category")
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    updated = entry.model_copy(update={"omb_impact": omb_cat})
-    store.save(updated)
+        updated = entry.model_copy(update={"omb_impact": omb_cat})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_OMB_CLASSIFIED,
@@ -712,25 +722,27 @@ def ai_gov_set_high_impact(
     basis_enums = [member(HighImpactBasis, raw.lower(), "--basis") for raw in basis]
 
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    # Carry recorded §4(b) practice status (incl. CAIO waiver provenance)
-    # forward across a re-determination — set-high-impact is the only verb
-    # that amends bases/rationale, and the model contract promises the
-    # practices survive it (see OMBHighImpactAssessment.practices).
-    prior = entry.omb_high_impact
-    try:
-        assessment = OMBHighImpactAssessment(
-            determination=determination_enum,
-            bases=basis_enums,
-            rationale=rationale,
-            practices=dict(prior.practices) if prior is not None else {},
-        )
-    except ValidationError as exc:
-        raise refused(exc) from exc
+        # Carry recorded §4(b) practice status (incl. CAIO waiver provenance)
+        # forward across a re-determination — set-high-impact is the only verb
+        # that amends bases/rationale, and the model contract promises the
+        # practices survive it (see OMBHighImpactAssessment.practices).
+        prior = entry.omb_high_impact
+        try:
+            assessment = OMBHighImpactAssessment(
+                determination=determination_enum,
+                bases=basis_enums,
+                rationale=rationale,
+                practices=dict(prior.practices) if prior is not None else {},
+            )
+        except ValidationError as exc:
+            raise refused(exc) from exc
 
-    updated = entry.model_copy(update={"omb_high_impact": assessment})
-    store.save(updated)
+        updated = entry.model_copy(update={"omb_high_impact": assessment})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_HIGH_IMPACT_CLASSIFIED,
@@ -871,22 +883,24 @@ def ai_gov_set_practice(
         raise refused(exc, {"": "--status"}) from exc
 
     store = AIRegistryStore()
-    entry = _load_entry(store, system_id)
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    if entry.omb_high_impact is None:
-        console.print(
-            "[red]Error:[/red] no M-25-21 assessment on this entry yet: "
-            "record the high-impact determination first "
-            "(`evidentia ai-gov set-high-impact`)."
-        )
-        raise typer.Exit(code=1)
+        if entry.omb_high_impact is None:
+            console.print(
+                "[red]Error:[/red] no M-25-21 assessment on this entry yet: "
+                "record the high-impact determination first "
+                "(`evidentia ai-gov set-high-impact`)."
+            )
+            raise typer.Exit(code=1)
 
-    assessment = entry.omb_high_impact
-    practices = dict(assessment.practices)
-    practices[practice_enum] = record
-    updated_assessment = assessment.model_copy(update={"practices": practices})
-    updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
-    store.save(updated)
+        assessment = entry.omb_high_impact
+        practices = dict(assessment.practices)
+        practices[practice_enum] = record
+        updated_assessment = assessment.model_copy(update={"practices": practices})
+        updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_PRACTICE_RECORDED,
@@ -1021,7 +1035,7 @@ def acquisition_list(
     """List tracked AI acquisitions."""
     from evidentia_core.ai_governance import acquisition_progress
 
-    records = AIAcquisitionStore().list_all()
+    records = records_of(AIAcquisitionStore().read_all(), "acquisition record")
     if output_json:
         typer.echo(
             json.dumps(
@@ -1176,12 +1190,14 @@ def acquisition_set_phase(
         raise refused(exc) from exc
 
     store = AIAcquisitionStore()
-    record = _load_acquisition(store, acquisition_id)
+    _load_acquisition(store, acquisition_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        record = _load_acquisition(store, acquisition_id)
 
-    phases = dict(record.phases)
-    phases[phase_enum] = phase_record
-    updated = record.model_copy(update={"phases": phases})
-    store.save(updated)
+        phases = dict(record.phases)
+        phases[phase_enum] = phase_record
+        updated = record.model_copy(update={"phases": phases})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_ACQUISITION_PHASE_RECORDED,

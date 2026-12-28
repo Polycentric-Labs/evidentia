@@ -1598,10 +1598,18 @@ export interface paths {
          *     yields an empty result (CLI parity — the verb tolerates a
          *     not-yet-created file).
          *
+         *     Only reads: a damaged file stays as it is, and the daemon sets
+         *     it aside when it next needs it.
+         *
          *     Returns:
-         *         200 with ``{"entries": [...], "count": N}``. Each entry is
-         *         ``{cadence_slug, state, last_dispatched_at,
+         *         200 with ``{"entries": [...], "count": N,
+         *         "unreadable_records": N, "file_unreadable": bool}``. Each entry
+         *         is ``{cadence_slug, state, channel, last_dispatched_at,
          *         suppression_remaining_minutes}``, newest-dispatched first.
+         *         ``channel`` is null in an entry of an earlier version, which
+         *         stands for every channel. ``unreadable_records`` counts the
+         *         entries that were left out. ``file_unreadable`` is true when the
+         *         whole file is damaged or cannot be opened.
          *         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
          *
          *     Auth posture: needs the ``read`` action.
@@ -1847,6 +1855,10 @@ export interface paths {
          *     A well-formed but unknown lineage id returns an empty envelope
          *     (``total=0``). A malformed lineage id → 404 (shape-violation
          *     normalized per the poam/TPRM precedent).
+         *
+         *     ``unreadable_records`` is the number of versions that could not be
+         *     read and are left out. If it is not 0, the last version in the answer
+         *     may not be the current one.
          */
         get: operations["get_evidence_history_api_evidence__lineage_id__history_get"];
         put?: never;
@@ -2094,7 +2106,8 @@ export interface paths {
          *     Each entry includes the storage key, mtime, byte size, and a short
          *     summary (organization, system name and framework list) so the UI can
          *     render a listing without loading every report body. ``system_name`` is
-         *     null for a report that has none.
+         *     null for a report that has none. ``unreadable_records`` is the number
+         *     of reports that could not be read and are left out.
          */
         get: operations["get_reports_api_gap_reports_get"];
         put?: never;
@@ -3063,8 +3076,14 @@ export interface paths {
          *
          *     Body shape is the full ControlGap model. Server fills id /
          *     created_at / evidentia_version via Pydantic default_factory
-         *     when the client omits them. Idempotent: re-POSTing a body with
-         *     the same id overwrites (use PUT for explicit replace semantics).
+         *     when the client omits them.
+         *
+         *     An item that exists is not replaced. Sending the same item again
+         *     is a retry: the answer is 201 with the stored item and nothing is
+         *     written. A body that differs from the stored item gets a 409; PUT
+         *     changes an item. A milestone that is already ``completed`` or
+         *     ``verified`` must name its evidence in ``evidence_ref``, and each
+         *     milestone has an ID of its own.
          */
         post: operations["create_poam_item_api_poam_items_post"];
         delete?: never;
@@ -3092,8 +3111,14 @@ export interface paths {
          *     Preserves the original ``id`` + ``created_at`` even if the
          *     client supplies different values (path param is authoritative
          *     for identity; created_at is immutable once the record exists).
-         *     Milestone timestamps refresh via poam_store.save_poam's
-         *     state-change-detection path.
+         *     The same holds for the ``created_at`` of a milestone.
+         *
+         *     The change follows the rules of the milestone PATCH: no status
+         *     goes back, neither that of the item nor that of a milestone, and a
+         *     milestone that is ``completed`` or ``verified`` cannot be left
+         *     out or lose its ``evidence_ref``. A new milestone with one of these
+         *     states names its evidence there, and no two milestones have the same
+         *     ID.
          */
         put: operations["replace_poam_item_api_poam_items__poam_id__put"];
         post?: never;
@@ -3119,6 +3144,9 @@ export interface paths {
         /**
          * Add Milestone
          * @description Append a new milestone to an existing POA&M.
+         *
+         *     One that is already ``completed`` or ``verified`` names its evidence
+         *     in ``evidence_ref``.
          */
         post: operations["add_milestone_api_poam_items__poam_id__milestones_post"];
         delete?: never;
@@ -3142,7 +3170,11 @@ export interface paths {
         head?: never;
         /**
          * Update Milestone
-         * @description Update an existing milestone. Backward state transitions blocked.
+         * @description Update an existing milestone.
+         *
+         *     The status follows the state machine and never goes back. The
+         *     ``evidence_ref`` of a milestone that is ``completed`` or ``verified``
+         *     can be replaced but not cleared.
          */
         patch: operations["update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch"];
         trace?: never;
@@ -5265,6 +5297,12 @@ export interface components {
              * @description Total vendor count this report was computed against.
              */
             total_vendors: number;
+            /**
+             * Unreadable Records
+             * @description How many stored vendor records could not be read, so that the percentages leave them out.
+             * @default 0
+             */
+            unreadable_records: number;
         };
         /**
          * ControlCatalog
@@ -7886,6 +7924,12 @@ export interface components {
              * @description Number of tracked acquisitions.
              */
             count: number;
+            /**
+             * Unreadable Records
+             * @description How many stored records could not be read and are left out of the answer.
+             * @default 0
+             */
+            unreadable_records: number;
         };
         /**
          * LlmProviderState
@@ -12764,6 +12808,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_get_acquisition_api_ai_gov_acquisitions__acquisition_id__get: {
@@ -12909,6 +12962,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13063,6 +13125,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_list_systems_api_ai_gov_systems_get: {
@@ -13080,6 +13151,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -13295,6 +13368,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_delete_system_api_ai_gov_systems__system_id__delete: {
@@ -13363,6 +13445,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13447,6 +13538,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_retire_system_api_ai_gov_systems__system_id__retire_post: {
@@ -13514,6 +13614,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13598,6 +13707,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_set_omb_impact_api_ai_gov_systems__system_id__set_omb_impact_post: {
@@ -13669,6 +13787,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13749,6 +13876,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -15259,7 +15395,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``). */
+            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15486,7 +15622,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``). */
+            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17954,6 +18090,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_evidence_history_api_evidence__lineage_id__history_get: {
@@ -18546,6 +18691,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     diff_api_gap_diff_post: {
@@ -18963,6 +19117,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_challenge_api_governance_challenges__challenge_id__get: {
@@ -19226,6 +19389,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     metrics_report_api_governance_metrics_report_get: {
@@ -19240,6 +19412,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -19407,6 +19581,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     observe_metric_api_governance_metrics__metric_id__observations_post: {
@@ -19478,6 +19661,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -19601,6 +19793,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -19735,6 +19936,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     advance_workflow_api_governance_workflows__workflow_id__advance_post: {
@@ -19813,6 +20023,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -20106,7 +20325,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Jira env configuration incomplete (``error: credentials_missing``). */
+            /** @description Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20293,7 +20512,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Jira env configuration incomplete (``error: credentials_missing``). */
+            /** @description Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20880,6 +21099,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_model_api_model_risk_models__model_id__get: {
@@ -21018,6 +21246,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     delete_model_endpoint_api_model_risk_models__model_id__delete: {
@@ -21081,6 +21318,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21540,7 +21786,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description An item with this ``id`` exists and differs from the body, or its file cannot be read (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21549,13 +21795,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Body-content semantic failure (``error: invalid_body``). */
+            /** @description Malformed ``id``, a milestone that is finished without an ``evidence_ref``, or two milestones with one ID (``error: invalid_body``). */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21651,6 +21906,15 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The change breaks a rule for POA&M items (``error: invalid_body``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -21694,6 +21958,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21761,6 +22034,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     add_milestone_api_poam_items__poam_id__milestones_post: {
@@ -21785,6 +22067,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlGap"];
+                };
+            };
+            /** @description A milestone that is finished from the start without an ``evidence_ref`` (``error: invalid_body``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
@@ -21832,6 +22123,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch: {
@@ -21859,7 +22159,7 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
-            /** @description Backward/invalid state transition (``error: invalid_body``). */
+            /** @description The change breaks a rule for POA&M items (``error: invalid_body``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21911,6 +22211,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -22049,6 +22358,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     retention_report_api_retention_report_get: {
@@ -22063,6 +22381,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -22228,6 +22548,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     extend_retention_api_retention__retention_id__extend_post: {
@@ -22308,6 +22637,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     transition_retention_api_retention__retention_id__transition_post: {
@@ -22386,6 +22724,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -22750,6 +23097,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_vendor_api_tprm_vendors__vendor_id__get: {
@@ -22888,6 +23244,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     delete_vendor_endpoint_api_tprm_vendors__vendor_id__delete: {
@@ -22951,6 +23316,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

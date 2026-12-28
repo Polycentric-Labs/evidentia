@@ -1588,6 +1588,7 @@ export const demoApi = {
     Promise.resolve({
       count: DEMO_ACQUISITIONS.length,
       acquisitions: clone(DEMO_ACQUISITIONS),
+      unreadable_records: 0,
     }),
   getAcquisition: (
     acquisitionId: string,

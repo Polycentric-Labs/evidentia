@@ -6,7 +6,7 @@ Plug-point for the v0.9.3 P1.1 daemon's ``on_due_soon`` /
 - :class:`AlertChannel` Protocol — what a sender (SMTP, webhook,
   custom) must implement.
 - :class:`AlertDeduper` — file-backed dedup state so the same
-  (cadence_slug, state) doesn't spam operators on every poll.
+  (cadence_slug, state) doesn't spam a channel on every poll.
 - :func:`make_alert_handler` — wires a list of channels + a
   deduper into a single :class:`CycleHandler` suitable for
   :func:`evidentia_core.conmon.daemon.run_daemon`.
@@ -40,8 +40,8 @@ from evidentia_core.security.atomic_write import atomic_write_text
 _log = get_logger("evidentia_core.conmon.alerting")
 
 DEFAULT_SUPPRESSION_HOURS = 24
-"""Per-(slug, state) suppression window. Within this window, repeat
-detections of the same cycle in the same state will be suppressed.
+"""Suppression window per slug, state and channel. Within this window,
+repeat detections of the same cycle in the same state will be suppressed.
 24 hours matches the cadence at which an operator workday
 naturally surfaces missed alerts — finer windows risk spam, longer
 windows risk silent transitions."""
@@ -107,29 +107,94 @@ class AlertChannel(Protocol):
     live in evidentia_integrations.alerting.*."""
 
     name: str
-    """Channel identifier for audit events ('smtp', 'webhook',
-    operator-custom)."""
+    """Channel identifier for audit events and for the dedup state
+    ('smtp', 'webhook', operator-custom). Give each channel of a
+    handler its own name: channels that share one count as notified
+    only when all of them delivered."""
 
     def dispatch(self, obs: CycleObservation) -> None:
-        """Send one alert. Implementations may raise on transient
-        failures; the daemon's callback-exception handler will log
-        + continue without retry (operators wire retry/queue in
-        their own infrastructure)."""
+        """Send one alert. Raise when it was not delivered: the
+        failure is logged, the other channels still get theirs, and
+        the next poll tries this channel again."""
 
 
 # ── deduplication ─────────────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class AlertDedupEntry:
+    """One alert that went out."""
+
+    slug: str
+    state: str
+    channel: str | None
+    """``None`` in an entry of an earlier version, which did not record
+    the channel. Such an entry stands for every channel."""
+    last_dispatched: datetime
+
+
+@dataclass(frozen=True)
+class AlertDedupListing:
+    """What a dedup file holds, newest alert first."""
+
+    entries: list[AlertDedupEntry]
+    unreadable_records: int = 0
+    """Entries that were left out because their key or time makes no sense."""
+    file_unreadable: bool = False
+    """The file as a whole is damaged or cannot be opened."""
+
+
+def _read_state_file(file: Path) -> dict[object, object]:
+    """Return the entries as they are in the file.
+
+    Raises:
+        NewerFormatError: A later version of Evidentia wrote the file.
+        OSError: The file cannot be opened.
+        ValueError: The file is damaged.
+    """
+    raw = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{file} does not hold a JSON object")
+    refuse_newer_format(raw, str(file))
+    raw.pop("schema_version", None)
+    return raw
+
+
+def _parse_state(raw: dict[object, object]) -> tuple[dict[str, datetime], int]:
+    """Return the entries under the current slugs, and how many could not be read."""
+    out: dict[str, datetime] = {}
+    former: dict[str, datetime] = {}
+    unreadable = 0
+    for key, sent_text in raw.items():
+        try:
+            if not isinstance(key, str) or not isinstance(sent_text, str):
+                raise ValueError("an entry has a text and a time")
+            sent = datetime.fromisoformat(sent_text)
+        except ValueError:
+            unreadable += 1
+            continue
+        slug, _, rest = key.partition("|")
+        if slug in DEPRECATED_SLUG_ALIASES:
+            former[f"{DEPRECATED_SLUG_ALIASES[slug]}|{rest}"] = sent
+        else:
+            out[key] = sent
+    # An entry under the current slug wins over one from before the rename.
+    return former | out, unreadable
+
+
 @dataclass
 class AlertDeduper:
-    """File-backed per-(slug, state) suppression window.
+    """File-backed suppression window per slug, state and channel.
 
     State file format (JSON, atomic-write via temp + rename):
 
         {
-          "nist-800-53-rev5-ca7|overdue": "2026-05-16T03:00:00+00:00",
+          "nist-800-53-rev5-ca7|overdue|smtp": "2026-05-16T03:00:00+00:00",
           ...
         }
+
+    An entry without a channel comes from an earlier version or from a
+    caller that named none. It stands for every channel.
 
     Operators can inspect the state file directly; the daemon
     re-reads it each call so external edits propagate.
@@ -204,9 +269,7 @@ class AlertDeduper:
             # don't corrupt the cache.
             return dict(self._cache_state)
         try:
-            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                refuse_newer_format(raw, str(self.state_file))
+            raw = _read_state_file(self.state_file)
             self._newer_file = None
         except NewerFormatError as refusal:
             if self._newer_file is None:
@@ -222,7 +285,7 @@ class AlertDeduper:
             self._cache_mtime_ns = mtime_ns
             self._cache_state = self._cache_state or {}
             return dict(self._cache_state)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             # v0.9.3 F-V93-Q10 closure: corrupted dedup state
             # shouldn't block alerting (fail-open). v0.9.4 Step 5.A
             # F-V94-Q5 closure: gate the backup-rename + audit-event
@@ -257,22 +320,7 @@ class AlertDeduper:
                     ),
                 )
             return {}
-        out: dict[str, datetime] = {}
-        former: dict[str, datetime] = {}
-        for key, ts_str in raw.items():
-            if not isinstance(key, str) or not isinstance(ts_str, str):
-                continue
-            try:
-                sent = datetime.fromisoformat(ts_str)
-            except ValueError:
-                continue
-            slug, _, state_name = key.partition("|")
-            if slug in DEPRECATED_SLUG_ALIASES:
-                former[f"{DEPRECATED_SLUG_ALIASES[slug]}|{state_name}"] = sent
-            else:
-                out[key] = sent
-        # An entry under the current slug wins over one from before the rename.
-        out = former | out
+        out, _ = _parse_state(raw)
         # v0.9.5 F-V93-Q4: prime the cache. Subsequent calls return
         # this dict as long as the mtime is unchanged.
         if mtime_ns is not None:
@@ -307,15 +355,23 @@ class AlertDeduper:
             self._cache_state = None
 
     @staticmethod
-    def _key(obs: CycleObservation) -> str:
-        return f"{obs.cadence.slug}|{obs.state.value}"
+    def _key(obs: CycleObservation, channel: str | None = None) -> str:
+        key = f"{obs.cadence.slug}|{obs.state.value}"
+        return key if channel is None else f"{key}|{channel}"
 
     def list_entries(self, slug_filter: str | None = None) -> list[tuple[str, str, datetime]]:
-        """Return all dedup entries as ``(slug, state, last_dispatched)``
-        tuples, sorted by ``last_dispatched`` descending (newest first).
+        """Return the entries of :meth:`read_entries` as
+        ``(slug, state, last_dispatched)`` tuples. An alert that went
+        out on two channels is in the list twice.
+        """
+        return [(entry.slug, entry.state, entry.last_dispatched) for entry in self.read_entries(slug_filter).entries]
 
-        v0.9.4 P2.2: read-only helper for the ``evidentia conmon
-        dedup-list`` CLI verb. Pure read; does NOT mutate state.
+    def read_entries(self, slug_filter: str | None = None) -> AlertDedupListing:
+        """Return what the dedup file holds, sorted by ``last_dispatched``
+        descending (newest first).
+
+        Pure read: the file stays as it is, a damaged one as well. The
+        daemon sets a damaged file aside when it next needs it.
 
         Args:
             slug_filter: Optional cadence-slug filter. Returns only
@@ -324,50 +380,66 @@ class AlertDeduper:
                 returns all.
 
         Returns:
-            List of (slug, state, last_dispatched_utc) tuples. Empty
-            list if the dedup file doesn't exist or has no entries.
+            The entries. The list is empty if the dedup file doesn't
+            exist or has no entries.
 
         Raises:
             NewerFormatError: If a later version of Evidentia wrote the file.
         """
-        state = self._load_state()
-        if self._newer_file is not None:
-            raise self._newer_file
+        if not self.state_file.is_file():
+            return AlertDedupListing([])
+        try:
+            raw = _read_state_file(self.state_file)
+        except NewerFormatError:
+            raise
+        except (OSError, ValueError):
+            return AlertDedupListing([], file_unreadable=True)
+        state, unreadable = _parse_state(raw)
         if slug_filter is not None:
             slug_filter = resolve_slug_alias(slug_filter)
-        entries: list[tuple[str, str, datetime]] = []
+        entries: list[AlertDedupEntry] = []
         for key, ts in state.items():
-            # Keys are "<slug>|<state>" per ``_key()``. Handle malformed
-            # keys defensively — they can't be observation-derived.
-            parts = key.split("|", 1)
-            if len(parts) != 2:
+            slug, *rest = key.split("|", 2)
+            if not rest:
+                unreadable += 1
                 continue
-            slug, state_name = parts
             if slug_filter is not None and slug != slug_filter:
                 continue
             # Tolerate naive datetimes in stored state (legacy).
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
-            entries.append((slug, state_name, ts))
-        entries.sort(key=lambda e: e[2], reverse=True)
-        return entries
+            entries.append(AlertDedupEntry(slug, rest[0], rest[1] if len(rest) > 1 else None, ts))
+        entries.sort(key=lambda entry: entry.last_dispatched, reverse=True)
+        return AlertDedupListing(entries, unreadable)
 
-    def should_suppress(self, obs: CycleObservation, now: datetime | None = None) -> bool:
-        """Return True if an alert for this (slug, state) was fired
-        within the suppression window. Pure read; does NOT mark.
+    def should_suppress(
+        self, obs: CycleObservation, now: datetime | None = None, *, channel: str | None = None
+    ) -> bool:
+        """Return True if ``channel`` got an alert for this (slug, state)
+        within the suppression window. Without a channel, an alert on any
+        of them counts. Does NOT mark.
         """
-        state = self._load_state()
-        last = state.get(self._key(obs))
-        if last is None:
-            return False
         check_now = now if now is not None else datetime.now(tz=UTC)
+        anyone = self._key(obs)
+        asked = self._key(obs, channel)
+        for key, last in self._load_state().items():
+            if key not in (anyone, asked) and not (channel is None and key.startswith(f"{anyone}|")):
+                continue
+            if self._is_recent(last, check_now):
+                return True
+        return False
+
+    def _is_recent(self, last: datetime, now: datetime) -> bool:
         # Tolerate naive datetimes in stored state (legacy format).
         if last.tzinfo is None:
             last = last.replace(tzinfo=UTC)
-        return (check_now - last) < self.suppression
+        return (now - last) < self.suppression
 
-    def mark_dispatched(self, obs: CycleObservation, now: datetime | None = None) -> None:
-        """Record that an alert was dispatched for this (slug, state).
+    def mark_dispatched(
+        self, obs: CycleObservation, now: datetime | None = None, *, channel: str | None = None
+    ) -> None:
+        """Record that ``channel`` got an alert for this (slug, state).
+        Without a channel, the entry stands for every channel.
         Caller invokes this AFTER a successful channel.dispatch().
 
         Concurrency (v0.9.4 P1.1 closes F-V93-Q3 HIGH):
@@ -390,7 +462,12 @@ class AlertDeduper:
 
         def _do_mark() -> None:
             state = self._load_state()
-            state[self._key(obs)] = now if now is not None else datetime.now(tz=UTC)
+            sent = now if now is not None else datetime.now(tz=UTC)
+            state[self._key(obs, channel)] = sent
+            # An entry for every channel has done its work once its window is over.
+            for_all = self._key(obs)
+            if channel is not None and for_all in state and not self._is_recent(state[for_all], sent):
+                del state[for_all]
             self._save_state(state)
 
         if self.use_lock:
@@ -417,7 +494,8 @@ def make_alert_handler(
     :func:`evidentia_core.conmon.daemon.run_daemon`'s ``on_due_soon``
     + ``on_overdue`` parameters. Per-channel failures are logged but
     do not stop sibling dispatches — one broken webhook shouldn't
-    silence the SMTP channel.
+    silence the SMTP channel. A channel whose dispatch failed is tried
+    again at the next poll; the ones that delivered are not.
 
     Args:
         channels: Ordered list of alert channels. Empty list returns
@@ -432,12 +510,16 @@ def make_alert_handler(
     """
 
     def _handler(obs: CycleObservation) -> None:
-        if deduper is not None and deduper.should_suppress(obs):
+        due: list[AlertChannel] = []
+        for channel in channels:
+            if deduper is None or not deduper.should_suppress(obs, channel=channel.name):
+                due.append(channel)
+                continue
             _log.info(
                 action=EventAction.CONMON_ALERT_SUPPRESSED,
                 outcome=EventOutcome.SUCCESS,
                 message=(
-                    f"alert for {obs.cadence.slug!r} state="
+                    f"alert on channel {channel.name!r} for {obs.cadence.slug!r} state="
                     f"{obs.state.value!r} suppressed within "
                     f"{deduper.suppression.total_seconds() / 3600:.1f}h "
                     f"window"
@@ -445,13 +527,13 @@ def make_alert_handler(
                 evidentia={
                     "cadence_slug": obs.cadence.slug,
                     "state": obs.state.value,
+                    "channel": channel.name,
                     "suppression_window_hours": (deduper.suppression.total_seconds() / 3600),
                 },
             )
-            return
 
-        any_succeeded = False
-        for channel in channels:
+        failed: set[str] = set()
+        for channel in due:
             try:
                 channel.dispatch(obs)
             except Exception as exc:
@@ -465,8 +547,8 @@ def make_alert_handler(
                         "channel": channel.name,
                     },
                 )
+                failed.add(channel.name)
                 continue
-            any_succeeded = True
             _log.info(
                 action=EventAction.CONMON_ALERT_DISPATCHED,
                 outcome=EventOutcome.SUCCESS,
@@ -480,11 +562,13 @@ def make_alert_handler(
                 },
             )
 
-        # Only mark dedup when at least one channel succeeded;
-        # otherwise next poll retries. Operators relying on dedup
-        # for noise reduction get noise back as a feature signal
-        # that their alerting infrastructure is broken.
-        if any_succeeded and deduper is not None:
-            deduper.mark_dispatched(obs)
+        # Only a channel that delivered is marked; the next poll
+        # retries the others. Operators relying on dedup for noise
+        # reduction get noise back as a feature signal that their
+        # alerting infrastructure is broken.
+        if deduper is not None:
+            for name in dict.fromkeys(channel.name for channel in due):
+                if name not in failed:
+                    deduper.mark_dispatched(obs, channel=name)
 
     return _handler

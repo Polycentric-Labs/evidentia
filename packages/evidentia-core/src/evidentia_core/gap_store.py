@@ -45,8 +45,9 @@ from platformdirs import user_data_dir
 
 from evidentia_core.catalogs.user_dir import _former_ids
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.atomic_write import atomic_write_text
+from evidentia_core.security.atomic_write import atomic_write_text, read_shared_text
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -60,7 +61,8 @@ REPORT_KEY_HEX_CHARS = frozenset("0123456789abcdef")
 REPORT_KEY_LENGTH = 16
 
 # The server reads and saves reports in several threads, and Windows does not replace a file
-# that is open. Whoever opens a file of the store holds this lock until it is closed.
+# that is open. Whoever opens a file of the store holds this lock until it is closed. The lock
+# of the store itself (locked_store) keeps other programs out, and whoever needs both takes it first.
 store_lock = threading.RLock()
 
 
@@ -218,7 +220,7 @@ def save_report(
 
     out_path = path_for(report.frameworks_analyzed)
     former_paths = [path_for(frameworks) for frameworks in _former_frameworks(report.frameworks_analyzed)]
-    with store_lock:
+    with locked_store(store), store_lock:
         for path in (out_path, *former_paths):
             refuse_to_replace_newer(path)
         atomic_write_text(out_path, report.model_dump_json(indent=2))
@@ -250,7 +252,7 @@ def load_latest_report(
 
         latest = reports[-1]
         logger.debug("Loading latest gap report: %s", latest)
-        return GapAnalysisReport.model_validate_json(latest.read_text(encoding="utf-8"))
+        return GapAnalysisReport.model_validate_json(read_shared_text(latest))
 
 
 def list_reports(
@@ -288,7 +290,7 @@ def load_report_by_key(
     with store_lock:
         if not path.is_file():
             return None
-        return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
+        return GapAnalysisReport.model_validate_json(read_shared_text(path))
 
 
 __all__ = [

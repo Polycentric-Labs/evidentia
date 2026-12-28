@@ -86,12 +86,14 @@ from evidentia_core.ai_governance.registry_store import (
 )
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.models.common import NON_BLANK_PATTERN
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import refuse_newer_format
-from evidentia_core.security import FileLock, atomic_write_text
-from fastapi import APIRouter, Header, Query
+from evidentia_core.security import atomic_write_text
+from fastapi import APIRouter, Header, Query, Response
 from fastapi import Path as FastAPIPath
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from evidentia_api._listing import UNREADABLE_200, UNREADABLE_HEADER
 from evidentia_api.deprecation import (
     DeprecationAwareRoute,
     successor_version,
@@ -100,6 +102,7 @@ from evidentia_api.errors import (
     BODY_PARSE_ERROR_400,
     RATE_LIMITED_429,
     RBAC_DENIED_403,
+    STORE_LOCKED_503,
     api_error,
     error_responses,
 )
@@ -356,6 +359,7 @@ async def ai_gov_classify(
             ),
             409: ("``X-Idempotency-Key`` reuse with a different body (``error: idempotency_key_conflict``)."),
             429: RATE_LIMITED_429,
+            503: STORE_LOCKED_503,
         }
     ),
     # 2026-07-06 stateful-DAST prep (Step 2): OpenAPI ``links`` giving
@@ -386,7 +390,7 @@ async def ai_gov_classify(
         }
     },
 )
-async def ai_gov_register(
+def ai_gov_register(
     body: RegisterRequest,
     x_idempotency_key: str | None = Header(
         default=None,
@@ -427,9 +431,9 @@ async def ai_gov_register(
 
     if x_idempotency_key is not None:
         # Lock the idempotency-store read-modify-write to prevent
-        # racing concurrent retries from creating duplicates.
-        lock_path = _idempotency_store_path().with_suffix(_idempotency_store_path().suffix + ".lock")
-        with FileLock(lock_path, timeout_seconds=5.0):
+        # racing concurrent retries from creating duplicates. The file is
+        # in the folder of the registry, so one lock covers both.
+        with locked_store(get_ai_registry_dir()):
             store = _load_idempotency_store()
             existing = store.get(x_idempotency_key)
             if existing is not None:
@@ -517,20 +521,24 @@ async def ai_gov_register(
 
 @router.get(
     "/ai-gov/systems",
-    responses=error_responses(
+    responses=UNREADABLE_200
+    | error_responses(
         {
             400: ("Unknown ``tier`` filter value (``error: unknown_tier``); ``detail`` carries ``tier`` + ``valid``."),
         }
     ),
 )
 async def ai_gov_list_systems(
+    response: Response,
     tier: str | None = Query(
         default=None,
         description=("Optional EU AI Act tier filter: unacceptable, high, limited, minimal."),
     ),
 ) -> list[dict[str, Any]]:
     """List registered AI systems with optional tier filter."""
-    entries = AIRegistryStore().list_all()
+    listing = AIRegistryStore().read_all()
+    response.headers[UNREADABLE_HEADER] = str(len(listing.unreadable))
+    entries = listing.records
     if tier is not None:
         try:
             tier_enum = EUAIActTier(tier)
@@ -590,9 +598,9 @@ async def ai_gov_get_system(
 @router.delete(
     "/ai-gov/systems/{system_id}",
     dependencies=[require_role("admin")],
-    responses=error_responses({400: "Malformed ``system_id`` (``error: invalid_id``)."}),
+    responses=error_responses({400: "Malformed ``system_id`` (``error: invalid_id``).", 503: STORE_LOCKED_503}),
 )
-async def ai_gov_delete_system(
+def ai_gov_delete_system(
     system_id: str = _SYSTEM_ID_PATH,
 ) -> dict[str, Any]:
     """Remove a registered AI system. Returns whether a record was
@@ -773,10 +781,11 @@ class HighImpactRequest(BaseModel):
             ),
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_update_system(body: UpdateSystemRequest, system_id: str = _SYSTEM_ID_PATH) -> dict[str, Any]:
+def ai_gov_update_system(body: UpdateSystemRequest, system_id: str = _SYSTEM_ID_PATH) -> dict[str, Any]:
     """Partially update a registered AI system.
 
     Fields omitted from the body are left unchanged. The merged entry
@@ -784,34 +793,35 @@ async def ai_gov_update_system(body: UpdateSystemRequest, system_id: str = _SYST
     on the partial-update path (mirrors the v0.9.5 F-V94-S12 closure
     on the CLI ``ai-gov update`` verb). Returns the updated entry.
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    updates: dict[str, object] = {}
-    if body.owner is not None:
-        updates["owner"] = body.owner
-    if body.provider is not None:
-        updates["provider"] = body.provider
-    if body.deployment_status is not None:
-        updates["deployment_status"] = body.deployment_status
-    if body.ssp_reference is not None:
-        updates["ssp_reference"] = body.ssp_reference
+        updates: dict[str, object] = {}
+        if body.owner is not None:
+            updates["owner"] = body.owner
+        if body.provider is not None:
+            updates["provider"] = body.provider
+        if body.deployment_status is not None:
+            updates["deployment_status"] = body.deployment_status
+        if body.ssp_reference is not None:
+            updates["ssp_reference"] = body.ssp_reference
 
-    if not updates:
-        raise api_error(
-            400,
-            "invalid_body",
-            ("No fields to update — supply at least one of owner / provider / deployment_status / ssp_reference."),
-        )
+        if not updates:
+            raise api_error(
+                400,
+                "invalid_body",
+                ("No fields to update — supply at least one of owner / provider / deployment_status / ssp_reference."),
+            )
 
-    # Re-validate the merged dict so field validators run (a raw
-    # model_copy(update=...) would bypass them). A domain validation
-    # failure normalizes to 400.
-    merged = {**entry.model_dump(mode="python"), **updates}
-    try:
-        updated = type(entry).model_validate(merged)
-    except (ValidationError, ValueError) as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
-    AIRegistryStore().save(updated)
+        # Re-validate the merged dict so field validators run (a raw
+        # model_copy(update=...) would bypass them). A domain validation
+        # failure normalizes to 400.
+        merged = {**entry.model_dump(mode="python"), **updates}
+        try:
+            updated = type(entry).model_validate(merged)
+        except (ValidationError, ValueError) as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
+        AIRegistryStore().save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_UPDATED,
@@ -839,29 +849,31 @@ async def ai_gov_update_system(body: UpdateSystemRequest, system_id: str = _SYST
         {
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_retire_system(system_id: str) -> dict[str, Any]:
+def ai_gov_retire_system(system_id: str) -> dict[str, Any]:
     """Retire a registered AI system (deployment_status=retired).
 
     Unlike DELETE, the entry is PRESERVED so historical audits can
     still see the system's classification + ownership history.
     Idempotent: retiring an already-retired system is a no-op success.
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    if entry.deployment_status == DeploymentStatus.RETIRED:
-        # Already retired — idempotent success, no audit re-emit.
-        return {
-            "system_id": system_id,
-            "entry": entry.model_dump(mode="json"),
-            "already_retired": True,
-        }
+        if entry.deployment_status == DeploymentStatus.RETIRED:
+            # Already retired — idempotent success, no audit re-emit.
+            return {
+                "system_id": system_id,
+                "entry": entry.model_dump(mode="json"),
+                "already_retired": True,
+            }
 
-    prior_status = entry.deployment_status
-    retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
-    AIRegistryStore().save(retired)
+        prior_status = entry.deployment_status
+        retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
+        AIRegistryStore().save(retired)
 
     _log.info(
         action=EventAction.AI_SYSTEM_RETIRED,
@@ -892,31 +904,33 @@ async def ai_gov_retire_system(system_id: str) -> dict[str, Any]:
             ),
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_categorize_fips(system_id: str, body: FIPS199CategorizeRequest) -> dict[str, Any]:
+def ai_gov_categorize_fips(system_id: str, body: FIPS199CategorizeRequest) -> dict[str, Any]:
     """Set FIPS 199 categorization on a registered AI system.
 
     The overall high-water-mark is auto-computed from the three
     per-objective ratings per FIPS 199 §3 (or validated against the
     supplied ``overall`` — a mismatch is a 400 paperwork error).
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    try:
-        cat = FIPS199Categorization(
-            confidentiality_impact=body.confidentiality,
-            integrity_impact=body.integrity,
-            availability_impact=body.availability,
-            overall=body.overall,
-            rationale=body.rationale,
-        )
-    except (ValidationError, ValueError) as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
+        try:
+            cat = FIPS199Categorization(
+                confidentiality_impact=body.confidentiality,
+                integrity_impact=body.integrity,
+                availability_impact=body.availability,
+                overall=body.overall,
+                rationale=body.rationale,
+            )
+        except (ValidationError, ValueError) as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
 
-    updated = entry.model_copy(update={"fips_199_categorization": cat})
-    AIRegistryStore().save(updated)
+        updated = entry.model_copy(update={"fips_199_categorization": cat})
+        AIRegistryStore().save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_FIPS_CATEGORIZED,
@@ -952,10 +966,11 @@ async def ai_gov_categorize_fips(system_id: str, body: FIPS199CategorizeRequest)
         {
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_set_omb_impact(system_id: str, body: OMBImpactRequest) -> dict[str, Any]:
+def ai_gov_set_omb_impact(system_id: str, body: OMBImpactRequest) -> dict[str, Any]:
     """Set the OMB M-24-10 impact category on a registered AI system.
 
     DEPRECATED (v0.10.12): OMB M-24-10 was rescinded 2025-04-03 and
@@ -963,10 +978,11 @@ async def ai_gov_set_omb_impact(system_id: str, body: OMBImpactRequest) -> dict[
     operation is scheduled for removal in v1.0.0 and responds with
     RFC 8594 ``Deprecation`` / ``Link`` headers.
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    updated = entry.model_copy(update={"omb_impact": body.category})
-    AIRegistryStore().save(updated)
+        updated = entry.model_copy(update={"omb_impact": body.category})
+        AIRegistryStore().save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_OMB_CLASSIFIED,
@@ -995,37 +1011,39 @@ async def ai_gov_set_omb_impact(system_id: str, body: OMBImpactRequest) -> dict[
             400: ("M-25-21 domain-validation failure (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_set_high_impact(system_id: str, body: HighImpactRequest) -> dict[str, Any]:
+def ai_gov_set_high_impact(system_id: str, body: HighImpactRequest) -> dict[str, Any]:
     """Set the OMB M-25-21 high-impact AI determination on a system.
 
     Supersedes ``set-omb-impact`` after M-24-10's 2025-04-03 rescission
     by M-25-21. A ``high_impact`` determination triggers the M-25-21
     minimum risk-management practices.
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    # Carry any recorded §4(b) practice status (incl. CAIO waiver
-    # provenance) forward across a re-determination — the model contract
-    # (OMBHighImpactAssessment.practices) promises retention, and
-    # set-high-impact is the only verb that can amend bases/rationale on
-    # an already-classified system. Rebuilding without them would
-    # silently destroy the recorded practice + waiver evidence trail.
-    prior = entry.omb_high_impact
-    try:
-        assessment = OMBHighImpactAssessment(
-            determination=body.determination,
-            bases=body.bases,
-            rationale=body.rationale,
-            practices=dict(prior.practices) if prior is not None else {},
-        )
-    except (ValidationError, ValueError) as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
+        # Carry any recorded §4(b) practice status (incl. CAIO waiver
+        # provenance) forward across a re-determination — the model contract
+        # (OMBHighImpactAssessment.practices) promises retention, and
+        # set-high-impact is the only verb that can amend bases/rationale on
+        # an already-classified system. Rebuilding without them would
+        # silently destroy the recorded practice + waiver evidence trail.
+        prior = entry.omb_high_impact
+        try:
+            assessment = OMBHighImpactAssessment(
+                determination=body.determination,
+                bases=body.bases,
+                rationale=body.rationale,
+                practices=dict(prior.practices) if prior is not None else {},
+            )
+        except (ValidationError, ValueError) as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
 
-    updated = entry.model_copy(update={"omb_high_impact": assessment})
-    AIRegistryStore().save(updated)
+        updated = entry.model_copy(update={"omb_high_impact": assessment})
+        AIRegistryStore().save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_HIGH_IMPACT_CLASSIFIED,
@@ -1103,10 +1121,11 @@ class SetPracticeResponse(BaseModel):
             ),
             403: RBAC_DENIED_403,
             404: "No such registered system (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_set_practice(system_id: str, body: SetPracticeRequest) -> dict[str, Any]:
+def ai_gov_set_practice(system_id: str, body: SetPracticeRequest) -> dict[str, Any]:
     """Record an OMB M-25-21 minimum-practice status on a system (v0.11).
 
     Fills the per-practice extension point reserved at v0.10.12.
@@ -1114,31 +1133,35 @@ async def ai_gov_set_practice(system_id: str, body: SetPracticeRequest) -> dict[
     Returns the updated entry plus a compliance roll-up over all seven
     practices.
     """
-    entry = _load_entry_or_404(system_id)
+    with locked_store(get_ai_registry_dir()):
+        entry = _load_entry_or_404(system_id)
 
-    if entry.omb_high_impact is None:
-        raise api_error(
-            400,
-            "invalid_body",
-            ("No M-25-21 assessment on this entry yet — record the high-impact determination first (set-high-impact)."),
-        )
+        if entry.omb_high_impact is None:
+            raise api_error(
+                400,
+                "invalid_body",
+                (
+                    "No M-25-21 assessment on this entry yet — record the high-impact "
+                    "determination first (set-high-impact)."
+                ),
+            )
 
-    try:
-        record = MinimumPracticeRecord(
-            status=body.status,
-            notes=body.notes,
-            last_reviewed=body.last_reviewed,
-            waiver=body.waiver,
-        )
-    except (ValidationError, ValueError) as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
+        try:
+            record = MinimumPracticeRecord(
+                status=body.status,
+                notes=body.notes,
+                last_reviewed=body.last_reviewed,
+                waiver=body.waiver,
+            )
+        except (ValidationError, ValueError) as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
 
-    assessment = entry.omb_high_impact
-    practices = dict(assessment.practices)
-    practices[body.practice] = record
-    updated_assessment = assessment.model_copy(update={"practices": practices})
-    updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
-    AIRegistryStore().save(updated)
+        assessment = entry.omb_high_impact
+        practices = dict(assessment.practices)
+        practices[body.practice] = record
+        updated_assessment = assessment.model_copy(update={"practices": practices})
+        updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
+        AIRegistryStore().save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_PRACTICE_RECORDED,
@@ -1242,6 +1265,9 @@ class ListAcquisitionsResponse(BaseModel):
 
     count: int = Field(description="Number of tracked acquisitions.")
     acquisitions: list[AIAcquisition] = Field(description="Every tracked M-25-22 lifecycle record.")
+    unreadable_records: int = Field(
+        default=0, description="How many stored records could not be read and are left out of the answer."
+    )
 
 
 class AcquisitionDetailResponse(BaseModel):
@@ -1263,10 +1289,11 @@ class AcquisitionDetailResponse(BaseModel):
         {
             400: ("M-25-22 domain-validation failure (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_register_acquisition(
+def ai_gov_register_acquisition(
     body: RegisterAcquisitionRequest,
 ) -> dict[str, Any]:
     """Register an AI procurement for M-25-22 lifecycle tracking (v0.11)."""
@@ -1305,10 +1332,11 @@ async def ai_gov_register_acquisition(
 )
 async def ai_gov_list_acquisitions() -> dict[str, Any]:
     """List tracked AI acquisitions (M-25-22 lifecycle records)."""
-    records = AIAcquisitionStore().list_all()
+    listing = AIAcquisitionStore().read_all()
     return {
-        "count": len(records),
-        "acquisitions": [r.model_dump(mode="json") for r in records],
+        "count": len(listing.records),
+        "acquisitions": [r.model_dump(mode="json") for r in listing.records],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -1335,26 +1363,28 @@ async def ai_gov_get_acquisition(acquisition_id: str) -> dict[str, Any]:
             400: ("M-25-22 domain-validation failure (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
             404: "No such tracked acquisition (``error: not_found``).",
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def ai_gov_set_acquisition_phase(acquisition_id: str, body: SetAcquisitionPhaseRequest) -> dict[str, Any]:
+def ai_gov_set_acquisition_phase(acquisition_id: str, body: SetAcquisitionPhaseRequest) -> dict[str, Any]:
     """Record an M-25-22 §4 lifecycle-phase status on an acquisition."""
-    record = _load_acquisition_or_404(acquisition_id)
+    with locked_store(AIAcquisitionStore().directory):
+        record = _load_acquisition_or_404(acquisition_id)
 
-    try:
-        phase_record = AcquisitionPhaseRecord(
-            status=body.status,
-            notes=body.notes,
-            last_reviewed=body.last_reviewed,
-        )
-    except (ValidationError, ValueError) as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
+        try:
+            phase_record = AcquisitionPhaseRecord(
+                status=body.status,
+                notes=body.notes,
+                last_reviewed=body.last_reviewed,
+            )
+        except (ValidationError, ValueError) as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
 
-    phases = dict(record.phases)
-    phases[body.phase] = phase_record
-    updated = record.model_copy(update={"phases": phases})
-    AIAcquisitionStore().save(updated)
+        phases = dict(record.phases)
+        phases[body.phase] = phase_record
+        updated = record.model_copy(update={"phases": phases})
+        AIAcquisitionStore().save(updated)
 
     _log.info(
         action=EventAction.AI_ACQUISITION_PHASE_RECORDED,

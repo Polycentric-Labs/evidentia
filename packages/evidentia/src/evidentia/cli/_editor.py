@@ -22,6 +22,8 @@ Public surface:
     out), and returns the resolved argv list ready for
     ``subprocess.run``. On any failure, prints a clear error +
     raises :class:`typer.Exit(code=1)`.
+  - :func:`exit_if_changed`: keeps the edited text and exits when the
+    record changed while the editor was open.
 """
 
 from __future__ import annotations
@@ -29,11 +31,13 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import tempfile
+from datetime import datetime
 
 import typer
 from rich.console import Console
 
-from evidentia.cli._console_text import printable
+from evidentia.cli._console_text import plain, printable
 
 # Allowlist of editor binaries we permit by default. Covers the
 # common cross-platform set: terminal editors (vi/vim/nvim/nano/
@@ -153,3 +157,22 @@ def resolve_editor_or_exit(
     # Replace head with the resolved absolute path; preserve any
     # additional argv tokens.
     return [resolved, *parts[1:]]
+
+
+def exit_if_changed(stored: datetime, loaded: datetime, edited: str, what: str, console: Console) -> None:
+    """Exit with code 1 if somebody changed the record while the editor was open.
+
+    ``stored`` and ``loaded`` are the ``updated_at`` of the record now and
+    before the edit. The text of the person goes into a file, because an editor
+    session can hold a lot of work, and the message names that file.
+    """
+    if stored == loaded:
+        return
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as kept:
+        kept.write(edited)
+    console.print(
+        f"[red]Error:[/red] The {printable(what)} changed while the editor was open, so nothing was saved. "
+        "Your text is in:"
+    )
+    typer.echo(plain(kept.name))
+    raise typer.Exit(code=1)

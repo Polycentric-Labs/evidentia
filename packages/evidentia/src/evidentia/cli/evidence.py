@@ -39,16 +39,18 @@ from evidentia_core.evidence_store import (
     EVIDENCE_STORE_ENV_VAR,
     EvidenceWORMViolation,
     InvalidEvidenceIdError,
-    list_lineage,
     load_evidence_version,
+    read_lineage,
     save_evidence,
 )
 from evidentia_core.models.evidence import EvidenceArtifact
+from evidentia_core.record_files import StoreListing
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from evidentia.cli._console_text import printable, write_json
+from evidentia.cli._listing import records_of
 from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Evidence-artifact lineage commands (v0.9.6 P2).")
@@ -202,13 +204,17 @@ def evidence_history(
         help="Emit a structured JSON list instead of human text.",
     ),
 ) -> None:
-    """Walk a lineage chain — list every persisted version with timestamps."""
+    """List every version of a lineage chain with timestamps.
+
+    A warning on stderr names each version that cannot be read.
+    """
     try:
-        artifacts = list_lineage(lineage_id, evidence_store_dir=store_dir)
+        lineage = read_lineage(lineage_id, evidence_store_dir=store_dir)
     except InvalidEvidenceIdError as exc:
         console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
+    artifacts = records_of(StoreListing(lineage.versions, lineage.unreadable), "evidence version")
     _log.info(
         action=EventAction.EVIDENCE_LINEAGE_QUERIED,
         outcome=EventOutcome.SUCCESS,
@@ -238,6 +244,9 @@ def evidence_history(
         )
         return
 
+    if not artifacts and lineage.unreadable:
+        console.print(f"[yellow]No version of lineage {printable(lineage_id)} can be read.[/yellow]")
+        return
     if not artifacts:
         console.print(f"[yellow]No versions found for lineage {printable(lineage_id)}.[/yellow]")
         return

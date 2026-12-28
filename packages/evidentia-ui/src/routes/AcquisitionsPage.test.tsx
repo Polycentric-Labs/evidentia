@@ -59,6 +59,7 @@ describe("AcquisitionsPage", () => {
     mockedApi.listAcquisitions.mockResolvedValue({
       count: 1,
       acquisitions: [ACQUISITION],
+      unreadable_records: 0,
     });
     mockedApi.getAcquisition.mockResolvedValue({
       acquisition: ACQUISITION,
@@ -89,6 +90,7 @@ describe("AcquisitionsPage", () => {
     mockedApi.listAcquisitions.mockResolvedValue({
       count: 0,
       acquisitions: [],
+      unreadable_records: 0,
     });
     renderWithClient(<AcquisitionsPage />);
 

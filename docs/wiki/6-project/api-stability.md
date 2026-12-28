@@ -575,6 +575,20 @@ printable ASCII characters and ends with `... (shortened)` if text was
 cut. The two headers are PROVISIONAL, like the run record itself. The
 OCSF import has no run record and sends neither header.
 
+**Records that cannot be read (v0.14)**: a list leaves out a stored record
+that is damaged, and still answers 200 with the others. The field
+`unreadable_records` says how many are missing. The history of a piece of
+evidence is such a list too. If a version is missing there, the last one in
+the answer may not be the current one. An answer without room for a
+field has the number in the header `X-Evidentia-Unreadable-Records`: the
+list of AI systems, which is a plain array, and the two text reports. The
+log of the server names each file. On the command line the warning is on
+stderr, and the output on stdout and the exit code stay the same. Only the
+JSON of `tprm concentration-report` gains the field, because it is the
+report that the API returns. The MCP tools `tprm_vendor_list` and
+`poam_list` are exceptions. Their result is a plain list and has no room
+for the number, so only the log of the MCP server names the files.
+
 **Error responses (2026-07-06 error-shape convergence)**: every
 deliberate 4xx/5xx raised by a handler carries the structured
 machine-readable payload
@@ -589,7 +603,7 @@ stable, additions-only vocabulary (registry:
 texts and site-specific context fields are informative — not frozen.
 FastAPI/Pydantic request-validation 422s keep their array-shape
 ``detail`` (unchanged). Each operation's deliberately-raised 4xx/5xx
-statuses are documented in its OpenAPI ``responses``, and so are three
+statuses are documented in its OpenAPI ``responses``, and so are five
 answers that the server gives in place of a handler:
 
 - 401 with ``error: authentication_required`` and 403 with
@@ -602,6 +616,17 @@ answers that the server gives in place of a handler:
   [Persisted data](#persisted-data). All operations of an area that
   keeps such data document it. That includes the lists, which leave the
   data out and answer 200.
+- 503 with ``error: store_locked``, when the lock of the store that the
+  request wants to change cannot be taken, because another program has
+  held it for five seconds or the lock file cannot be opened. Nothing in
+  the store was changed. Every operation that takes such a lock documents
+  it. A client can send the request again.
+- 503 with ``error: feature_unavailable``, when evidence cannot be saved
+  with the access that `EVIDENTIA_EVIDENCE_STORE_MODE` asks for. Nothing
+  was saved, and only the log of the server has the reason. The three
+  operations that save evidence document it: `POST /api/evidence` and the
+  collection from a Nessus or a Greenbone report. Sending the request again
+  helps only after the operator has corrected the setup.
 
 An operation with an answer of its own for one of these statuses
 describes that answer.
@@ -719,6 +744,11 @@ unauthenticated caller, the fix takes effect in the release that
 announces it, without the deprecation window. The changelog entry
 carries the migration recipe.
 
+**Data loss exception**: when an operation replaces or removes a stored
+record, or a part of its history, without telling the caller, the fix
+takes effect in the release that announces it, without the deprecation
+window. The changelog entry carries the migration recipe.
+
 ---
 
 ## Compatibility testing
@@ -785,6 +815,15 @@ status file. The full list, with the files of each store, is
 - **A newer file is not overwritten** unless you ask for it, for example with
   `--force`. The explanation cache and the status file of the ConMon daemon
   are different: Evidentia can produce them again, so it replaces them.
+- **A record stays in its file.** A store names a new file after the ID of the
+  record, in lower case with hyphens. Some earlier versions used the ID as it was
+  typed, for example with braces or in upper case. Such a file is found under
+  every spelling of the ID, listed once and updated where it is. If a record is in
+  two files because of this, the one that was saved last counts, and deleting the
+  record removes both.
+- **`.evidentia.lock` is not data.** A store that is changed keeps this empty file
+  in its folder. The operating system holds the lock and ends it with the program,
+  so a leftover file blocks nothing, and a backup can leave it out.
 - **Some readers ignore the number.** They are the ones for imported catalogs
   of controls and for formats that other projects define: OCSF, OSCAL and CISO
   Assistant. An imported catalog of techniques, vulnerabilities or obligations
@@ -907,6 +946,7 @@ cycle.
 | `EVIDENTIA_EVIDENCE_STORE_DIR` | v0.9.6 | Evidence store root directory |
 | `EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM` | v0.9.7 | Gate auto-mirror to cloud WORM |
 | `EVIDENTIA_EVIDENCE_WORM_BACKEND_FACTORY` | v0.9.7 | Dotted-path factory for auto-mirror backend |
+| `EVIDENTIA_EVIDENCE_STORE_MODE` | v0.14.0 | Who can read new evidence on Linux and macOS: `owner` (the default), only the account that saved it, or `group`, also the group of the store folder. See [Share a store between accounts](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/track-evidence-lineage.md#share-a-store-between-accounts) |
 | `EVIDENTIA_API_LOOPBACK_ROLE` | v0.14.0 | Role of a caller on the server's own machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` (the default) or `admin` |
 | `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` | v0.14.0 | Hosts that the REST API may contact for a collector or an integration, besides the documented hosts of each vendor: `integration=host[:port]`, separated by commas. `*.example.com` stands for one or more labels. [Defaults and one example per integration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact) |
 | `EVIDENTIA_COLLECTOR_KEY_DIR` | v0.14.0 | The folder with the key and certificate files that a request may name. Without it a request can name none |
@@ -979,6 +1019,7 @@ variables, with the status proposed for each of them in v1.0.
 | **NORMATIVE** | **2026-12-27** | **Where a credential of the server may go (v0.14.0).** This release uses the security exception of the deprecation policy. Up to v0.13.3 a REST request named the host, and the server sent its own credential there. The `read` role was enough for the collectors, and a server without a token and a policy file gave that role to everybody. Now the operator decides. Each integration accepts the documented hosts of its vendor, and `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` adds others; databases, Tableau Server and GitHub Enterprise always need an entry, and so does an `org_url` of Okta with a path. `block_private_ips: false` works only for a host with an entry. A key or certificate file has to be in `EVIDENTIA_COLLECTOR_KEY_DIR`, and `profile` of the AWS route has to be in `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`. `model` of `POST /api/explain/...` and `POST /api/risk/generate` has to be a plain name, because LiteLLM reads an address out of some names; the operator sets any other model with `EVIDENTIA_LLM_MODEL` or `llm.model` in `evidentia.yaml`. A refusal is a 403 with the new error key `not_allowed_by_operator` and the fields `field`, `setting` and `example`; an address without a single reading, or with `http://` for Okta or Tableau, is a 400 `invalid_field`. These routes answer that way before they look for the credential, so a 503 `credentials_missing` can turn into one of them. No credential follows a redirect or a link to another origin, on the command line either; only the Snowflake driver still handles redirects by itself. [The recipe](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/run-collectors.md#moving-from-a-version-before-v0140) has one example per integration. |
 | **NORMATIVE** | **2026-12-27** | **Proxies, other sites and alerts (v0.14.0).** The same exception covers the first two of these changes. `EVIDENTIA_TRUST_PROXY_HEADERS=1` believed `X-Forwarded-For` from everybody, and now only from a proxy on the same machine or in the new `EVIDENTIA_TRUSTED_PROXIES`. A request that carries a credential and changes something gets a 403 with the new error key `cross_origin_refused` if the browser says that it comes from another site; an origin in `create_app(cors_origins=...)` is allowed, and a program that sends neither `Origin` nor `Sec-Fetch-Site` is not affected. The third repairs the guard for webhook addresses: an alert no longer follows a redirect, its address is checked at every delivery, it goes to the receiver directly and no longer through the proxy of `http_proxy` or `https_proxy`, and offline mode refuses alerts by webhook or mail to a host outside [its list](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#what---offline-guards). |
 | **NORMATIVE** | **2026-12-28** | **Readers that name what they cannot read (v0.14.0).** Additions: the MCP tool `conmon_check_state` returns `unknown_slugs` and `left_out_slugs`, and the REST API has the error key `catalog_manifest_invalid` (503), for a manifest of imported catalogs that cannot be read. `GET /api/frameworks/{framework_id}`, `GET /api/frameworks/{framework_id}/controls/{control_id}`, `GET /api/catalog/where`, `GET /api/catalog/license-info/{framework_id}` and `POST /api/explain/{framework}/{control_id}` document it. The two `catalog` routes accept a former framework ID and answer with the current one. The `explain` route does so too, and the report of a new gap analysis has the current one as well. In the gap store, it replaces the report on the same inventory that an earlier release stored under the former ID, and that key is gone. A command that looks up a former name prints a line on standard error. The descriptions of the MCP tools `conmon_check_state`, `gap_analyze` and `gap_analyze_sarif` name the new fields and refusals. Refused now: an OSCAL requirement without a `control-id`, and a completed questionnaire with an unknown `format`. No names were removed. |
+| **NORMATIVE** | **2026-12-27** | **Stores that keep every change (v0.14.0).** The deprecation policy gains a data loss exception, and this release uses it for POA&M items. `POST /api/poam/items` with the ID of a stored item no longer replaces it. The answer is a 409 `already_exists`, or a 201 with the stored item if the request repeats it. `PUT /api/poam/items/{id}`, the `POST` of a milestone, `poam create --overwrite`, `poam update` and `poam milestone add` now follow the rules that the milestone `PATCH` had: a status does not go back, a completed or verified milestone cannot be left out, and one that is finished when it first appears needs an `evidence_ref`. The rules, for the `PATCH` as well, also keep the `evidence_ref` of a finished milestone from being cleared, and two milestones of an item from having the same `id`. They keep the stored `created_at` of the item and of its milestones. A change against the rules gets a 400 `invalid_body`, or a 422 for the `POST` of an item, and exit code 1. `poam create` exits 1 if it had to refuse an item or could not read a stored one. A change holds the lock of its store from the read to the write. If the lock cannot be taken, the answer is a 503 `store_locked` or exit code 1, and nothing is changed. The answers of these lists gain the field `unreadable_records`: `/api/poam/items`, `/api/poam/calendar`, `/api/tprm/vendors`, `/api/tprm/concentration`, `/api/model-risk/models`, `/api/governance/challenges`, `/api/governance/metrics`, `/api/governance/workflows`, `/api/retention`, `/api/ai-gov/acquisitions`, `/api/gap/reports` and `/api/evidence/{lineage_id}/history`. `GET /api/ai-gov/systems` and the two text reports send the number in the header `X-Evidentia-Unreadable-Records`. `ConcentrationReport` gains the field too. The alerts of `conmon watch` are remembered for each channel. The entries of `conmon dedup-list --json` and `GET /api/conmon/dedup-list` gain `channel`, the answer of the API also `unreadable_records` and `file_unreadable`, and `AlertDeduper.should_suppress()` and `mark_dispatched()` the optional parameter `channel`. New variable: `EVIDENTIA_EVIDENCE_STORE_MODE`. A server does not start if its value is unknown, and answers 503 `feature_unavailable` if evidence cannot be saved with that access. No model field, command, option, route or variable was removed or renamed. |
 
 
 ### Public registry collection contract (v0.13)

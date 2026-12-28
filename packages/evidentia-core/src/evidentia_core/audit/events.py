@@ -183,6 +183,8 @@ class EventAction(str, Enum):
     #     the specific Milestone whose state changed
     #   - prior_state / new_state: present on _UPDATED + _CLOSED +
     #     _VERIFIED; captures the transition for audit-trail diffing
+    #   - removed_milestones: present on _UPDATED when a change leaves out
+    #     milestones; the milestone_id and the last state of each
     POAM_CREATED = "evidentia.poam.created"
     """Fired when a POA&M item lands in the store for the first time
     (typically via ``evidentia poam create --from-gap-report <path>``

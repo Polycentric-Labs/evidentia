@@ -6,6 +6,7 @@ Reuses the project-wide ``api_client`` fixture from conftest.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -1102,6 +1103,42 @@ class TestDedupList:
         body = resp.json()
         assert body["count"] == 0
         assert body["entries"] == []
+
+    def test_each_entry_names_its_channel(
+        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text(
+            json.dumps(
+                {
+                    "nist-800-53-rev5-ca7|overdue": "2026-05-16T02:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|smtp": "2026-05-16T03:00:00+00:00",
+                    "nist-800-53-rev5-ca7|due_soon": "yesterday",
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
+
+        body = api_client.get("/api/conmon/dedup-list").json()
+
+        assert [entry["channel"] for entry in body["entries"]] == ["smtp", None]
+        assert (body["count"], body["unreadable_records"], body["file_unreadable"]) == (2, 1, False)
+
+    def test_a_damaged_file_is_left_alone(
+        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text('{"cut off', encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
+
+        response = api_client.get("/api/conmon/dedup-list")
+
+        assert response.status_code == 200
+        assert response.json() == {"entries": [], "count": 0, "unreadable_records": 0, "file_unreadable": True}
+        assert [(path.name, path.read_text(encoding="utf-8")) for path in tmp_path.iterdir()] == [
+            ("dedup.json", '{"cut off')
+        ]
 
     def test_returns_400_when_dedup_file_env_unset(
         self,

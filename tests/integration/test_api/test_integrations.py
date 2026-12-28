@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 import pytest
 from evidentia_api.errors import api_error
-from evidentia_core.gap_store import load_report_by_key, save_report
+from evidentia_core.gap_store import get_gap_store_dir, load_report_by_key, save_report
 from evidentia_core.models.gap import ControlGap, GapAnalysisReport, GapSeverity, ImplementationEffort
+from evidentia_core.record_files import locked_store
 from fastapi.testclient import TestClient
 
 
@@ -272,6 +273,73 @@ class TestJiraMeetsOtherRequests:
         assert answer.json()["created" if action == "push" else "updated"] > 0
         stored = load_report_by_key(key)
         assert stored is not None and stored.id == newer.id
+
+
+class TestJiraAndALockedStore:
+    """A push has to save the report, or the next one creates every issue again."""
+
+    @pytest.fixture
+    def jira(self, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[Callable[[], None]]]:
+        """The issues that a push creates, and what else happens while it does."""
+        created: list[str] = []
+        meanwhile: list[Callable[[], None]] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                created.append(f"SEC-{len(created) + 1}")
+                while meanwhile:
+                    meanwhile.pop()()
+                return httpx.Response(201, json={"key": created[-1]})
+            key = req.url.path.rpartition("/")[2]
+            return httpx.Response(200, json={"key": key, "id": key, "fields": {}})
+
+        _set_jira_env(monkeypatch)
+        _patch_client_transport(monkeypatch, httpx.MockTransport(handler))
+        return created, meanwhile
+
+    @pytest.fixture
+    def hold(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[float], None]]:
+        """Another program takes the lock of the gap store for some seconds."""
+        monkeypatch.setattr("evidentia_core.record_files.LOCK_TIMEOUT_SECONDS", 0.1)
+        over = threading.Event()
+        with ThreadPoolExecutor(1) as pool:
+
+            def take(seconds: float) -> None:
+                taken = threading.Event()
+
+                def program() -> None:
+                    with locked_store(get_gap_store_dir()):
+                        taken.set()
+                        over.wait(seconds)
+
+                pool.submit(program)
+                assert taken.wait(30)
+
+            yield take
+            over.set()
+
+    def test_jira_gets_no_issue_while_the_store_is_locked(
+        self, api_client: TestClient, jira: tuple[list[str], Any], hold: Callable[[float], None]
+    ) -> None:
+        key = save_report(_report_with_three_open_gaps()).stem
+        hold(60)
+
+        answer = api_client.post(f"/api/integrations/jira/push/{key}")
+
+        assert (answer.status_code, answer.json()["detail"]["error"]) == (503, "store_locked")
+        assert jira[0] == []
+
+    def test_a_push_waits_until_it_can_save_the_issue_keys(
+        self, api_client: TestClient, jira: tuple[list[str], list[Callable[[], None]]], hold: Callable[[float], None]
+    ) -> None:
+        key = save_report(_report_with_three_open_gaps()).stem
+        created, meanwhile = jira
+        meanwhile.append(lambda: hold(1))
+
+        assert api_client.post(f"/api/integrations/jira/push/{key}").status_code == 200
+
+        stored = load_report_by_key(key)
+        assert stored is not None and {gap.jira_issue_key for gap in stored.gaps} == set(created)
 
 
 def test_routes_that_write_to_an_outside_system_take_turns(

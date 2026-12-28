@@ -42,6 +42,7 @@ from datetime import date
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.models.common import utc_now
+from evidentia_core.record_files import locked_store
 from evidentia_core.retention.metadata import (
     RetentionClassification,
     RetentionLifecycleStage,
@@ -54,16 +55,19 @@ from evidentia_core.retention.metadata import (
 from evidentia_core.retention_metadata_store import (
     InvalidRetentionIdError,
     delete_retention,
-    list_retention,
+    get_retention_store_dir,
     load_retention_by_id,
+    read_retention,
     save_retention,
 )
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from evidentia_api._listing import UNREADABLE_200, UNREADABLE_HEADER
 from evidentia_api.errors import (
     RBAC_DENIED_403,
+    STORE_LOCKED_503,
     api_error,
     error_responses,
 )
@@ -121,9 +125,9 @@ class RetentionTransitionPayload(BaseModel):
     response_model=RetentionMetadata,
     status_code=201,
     dependencies=[require_role("write")],
-    responses=error_responses({403: RBAC_DENIED_403}),
+    responses=error_responses({403: RBAC_DENIED_403, 503: STORE_LOCKED_503}),
 )
-async def set_retention(payload: RetentionCreatePayload) -> RetentionMetadata:
+def set_retention(payload: RetentionCreatePayload) -> RetentionMetadata:
     """Create a retention metadata record.
 
     When ``retention_period_days`` is omitted, the per-classification
@@ -214,7 +218,8 @@ async def list_retention_records(
             valid=sorted(s.value for s in RetentionLifecycleStage),
         )
 
-    items = list_retention()
+    listing = read_retention()
+    items = listing.records
     if classification:
         items = [m for m in items if m.classification == classification]
     if lifecycle:
@@ -226,14 +231,15 @@ async def list_retention_records(
         "skip": skip,
         "limit": limit,
         "items": [m.model_dump(mode="json") for m in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
 # ── report (declared BEFORE the {retention_id} param route) ─────────
 
 
-@router.get("/retention/report", response_class=PlainTextResponse)
-async def retention_report() -> str:
+@router.get("/retention/report", response_class=PlainTextResponse, responses=UNREADABLE_200)
+async def retention_report(response: Response) -> str:
     """Return the retention-posture audit report as Markdown text.
 
     Response Content-Type is ``text/plain; charset=utf-8`` so the
@@ -242,7 +248,9 @@ async def retention_report() -> str:
     ``/retention/{retention_id}`` route so the static ``report``
     segment is not captured as an ID.
     """
-    return generate_retention_report(list_retention())
+    listing = read_retention()
+    response.headers[UNREADABLE_HEADER] = str(len(listing.unreadable))
+    return generate_retention_report(listing.records)
 
 
 # ── show / extend / transition / delete ────────────────────────────
@@ -289,46 +297,48 @@ async def get_retention(retention_id: str) -> RetentionMetadata:
             400: ("WORM shorten attempt (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``retention_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def extend_retention(retention_id: str, payload: RetentionExtendPayload) -> RetentionMetadata:
+def extend_retention(retention_id: str, payload: RetentionExtendPayload) -> RetentionMetadata:
     """Extend a record's lock-until date.
 
     WORM-style retention only allows extending — never shortening.
     Replicates the CLI's inline extend logic (does not route through
     the WORM backend).
     """
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Retention record {retention_id!r} not found.",
-            resource="retention_record",
-            resource_id=retention_id,
-        ) from exc
-    if metadata is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Retention record {retention_id!r} not found.",
-            resource="retention_record",
-            resource_id=retention_id,
-        )
-    if metadata.lock_until is not None and payload.new_lock_until < metadata.lock_until:
-        raise api_error(
-            400,
-            "invalid_body",
-            (
-                f"WORM forbids shortening retention (current "
-                f"lock_until={metadata.lock_until}; "
-                f"requested={payload.new_lock_until})."
-            ),
-        )
-    updated = metadata.model_copy(update={"lock_until": payload.new_lock_until, "updated_at": utc_now()})
-    save_retention(updated)
+    with locked_store(get_retention_store_dir()):
+        try:
+            metadata = load_retention_by_id(retention_id)
+        except InvalidRetentionIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Retention record {retention_id!r} not found.",
+                resource="retention_record",
+                resource_id=retention_id,
+            ) from exc
+        if metadata is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Retention record {retention_id!r} not found.",
+                resource="retention_record",
+                resource_id=retention_id,
+            )
+        if metadata.lock_until is not None and payload.new_lock_until < metadata.lock_until:
+            raise api_error(
+                400,
+                "invalid_body",
+                (
+                    f"WORM forbids shortening retention (current "
+                    f"lock_until={metadata.lock_until}; "
+                    f"requested={payload.new_lock_until})."
+                ),
+            )
+        updated = metadata.model_copy(update={"lock_until": payload.new_lock_until, "updated_at": utc_now()})
+        save_retention(updated)
     _log.info(
         action=EventAction.RETENTION_RECORD_EXTENDED,
         outcome=EventOutcome.SUCCESS,
@@ -351,35 +361,37 @@ async def extend_retention(retention_id: str, payload: RetentionExtendPayload) -
             400: ("Illegal lifecycle transition (``error: invalid_body``)."),
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``retention_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def transition_retention(retention_id: str, payload: RetentionTransitionPayload) -> RetentionMetadata:
+def transition_retention(retention_id: str, payload: RetentionTransitionPayload) -> RetentionMetadata:
     """Transition a record's lifecycle stage (state-machine enforced)."""
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Retention record {retention_id!r} not found.",
-            resource="retention_record",
-            resource_id=retention_id,
-        ) from exc
-    if metadata is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Retention record {retention_id!r} not found.",
-            resource="retention_record",
-            resource_id=retention_id,
-        )
-    prior_stage = _enum_value(metadata.lifecycle_stage)
-    try:
-        updated = transition_lifecycle(metadata, payload.new_stage)
-    except RetentionTransitionError as exc:
-        raise api_error(400, "invalid_body", str(exc)) from exc
-    save_retention(updated)
+    with locked_store(get_retention_store_dir()):
+        try:
+            metadata = load_retention_by_id(retention_id)
+        except InvalidRetentionIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Retention record {retention_id!r} not found.",
+                resource="retention_record",
+                resource_id=retention_id,
+            ) from exc
+        if metadata is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Retention record {retention_id!r} not found.",
+                resource="retention_record",
+                resource_id=retention_id,
+            )
+        prior_stage = _enum_value(metadata.lifecycle_stage)
+        try:
+            updated = transition_lifecycle(metadata, payload.new_stage)
+        except RetentionTransitionError as exc:
+            raise api_error(400, "invalid_body", str(exc)) from exc
+        save_retention(updated)
     _log.info(
         action=EventAction.RETENTION_LIFECYCLE_TRANSITIONED,
         outcome=EventOutcome.SUCCESS,
@@ -401,10 +413,11 @@ async def transition_retention(retention_id: str, payload: RetentionTransitionPa
         {
             403: RBAC_DENIED_403,
             404: ("Unknown or malformed ``retention_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_retention_record(retention_id: str) -> None:
+def delete_retention_record(retention_id: str) -> None:
     """Delete a retention metadata record.
 
     204 on success, 404 on shape-violation OR unknown. This removes

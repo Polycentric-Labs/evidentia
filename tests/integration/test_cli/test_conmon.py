@@ -981,6 +981,50 @@ class TestConmonDedupList:
         assert result.exit_code == 0
         assert "No dedup entries" in result.output
 
+    @pytest.mark.parametrize("options", [[], ["--json"]])
+    def test_a_damaged_file_is_left_alone(self, runner: CliRunner, tmp_path: Path, options: list[str]) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text('{"cut off', encoding="utf-8")
+
+        result = runner.invoke(app, ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file), *options])
+
+        assert result.exit_code == 0
+        assert "cannot be read" in result.stderr
+        assert "left as it is" in result.stderr
+        assert "Warning" not in result.stdout
+        if options:
+            assert json.loads(result.stdout) == []
+        assert [(path.name, path.read_text(encoding="utf-8")) for path in tmp_path.iterdir()] == [
+            ("dedup.json", '{"cut off')
+        ]
+
+    def test_each_channel_has_a_line(self, runner: CliRunner, tmp_path: Path) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text(
+            json.dumps(
+                {
+                    "nist-800-53-rev5-ca7|overdue": "2026-05-17T11:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|smtp": "2026-05-17T12:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|webhook": "2026-05-17T13:00:00+00:00",
+                    "nist-800-53-rev5-ca7|due_soon": "yesterday",
+                }
+            ),
+            encoding="utf-8",
+        )
+        command = ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file)]
+
+        rows = runner.invoke(app, [*command, "--json"])
+        table = runner.invoke(app, command)
+
+        assert [row["channel"] for row in json.loads(rows.stdout)] == ["webhook", "smtp", None]
+        assert "1 entry(s) could not be read" in rows.stderr
+        lines = [line for line in table.stdout.splitlines() if "nist-800" in line]
+        assert [next(name for name in ("webhook", "smtp", "all") if name in line) for line in lines] == [
+            "webhook",
+            "smtp",
+            "all",
+        ]
+
     def test_lists_entries_table_output(self, runner: CliRunner, tmp_path: Path) -> None:
         import json as _json
 

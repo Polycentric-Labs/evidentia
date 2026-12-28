@@ -232,6 +232,7 @@ describe("TprmPage", () => {
     listVendorsMock.mockResolvedValue({ total: 1, vendors: [VENDOR] });
     tprmConcentrationMock.mockResolvedValue({
       total_vendors: 1,
+      unreadable_records: 0,
       dimensions: [
         {
           dimension: "type",

@@ -53,6 +53,7 @@ from evidentia_api._egress import (
 )
 from evidentia_api.errors import (
     AUTHENTICATION_REQUIRED_401,
+    EVIDENCE_STORE_MODE_503,
     ErrorEnvelope,
     api_error,
     error_responses,
@@ -1894,7 +1895,9 @@ class NessusCollectResponse(BaseModel):
                 "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
                 "``plugin_output_max_chars`` (``error: invalid_body``)."
             ),
-            503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
+            503: (
+                f"Optional ``scan`` extra not installed (``error: feature_unavailable``), or: {EVIDENCE_STORE_MODE_503}"
+            ),
         }
     ),
 )
@@ -2018,7 +2021,9 @@ class GreenboneCollectResponse(BaseModel):
                 "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
                 "``description_max_chars`` (``error: invalid_body``)."
             ),
-            503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
+            503: (
+                f"Optional ``scan`` extra not installed (``error: feature_unavailable``), or: {EVIDENCE_STORE_MODE_503}"
+            ),
         }
     ),
 )
