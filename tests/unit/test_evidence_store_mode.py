@@ -20,6 +20,7 @@ from evidentia_core.release_cadence._store import admit_root, lexical_store_root
 from typer.testing import CliRunner
 
 VARIABLE = "EVIDENTIA_EVIDENCE_STORE_MODE"
+OPERATOR_MODE = 0o1700  # one that the software never sets, so that a change shows
 LINEAGE = "00000000-0000-4000-8000-000000000001"
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no mode bits for the group")
@@ -72,7 +73,7 @@ def shared_store(tmp_path: Path) -> Path:
         others = [4242] if os.geteuid() == 0 else [gid for gid in os.getgroups() if gid != os.getegid()]
         if others:
             os.chown(store, -1, others[0])
-        os.chmod(store, 0o710)
+        os.chmod(store, OPERATOR_MODE)
     return store
 
 
@@ -110,7 +111,7 @@ def test_a_shared_store_opens_to_its_group_and_to_nobody_else(
 
     assert (_mode(path), _mode(path.parent)) == (0o640, 0o750)
     assert {path.stat().st_gid, path.parent.stat().st_gid} == {shared_store.stat().st_gid}
-    assert _mode(shared_store) == 0o710, "The folder of the store belongs to the operator."
+    assert _mode(shared_store) == OPERATOR_MODE, "The folder of the store belongs to the operator."
     assert sorted(item.name for item in path.parent.iterdir()) == ["v1.json"]
 
 
@@ -140,7 +141,7 @@ def test_a_new_store_folder_is_closed_to_others(
 def test_a_folder_that_passes_its_group_on_keeps_doing_so(shared_store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """New files and folders then get the group of the store by themselves."""
     monkeypatch.setenv(VARIABLE, "group")
-    os.chmod(shared_store, 0o2710)
+    os.chmod(shared_store, 0o2700)
 
     path = save_evidence(_artifact(), shared_store)
 
@@ -171,7 +172,7 @@ def test_an_account_outside_the_group_leaves_no_folder(
     save: Callable[[Path], Path], shared_store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The system takes the setgid bit away from such an account and reports no error."""
-    os.chmod(shared_store, 0o2710)
+    os.chmod(shared_store, 0o2700)
     monkeypatch.setenv(VARIABLE, "group")
     chmod = os.chmod
     monkeypatch.setattr(evidence_store.os, "chmod", lambda path, mode: chmod(path, mode & ~stat.S_ISGID))
