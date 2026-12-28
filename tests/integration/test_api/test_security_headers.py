@@ -228,7 +228,7 @@ class TestDocumentationPages:
         [value] = r.headers.get_list("Content-Security-Policy")
         policy = _directives(value)
 
-        inline = re.findall(r"<script>(.*?)</script>", r.text, re.DOTALL)
+        inline = [part.partition("</script>")[0] for part in r.text.split("<script>")[1:]]
         assert len(inline) == (1 if path == "/api/docs" else 0)
         hashes = [
             f"'sha256-{base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()}'" for script in inline

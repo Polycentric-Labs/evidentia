@@ -80,9 +80,8 @@ test.describe("the content security policy", () => {
                     window.SwaggerUIBundle = () => { document.title = "swagger"; };
                     window.SwaggerUIBundle.presets = {};
                     if (document.querySelector("redoc")) document.title = "redoc";
-                    new Worker(URL.createObjectURL(new Blob([""]))).terminate();`.replace(
-                    started === "swagger" ? /new Worker.*/ : /^$/,
-                    "",
+                    new Worker(URL.createObjectURL(new Blob([""]))).terminate();`.replace(/new Worker.*/, (worker) =>
+                    started === "swagger" ? "" : worker,
                   ),
                 }
               : { contentType: "text/css", body: "" },

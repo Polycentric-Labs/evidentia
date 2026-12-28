@@ -56,7 +56,7 @@ test.describe("what the pages make of an answer", () => {
     ]);
     const sent = Buffer.from(await (await fetch(url)).arrayBuffer());
     // Without such a character the file could be right by accident.
-    expect(sent.toString("utf8")).toMatch(/[^ -~\s]/);
+    expect(sent.toString("utf8")).toMatch(/[^!-~\s]/);
     expect(digest(readFileSync(await download.path()))).toBe(digest(sent));
   });
 

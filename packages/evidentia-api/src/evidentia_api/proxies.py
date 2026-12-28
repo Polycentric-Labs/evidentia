@@ -61,11 +61,9 @@ def resolve_proxies(trust_proxy_headers: bool | None) -> list[str]:
         return []
     if not listed:
         logger.warning(
-            "SECURITY: %s is on, and %s names no proxy. The server believes a proxy on this machine only. List the "
-            "addresses or networks of the others, for example %s=10.0.0.5,192.0.2.0/24.",
-            TRUST_PROXY_HEADERS_ENV,
-            TRUSTED_PROXIES_ENV,
-            TRUSTED_PROXIES_ENV,
+            "SECURITY: EVIDENTIA_TRUST_PROXY_HEADERS is on, and EVIDENTIA_TRUSTED_PROXIES names no proxy. The server "
+            "believes a proxy on this machine only. List the addresses or networks of the others, for example "
+            "EVIDENTIA_TRUSTED_PROXIES=10.0.0.5,192.0.2.0/24."
         )
     return listed or list(_THIS_MACHINE)
 

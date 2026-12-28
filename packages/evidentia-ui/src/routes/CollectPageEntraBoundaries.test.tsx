@@ -28,7 +28,7 @@ const collect = vi.mocked(api.collectEntraM365);
 /** An answer whose text nobody could produce again from the parsed object. */
 const received = (result: EntraM365CollectResult) => ({
   result: structuredClone(result),
-  rawJson: JSON.stringify(result).replace("{", "{ \n"),
+  rawJson: `{ \n${JSON.stringify(result).slice(1)}`,
 });
 const clients: QueryClient[] = [];
 const LIMIT = 4_194_304;

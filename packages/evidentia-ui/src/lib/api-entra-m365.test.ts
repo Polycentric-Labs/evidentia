@@ -32,10 +32,9 @@ const collect = () => api.collectEntraM365({ tenant_label: "synthetic-review" })
 
 it("keeps the exact text of the answer beside the parsed result", async () => {
   // Spacing, a \u escape and 1.0 all disappear when an object is written again.
-  const rawJson = JSON.stringify(DEMO_ENTRA_M365_PARTIAL).replace(
-    "{",
-    '{\r\n  "extra": [1.0, "\\u00e9"], ',
-  );
+  const rawJson =
+    '{\r\n  "extra": [1.0, "\\u00e9"], ' +
+    JSON.stringify(DEMO_ENTRA_M365_PARTIAL).slice(1);
   answer(rawJson);
   const received = await collect();
   expect(received.rawJson).toBe(rawJson);

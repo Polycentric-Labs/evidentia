@@ -136,8 +136,10 @@ jobs:
 
       - name: Run the life of a repository, with pull requests that must fail
         # Only the dev group, so this environment has no Evidentia package.
+        # tests/conftest.py needs one and these tests do not, so it stays out.
         env:
           EVIDENTIA_ACTION_WHEELS: ${{ runner.temp }}/wheels
         run: >-
           uv run --locked --only-group dev
-          python -m pytest tests/unit/test_gap_analysis_action/test_scenarios.py -q
+          python -m pytest --confcutdir=tests/unit/test_gap_analysis_action
+          tests/unit/test_gap_analysis_action/test_scenarios.py -q

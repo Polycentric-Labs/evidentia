@@ -398,10 +398,12 @@ class EvidentiaLogger:
             # crafted message cannot forge a log line (CWE-117). The
             # structured ``ecs_record`` is emitted only via json.dumps
             # (ECSFormatter), which is already newline-safe, so it keeps the
-            # line breaks.
+            # line breaks. The text comes from the record, where it is not
+            # longer than MAX_RECORD_TEXT.
+            message = ecs_record["message"]
             self._stdlib.log(
                 stdlib_level,
-                _escape_newlines(ecs_record["message"]),
+                _escape_newlines(_scrub(message)),
                 extra={"ecs_record": ecs_record},
             )
             # v0.8.0 P1 G3 / v0.8.1 F-V08-CR-1: tap event into the

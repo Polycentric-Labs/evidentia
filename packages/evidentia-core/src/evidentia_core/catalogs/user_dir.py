@@ -1689,7 +1689,9 @@ def load_user_manifest_for(
     except UnreadableManifestError as error:
         if bundled_manifest.get(framework_id) is None or error.names(framework_id):
             raise
-        logger.warning("%s. The packaged catalog is used for %r.", error, framework_id)
+        # repr() already keeps the id on one line (CWE-117), but CodeQL counts only the call of replace().
+        named = repr(framework_id).replace("\n", " ")
+        logger.warning("%s. The packaged catalog is used for %s.", error, named)
         return FrameworkManifest(version=1, frameworks=[])
 
 

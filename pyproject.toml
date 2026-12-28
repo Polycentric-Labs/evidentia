@@ -299,9 +299,10 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Lets every suite import the shared helpers in tests/ (tests/loopback.py),
-# whichever way pytest is started and whichever files it collects first.
-pythonpath = ["tests"]
+# Lets every suite import the shared helpers in tests/ (tests/loopback.py)
+# and those of another suite (tests.unit...), whichever files are collected
+# first. `python -m pytest` finds the second kind by itself, `pytest` does not.
+pythonpath = [".", "tests"]
 asyncio_mode = "auto"
 # v0.9.5 P1.2: tests/dast/ is opt-in. Default pytest runs skip
 # the DAST suite (Schemathesis + Playwright); operators invoke

@@ -7,9 +7,9 @@ returns instead of the text from the request. The settings behind them belong to
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Callable
 from pathlib import Path
+from string import ascii_letters, ascii_lowercase, digits
 
 from evidentia_core.security.egress import (
     ALLOWED_HOSTS_ENV,
@@ -43,11 +43,29 @@ MODEL_403 = (
 # LiteLLM sends the key of a provider to an address that it finds in the name: to a URL, and to the host that it
 # builds from the text after the third colon. So a colon can stand only in the last part of a name, where no
 # slash follows it, or in an ARN. The text after the third colon has to fit into one label of a host name.
-_MODEL_NAME = re.compile(
-    r"(?:[A-Za-z0-9._@+~-]*/)*"
-    r"(?:[A-Za-z0-9._@+~-]+(?::[A-Za-z0-9._@+~-]*){0,2}(?::[A-Za-z0-9_-]*)*"
-    r"|arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:[A-Za-z0-9._:/-]+)"
-)
+_LABEL = frozenset(ascii_letters + digits + "_-")
+_PLAIN = _LABEL | frozenset(".@+~")
+_LOWER = frozenset(ascii_lowercase + "-")
+
+
+def _is_plain(name: str) -> bool:
+    folders = name.partition(":")[0].rpartition("/")[0]
+    last = name[len(folders) :].removeprefix("/")
+    if not _PLAIN.issuperset(folders.replace("/", "")):
+        return False
+    first, *others = last.split(":")
+    if first and _PLAIN.issuperset(first + "".join(others[:2])) and _LABEL.issuperset("".join(others[2:])):
+        return True
+    match last.split(":", 5):
+        case ["arn", partition, service, region, account, resource] if service and resource:
+            return (
+                partition.startswith("aws")
+                and _LOWER.issuperset(partition)
+                and (_LOWER | frozenset(digits)).issuperset(service + region)
+                and frozenset(digits).issuperset(account)
+                and (_LABEL | frozenset(".:/")).issuperset(resource)
+            )
+    return False
 
 
 def check_settings() -> None:
@@ -164,7 +182,7 @@ def model_name(name: str | None) -> str | None:
     """
     if not name:
         return None
-    if not _MODEL_NAME.fullmatch(name) and name != server_llm_settings()[0]:
+    if not _is_plain(name) and name != server_llm_settings()[0]:
         raise not_allowed(
             "A request can choose a model only by a plain name, such as gpt-4o or ollama/llama3.1:8b, because the key "
             "of the provider would go to an address in the name. The operator of this server sets any other model with "
