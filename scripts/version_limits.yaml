@@ -143,50 +143,47 @@ entries:
 
   - id: container-filelock
     limits:
-      filelock: ">=4.3.0"
+      filelock: ">=4.4.2"
     where:
       - docker/requirements.in
       - .github/workflows/container-build.yml
       - .github/workflows/release.yml
     why: >-
       A security floor for a package that the container gets through litellm and
-      huggingface-hub. 4.3.0 is the first release with the fixes for
-      GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh and GHSA-gvhc-qmqx-22pq;
-      GHSA-386w-3w6q-9c53 is fixed in 4.2.12. The GitHub advisory database has had
-      all four since 2026-12-04, so osv-scanner reports any older filelock. The
-      floor keeps pip-compile from selecting one when another package holds
+      huggingface-hub. osv-scanner reports every filelock before 4.3.0, for example
+      with GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh and GHSA-gvhc-qmqx-22pq. Three
+      advisories of low severity from 2026-12-10 stand only in filelock's own
+      repository, so osv-scanner does not report them: GHSA-fc9f-wpf7-548x is fixed
+      in 4.3.3, GHSA-wr33-425q-xc9r and GHSA-57mj-2m8m-5rrq in 4.4.2. The floor
+      keeps pip-compile from selecting an older release when another package holds
       filelock back, as some litellm releases up to 1.108.2 did (filelock<4.0).
       Both workflows write docker/requirements.in before they compile it, so the
       floor stands in three files.
     ends: >-
-      litellm or huggingface-hub asks for 4.3.0 or later in every release that the
+      litellm or huggingface-hub asks for 4.4.2 or later in every release that the
       container can get; then the line leaves all three files. Until then raise the
-      floor at the review. Three advisories of low severity from 2026-12-10 stand
-      only in filelock's own repository, so osv-scanner does not report them:
-      GHSA-fc9f-wpf7-548x is fixed in 4.3.3, GHSA-wr33-425q-xc9r and
-      GHSA-57mj-2m8m-5rrq in 4.4.2.
+      floor at the review.
     checked_by: Release Engineer
     review_by: 2027-03-11
 
   - id: container-urllib3
     limits:
-      urllib3: ">=2.7.0"
+      urllib3: ">=2.8.0"
     where:
       - docker/requirements.in
       - .github/workflows/container-build.yml
       - .github/workflows/release.yml
     why: >-
       A security floor for a package that the container gets through botocore,
-      instructor and requests. 2.7.0 fixes GHSA-mf9v-mfxr-j63j and
-      GHSA-qccp-gfcp-xxvc. Both workflows write docker/requirements.in before they
-      compile it, so the floor stands in three files.
+      instructor and requests. 2.8.0 fixes GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g
+      and GHSA-vxq7-64xx-v4gw, which osv-scanner reports. Both workflows write
+      docker/requirements.in before they compile it, so the floor stands in three
+      files.
     ends: >-
       One of the three asks for a fixed urllib3 in every release that the
       container can get; then the line leaves all three files. instructor 1.18.0
       asks for 2.8.0, but evidentia-ai still allows older releases of it. Until
-      then raise the floor at the review: 2.8.0 fixes three more advisories from
-      2026-09-30 (GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g and
-      GHSA-vxq7-64xx-v4gw), which osv-scanner reports.
+      then raise the floor at the review.
     checked_by: Release Engineer
     review_by: 2027-03-11
 

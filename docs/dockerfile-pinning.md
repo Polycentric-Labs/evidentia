@@ -73,6 +73,15 @@ index manifest and the outputs are kept with the release batch notes. The
 exception therefore extends to the provenance predicate of this digest only; the
 owner's decision is recorded in the v0.13.3 release pull request.
 
+On 2026-12-27 the preparation of v0.14.0 refreshed the pin to index
+`b64a5ab167339b90dbf354078c3cb6dd597816537cd7969fd436f65b851bd982`
+(amd64 child `a05afe5257d4…`, arm64 child `f8d3c79713ce…`) and moved the
+`python:3.13-slim` builder to `8ecf205d1da0…` at its four pin sites. The SBOM
+and the provenance predicates verify strictly (`docker scout attest get
+--verify` found their signatures in the transparency log and validated the
+cosign claims), each bound to the amd64 child, so no exception applies to this
+digest.
+
 Arm64 publisher verification remains unestablished. A matching metadata subject
 does not establish image-layer integrity, runtime compatibility or vulnerability
 status. Each base refresh requires fresh tag/index correspondence and the normal

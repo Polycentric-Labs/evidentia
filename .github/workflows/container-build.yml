@@ -238,24 +238,19 @@ jobs:
       # Dockerfile's builder, so the resolved+hashed closure is exactly what the
       # image installs.
       #
-      # Floors (the same input lines as release.yml's regeneration): urllib3>=2.7.0
-      # is the standing security floor. filelock>=4.3.0 (2026-11-30) clears four
-      # tox-dev/filelock advisories (GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh,
-      # GHSA-gvhc-qmqx-22pq, GHSA-386w-3w6q-9c53). GitHub's advisory database has
-      # had them since 2026-12-04, so the osv-scan below reports an older filelock;
-      # the floor keeps pip-compile from choosing one. It replaces the 2026-10-31
-      # floor of 4.2.1. uv.lock pins filelock 4.3.2. Later advisories and the
-      # review dates: entries container-filelock and container-urllib3 in
-      # scripts/version_limits.yaml.
+      # Floors (the same input lines as release.yml's regeneration): urllib3>=2.8.0
+      # and filelock>=4.4.2 keep pip-compile from choosing a release with a known
+      # advisory. Which advisories, and when to look again: entries container-filelock
+      # and container-urllib3 in scripts/version_limits.yaml.
       - name: Regenerate hash-pinned requirements.txt against PyPI
         if: steps.relevant.outputs.relevant == 'true'
         env:
           VERSION: ${{ steps.pin.outputs.version }}
         run: |
-          printf 'evidentia[gui]==%s\nurllib3>=2.7.0\nfilelock>=4.3.0\n' "${VERSION}" > docker/requirements.in
+          printf 'evidentia[gui]==%s\nurllib3>=2.8.0\nfilelock>=4.4.2\n' "${VERSION}" > docker/requirements.in
           attempts=0
           max_attempts=3
-          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
                   bash -c "pip install -q pip-tools==7.6.1 && \
                            pip-compile --generate-hashes \
                                        --upgrade \

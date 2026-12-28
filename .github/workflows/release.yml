@@ -368,11 +368,11 @@ jobs:
           # Keep the committed .in's deliberate urllib3 security floor (the
           # regen would otherwise silently drop it; the osv-scan below is the
           # backstop, the floor is the defense-in-depth minimum).
-          # filelock>=4.3.0 is a security floor for the same reason; see the
+          # filelock>=4.4.2 is a security floor for the same reason; see the
           # comment on container-build.yml's regeneration step. Review dates:
           # entries container-urllib3 and container-filelock in
           # scripts/version_limits.yaml.
-          printf 'evidentia[gui]==%s\nurllib3>=2.7.0\nfilelock>=4.3.0\n' "${VERSION}" > docker/requirements.in
+          printf 'evidentia[gui]==%s\nurllib3>=2.8.0\nfilelock>=4.4.2\n' "${VERSION}" > docker/requirements.in
           # A candidate names the packages behind evidentia[gui] as well. Their ranges
           # begin at this candidate and admit the next one, and not every resolver takes
           # a pre-release that is only named in the metadata of another package. The
@@ -385,7 +385,7 @@ jobs:
           fi
           attempts=0
           max_attempts=3
-          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
                   bash -c "pip install -q pip-tools==7.6.1 && \
                            pip-compile --generate-hashes \
                                        --find-links docker/wheels \

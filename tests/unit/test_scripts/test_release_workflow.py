@@ -108,13 +108,13 @@ def compile_requirements(root: Path, version: str) -> Outcome:
 def test_a_final_release_resolves_from_the_same_input_as_before(tmp_path: Path) -> None:
     compile_requirements(tmp_path, "0.14.0")
     written = (tmp_path / "work/docker/requirements.in").read_text(encoding="utf-8")
-    assert written == "evidentia[gui]==0.14.0\nurllib3>=2.7.0\nfilelock>=4.3.0\n"
+    assert written == "evidentia[gui]==0.14.0\nurllib3>=2.8.0\nfilelock>=4.4.2\n"
 
 
 def test_a_candidate_names_every_sibling_at_its_own_version(tmp_path: Path) -> None:
     compile_requirements(tmp_path, "0.14.0rc1")
     written = (tmp_path / "work/docker/requirements.in").read_text(encoding="utf-8").splitlines()
-    assert written[:3] == ["evidentia[gui]==0.14.0rc1", "urllib3>=2.7.0", "filelock>=4.3.0"]
+    assert written[:3] == ["evidentia[gui]==0.14.0rc1", "urllib3>=2.8.0", "filelock>=4.4.2"]
     assert sorted(written[3:]) == sorted(f"{name}==0.14.0rc1" for name in siblings("gui"))
 
 
