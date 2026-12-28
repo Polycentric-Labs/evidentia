@@ -101,7 +101,7 @@ def test_the_log_names_the_channel_that_was_left_out(
     handler(overdue)
     caplog.clear()
 
-    with caplog.at_level("INFO", logger="evidentia_core.conmon.alerting"):
+    with caplog.at_level("INFO", logger="evidentia.conmon.alerting"):
         handler(overdue)
 
     records = [getattr(record, "ecs_record", {}) for record in caplog.records]

@@ -34,7 +34,7 @@ def _docker_available() -> bool:
     return shutil.which("docker") is not None
 
 
-def _wait_for_postgres(port: int, password: str, timeout_s: int = 30) -> bool:
+def _wait_for_postgres(port: int, password: str, timeout_s: int = 120) -> bool:
     """Poll the Postgres port until it accepts connections."""
     try:
         import psycopg
@@ -80,9 +80,14 @@ def postgres_container() -> dict[str, str]:
             container_name,
             "-e",
             f"POSTGRES_PASSWORD={password}",
+            # Its data is thrown away, so do not wait for a slow disk.
+            "-e",
+            "POSTGRES_INITDB_ARGS=--no-sync",
             "-p",
             "0:5432",
             "postgres:16-alpine",
+            "-c",
+            "fsync=off",
         ],
         capture_output=True,
         text=True,
@@ -99,13 +104,13 @@ def postgres_container() -> dict[str, str]:
         timeout=10,
     )
     if inspect.returncode != 0 or "0.0.0.0:" not in inspect.stdout:
-        subprocess.run(["docker", "stop", container_name], capture_output=True, timeout=10)
+        subprocess.run(["docker", "stop", container_name], capture_output=True, timeout=60)
         pytest.skip(f"Could not resolve postgres port: {inspect.stdout}")
     port_line = inspect.stdout.strip().splitlines()[0]
     port = int(port_line.rsplit(":", 1)[1])
 
     if not _wait_for_postgres(port, password):
-        subprocess.run(["docker", "stop", container_name], capture_output=True, timeout=10)
+        subprocess.run(["docker", "stop", container_name], capture_output=True, timeout=60)
         pytest.skip(f"Postgres did not become ready on port {port} within timeout")
 
     # Seed: create a read-only role with no write privilege
@@ -147,7 +152,7 @@ def postgres_container() -> dict[str, str]:
     subprocess.run(
         ["docker", "stop", container_name],
         capture_output=True,
-        timeout=10,
+        timeout=60,
     )
 
 
