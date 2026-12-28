@@ -49,8 +49,8 @@ posture has advanced materially across the v0.8.x–v0.10.x line:
   cross-platform Hypothesis property tests (since v0.10.12) harden the
   untrusted-input parsers and credit the OpenSSF Scorecard "Fuzzing"
   check (advances **M1**'s intent via coverage-guided fuzzing; classic
-  mutation testing runs weekly out-of-band via `mutmut.yml` without an
-  enforced kill-rate gate).
+  mutation testing has a weekly run in `mutmut.yml`, which tested nothing
+  until it was repaired on 2026-12-28 and which enforces no score).
 - **WORM evidence store + retention / legal-hold** (v0.9.6) provide
   first-class anti-tamper evidence lineage at the product layer, advancing
   **H8** and **H13** beyond operator-only responsibility.
@@ -138,7 +138,7 @@ evidence lineage).
 
 | # | Item | v0.7.0 status |
 |---|---|---|
-| M1 | Mutation testing ≥ 65% | ❌ Not run in CI at v0.7.0. *Later: weekly out-of-band mutmut CI runs since v0.8.2 (`mutmut.yml`: Sundays 03:00 UTC + dispatch); the ≥65% kill-rate gate is not yet enforced.* |
+| M1 | Mutation testing ≥ 65% | ❌ Not run in CI at v0.7.0. *Later: v0.8.2 added a weekly run (`mutmut.yml`), but mutmut crashed at its start and the workflow hid that, so no run tested a mutant until the repair on 2026-12-28. The first real result, measured locally that day for two modules: a score of 66.8% ([details](mutation-testing.md)). The 65% are not enforced.* |
 | M2 | Air-gapped deployment mode | ✅ `--offline` flag refuses network egress; GPG signing works offline |
 | M3 | Multi-cloud + SaaS support | ⚠️ AWS + GitHub at v0.7.0. *Later: grown to 19 credentialed collectors (adds Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard); Azure, GCP remain roadmap.* |
 | M4 | Performance benchmarks | ⚠️ Not documented; ad-hoc testing on 10k-resource sample |

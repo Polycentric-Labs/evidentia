@@ -69,6 +69,10 @@ env/
 
 # Testing
 .pytest_cache/
+# A mutation run writes this folder, and it needs links in /src/ (docs/mutation-testing.md).
+# Do not list /src/ here: hatchling applies these patterns inside each package as well,
+# and would build wheels without the code in packages/*/src/.
+/mutants/
 .coverage
 .coverage.*
 htmlcov/

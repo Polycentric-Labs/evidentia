@@ -1343,8 +1343,12 @@ pinning.md`. Bucketed as F-V82-S1 LOW for v0.8.3+ enhancement.
 **Surface change**: not a runtime surface — internal CI hardening:
 
 - `[tool.mutmut]` config + `.github/workflows/mutmut.yml`
-  (weekly + workflow_dispatch) targets `gap_analyzer` +
-  `risk_statements` modules for mutation testing.
+  (weekly + workflow_dispatch) for mutation testing of the
+  `gap_analyzer` + `risk_statements` modules. *Correction of
+  2026-12-28: until that day the run tested nothing, because mutmut
+  crashed while it loaded its settings and the workflow hid it. The
+  job now fails on a crash and when no mutant was tested. It compares
+  no run with a baseline and enforces no score.*
 - 8 new hypothesis property-based tests in `tests/property/`
   cover canonical invariants on the normalizer + crosswalk
   engine (idempotence, case-folding, prefix-stripping, type-
@@ -1356,9 +1360,10 @@ catches gaps in test ASSERTIONS (not just LINE coverage);
 property-based tests catch input-shape regressions hand-written
 test corpora miss.
 
-**Residual risk**: no new attack surface. Future work: raise
-mutmut baseline + expand `paths_to_mutate` to OSCAL exporter +
-plugin contracts.
+**Residual risk**: no new attack surface. A falling mutation score
+fails no check, so somebody has to read the weekly result
+(`docs/mutation-testing.md`). Future work: extend the mutated code to
+the OSCAL exporter + plugin contracts.
 
 ### DFAH faithfulness scoring (P3.1)
 
