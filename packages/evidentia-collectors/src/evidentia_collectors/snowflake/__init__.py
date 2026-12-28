@@ -65,7 +65,7 @@ The recommended hardened setup is::
         DEFAULT_ROLE = EVIDENTIA_AUDIT_RO
         DEFAULT_WAREHOUSE = EVIDENTIA_AUDIT_WH;
 
-Driver: ``snowflake-connector-python>=3.10,<5``, which supports Python
+Driver: ``snowflake-connector-python>=4.8.1,<5``, which supports Python
 3.14 and earlier. Install via the ``[snowflake]`` extra::
 
     pip install "evidentia-collectors[snowflake]"

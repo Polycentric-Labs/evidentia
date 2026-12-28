@@ -1202,7 +1202,7 @@ requires-dist = [
     { name = "evidentia-ai", editable = "packages/evidentia-ai" },
     { name = "evidentia-core", editable = "packages/evidentia-core" },
     { name = "fastapi", specifier = ">=0.141.1" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "sse-starlette", specifier = ">=2.1" },
     { name = "starlette", specifier = ">=1.3.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.51.0" },
@@ -1309,16 +1309,16 @@ requires-dist = [
     { name = "py-ocsf-models", marker = "python_full_version < '3.15' and extra == 'ocsf'", specifier = ">=0.9.0,<0.11.0" },
     { name = "pygithub", marker = "extra == 'all'", specifier = ">=2.4" },
     { name = "pygithub", marker = "extra == 'github'", specifier = ">=2.4" },
-    { name = "pymysql", marker = "extra == 'all'", specifier = ">=1.1" },
-    { name = "pymysql", marker = "extra == 'sql'", specifier = ">=1.1" },
-    { name = "pymysql", marker = "extra == 'sql-mysql'", specifier = ">=1.1" },
+    { name = "pymysql", marker = "extra == 'all'", specifier = ">=1.1.1" },
+    { name = "pymysql", marker = "extra == 'sql'", specifier = ">=1.1.1" },
+    { name = "pymysql", marker = "extra == 'sql-mysql'", specifier = ">=1.1.1" },
     { name = "pyodbc", marker = "extra == 'all'", specifier = ">=5.0" },
     { name = "pyodbc", marker = "extra == 'sql'", specifier = ">=5.0" },
     { name = "pyodbc", marker = "extra == 'sql-mssql'", specifier = ">=5.0" },
     { name = "signxml", marker = "extra == 'all'", specifier = "==5.2.0" },
     { name = "signxml", marker = "extra == 'registries'", specifier = "==5.2.0" },
-    { name = "snowflake-connector-python", marker = "python_full_version < '3.15' and extra == 'all'", specifier = ">=3.10,<5" },
-    { name = "snowflake-connector-python", marker = "python_full_version < '3.15' and extra == 'snowflake'", specifier = ">=3.10,<5" },
+    { name = "snowflake-connector-python", marker = "python_full_version < '3.15' and extra == 'all'", specifier = ">=4.8.1,<5" },
+    { name = "snowflake-connector-python", marker = "python_full_version < '3.15' and extra == 'snowflake'", specifier = ">=4.8.1,<5" },
 ]
 provides-extras = ["aws", "retention", "registries", "github", "okta", "sql-postgres", "sql-mysql", "sql-sqlite", "sql-mssql", "sql-oracle", "sql", "databricks", "snowflake", "ocsf", "scan", "all"]
 
@@ -1363,10 +1363,10 @@ xlsx = [
 
 [package.metadata]
 requires-dist = [
-    { name = "azure-identity", marker = "extra == 'worm-azure'", specifier = ">=1.16.0" },
+    { name = "azure-identity", marker = "extra == 'worm-azure'", specifier = ">=1.16.1" },
     { name = "azure-storage-blob", marker = "extra == 'worm-azure'", specifier = ">=12.19.0" },
     { name = "boto3", marker = "extra == 'worm-s3'", specifier = ">=1.43.117" },
-    { name = "cryptography", specifier = ">=44.0" },
+    { name = "cryptography", specifier = ">=50.0.0" },
     { name = "google-cloud-storage", marker = "extra == 'worm-gcs'", specifier = ">=2.18.0" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "openpyxl", marker = "extra == 'xlsx'", specifier = ">=3.1" },
@@ -1511,7 +1511,7 @@ docs = [
 [package.metadata.requires-dev]
 dev = [
     { name = "atheris", marker = "python_full_version < '3.15' and sys_platform == 'linux'", specifier = ">=2.3.0" },
-    { name = "azure-identity", specifier = ">=1.16.0" },
+    { name = "azure-identity", specifier = ">=1.16.1" },
     { name = "azure-storage-blob", specifier = ">=12.30.0" },
     { name = "boto3", specifier = ">=1.43.117" },
     { name = "compliance-trestle", url = "https://github.com/oscal-compass/compliance-trestle/archive/43d36ecb8cc2bddeae8ebca136d02316a4b3b1bd.tar.gz" },

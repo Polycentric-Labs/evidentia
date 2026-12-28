@@ -107,7 +107,7 @@ dev = [
     # extras for end-users; in dev-deps so the dev/CI venv runs the
     # backend tests without needing the extra activated).
     "azure-storage-blob>=12.30.0",
-    "azure-identity>=1.16.0",
+    "azure-identity>=1.16.1",
     "google-cloud-storage>=3.12.1",
     # v0.7.0: BLOCKER B7 (docs/enterprise-grade.md). Validates that our
     # OSCAL Assessment Results output round-trips through the NIST

@@ -43,7 +43,7 @@ okta = ["okta>=3.4.4"]
 # sub-extra so users only install what they need; the umbrella `sql`
 # extra pulls in all of them.
 sql-postgres = ["psycopg[binary]>=3.3.4"]
-sql-mysql = ["PyMySQL>=1.1"]
+sql-mysql = ["PyMySQL>=1.1.1"]
 # sqlite uses the stdlib sqlite3 module — no extra dep needed; the
 # [sql-sqlite] extra is empty so users can declare intent
 # consistently across the SQL family without surprises.
@@ -57,7 +57,7 @@ sql-mssql = ["pyodbc>=5.0"]
 sql-oracle = ["oracledb>=4.0.2"]
 sql = [
     "psycopg[binary]>=3.3.4",
-    "PyMySQL>=1.1",
+    "PyMySQL>=1.1.1",
     "pyodbc>=5.0",
     "oracledb>=4.0.2",
 ]
@@ -80,8 +80,10 @@ databricks = ["databricks-sdk>=0.30"]
 # The marker: no release below 5 has a wheel for Python 3.15. There the extra is
 # empty, and the collector says why (evidentia_core._python_support holds the same
 # version). The marker also removes the cap, so the collector checks the version of
-# the installed driver itself (_PINNABLE_DRIVER_MAJORS in snowflake/collector.py).
-snowflake = ["snowflake-connector-python>=3.10,<5 ; python_version < '3.15'"]
+# the installed driver itself (_DRIVER_FLOOR and _DRIVER_CAP in snowflake/collector.py).
+# The floor: before 4.7.1, somebody on the network path can pass for Snowflake
+# (CVE-2026-15925), and 4.8.1 is the first version without a published hole.
+snowflake = ["snowflake-connector-python>=4.8.1,<5 ; python_version < '3.15'"]
 # v0.10.1: OCSF JSON ingestion (Prowler, AWS Security Hub). Wraps
 # evidentia_core.ocsf (which lazy-imports py-ocsf-models). Mirrored
 # under [ocsf] so `pip install 'evidentia-collectors[ocsf]'` Just Works
@@ -97,11 +99,11 @@ all = [
     "pygithub>=2.4",
     "okta>=3.4.4",
     "psycopg[binary]>=3.3.4",
-    "PyMySQL>=1.1",
+    "PyMySQL>=1.1.1",
     "pyodbc>=5.0",
     "oracledb>=4.0.2",
     "databricks-sdk>=0.30",
-    "snowflake-connector-python>=3.10,<5 ; python_version < '3.15'",
+    "snowflake-connector-python>=4.8.1,<5 ; python_version < '3.15'",
     "py-ocsf-models>=0.9.0,<0.11.0 ; python_version < '3.15'",
     "defusedxml>=0.7.1",
     "signxml==5.2.0",

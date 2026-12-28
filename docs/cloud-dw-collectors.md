@@ -195,7 +195,7 @@ import json; print(json.dumps(BLIND_SPOTS, indent=2))"`.
 pip install "evidentia-collectors[snowflake]"
 ```
 
-This pulls in `snowflake-connector-python>=3.10,<5`, the official
+This pulls in `snowflake-connector-python>=4.8.1,<5`, the official
 driver. It contains compiled code, so without a compiler pip needs a
 wheel that matches your platform and Python version. Version 4.x has
 none for Python 3.15: there the extra installs nothing and the
@@ -206,7 +206,9 @@ The collector refuses version 5 and later of the driver on every
 Python version, also when another package has installed it. From
 version 5 on, the driver looks up the Snowflake host itself, so the
 connection could go to an address that Evidentia has not checked (DNS
-rebinding).
+rebinding). It also refuses versions before 4.8.1, because they have
+published security holes. The gravest one lets somebody on the network
+path pass for Snowflake (CVE-2026-15925).
 
 ### Auth modes
 

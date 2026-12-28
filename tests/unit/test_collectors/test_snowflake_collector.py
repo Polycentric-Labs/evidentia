@@ -383,8 +383,9 @@ class TestImportError:
 class TestDriverVersion:
     """The DNS-rebind pin does not cover driver 5.x, so the collector must not connect with it.
 
-    The cap in pyproject.toml cannot promise that: another requirement can bring a newer driver, and
-    on Python 3.15 the marker removes the cap together with the requirement.
+    The limits in pyproject.toml cannot promise that: another requirement can bring a newer driver, and
+    on Python 3.15 the marker removes them together with the requirement. An update of Evidentia without
+    the extra leaves an old driver in place, and those have published holes.
     """
 
     @staticmethod
@@ -432,6 +433,19 @@ class TestDriverVersion:
         assert calls == []
         assert f"Evidentia cannot use snowflake-connector-python {version}." in str(exc_info.value)
 
+    @pytest.mark.parametrize("version", ["2.9.0", "3.18.0", "4.7.0", "4.8", "4.8.0"])
+    def test_a_driver_with_published_holes_does_not_connect(self, monkeypatch: Any, version: str) -> None:
+        """Before 4.7.1, somebody on the network path can pass for Snowflake and gets the sign-in."""
+        calls = self._install_stub_driver(monkeypatch, version)
+        with pytest.raises(SnowflakeCollectorError) as exc_info:
+            SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
+        assert calls == []
+        message = str(exc_info.value)
+        assert message.startswith(f"Evidentia cannot use snowflake-connector-python {version}. ")
+        assert "CVE-2026-15925" in message
+        assert "version 5" not in message
+        assert message.endswith('pip install "evidentia-collectors[snowflake]"')
+
     def test_the_ssrf_opt_out_does_not_admit_a_newer_driver(self, monkeypatch: Any) -> None:
         calls = self._install_stub_driver(monkeypatch, "5.4.0")
         collector = SnowflakeCollector(account="acme-prod", user="u", password="p", block_private_ips=False)
@@ -467,7 +481,7 @@ class TestDriverVersion:
         )
 
     def test_the_collector_accepts_what_the_extras_admit(self, monkeypatch: Any) -> None:
-        """The check at run time and the cap in pyproject.toml must not drift apart."""
+        """The check at run time and the limits in pyproject.toml must not drift apart."""
         import tomllib
         from pathlib import Path
 
@@ -482,7 +496,7 @@ class TestDriverVersion:
         }
         assert len(bounds) == 1
         bound = bounds.pop()
-        for version in ["3.10.0", "3.18.0", "4.0.0", "4.8.1", "4.99.0", "5.0.0", "5.4.0", "6.0"]:
+        for version in ["3.10.0", "3.99.0", "4.0.0", "4.8.0", "4.8.1", "4.10.0", "4.99", "5.0.0", "5.4.0", "6.0"]:
             with monkeypatch.context() as patch:
                 calls = self._install_stub_driver(patch, version)
                 collector = SnowflakeCollector(account="acme-prod", user="u", password="p")
