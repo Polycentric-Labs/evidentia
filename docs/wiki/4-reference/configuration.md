@@ -19,7 +19,7 @@ An optional project config file discovered by walking the current directory up t
 
 ## Environment variables
 
-Evidentia reads the following **55** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
+Evidentia reads the following **59** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
 
 | Environment variable |
 | --- |
@@ -35,6 +35,9 @@ Evidentia reads the following **55** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_AUDIT_RO` |
 | `EVIDENTIA_CATALOG_DIR` |
 | `EVIDENTIA_CHALLENGE_STORE_DIR` |
+| `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES` |
+| `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` |
+| `EVIDENTIA_COLLECTOR_KEY_DIR` |
 | `EVIDENTIA_CONMON_ALERT_DEDUP_FILE` |
 | `EVIDENTIA_CONMON_DAEMON_HISTORY_FILE` |
 | `EVIDENTIA_CONMON_DAEMON_STATUS_FILE` |
@@ -74,6 +77,7 @@ Evidentia reads the following **55** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_SMTP_PASSWORD` |
 | `EVIDENTIA_SQLITE_SAFE_ROOT` |
 | `EVIDENTIA_TEST_MODE` |
+| `EVIDENTIA_TRUSTED_PROXIES` |
 | `EVIDENTIA_TRUST_PROXY_HEADERS` |
 | `EVIDENTIA_VENDOR_STORE_DIR` |
 | `EVIDENTIA_WEBHOOK_SECRET` |

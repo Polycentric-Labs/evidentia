@@ -284,6 +284,7 @@ def test_routes_that_write_to_an_outside_system_take_turns(
         ("tableau/publish", {"server_url": "https://93.184.216.34"}),
         ("powerbi/publish", {"workspace_id": "w", "tenant_id": "t", "client_id": "c"}),
     ]
+    monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=93.184.216.34")
     two_at_once = threading.Barrier(2)
     met: list[str] = []
 
@@ -350,7 +351,8 @@ class TestJiraPushCap:
 
 
 class TestTableauPublishEndpoint:
-    def test_guarded_server_url_returns_400(self, api_client: TestClient) -> None:
+    def test_guarded_server_url_returns_400(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=example.tableau")
         # The SSRF/offline guard on the body-controlled ``server_url``
         # deliberately fires BEFORE the report-key lookup, so this
         # request never reaches the invalid-key branch (which the
@@ -366,6 +368,17 @@ class TestTableauPublishEndpoint:
         assert detail["error"] == "invalid_field"
         assert detail["field"] == "server_url"
 
+    def test_a_host_that_the_operator_did_not_list_is_refused(self, api_client: TestClient) -> None:
+        for server_url in ("https://example.tableau", "https://169.254.169.254/", "https://192.0.2.1/"):
+            r = api_client.post(
+                "/api/integrations/tableau/publish/0123456789abcdef",
+                json={"server_url": server_url, "block_private_ips": False},
+            )
+            assert r.status_code == 403, server_url
+            detail = r.json()["detail"]
+            assert detail["error"] == "not_allowed_by_operator"
+            assert (detail["field"], detail["setting"]) == ("server_url", "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS")
+
     def test_missing_server_url_returns_400(self, api_client: TestClient) -> None:
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
@@ -377,7 +390,8 @@ class TestTableauPublishEndpoint:
         assert detail["field"] == "server_url"
         assert "server_url" in detail["message"]
 
-    def test_invalid_risks_array_returns_400(self, api_client: TestClient) -> None:
+    def test_invalid_risks_array_returns_400(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=example.tableau.com")
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={
@@ -391,11 +405,13 @@ class TestTableauPublishEndpoint:
         assert r.status_code == 400
         assert r.json()["detail"]["error"] == "invalid_field"
 
-    def test_private_server_url_refused_ssrf(self, api_client: TestClient) -> None:
-        # SSRF guard: a body-controlled server_url pointing at a private /
-        # cloud-metadata host (169.254.169.254 = link-local) must be refused
-        # BEFORE any outbound, PAT-bearing request — the same network_guard
-        # chokepoint every collector uses. Literal IP, so no DNS needed.
+    def test_private_server_url_refused_ssrf(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        # SSRF guard: a server_url pointing at a private / cloud-metadata
+        # host (169.254.169.254 = link-local) must be refused BEFORE any
+        # outbound, PAT-bearing request, even when the operator listed it:
+        # the same network_guard chokepoint every collector uses. Literal
+        # IP, so no DNS needed.
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=169.254.169.254")
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={"server_url": "https://169.254.169.254/"},
@@ -406,11 +422,15 @@ class TestTableauPublishEndpoint:
         assert detail["field"] == "server_url"
         assert "tableau" in detail["message"].lower()
 
-    def test_http_server_url_refused_non_tls(self, api_client: TestClient) -> None:
-        # The PAT must never go over a plaintext channel: an http:// URL is
-        # refused by the TableauConfig https field_validator. block_private
-        # is opted out so the SSRF guard does not fire first, isolating the
-        # scheme check.
+    @pytest.mark.parametrize("setting", ["", "tableau=192.0.2.1", "tableau=192.0.2.1:80"])
+    def test_http_server_url_refused_non_tls(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, setting: str
+    ) -> None:
+        # The PAT must never go over a plaintext channel. block_private is
+        # opted out so the SSRF guard does not fire first, isolating the
+        # scheme check. No entry of the operator changes that: one with
+        # http:// stops the server.
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", setting)
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={
@@ -419,6 +439,9 @@ class TestTableauPublishEndpoint:
             },
         )
         assert r.status_code == 400
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["field"]) == ("invalid_field", "server_url")
+        assert "https://" in detail["message"]
 
 
 # ── Power BI publish endpoint (v0.7.8 P1.2) ───────────────────────

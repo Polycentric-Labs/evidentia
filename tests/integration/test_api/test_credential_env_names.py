@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from evidentia_core.security.egress import ALLOWED_HOSTS_ENV
 from fastapi.testclient import TestClient
 
 UNRELATED = "AWS_SECRET_ACCESS_KEY"
@@ -72,6 +73,14 @@ CASES: list[tuple[str, str, str, dict[str, Any]]] = [
         {"workspace_id": "ws-1", "tenant_id": "t-1", "client_id": "c-1"},
     ),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _hosts_of_the_operator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hosts of these bodies, because a route checks the host before it looks at the name."""
+    databases = [f"{name}=db.example.com" for name in ("postgres", "mysql", "mssql", "oracle")]
+    monkeypatch.setenv(ALLOWED_HOSTS_ENV, ",".join([*databases, "tableau=8.8.8.8"]))
+
 
 ACCEPTED_OUTCOMES = {
     # The name passed the resolver and the route moved on to the next

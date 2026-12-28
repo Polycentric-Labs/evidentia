@@ -48,6 +48,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
+from evidentia_api._egress import MODEL_403, model_name
 from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
@@ -251,7 +252,7 @@ async def _stream_risk_generation(
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: "Write permission denied (``error: rbac_denied``).",
+            403: MODEL_403,
             400: (
                 "Malformed ``report_key`` (``error: invalid_id``) or a "
                 "``context_path`` outside the server's working directory "
@@ -266,11 +267,13 @@ async def _stream_risk_generation(
 def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
     """Generate risk statements for selected gaps, streaming progress via SSE.
 
-    The 400 / 404 / 500 documented above are raised by the ``context_path``
-    containment check, the ``_load_report`` lookup and the reading of the
-    configuration file BEFORE the stream starts; mid-stream failures ride
-    inside the event stream as ``phase: error`` messages instead.
+    The 400 / 403 / 404 / 500 documented above are raised by the checks of
+    ``model`` and ``context_path``, the ``_load_report`` lookup and the
+    reading of the configuration file BEFORE the stream starts; mid-stream
+    failures ride inside the event stream as ``phase: error`` messages
+    instead.
     """
+    chosen = model_name(payload.model)
     # v0.13.0 review H2 (CWE-22): context_path is a server filesystem path
     # taken from the body. Confine it to the working directory, as
     # ``inventory_path`` already is on ``POST /api/gap/analyze``; a path
@@ -289,7 +292,7 @@ def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
             ) from exc
     report = _load_report(payload.report_key)
     selected = _pick_gaps(report, payload.gap_ids, payload.top_n)
-    model, temperature = server_llm_settings(payload.model)
+    model, temperature = server_llm_settings(chosen)
 
     async def _event_stream() -> AsyncIterator[dict[str, str]]:
         async for chunk in _stream_risk_generation(

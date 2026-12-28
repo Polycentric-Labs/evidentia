@@ -187,6 +187,16 @@ POST /api/collectors/sql/mssql/collect
 POST /api/collectors/sql/oracle/collect
 ```
 
+The operator of the server has to allow each database host first, because the
+server signs in there with its own password. SQLite needs no entry. A
+certificate or key file in a PostgreSQL URI has to be in
+`EVIDENTIA_COLLECTOR_KEY_DIR`. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
+
+```sh
+export EVIDENTIA_COLLECTOR_ALLOWED_HOSTS="postgres=db.example.com,mysql=db.example.com"
+```
+
 Status of installed adapters + configured env vars (no secrets):
 
 ```

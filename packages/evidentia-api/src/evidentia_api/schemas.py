@@ -202,7 +202,10 @@ class RiskGenerateRequest(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="LLM model override; falls back to EVIDENTIA_LLM_MODEL / config.",
+        description=(
+            "LLM model override, a plain name without an address, such as ``gpt-4o`` or "
+            "``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL / config."
+        ),
     )
     context_path: Path | None = Field(
         default=None,

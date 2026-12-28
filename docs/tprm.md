@@ -325,6 +325,10 @@ the run is incomplete and why, and the command ends with
 [exit code 4](exit-codes.md). A token that the service refuses on the first
 page ends the command with an error.
 
+Over the REST API a request can set `base_url`. The server accepts only the
+hosts that the vendor documents and those that its operator lists. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
+
 ### Vanta
 
 ```bash

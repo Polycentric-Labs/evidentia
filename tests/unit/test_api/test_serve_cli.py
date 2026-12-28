@@ -84,6 +84,27 @@ def test_an_unknown_role_in_the_variable_starts_nothing(
     assert spawned == []
 
 
+# -- the lists of the operator --
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "vantaa=api.example.com"),
+        ("EVIDENTIA_COLLECTOR_KEY_DIR", "keys"),
+        ("EVIDENTIA_TRUSTED_PROXIES", "proxy.example.com"),
+    ],
+)
+def test_a_list_that_cannot_be_right_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    monkeypatch.setenv(variable, value)
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    assert variable in result.output
+    assert spawned == []
+
+
 # -- the token file --
 
 

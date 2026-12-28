@@ -191,6 +191,11 @@ the API server reads them server-side from the env vars named in
 the body (`pat_name_env` / `pat_secret_env`, defaulting to
 `TABLEAU_PAT_NAME` / `TABLEAU_PAT_SECRET`).
 
+The server signs in to Tableau Cloud (`*.online.tableau.com`) without further
+setup. For Tableau Server the operator adds an entry like
+`tableau=tableau.example.com` to `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
+
 ### Programmatic use
 
 ```python
@@ -437,6 +442,10 @@ resulting dashboards.
   3.21 by default. Older Tableau Server installations may need
   `TableauConfig.api_version` to be set explicitly to a lower
   version.
+- **`The server answered with a redirect to another address`**: the
+  integration does not take the access token to another host. Use the
+  address that the message names as the server URL. On an API server the
+  operator has to allow that host.
 
 ### Power BI
 

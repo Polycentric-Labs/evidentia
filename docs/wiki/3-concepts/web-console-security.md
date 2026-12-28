@@ -30,10 +30,11 @@ tightens it.
 |---|---|---|---|
 | **API authentication** | `AuthProviderMiddleware` works out who is calling and gates all `/api/*` except liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`). | **Same machine only.** Everybody else gets a 401. | Set `EVIDENTIA_API_AUTH_TOKEN_FILE` (or `evidentia serve --auth-token-file`) → every route requires `Authorization: Bearer <token>`, also from the same machine. The console then [asks for the token](#the-sign-in). |
 | **RBAC** | Every caller has a role. A route that touches data needs at least `reader`, and `require_role("write"\|"admin")` asks for more where a route needs it. | A caller on the same machine is `editor`. Whoever holds the token is `admin`. | Start with `--loopback-role reader` or `deny`, or point `EVIDENTIA_RBAC_POLICY_FILE` at a policy file. One without a `default_role` denies whoever it does not list (see [RBAC and multi-tenancy](rbac-and-multi-tenancy.md)). |
-| **SSRF guard** | `evidentia_core.network_guard` rejects private / loopback / link-local / CGNAT / multicast / reserved targets *before* the request, and pins the validated IP through the connection so a DNS-rebind TOCTOU cannot bypass it. | **Secure** — private targets blocked unless an explicit opt-out is passed. | Leave the default; do not expose `--allow-private-ips` to untrusted form users. |
+| **SSRF guard** | `evidentia_core.network_guard` rejects private / loopback / link-local / CGNAT / multicast / reserved targets *before* the request, and pins the validated IP through the connection so a DNS-rebind TOCTOU cannot bypass it. | **Secure** — private targets blocked unless an explicit opt-out is passed. | Leave the default. A request can lift it only for a host in `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. |
+| **Hosts for credentials** | A request can send a collector or an integration only to the documented hosts of its vendor and to those that the operator lists. | On. Databases, Tableau Server and GitHub Enterprise need an entry. | List single hosts in `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`, not whole domains (see [Which hosts the server may contact](../2-guides/run-collectors.md#which-hosts-the-server-may-contact)). |
 | **Credentials** | Collectors and integrations read secrets **server-side only** (cloud SDK credential chains, `GITHUB_TOKEN`, config). None of these secrets ever appears in a request body, response body, URL, or log. The one secret that a browser handles is the API token of the [sign-in](#the-sign-in). | Hard rule, always on. | Nothing to do: it cannot be disabled. |
 | **CORS** | `CORSMiddleware`; production is **localhost-only**, dev mode (`--dev`) is permissive for the Vite dev server. | Locked to the console origin in production. | Keep the default bind; only use `--dev` for frontend development. |
-| **Rate limiting** | `RateLimitMiddleware` bounds request volume. | On. | — |
+| **Rate limiting** | `RateLimitMiddleware` bounds request volume. | On. | Behind a proxy, name it in `EVIDENTIA_TRUSTED_PROXIES`, so that each caller has a limit of its own. |
 | **Security headers** | `SecurityHeadersMiddleware` sends CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and HSTS. The CSP lets the console run the script files of this server and no inline script. | **On.** HSTS only with a non-loopback `--host`, because it binds the whole domain of a proxy to https. | `--security-headers` adds HSTS on a loopback bind too. `--no-security-headers` sends none, for a proxy that sends its own. |
 | **Offline mode** | Enables configuration checks at supported call sites. Offline AI uses Ollama or a local OpenAI-compatible server. Its transport ignores environment proxies and refuses redirects; unknown per-call routing options are refused. | Off (opt-in). | Set `EVIDENTIA_API_OFFLINE=1` or use `evidentia --offline serve`; keep routing stable and enforce host/container network isolation. The flag is not a process-wide network sandbox. |
 | **Audit** | Each request carries the authenticated principal for per-action audit events. A caller without a token has none. | On. | Configure a token, so that the principal has a name. |
@@ -168,6 +169,10 @@ For the high-risk Collect and Integrations paths specifically:
   the [sign-in](#the-sign-in) types it into the browser, which keeps it in memory
   and sends it in the `Authorization` header. Behind a proxy that adds the token,
   the exception is gone.
+- **The operator decides where a credential goes.** A host that is neither a
+  documented one of the vendor nor listed in `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`
+  gets a 403 before the server reads the credential. The console shows the refusal
+  and the name of the setting.
 - **Every user-supplied host is SSRF-checked.** The route calls
   `network_guard.enforce_public_host()` and pins the resolved IP through the
   actual connection, defeating DNS-rebind. The request-body publish target (the
@@ -180,9 +185,12 @@ For the high-risk Collect and Integrations paths specifically:
 - **No ambient-credential CSRF.** The token is not a cookie, so a page on another
   site cannot send it, and CORS stays locked to the console origin in production.
   Without a token, the server refuses a request that the browser marks as
-  cross-site. A proxy that adds the token needs a rule of its own, because the
-  browser remembers the login of the proxy: refuse cross-site requests to `/api/`
-  there, as the
+  cross-site. A proxy that adds the token adds it to requests from other sites too,
+  because the browser remembers the login of the proxy. The server therefore also
+  refuses a request with a credential that changes something, if the browser marks
+  it as cross-site or its `Origin` names another host. Browsers leave that mark out
+  on plain HTTP, so the proxy should pass on the `Host` of the browser with its
+  port. Its configuration can refuse reads as well, as the
   [nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
   does.
 
@@ -196,7 +204,7 @@ If you are exposing the console to anyone other than yourself on a single host:
 2. **Put an authenticating proxy with TLS in front of it** that adds the token, and
    refuse cross-site requests there. If a small team enters the shared token in the
    console instead, it still needs TLS, because plain HTTP shows the token to the
-   network.
+   network. Name the proxy in `EVIDENTIA_TRUSTED_PROXIES`.
 3. **Set `EVIDENTIA_RBAC_POLICY_FILE`** if the people behind the proxy should not
    be admins. To the server they are one principal, `local-operator`. List it with
    the role it needs. A policy without a `default_role` denies whoever it does not
@@ -204,8 +212,8 @@ If you are exposing the console to anyone other than yourself on a single host:
 4. **Keep the default `127.0.0.1` bind**, also behind a proxy on the same machine.
    If you must route the interface, pair `--host` with the token file. The security
    headers are on either way.
-5. **Leave the SSRF private-IP block on.** Do not advertise `--allow-private-ips`
-   to form users.
+5. **Leave the SSRF private-IP block on**, and list only the hosts you need in
+   `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`.
 6. **Consider `--offline`** if the deployment never needs outbound egress; it
    fail-closes collectors, integrations, and Sigstore, routing signing to GPG.
 7. **Verify the posture** with `evidentia doctor --check-air-gap`.

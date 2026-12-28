@@ -51,6 +51,7 @@ from evidentia_core.models.finding import (
     FindingStatus,
     SecurityFinding,
 )
+from evidentia_core.security.egress import snowflake_host
 
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.snowflake.mapping import (
@@ -500,18 +501,18 @@ class SnowflakeCollector:
     def _account_host(self) -> str:
         """Derive the hostname the driver will connect to from the locator.
 
-        The snowflake-connector-python driver builds the account host as
-        ``<account>.snowflakecomputing.com`` (lower-casing + dotting any
-        region/cloud segments in the locator) unless the operator already
-        supplied a fully-qualified hostname. We mirror that derivation so
-        the SSRF guard resolves the SAME host the driver will dial.
+        The snowflake-connector-python driver appends its domain to the
+        account, ``.com`` or for a region in China ``.cn``, unless the
+        operator already supplied a fully-qualified hostname. We mirror
+        that derivation so the SSRF guard resolves the SAME host the
+        driver will dial.
         """
         account = self._account.strip()
         # An operator-supplied full host (rare, but supported by the
-        # driver via the `host=` style) — use it as-is.
-        if account.endswith(".snowflakecomputing.com") or "://" in account:
+        # driver via the `host=` style) is used as it is.
+        if account.endswith((".snowflakecomputing.com", ".snowflakecomputing.cn")) or "://" in account:
             return account
-        return f"{account}.snowflakecomputing.com"
+        return snowflake_host(account)
 
     def _ensure_connected(self) -> Any:
         """Lazy-connect on first use. Returns the connection object."""

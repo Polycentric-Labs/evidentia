@@ -47,10 +47,19 @@ import ssl
 import time
 import urllib.request
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 
+from evidentia_core import network_guard
 from evidentia_core.conmon.daemon import CycleObservation
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Report a redirect as an HTTP error instead of following it to an address that nobody checked."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
 
 
 @dataclass(frozen=True)
@@ -80,12 +89,9 @@ class WebhookConfig:
     including the cloud-metadata service at ``169.254.169.254``,
     leaking credentials assigned to the daemon's IAM role.
 
-    DNS resolution happens at config-construction time only. If the
-    hostname's IP changes after daemon start (DNS rebinding), the
-    underlying ``urlopen`` call still hits the new IP and bypasses
-    this guard. Operators in adversarial-DNS environments should
-    pin the webhook host to a known IP in /etc/hosts or use a
-    private DNS resolver that ignores rebinding TTLs.
+    The check here makes a wrong setting fail at the start of the daemon.
+    :meth:`WebhookAlertChannel.dispatch` checks again for every alert,
+    because the name can point somewhere else by then.
     """
 
     url: str
@@ -182,6 +188,11 @@ class WebhookAlertChannel:
     """:class:`AlertChannel` impl that POSTs to a single webhook
     endpoint per observation. Uses stdlib urllib to avoid taking on
     requests/httpx as a runtime dep for a single POST.
+
+    Every alert goes to the address that was checked for it. A redirect
+    is not followed, and offline mode refuses a public endpoint. The
+    channel ignores ``http_proxy`` and ``https_proxy``, because a proxy
+    would look the name up again.
     """
 
     name = "webhook"
@@ -190,6 +201,10 @@ class WebhookAlertChannel:
         self._config = config
 
     def dispatch(self, obs: CycleObservation) -> None:
+        # Without the path, which is a secret at many services, and the daemon logs the error.
+        parts = urlparse(self._config.url)
+        host = parts.hostname or ""
+        network_guard.check_url(f"{parts.scheme}://{f'[{host}]' if ':' in host else host}/", subsystem="conmon-webhook")
         payload = {
             "cadence_slug": obs.cadence.slug,
             "framework": obs.cadence.framework,
@@ -227,7 +242,7 @@ class WebhookAlertChannel:
             },
         )
         # v0.9.5 F-V93-S4 closure: explicit SSL context.
-        # ``urllib.request.urlopen`` defaults to ``ssl._create_stdlib_
+        # ``urllib.request`` defaults to ``ssl._create_stdlib_
         # context()`` on https URLs which has historically had
         # different defaults from ``ssl.create_default_context()``
         # (e.g., hostname verification, default CA bundle). Pass an
@@ -235,15 +250,27 @@ class WebhookAlertChannel:
         # documented + auditable + identical across Python versions.
         # For http:// URLs the context is silently ignored.
         ssl_context = ssl.create_default_context()
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirectHandler, urllib.request.HTTPSHandler(context=ssl_context)
+        )
+        addresses = network_guard.enforce_public_host(
+            self._config.url, subsystem="conmon-webhook", block_private=not self._config.allow_private_network
+        )
         try:
-            with urllib.request.urlopen(
-                request,
-                timeout=self._config.timeout_seconds,
-                context=ssl_context,
-            ) as response:
+            with (
+                network_guard.pin_resolved_host(host, addresses),
+                opener.open(request, timeout=self._config.timeout_seconds) as response,
+            ):
                 if response.status >= 400:
                     raise RuntimeError(f"webhook POST returned status {response.status}")
         except HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise RuntimeError(
+                    f"webhook POST failed with HTTP {exc.code}: the receiver answered with a redirect, which is "
+                    "not followed. Configure the final address of the webhook."
+                ) from exc
             raise RuntimeError(f"webhook POST failed with HTTP {exc.code}: {exc.reason}") from exc
         except URLError as exc:
-            raise RuntimeError(f"webhook POST failed (transport): {exc.reason}") from exc
+            raise RuntimeError(
+                f"webhook POST failed (transport): {exc.reason}. Alerts go to the receiver directly, without a proxy."
+            ) from exc

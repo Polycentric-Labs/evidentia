@@ -19,6 +19,7 @@ import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
 
+from evidentia_core import network_guard
 from evidentia_core.conmon.daemon import CycleObservation
 
 
@@ -92,6 +93,10 @@ class SMTPAlertChannel:
     observation. Re-establishes the SMTP connection per dispatch —
     keeps the daemon simple at the cost of mild per-call latency,
     which doesn't matter at CONMON polling cadences.
+
+    A mail relay is often on a private network, so such an address is
+    not refused. The certificate check keeps the password from a server
+    that only took over the name. Offline mode refuses a public server.
     """
 
     name = "smtp"
@@ -100,6 +105,8 @@ class SMTPAlertChannel:
         self._config = config
 
     def dispatch(self, obs: CycleObservation) -> None:
+        host = self._config.host
+        network_guard.check_url(f"smtp://{f'[{host}]' if ':' in host else host}/", subsystem="conmon-smtp")
         msg = EmailMessage()
         msg["Subject"] = self._subject(obs)
         msg["From"] = self._config.sender

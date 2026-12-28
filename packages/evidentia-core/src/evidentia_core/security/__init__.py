@@ -1,7 +1,7 @@
 """Security primitives shared across the Evidentia stack.
 
 The package collects defensive-coding helpers that protect Evidentia's
-trust boundaries. As of v0.9.5 the package houses three modules:
+trust boundaries. Its modules:
 
 - :mod:`paths` — path-traversal-safe filesystem helpers wrapping the
   ``pathlib`` resolution dance behind a single predicate, so call
@@ -16,6 +16,9 @@ trust boundaries. As of v0.9.5 the package houses three modules:
   pattern v0.9.4 applied inline at 4 call sites (daemon-status,
   conmon-state, dedup-state, idempotency-store). Future atomic-
   write sites get the cleanup behavior for free.
+- :mod:`egress`: the hosts that the API server may send its own
+  credentials to, and the check that a link or a redirect stays on
+  the same origin.
 
 Future modules in this package may include input-sanitization helpers
 for other surfaces (URL hosts, regex sources, archive extraction

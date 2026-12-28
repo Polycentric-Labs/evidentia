@@ -34,18 +34,13 @@ deployments; multi-worker is documented in
 ``docs/conmon-daemon-deployment.md`` with the
 "share-nothing per worker" caveat.
 
-Threat model note: source-IP is the rate-limit identity. Operators
-behind a reverse proxy MUST honor ``X-Forwarded-For`` to identify
-the real client IP — otherwise every request appears to come from
-the proxy itself and shares a single bucket, defeating the limiter.
-
-v0.9.5 P1.6: ``evidentia_api.app.create_app(trust_proxy_headers=
-True)`` (or the equivalent ``EVIDENTIA_TRUST_PROXY_HEADERS=1`` env
-var) auto-wires uvicorn's ``ProxyHeadersMiddleware`` so the rate
-limiter + audit-log middleware see the forwarded IP. Default off
-because honoring the header without a proxy in front lets clients
-spoof their IP for rate-limit bypass + audit-log evasion. Closes
-the v0.9.4 deferral noted in this module's docstring.
+Threat model note: source-IP is the rate-limit identity. Behind a
+reverse proxy every request comes from the address of the proxy, and all
+callers would share one bucket. List the proxy in
+``EVIDENTIA_TRUSTED_PROXIES``, and the limiter sees the address that the
+proxy names in ``X-Forwarded-For`` (see :mod:`evidentia_api.proxies`).
+Nobody else can write that address, or each request could name a new one
+and never run into the limit.
 """
 
 from __future__ import annotations
@@ -242,10 +237,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             and the allowlist explicit/auditable).
 
     The middleware identifies clients by ``request.client.host``.
-    Behind a reverse proxy, configure FastAPI to honor
-    ``X-Forwarded-For`` (Starlette's ProxyHeaders middleware) —
-    otherwise all requests share a single bucket from the proxy's
-    IP. See module docstring.
+    Behind a reverse proxy all requests share a single bucket from the
+    proxy's IP unless the operator lists that proxy. See module docstring.
     """
 
     def __init__(

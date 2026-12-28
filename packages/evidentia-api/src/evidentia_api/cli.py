@@ -23,8 +23,10 @@ from typing import Any
 
 from evidentia_core.rbac import Role, TenantRBACPolicy, load_rbac_policy_auto
 
+from evidentia_api._egress import check_settings
 from evidentia_api.caller import is_loopback_address
 from evidentia_api.config_file import CONFIG_FILE_ENV
+from evidentia_api.proxies import trusted_proxies
 from evidentia_api.roles import LOOPBACK_ROLE_ENV, resolve_loopback_role, role_without_identity
 
 logger = logging.getLogger(__name__)
@@ -99,8 +101,9 @@ def serve(
     """Spawn uvicorn serving the Evidentia API + web UI.
 
     Returns the child process exit code. Errors raised before spawn (a
-    missing uvicorn install is an ``ImportError``, an unknown loopback role a
-    ``ValueError``) are for the caller to translate into a friendly message.
+    missing uvicorn install is an ``ImportError``, an unknown loopback role or
+    another setting that cannot be right a ``ValueError``) are for the caller to
+    translate into a friendly message.
 
     ``security_headers`` is True for the full set of response headers and
     False for none. ``None`` (default) asks for the full set on a non-loopback
@@ -121,6 +124,8 @@ def serve(
     # Here as well as in create_app: a refusal in the child process is a
     # traceback, and with --reload the parent would outlive it.
     role = resolve_loopback_role(loopback_role)
+    check_settings()
+    trusted_proxies()
 
     from evidentia_api.security_headers import SECURITY_HEADERS_ENV, should_enable_for_host
 

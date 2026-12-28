@@ -21,6 +21,9 @@ import contextlib
 import os
 from typing import Any
 
+from evidentia_core.security.egress import ForeignRedirectError
+
+from evidentia_integrations._session import same_origin_session
 from evidentia_integrations.tableau.config import TableauConfig
 
 
@@ -109,9 +112,15 @@ class TableauClient:
             server = TSC.Server(
                 self._config.server_url,
                 use_server_version=False,
+                session_factory=same_origin_session,
             )
             server.version = self._config.api_version
             server.auth.sign_in(tableau_auth)
+        except ForeignRedirectError as e:
+            raise TableauAuthError(
+                f"Tableau sign-in failed. {e} If that is the right server, for example the pod of a Tableau Cloud "
+                "site, use its address as the server URL."
+            ) from e
         except Exception as e:
             raise TableauAuthError(f"Tableau sign-in failed (driver: {type(e).__name__})") from e
         self._server = server

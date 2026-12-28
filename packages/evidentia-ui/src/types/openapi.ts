@@ -496,7 +496,10 @@ export interface paths {
          *     Request body (optional):
          *
          *     - ``region``: override region
-         *     - ``profile``: optional AWS profile name
+         *     - ``profile``: optional AWS profile name. The operator lists the
+         *       names that a request can choose in
+         *       ``EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES``. Without this field
+         *       the server uses its own credentials.
          *     - ``include_config``: bool (default True)
          *     - ``include_security_hub``: bool (default True)
          *     - ``max_findings``: read at most this many Security Hub findings
@@ -599,7 +602,9 @@ export interface paths {
          *     Request body (required):
          *
          *     - ``workspace_url``: Databricks workspace URL
-         *       (e.g., ``https://my-workspace.cloud.databricks.com``).
+         *       (e.g., ``https://my-workspace.cloud.databricks.com``). A host
+         *       outside the domains of Databricks needs an entry of the operator
+         *       in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     Auth is delegated to the Databricks SDK's unified-auth
          *     resolver — credentials come from server-side environment
@@ -728,6 +733,12 @@ export interface paths {
          *
          *     - ``repo``: repository in 'owner/repo' format
          *
+         *     Optional:
+         *
+         *     - ``base_url``: API address of a GitHub Enterprise instance that the
+         *       operator lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`` (default
+         *       ``https://api.github.com``).
+         *
          *     Credentials are sourced from the server's ``$GITHUB_TOKEN`` env var.
          */
         post: operations["github_collect_api_collectors_github_collect_post"];
@@ -754,7 +765,8 @@ export interface paths {
          *
          *     - ``customer``: Directory API customer id (default ``my_customer``).
          *     - ``base_url``: override the Admin SDK base URL (default
-         *       ``https://admin.googleapis.com``).
+         *       ``https://admin.googleapis.com``) with a host that the operator
+         *       lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *     - ``inactive_threshold_days``: int from 1 to 100000, default 90.
          *     - ``max_users``: int from 1 to 100000, default 10000.
          *     - ``login_window_days``: int from 0 to 180, default 30; 0 skips the
@@ -911,8 +923,8 @@ export interface paths {
          *       if it resolves to a private / loopback / link-local / metadata /
          *       multicast / reserved address BEFORE any socket opens. Callers
          *       ingesting from a trusted internal endpoint must explicitly send
-         *       ``{"block_private_ips": false}`` — the deliberate opt-out
-         *       mirroring the CLI's ``--allow-private-ips`` flag.
+         *       ``{"block_private_ips": false}``, and the operator must have listed
+         *       that host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     NO credentials: OCSF ingest is file/URL only — the request body
          *     NEVER carries a secret. Third-party OCSF input is trust-boundary
@@ -946,7 +958,9 @@ export interface paths {
          *
          *     Request body (required):
          *
-         *     - ``org_url``: ``https://your-org.okta.com``
+         *     - ``org_url``: ``https://your-org.okta.com``, without a path. A custom
+         *       domain needs an entry of the operator in
+         *       ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     Optional:
          *
@@ -1098,7 +1112,9 @@ export interface paths {
          *       request body.
          *     - ``private_key_path``: path to a PEM-encoded RSA private key
          *       for key-pair authentication. When set, password_env is
-         *       ignored.
+         *       ignored. The file must be in the folder that the operator names
+         *       with ``EVIDENTIA_COLLECTOR_KEY_DIR``, and a relative path starts
+         *       there. Without that setting the field is refused.
          *     - ``warehouse``: optional warehouse name.
          *     - ``role``: optional role name.
          *     - ``login_history_window_days``: how many days back to scan in
@@ -1148,6 +1164,9 @@ export interface paths {
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_MSSQL_PASSWORD``.
          *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *
          *     Read-only by design — sysadmin / db_owner / db_datawriter
          *     membership detection fires EVIDENTIA-WRITE-PRIV-DETECTED
          *     finding mapped to NIST AC-6.
@@ -1182,6 +1201,9 @@ export interface paths {
          *       creates a temporary table on the server to test for write rights,
          *       and drops it again.
          *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *
          *     The run reads the grants of the login and changes nothing unless
          *     ``active_write_test`` asks for it. If the login holds rights to
          *     write, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names
@@ -1213,6 +1235,9 @@ export interface paths {
          *       WITHOUT embedded password.
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_ORACLE_PASSWORD``.
+         *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
          *
          *     Read-only by design — DBA / SYSDBA / ANY-table grant detection
          *     fires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
@@ -1247,6 +1272,11 @@ export interface paths {
          *     - ``active_write_test``: optional, default ``false``. ``true`` also
          *       creates a temporary table on the server to test for write rights,
          *       and rolls it back.
+         *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *     A certificate or key that the URI names must be in the
+         *     folder of ``EVIDENTIA_COLLECTOR_KEY_DIR``.
          *
          *     Response: list of SecurityFinding objects. The run reads the catalog
          *     and changes nothing unless ``active_write_test`` asks for it. If the
@@ -1284,11 +1314,11 @@ export interface paths {
          *     ``file:?mode=ro`` URI. If the underlying filesystem still
          *     permits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).
          *
-         *     Path containment: when the ``EVIDENTIA_SQLITE_SAFE_ROOT`` env
-         *     var is set, the collector refuses any ``database_path`` that
-         *     resolves outside it (path-traversal mitigation; CWE-22). For
-         *     multi-tenant deployments this MUST be set; for single-tenant
-         *     trusted-perimeter deployments it can be left unset.
+         *     Path containment: the collector refuses any ``database_path``
+         *     that resolves outside the folder of the
+         *     ``EVIDENTIA_SQLITE_SAFE_ROOT`` env var (path-traversal mitigation;
+         *     CWE-22). Without that variable the folder is the one the server
+         *     was started in, so set it to the folder that holds your databases.
          */
         post: operations["sqlite_collect_api_collectors_sql_sqlite_collect_post"];
         delete?: never;
@@ -2699,7 +2729,10 @@ export interface paths {
          *         :class:`GapAnalysisReport`.
          *
          *     Required body:
-         *       - ``server_url``: Tableau Server / Cloud base URL.
+         *       - ``server_url``: Tableau Server / Cloud base URL. A Tableau
+         *         Server needs an entry of the operator in
+         *         ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``; the hosts of Tableau
+         *         Cloud do not.
          *
          *     Optional body:
          *       - ``site_id``: Tableau site slug (default empty for default
@@ -3256,10 +3289,11 @@ export interface paths {
          * Generate
          * @description Generate risk statements for selected gaps, streaming progress via SSE.
          *
-         *     The 400 / 404 / 500 documented above are raised by the ``context_path``
-         *     containment check, the ``_load_report`` lookup and the reading of the
-         *     configuration file BEFORE the stream starts; mid-stream failures ride
-         *     inside the event stream as ``phase: error`` messages instead.
+         *     The 400 / 403 / 404 / 500 documented above are raised by the checks of
+         *     ``model`` and ``context_path``, the ``_load_report`` lookup and the
+         *     reading of the configuration file BEFORE the stream starts; mid-stream
+         *     failures ride inside the event stream as ``phase: error`` messages
+         *     instead.
          */
         post: operations["generate_api_risk_generate_post"];
         delete?: never;
@@ -9960,7 +9994,7 @@ export interface components {
             gap_ids?: string[] | null;
             /**
              * Model
-             * @description LLM model override; falls back to EVIDENTIA_LLM_MODEL / config.
+             * @description LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL / config.
              */
             model?: string | null;
             /**
@@ -14355,7 +14389,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not listed this ``profile`` (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14442,7 +14476,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14584,7 +14618,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``workspace_url`` body field (``error: missing_field``). */
+            /** @description Missing ``workspace_url`` (``error: missing_field``), or one that is not a plain URL (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14602,7 +14636,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14689,7 +14723,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14996,7 +15030,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing or malformed ``repo`` body field (``error: missing_field``). */
+            /** @description Missing or malformed ``repo`` body field (``error: missing_field``), or a ``base_url`` that is not a plain URL (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15014,7 +15048,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15092,7 +15126,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Invalid ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``). */
+            /** @description Invalid ``base_url`` / ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15110,7 +15144,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15488,7 +15522,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15548,7 +15582,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``org_url`` or invalid ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
+            /** @description Missing ``org_url`` or invalid ``org_url`` / ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15566,7 +15600,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16118,7 +16152,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16205,7 +16239,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16274,7 +16308,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16292,7 +16326,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16361,7 +16395,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16379,7 +16413,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16448,7 +16482,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16466,7 +16500,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16535,7 +16569,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16553,7 +16587,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16767,7 +16801,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18048,7 +18082,7 @@ export interface operations {
             query?: {
                 /** @description Bypass the on-disk cache and re-generate. */
                 refresh?: boolean;
-                /** @description LLM model override; falls back to EVIDENTIA_LLM_MODEL/config. */
+                /** @description LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config. */
                 model?: string | null;
             };
             header?: never;
@@ -18078,7 +18112,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20516,7 +20550,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or the operator of the server has not allowed the host of ``server_url`` (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -22352,7 +22386,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -31,9 +31,15 @@ from typing import TYPE_CHECKING
 from starlette.datastructures import Headers
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from evidentia_core.plugins.auth import AuthResult
     from starlette.requests import Request
     from starlette.types import Scope
+
+
+PEER_KEY = "evidentia.peer"
+"""Where the scope keeps the peer of the connection after a trusted proxy named another address."""
 
 
 class CallerKind(str, Enum):
@@ -69,7 +75,7 @@ _FORWARDING_HEADERS = frozenset(
 )
 _FORWARDING_PREFIXES = ("cf-", "x-envoy-", "x-forwarded", "x-original-")
 
-_HOST_AND_PORT = re.compile(r"(?:\[(?P<ipv6>[0-9A-Fa-f:.]+)\]|(?P<name>[0-9A-Za-z.-]+))(?::[0-9]{1,5})?")
+_HOST_AND_PORT = re.compile(r"(?:\[(?P<ipv6>[0-9A-Fa-f:.]+)\]|(?P<name>[0-9A-Za-z.-]+))(?::(?P<port>[0-9]{1,5}))?")
 
 
 def is_loopback_address(text: str) -> bool:
@@ -101,14 +107,14 @@ def why_not_local(scope: Scope) -> str | None:
 
     The text is for the server log and quotes nothing from the request.
     """
-    peer = scope.get("client")
+    peer = scope.get(PEER_KEY, scope.get("client"))
     if not peer or not peer[0]:
         return "the request has no peer address"
     if not is_loopback_address(peer[0]):
         return "the peer is not a loopback address"
     headers = Headers(scope=scope)
-    # Checked whatever the peer is: with EVIDENTIA_TRUST_PROXY_HEADERS=1 the peer above is the leftmost
-    # X-Forwarded-For entry, which the caller wrote.
+    # Checked whatever the peer is: a proxy on this machine has a loopback address too, and uvicorn may have
+    # replaced that address with the one in X-Forwarded-For before this application ran.
     if any(name in _FORWARDING_HEADERS or name.startswith(_FORWARDING_PREFIXES) for name in headers):
         return "a forwarding header shows that it came through a proxy"
     # nginx before 1.29.7 speaks HTTP/1.0 to the server behind it unless it is told otherwise, and with a bare
@@ -122,6 +128,53 @@ def why_not_local(scope: Scope) -> str | None:
         return "the Origin header does not name a loopback host"
     if any("cross-site" in value.lower() for value in headers.getlist("sec-fetch-site")):
         return "the browser marked it as a cross-site request"
+    return None
+
+
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
+
+
+def _is_origin_of(origin: str, host_and_port: str) -> bool:
+    """Return whether the origin names the host of the ``Host`` header.
+
+    The scheme does not count, because behind a proxy that ends TLS only the browser knows it.
+    """
+    scheme, separator, authority = origin.lower().partition("://")
+    default_port = _DEFAULT_PORTS.get(scheme)
+    if not separator or default_port is None:
+        return False
+    named, used = _HOST_AND_PORT.fullmatch(authority), _HOST_AND_PORT.fullmatch(host_and_port.lower())
+    if named is None or used is None:
+        return False
+    return (named["ipv6"], named["name"], named["port"] or default_port) == (
+        used["ipv6"],
+        used["name"],
+        used["port"] or default_port,
+    )
+
+
+def why_cross_origin(request: Request, allowed_origins: Collection[str]) -> str | None:
+    """Name the reason to take a request for one that a page of another site sent, or return None.
+
+    A proxy or a login in front of the API adds a credential to whatever the browser sends, and any page can
+    make a browser send a simple POST. A browser says where such a request comes from, and no page can write
+    these headers. A program that is no browser sends none of them and has nothing to fear from this check.
+
+    ``allowed_origins`` are the ones that the operator allows with CORS.
+    """
+    headers = Headers(scope=request.scope)
+    origins = headers.getlist("origin")
+    if origins and all(origin in allowed_origins or "*" in allowed_origins for origin in origins):
+        return None
+    sites = {value.strip().lower() for value in headers.getlist("sec-fetch-site")}
+    if any("cross-site" in site for site in sites):
+        return "the browser marked it as a cross-site request"
+    # The browser compared the page with the address that it used itself. A proxy may have changed the Host.
+    if sites and sites <= {"same-origin", "none"}:
+        return None
+    hosts = headers.getlist("host")
+    if not all(len(hosts) == 1 and _is_origin_of(origin, hosts[0]) for origin in origins):
+        return "the Origin header names another host"
     return None
 
 

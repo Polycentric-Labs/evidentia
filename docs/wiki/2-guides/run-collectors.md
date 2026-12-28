@@ -88,6 +88,10 @@ deliberate and worth understanding before you run anything:
   link-local / multicast / reserved range — including the cloud
   instance-metadata endpoint `169.254.169.254` — *before* a socket opens. You opt
   out per-call with `--allow-private-ips` only for a trusted internal endpoint.
+- **A server sends its credentials only to hosts that its operator allows.** The
+  documented hosts of each vendor work without a setting, and
+  `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` adds others. See
+  [Which hosts the server may contact](#which-hosts-the-server-may-contact).
 
 ## Prerequisites
 
@@ -725,6 +729,134 @@ as the connection URI:
 evidentia collect sql --adapter sqlite --connection-uri /var/lib/app/data.db --output sqlite-findings.json
 ```
 
+## Which hosts the server may contact
+
+On the command line you type the host yourself, and the credential in your
+environment is your own. The REST API and the console are different. There the
+request names the host, and the server signs in with a credential that the caller
+never sees. So the operator of the server decides which hosts are allowed, and
+nothing in a request can add one.
+
+The hosts in the second column work without a setting. `*.` stands for one or more
+labels. For any other host the operator adds an entry like the one in the last
+column.
+
+| Integration | Allowed without an entry | An entry is needed for | Example |
+|---|---|---|---|
+| Vanta | `api.vanta.com`, `api.vanta-gov.com` | A gateway of your own | `vanta=vanta-gateway.example.com` |
+| Drata | `public-api.drata.com`, `public-api.eu.drata.com`, `public-api.apac.drata.com` | A gateway of your own | `drata=drata-gateway.example.com` |
+| BitSight | `api.bitsighttech.com` | A gateway of your own | `bitsight=bitsight-gateway.example.com` |
+| SecurityScorecard | `api.securityscorecard.io` | A gateway of your own | `securityscorecard=ssc-gateway.example.com` |
+| Google Workspace | `admin.googleapis.com` | A gateway of your own | `google-workspace=google-gateway.example.com` |
+| GitHub | `api.github.com` | GitHub Enterprise Server and GHE.com | `github=github.example.com` |
+| Okta | `*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, `*.okta-gov.com`, `*.okta.mil` | A custom domain | `okta=login.example.com` |
+| Databricks | `*.cloud.databricks.com`, `*.gcp.databricks.com`, `*.azuredatabricks.net`, `*.databricks.azure.cn`, `*.databricks.azure.us`, `*.cloud.databricks.us`, `*.cloud.databricks.mil` | A custom workspace URL | `databricks=data.example.com` |
+| Snowflake | `*.snowflakecomputing.com`, `*.snowflakecomputing.cn` | A private link, which has a private address | `snowflake=acme.privatelink.snowflakecomputing.com` |
+| Tableau | `*.online.tableau.com` | Tableau Server | `tableau=tableau.example.com` |
+| PostgreSQL | None | Every server | `postgres=db.example.com` |
+| MySQL, MariaDB | None | Every server | `mysql=db.example.com:3307` |
+| SQL Server | None | Every server | `mssql=sql.example.com` |
+| Oracle | None | Every server | `oracle=ora.example.com:1522` |
+| OCSF feed (sends no credential) | Every public host over HTTPS | A private address | `ocsf=feeds.internal.example.com` |
+
+Set the variable where the server runs, with commas between the entries:
+
+```bash
+export EVIDENTIA_COLLECTOR_ALLOWED_HOSTS="github=github.example.com,postgres=db.example.com,mysql=db.example.com:3307"
+evidentia serve
+```
+
+- An entry adds to the hosts in the table. It takes none of them away.
+- Without a port, an entry means port 443, or the usual port of the database.
+  Another port needs an entry of its own.
+- `*.example.com` allows every name below `example.com`, but not `example.com`
+  itself. No entry allows every host.
+- The server uses HTTPS. `http://` in front of the host, as in
+  `github=http://github.internal.example.com:8080`, allows plain HTTP for that host.
+  The credential then travels in clear text. Okta, Tableau and OCSF feeds always use
+  HTTPS, so an entry with `http://` for one of them stops the server when it starts.
+- An address of Okta must have no path, as in `https://your-org.okta.com`, unless its
+  host has an entry. Any customer of Okta can put a flow of Okta Workflows behind a
+  path, and that flow would see the token.
+- An unknown integration or an entry that cannot be read stops the server when it
+  starts.
+- `"block_private_ips": false` in a request works only for a host that has an
+  entry. A host from the second column is not enough, because its name could still
+  lead to a private address.
+
+SQLite reads a file and contacts no host. Power BI is in the list of integrations
+too (`powerbi`), but the server always publishes to `api.powerbi.com`, and no
+request can change that.
+
+### What a refusal looks like
+
+The answer has status 403 and names the setting. The console shows the same text.
+
+```json
+{
+  "detail": {
+    "error": "not_allowed_by_operator",
+    "field": "base_url",
+    "setting": "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS",
+    "example": "github=github.example.com",
+    "message": "The github integration must not connect to github.example.com. The operator of this server allows a host with the environment variable EVIDENTIA_COLLECTOR_ALLOWED_HOSTS, for example EVIDENTIA_COLLECTOR_ALLOWED_HOSTS=github=github.example.com"
+  }
+}
+```
+
+An address that two programs could read differently gets a 400 with the error
+`invalid_field`: a user name or password in the URL, an IP address written as one
+number, several hosts in a PostgreSQL URI, or an option of the connection string
+that names another host. `http://` for Okta or Tableau gets the same answer.
+
+### Key files and AWS profiles
+
+Two more fields of a request choose a credential of the server, and both need the
+operator:
+
+- **Key and certificate files.** `private_key_path` of Snowflake and the options
+  `sslkey`, `sslcert`, `sslrootcert` and `sslcrl` of PostgreSQL work only for files
+  in the folder that `EVIDENTIA_COLLECTOR_KEY_DIR` names. It has to be the full path
+  of a folder that exists. A path in the request can be relative to it.
+- **AWS profiles.** `profile` works only for a name in
+  `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`, a list with commas. Without `profile`
+  in the request the server uses its own AWS credentials, as before.
+
+### Model names
+
+The routes that ask an AI model, `/api/explain` and `/api/risk/generate`, take a
+`model` in the request. It has to be a plain name, such as `gpt-4o` or
+`ollama/llama3.1:8b`. LiteLLM, which calls the providers, reads an address out of some
+names, and the key of the server would go there. For any other model the operator sets
+`EVIDENTIA_LLM_MODEL`, or `llm.model` in the `evidentia.yaml` of the server.
+
+### Redirects and links to the next page
+
+No collector or integration takes a credential to another host, port or scheme,
+whether the server answers with a redirect or with a link to the next page. A
+collection then fails, or its result is marked as incomplete. After a redirect, the
+error or the reason names the address that was refused, or says that the address has
+no single reading. This holds on the command line too. If your Tableau Server or
+gateway redirects to another name, use that name.
+Snowflake is the exception: its driver follows redirects by itself.
+
+### Moving from a version before v0.14.0
+
+Versions up to v0.13.3 sent the credential to whatever host the request named.
+[What was affected](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-host-in-a-request-v0140)
+has the list. The command line needs no change. For a server:
+
+1. Collect the hosts that your API calls and console users send. They are in the
+   fields `base_url`, `org_url`, `workspace_url`, `account`, `server_url`,
+   `connection_uri` and `url`.
+2. For each host that the table does not allow already, add an entry like the
+   example in its row.
+3. Requests that name a key file, an AWS profile or a model with an address in its
+   name need the settings above.
+4. Restart the server, and run each collection once.
+5. If people whom you would not give those credentials could use the API of an
+   affected version, replace the credentials.
+
 ## When a run is incomplete
 
 A collection can end normally and still have missed something. A permission was
@@ -941,8 +1073,9 @@ Choose **Inline content** (paste OCSF JSON — a single finding object or an arr
 parsed locally, no network) or **URL** (fetch from an `https://` endpoint). URL
 mode shows a **Block private IPs (SSRF guard)** checkbox that is **checked by
 default**; unchecking it pops a warning that the URL may resolve to a private /
-loopback / link-local / metadata address — only opt out for a trusted internal
-endpoint. Click **Ingest OCSF** to run.
+loopback / link-local / metadata address, so only opt out for a trusted internal
+endpoint. The server accepts the opt-out only for a host that its operator listed.
+Click **Ingest OCSF** to run.
 
 ### Convert tab
 
@@ -987,10 +1120,15 @@ engine, so the two paths produce identical findings.
 - **"Env var '…' is not set or is empty"** — the server has no credential for that
   provider. Export the named env var (CLI) or set it in the server environment
   (console) and re-run; confirm with the **Status** tab.
-- **An OCSF URL is refused / SSRF error** — the host resolved to a private /
+- **An OCSF URL is refused / SSRF error**: the host resolved to a private /
   loopback / link-local / metadata address and the default guard blocked it. Use a
-  public URL, or pass `--allow-private-ips` (CLI) / uncheck **Block private IPs**
-  (console) *only* for a trusted internal endpoint.
+  public URL, or pass `--allow-private-ips` (CLI) *only* for a trusted internal
+  endpoint. In the console, uncheck **Block private IPs**; the operator has to list
+  the host first, as below.
+- **"The ... integration must not connect to ..."**: the operator of the server has
+  not allowed that host. Add it to `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` and restart
+  the server. The message shows the entry. See
+  [Which hosts the server may contact](#which-hosts-the-server-may-contact).
 - **A finding shows `compliance_status: unknown`**: inspect its source limitations and diagnostics.
   Some collectors use this for an indeterminate sub-check. Storage retention observations always
   retain unknown compliance status because configuration alone does not assess object enforcement.

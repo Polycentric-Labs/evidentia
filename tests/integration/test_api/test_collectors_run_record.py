@@ -18,6 +18,7 @@ from typing import Any, ClassVar, Self
 import pytest
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.models.finding import SecurityFinding
+from evidentia_core.security.egress import ALLOWED_HOSTS_ENV
 from fastapi.testclient import TestClient
 from httpx import Response
 from snowflake_driver import ACCOUNT, USER, FakeSnowflake, install
@@ -59,6 +60,14 @@ ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
     "bitsight": ("evidentia_collectors.bitsight.BitSightCollector", {}),
     "securityscorecard": ("evidentia_collectors.securityscorecard.SecurityScorecardCollector", {}),
 }
+
+
+@pytest.fixture(autouse=True)
+def _hosts_of_the_operator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database has no default host, so the operator of this server lists the one above."""
+    databases = ("postgres", "mysql", "mssql", "oracle")
+    monkeypatch.setenv(ALLOWED_HOSTS_ENV, ",".join(f"{name}=db.example.com" for name in databases))
+
 
 # The body fields that set a limit, as ``(route, field, where the collector takes it)``.
 LIMITS = [

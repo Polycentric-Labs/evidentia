@@ -26,6 +26,7 @@ Enable the process-wide offline setting with the CLI root flag, for example `evi
 | LLM client | Dedicated sync and async local-server transport | Ollama or OpenAI-compatible protocols at a validated local/private HTTP(S) endpoint; redirects are refused and environment proxies are ignored |
 | Catalog loader | `check_url(url)` on any URL-based fetch | Loopback / RFC-1918 only (v0.4.0 loads only from bundled + user-dir catalogs; URL-based `catalog import` is a future feature that will already be guarded) |
 | LLM extensions | Offline request validation | Per-call routing and callback extensions are refused; LiteLLM provider dispatch, model discovery and shared client caches are bypassed |
+| ConMon alerts | `check_url(url)` before each webhook or mail | The hosts listed below |
 | Gap store | n/a | On-disk under `platformdirs.user_data_dir` — local filesystem only |
 | Web UI bind | CLI warning, then a 401 per request | `evidentia serve` binds to `127.0.0.1` by default. `--host 0.0.0.0` is permitted with a warning, and an API request from another machine needs the token |
 
@@ -120,6 +121,7 @@ Without such a proxy the console asks for the token itself. That is enough for o
 ```bash
 # As the account that runs Evidentia
 (umask 077 && openssl rand -base64 32 > ~/evidentia-token)
+export EVIDENTIA_TRUSTED_PROXIES=127.0.0.1
 evidentia --offline serve --no-browser --security-headers --auth-token-file ~/evidentia-token
 ```
 
@@ -155,6 +157,10 @@ server {
 ```
 
 Let only root read `evidentia-token.conf`. nginx reads it when it starts or reloads. The configuration was tested with nginx 1.28.3 and 1.31.11.
+
+`EVIDENTIA_TRUSTED_PROXIES` names the address from which nginx connects, here this machine. The rate limit then counts each person's address, which nginx sends in `X-Forwarded-For`, and not that of nginx. List a proxy on another machine by its IP address or network, never by a network from which people connect directly: whoever is on the list can claim any address.
+
+The server also refuses a request that changes something and comes from another site, so the rule in the `/api/` block is a second line of defense there and the only one for reads. If you use plain HTTP or another port than 443, write `proxy_set_header Host $http_host;`, because the server compares that header with the origin of the page.
 
 To Evidentia, everybody who comes through the proxy is one caller, `local-operator`, and that caller is an admin until you write a [policy file](wiki/3-concepts/rbac-and-multi-tenancy.md). A policy can give it a smaller role, but it cannot tell the people apart. With the login above, the access log of nginx names the user of each request.
 

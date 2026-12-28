@@ -1058,7 +1058,8 @@
       "what": "Secrets and keys",
       "modules": [],
       "environment": [
-        "EVIDENTIA_API_AUTH_TOKEN_FILE"
+        "EVIDENTIA_API_AUTH_TOKEN_FILE",
+        "EVIDENTIA_COLLECTOR_KEY_DIR"
       ],
       "options": [
         "collect snowflake --private-key-path",

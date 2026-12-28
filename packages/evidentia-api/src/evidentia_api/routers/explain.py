@@ -22,6 +22,7 @@ from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
+from evidentia_api._egress import MODEL_403, model_name
 from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
@@ -35,7 +36,7 @@ router = APIRouter()
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: "Write permission denied (``error: rbac_denied``).",
+            403: MODEL_403,
             404: ("Unknown ``framework`` or ``control_id`` (``error: not_found``)."),
             500: f"evidentia-ai import failure (``error: feature_unavailable``). {UNREADABLE_CONFIG_500}",
         }
@@ -49,10 +50,14 @@ def explain(
     refresh: bool = Query(False, description="Bypass the on-disk cache and re-generate."),
     model: str | None = Query(
         None,
-        description="LLM model override; falls back to EVIDENTIA_LLM_MODEL/config.",
+        description=(
+            "LLM model override, a plain name without an address, such as ``gpt-4o`` or "
+            "``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config."
+        ),
     ),
 ) -> EventSourceResponse:
     """Return a plain-English explanation of a control, streamed via SSE."""
+    model = model_name(model)
     # Defer heavy imports so /api/explain is fast to register even when
     # evidentia-ai is slow to import.
     try:

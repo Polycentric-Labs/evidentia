@@ -200,7 +200,9 @@ def _declare_bearer_security(app: FastAPI) -> None:
             "description": (
                 "Required on every /api route once the server is started with "
                 "--auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, "
-                "version and schema paths stay open. "
+                "version and schema paths stay open. A request that carries a credential, "
+                "changes something and comes from a page of another site gets a 403 "
+                "(error: cross_origin_refused). "
                 + (
                     "Enforced on this server."
                     if configured
@@ -249,6 +251,8 @@ def create_app(
         (http://127.0.0.1:5173) without a proxy.
     cors_origins
         Explicit allow-list override. Default: restrictive localhost-only.
+        A page on one of these origins may also change something with a
+        credential that a proxy or a login adds to its requests.
     security_headers
         True sends Content-Security-Policy, X-Frame-Options,
         X-Content-Type-Options, Referrer-Policy, Permissions-Policy and
@@ -276,24 +280,14 @@ def create_app(
         after authentication, read permission and bounded request validation.
         When omitted, the route reads EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE.
     trust_proxy_headers
-        v0.9.5 P1.6: when True, auto-wires uvicorn's
-        :class:`ProxyHeadersMiddleware` so ``X-Forwarded-For`` is
-        honored when determining the client IP. Use when Evidentia
-        sits behind a reverse proxy / ingress controller that
-        terminates TLS and forwards the client IP via the standard
-        ``X-Forwarded-*`` headers (NGINX, Traefik, Envoy, AWS ALB,
-        GCP HTTPS LB, Cloudflare). When None (default), reads the
-        ``EVIDENTIA_TRUST_PROXY_HEADERS`` env var (``"1"`` → on; any
-        other value → off). Default off MUST be honored when there
-        is no proxy in front, because honoring ``X-Forwarded-For``
-        in that scenario lets clients spoof their IP for rate-limit
-        bypass + audit-log evasion. Closes the v0.9.4 docstring
-        deferral noted in ``rate_limit.py``.
-
-        ``forwarded_allow_ips``: trusted as ``"*"`` when enabled;
-        operators wanting tighter control should configure their
-        proxy to strip + re-add ``X-Forwarded-For`` so the Evidentia
-        process only sees trusted values.
+        When True, a proxy in front of the server may name the address of
+        the caller with ``X-Forwarded-For``, for the rate limit and the
+        access log. Which proxies count is up to
+        ``EVIDENTIA_TRUSTED_PROXIES``, a list of addresses and networks;
+        without that list only a proxy on the same machine does. When None
+        (default), reads ``EVIDENTIA_TRUST_PROXY_HEADERS`` (``"1"`` is on,
+        any other value is off), and without that variable the list alone
+        turns it on. See :mod:`evidentia_api.proxies`.
     loopback_role
         What a caller on the same machine may do while there is neither an
         AuthProvider nor a policy file: ``"deny"``, ``"reader"``,
@@ -312,12 +306,17 @@ def create_app(
 
     response_headers = select_headers(security_headers)
 
-    if trust_proxy_headers is None:
-        trust_proxy_headers = os.environ.get("EVIDENTIA_TRUST_PROXY_HEADERS") == "1"
+    from evidentia_api.proxies import TrustedProxyMiddleware, resolve_proxies
+
+    proxies = resolve_proxies(trust_proxy_headers)
 
     from evidentia_api.roles import resolve_loopback_role
 
     resolved_loopback_role = resolve_loopback_role(loopback_role)
+
+    from evidentia_api._egress import check_settings
+
+    check_settings()
 
     # The policy is read once, here. Without one the caller's kind decides what it may do (see
     # evidentia_api.rbac_dependency); the permissive DEFAULT_POLICY of the CLI is never used.
@@ -406,6 +405,7 @@ def create_app(
             if dev_mode
             else ["http://127.0.0.1:8000", "http://localhost:8000"]
         )
+    app.state.cors_origins = tuple(cors_origins)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -443,33 +443,11 @@ def create_app(
     if response_headers:
         app.add_middleware(SecurityHeadersMiddleware, headers=response_headers)
 
-    # v0.9.5 P1.6: auto-wire uvicorn's ProxyHeadersMiddleware so
-    # rate-limit + audit-log identification use the real client IP
-    # when behind a reverse proxy. MUST be added AFTER the rate-
-    # limit middleware (Starlette runs middleware in reverse-add
-    # order, so this becomes the OUTER ring and runs FIRST on the
-    # request path - replacing scope["client"] with the forwarded
-    # IP before any downstream middleware reads it).
-    #
-    # Default off because honoring X-Forwarded-For without a proxy
-    # in front lets clients spoof their IP. Operators opt in via
-    # ``trust_proxy_headers=True`` (programmatic) or
-    # ``EVIDENTIA_TRUST_PROXY_HEADERS=1`` (env-var).
-    #
-    # Closes the v0.9.4 docstring deferral noted in
-    # ``rate_limit.py`` module docstring. Reference: uvicorn
-    # implementation honors X-Forwarded-For + X-Forwarded-Proto +
-    # X-Forwarded-Host. `forwarded_allow_ips="*"` trusts ANY
-    # upstream - operators wanting tighter control should
-    # configure their proxy to strip + re-add the headers so the
-    # Evidentia process only sees trusted values, or set the env
-    # var only in proxy-fronted deployments.
-    if trust_proxy_headers:
-        from uvicorn.middleware.proxy_headers import (
-            ProxyHeadersMiddleware,
-        )
-
-        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+    # Added after the rate limiter, because Starlette runs middleware in
+    # reverse-add order: this one is the outermost ring, so everything
+    # behind it sees the address that a trusted proxy named.
+    if proxies:
+        app.add_middleware(TrustedProxyMiddleware, networks=proxies)
 
     # Attach flags to app state so every router dep can consult them.
     # NOTE: app.state.auth_provider was set above (pre-FastAPI-init
@@ -477,7 +455,7 @@ def create_app(
     app.state.offline = offline
     app.state.dev_mode = dev_mode
     app.state.security_headers = bool(response_headers)
-    app.state.trust_proxy_headers = trust_proxy_headers
+    app.state.trust_proxy_headers = bool(proxies)
     app.state.rbac_policy = rbac_policy
     app.state.loopback_role = resolved_loopback_role
     from evidentia_api._release_cadence_authority import _record_policy

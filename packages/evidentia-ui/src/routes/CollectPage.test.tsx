@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   incidentDemoCases,
   incidentDemoResponse,
@@ -465,6 +465,42 @@ describe("CollectPage", () => {
 
     },
   );
+
+  it("shows which setting allows a host that the server refused", async () => {
+    const user = userEvent.setup();
+    const setting = "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS";
+    const message = `The vanta integration must not connect to vanta.example.com. The operator of this server allows a host with the environment variable ${setting}, for example ${setting}=vanta=vanta.example.com`;
+    healthMock.mockResolvedValue(healthValue(true));
+    vi.mocked(api.collectVanta).mockRejectedValue(
+      new ApiError(message, 403, {
+        detail: {
+          error: "not_allowed_by_operator",
+          field: "base_url",
+          setting,
+          example: "vanta=vanta.example.com",
+          message,
+        },
+      }),
+    );
+
+    renderWithClient(<CollectPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /run collector/i }),
+      ).toBeEnabled(),
+    );
+    const picker = screen.getByRole("radiogroup", { name: "Collector" });
+    await user.click(within(picker).getByRole("radio", { name: "Vanta" }));
+    await user.type(
+      screen.getByLabelText("Base URL"),
+      "https://vanta.example.com",
+    );
+    await user.click(screen.getByRole("button", { name: /run collector/i }));
+    await user.click(await screen.findByRole("button", { name: /^confirm/i }));
+
+    // The sentence of the server, not the JSON around it.
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
 
   it("defaults the OCSF block_private_ips guard ON", async () => {
     const user = userEvent.setup();

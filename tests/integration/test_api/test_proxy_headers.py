@@ -1,4 +1,4 @@
-"""TestClient coverage for ProxyHeadersMiddleware auto-wire (v0.9.5 P1.6).
+"""TestClient coverage for the switch that trusts proxy headers (v0.9.5 P1.6).
 
 Verifies the v0.9.5 P1.6 trust-proxy-headers feature:
 
@@ -9,11 +9,9 @@ Verifies the v0.9.5 P1.6 trust-proxy-headers feature:
 5. Programmatic value overrides env var.
 6. ``app.state.trust_proxy_headers`` reflects the resolved value.
 
-The functional behavior of uvicorn's ProxyHeadersMiddleware
-(replacing ``scope["client"]`` from ``X-Forwarded-For``) is
-upstream-tested by uvicorn itself; these tests verify the
-attachment + env-var resolution wiring, not the middleware's
-implementation.
+Which proxies count and what becomes of the address is tested in
+``test_trusted_proxies.py``; these tests verify the attachment +
+env-var resolution wiring.
 """
 
 from __future__ import annotations
@@ -64,15 +62,15 @@ class TestProxyHeadersWiring:
         assert resp.status_code == 200
 
     def test_middleware_attached_when_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Inspect the middleware stack: ProxyHeadersMiddleware is
+        """Inspect the middleware stack: TrustedProxyMiddleware is
         present when ``trust_proxy_headers=True``."""
         monkeypatch.delenv("EVIDENTIA_TRUST_PROXY_HEADERS", raising=False)
         app = create_app(trust_proxy_headers=True)
         middleware_classes = [m.cls.__name__ for m in app.user_middleware]
-        assert "ProxyHeadersMiddleware" in middleware_classes
+        assert "TrustedProxyMiddleware" in middleware_classes
 
     def test_middleware_absent_when_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("EVIDENTIA_TRUST_PROXY_HEADERS", raising=False)
         app = create_app(trust_proxy_headers=False)
         middleware_classes = [m.cls.__name__ for m in app.user_middleware]
-        assert "ProxyHeadersMiddleware" not in middleware_classes
+        assert "TrustedProxyMiddleware" not in middleware_classes

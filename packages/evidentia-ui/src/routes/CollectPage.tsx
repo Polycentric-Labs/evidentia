@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   api,
   ApiError,
+  extractApiErrorMessage,
   type CollectResponse,
   type EnterpriseRetentionCollectRequest,
   type EnterpriseRetentionDemoScenario,
@@ -95,7 +96,10 @@ const SEVERITY_BADGE_VARIANT: Record<
 /** Surface an ApiError payload (or any error) as readable, escaped text. */
 function apiErrorText(error: unknown): string {
   if (error instanceof ApiError && error.payload != null) {
-    return JSON.stringify(error.payload);
+    // A refusal says in a sentence what the operator has to set.
+    const refusal =
+      error.status === 403 ? extractApiErrorMessage(error.payload) : undefined;
+    return refusal ?? JSON.stringify(error.payload);
   }
   return String(error);
 }

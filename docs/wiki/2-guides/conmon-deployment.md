@@ -211,7 +211,10 @@ Secrets are passed via `--*-file` paths or env vars
 flag. Webhook URLs are validated at startup: `http://` (cleartext) and
 private-network destinations are rejected by default to close an SSRF /
 cloud-metadata-exfiltration vector — opt in with `--webhook-allow-plaintext` /
-`--webhook-allow-private-network` only for legitimate internal receivers.
+`--webhook-allow-private-network` only for legitimate internal receivers. The
+address is checked again for every alert, and a redirect is not followed, so give
+the final URL of the receiver. The daemon connects to it directly and ignores
+`http_proxy` and `https_proxy`.
 
 Inspect the dedup state at any time:
 

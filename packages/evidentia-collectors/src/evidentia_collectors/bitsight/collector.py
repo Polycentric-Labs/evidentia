@@ -59,6 +59,7 @@ from evidentia_core.plugins.collectors import (
     SaaSConnectionError,
     SaaSQueryError,
 )
+from evidentia_core.security.egress import foreign_origin
 
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.bitsight.mapping import (
@@ -286,9 +287,14 @@ class BitSightCollector(BaseSaaSCollector):
             # to the path-portion to keep the request scoped to our
             # configured base_url (defensive against host-spoofing
             # in a malformed response).
-            parsed = urlparse(raw_next)
+            try:
+                parsed = urlparse(raw_next)
+            except ValueError:
+                record.error("companies: the link to the next page cannot be read, so it was not followed")
+                return
             base_parsed = urlparse(self._base_url)
-            if parsed.netloc and parsed.netloc != base_parsed.netloc:
+            foreign = foreign_origin(raw_next, self._base_url) if parsed.scheme or parsed.netloc else None
+            if foreign is not None and foreign != "scheme":
                 # Defensive: don't follow cross-host pagination links.
                 # v0.7.11 P3 closure of v0.7.9 M-5: emit a structured
                 # warning so the silent break is observable in audit
@@ -313,7 +319,7 @@ class BitSightCollector(BaseSaaSCollector):
             # otherwise leak the Authorization: Basic header over
             # cleartext HTTP. Keep us on the same scheme as the
             # configured base_url.
-            if parsed.scheme and base_parsed.scheme and parsed.scheme != base_parsed.scheme:
+            if foreign == "scheme":
                 _log.warning(
                     action=EventAction.COLLECT_ABORTED,
                     outcome=EventOutcome.FAILURE,

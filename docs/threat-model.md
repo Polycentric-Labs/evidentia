@@ -2366,7 +2366,10 @@ produces docs + data-corpus entries, not code).
   cloud-metadata-service IAM-credential exfiltration vector
   (POST to 169.254.169.254). DNS resolution at config-construction
   time; DNS-rebinding caveat documented for adversarial-DNS
-  environments.
+  environments. Up to v0.13.3 the channel then followed redirects, also
+  to a private address and to plain HTTP, and resolved the name again
+  when it sent. Since v0.14.0 each delivery checks the address, connects
+  to the one that it checked without a proxy and follows no redirect.
 - **F-V93-S10 LOW** (CWE-770 resource allocation): closed via
   per-client-IP token-bucket rate-limit middleware on POST
   /api/ai-gov/register + /classify. Default 60/min + burst 10.
@@ -2517,6 +2520,11 @@ NEW EvidenceArtifact fields (`version`, `lineage_id`,
   bypass + audit-log evasion (CWE-345 source-validation
   weakness). Operators MUST only enable behind a proxy that
   strips + re-adds the headers.
+- **Up to v0.13.3 the switch trusted everybody**, so a caller could
+  write a new address into each request. The rate limit then never
+  applied, and the access log named the wrong address. Since v0.14.0
+  only the proxies in `EVIDENTIA_TRUSTED_PROXIES` count, or one on the
+  same machine if that list is empty.
 - When enabled, `ProxyHeadersMiddleware` runs as the OUTER
   ring (Starlette middleware reverse-add order), replacing
   `scope["client"]` BEFORE rate-limit + audit-log middleware
@@ -3376,9 +3384,21 @@ For a request to count as local, all of this has to be true:
 The `Host` rule stops a web page that points its own name at 127.0.0.1
 (DNS rebinding). The last rule stops a page that sends requests through
 the browser of somebody who runs Evidentia on the same machine.
-`EVIDENTIA_TRUST_PROXY_HEADERS=1` opens no gap here. It takes the client
-address from `X-Forwarded-For`, which a caller can forge, but a request
-with that header is never local.
+A proxy that the operator trusts opens no gap here. The server takes the
+address for the rate limit and the access log from its `X-Forwarded-For`,
+but these rules look at the peer of the connection, and a request with
+that header is never local.
+uvicorn has a setting of its own for this, `FORWARDED_ALLOW_IPS`, which
+trusts this machine by default. Do not set it to `*`: uvicorn would then
+believe every caller before the rate limit sees the address.
+
+A caller with a credential passes one more check if the request changes
+something. A proxy or a login adds the credential to whatever a signed-in
+browser sends, and a page of another site can make a browser send a
+request. So the server refuses a request that the browser marks as
+cross-site, and one whose `Origin` names another host than its `Host`
+header, unless the operator allows that origin with CORS. A program that
+is no browser sends neither header.
 
 A token file counts however the server was started. The startup code of
 the application reads it, and a server that runs this code, like
@@ -3476,10 +3496,11 @@ Three smaller limits:
 - The server speaks plain HTTP. Beyond the loopback interface, put a
   proxy with TLS in front of it, or the token travels in clear text.
 - A proxy that adds the token takes over the access control. Whoever
-  passes its login is `local-operator`, and a page on another site can
-  borrow that login through the person's browser. The
-  [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
-  refuses such requests.
+  passes its login is `local-operator`. A page on another site cannot
+  change anything through that login, because the server refuses the
+  request. It can still make the browser read, but not see the answer.
+  The [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
+  refuses that as well.
 
 ### The token in a browser
 
@@ -3711,9 +3732,82 @@ Routes that let the body name the env var holding a credential accept only a
 name matching `^[A-Z][A-Z0-9_]{0,63}$` that starts with the integration's own
 prefix (`TABLEAU_`, `POWERBI_`, `GOOGLE_WORKSPACE_`, `VANTA_`,
 `EVIDENTIA_POSTGRES_` and so on). A body can no longer point a route at an
-unrelated variable and have its value sent to a host the same body chose. The
-residual, an integration's own credential sent to a caller-supplied host by a
-writer, is listed for an operator allowlist in the v0.13.1 plan.
+unrelated variable and have its value sent to a host the same body chose. One
+gap stayed open: an integration's own credential still went to a host that the
+caller supplied, and the `read` role was enough for that. v0.14.0 closes it, see
+[The host in a request](#the-host-in-a-request-v0140).
+
+### The host in a request (v0.14.0)
+
+**What was wrong.** A REST request can name the system to collect from, and the
+server signs in there with its own credential. Up to v0.13.3 nothing limited
+that host to the integration. A caller with the `read` role could name a host
+of its own and obtain the server's API token for that integration. On a server
+without a token and a policy file, every caller had that role. Before v0.13.0
+these routes asked for no role at all. The guard for private addresses did not
+help, because the host of such a caller is a public one, and the same request
+could switch the guard off.
+
+| Versions | Field of the request | What went to the host |
+|---|---|---|
+| v0.7.7 to v0.13.3 | Okta `org_url` | The API token |
+| v0.7.7 to v0.13.3 | `connection_uri` of PostgreSQL, MySQL, SQL Server and Oracle | A login with the password of the server |
+| v0.7.8 to v0.13.3 | Databricks `workspace_url` | The token, or the login that the SDK finds |
+| v0.7.8 to v0.13.3 | Tableau `server_url` | The access token. Since v0.13.0 this route needs the `write` role; before that it asked for none |
+| v0.7.9 to v0.13.3 | Vanta, Drata, BitSight and SecurityScorecard `base_url` | The API token |
+| v0.10.10 to v0.13.3 | GitHub `base_url` | The API token |
+| v0.13.0 to v0.13.3 | Google Workspace `base_url` | The access token |
+| v0.4.0-alpha.1 to v0.13.3 | `model` of `POST /api/explain/...` and `POST /api/risk/generate` | The key for Hugging Face, if the server has one |
+
+Before v0.13.0 a request could also name the environment variable that holds
+the credential, so the value of any variable could go to that host.
+Snowflake takes an account name and connects below Snowflake's own domain, but
+from v0.7.8 on a request could name any key file that the server can read.
+
+The last row is less plain than the others. LiteLLM, which calls the providers
+of the models, takes a URL in the name of a Hugging Face model for the address
+of the service. It looks the model up first, but the same name could lead that
+lookup to a file that anybody can publish on huggingface.co. Some other names
+with a URL made the server connect to that address without a key. Since v0.13.0
+both routes ask for the `write` role. Before that they asked for no role.
+
+**What the server does now.** The operator decides, in the environment of the
+server, and no request can change it:
+
+- Each integration has a list of hosts: the documented ones of the vendor, and
+  the entries of `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. A database, Tableau
+  Server and GitHub Enterprise have no default. The check comes before the
+  server looks for the credential.
+- The server connects to the address that it checked, rebuilt from its parts.
+  An address that two programs could read differently is refused.
+- A request can lift the guard for private addresses only for a host with an
+  entry of the operator.
+- A key file has to be in `EVIDENTIA_COLLECTOR_KEY_DIR`, and an AWS profile in
+  `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`.
+- A request can choose a model only by a plain name. The operator sets any
+  other one with `EVIDENTIA_LLM_MODEL` or in the configuration file, which
+  only an `admin` can change through the API.
+- No client takes a credential to another origin after a redirect or for the
+  next page, except the Snowflake driver (see below). One function decides that
+  for all others.
+
+The collector routes stay at `read`. With the host fixed by the operator, a
+reader can start a collection and see its findings, but not choose where the
+credential goes. That still spends the credential and the rate limit of the
+vendor.
+
+**What remains.** An entry with `*.` trusts every name below that domain, so
+use it only for a domain where strangers cannot get a name. A default such as
+`*.okta.com` covers the tenants of other customers too, and a caller can still
+name one of those. The token then goes to the vendor, not to that customer. For
+Okta this holds because the server refuses a path below a default host: a flow of
+Okta Workflows has an address with a path, and it can read the headers of a
+request. The Snowflake driver follows redirects by itself and has no
+documented way to check them. On the command line nothing is limited, because
+the person who types the host also owns the credential.
+
+[The guide](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact)
+has the defaults, one example per integration and the steps for an upgrade.
 
 ### Configuration (decision D10)
 

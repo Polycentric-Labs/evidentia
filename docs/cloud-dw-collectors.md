@@ -110,6 +110,12 @@ curl -X POST http://localhost:8000/api/collectors/databricks/collect \
 The response is a JSON array of `SecurityFinding` objects, identical
 to other Evidentia collectors.
 
+The server accepts the workspace hosts that Databricks documents, such as
+`*.cloud.databricks.com` and `*.azuredatabricks.net`. For a custom workspace
+URL the operator adds an entry like `databricks=data.example.com` to
+`EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
+
 ### Programmatic use
 
 ```python
@@ -315,9 +321,13 @@ curl -X POST http://localhost:8000/api/collectors/snowflake/collect \
     }'
 ```
 
-The password VALUE never flows through the request body — only the
+The password VALUE never flows through the request body, only the
 env-var name. The API server reads the password server-side from the
 named env var.
+
+For key-pair auth, the operator puts the key file into a folder and names it
+with `EVIDENTIA_COLLECTOR_KEY_DIR`. A request can then name a file in that
+folder with `private_key_path`, and no other file of the server.
 
 ### Programmatic use
 

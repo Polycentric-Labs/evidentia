@@ -70,6 +70,14 @@ Key                          Meaning (typical status)
 ``authentication_required``  No accepted credential, and the caller is
                              not a local one (401, middleware)
 ``rbac_denied``              RBAC deny (403, middleware or dependency)
+``cross_origin_refused``     A page of another site sent a request that
+                             changes something with a credential that a
+                             proxy or a login adds (403)
+``not_allowed_by_operator``  The request names a host, a key file, an AWS
+                             profile or a model that the operator of the
+                             server has not allowed (403); context: ``field``,
+                             ``setting`` (the environment variable that
+                             allows it), ``example``
 ``payload_too_large``        Body or serialised document over the
                              route's documented size cap (413);
                              context: ``limit_bytes``
@@ -179,6 +187,20 @@ def authentication_required(*, provider: str | None = None, reason: str | None =
     if provider is not None:
         body |= {"reason": reason, "provider": provider}
     return body
+
+
+def cross_origin_refused() -> dict[str, Any]:
+    """Build the body of the 403 for a page of another site that uses somebody's credential."""
+    return {
+        "detail": {
+            "error": "cross_origin_refused",
+            "message": (
+                "This request comes from a page of another site and would change something, so the server refused "
+                "it. A proxy in front of the server has to pass on the Host header of the browser, with its port. "
+                "A program that is no browser should send neither an Origin nor a Sec-Fetch-Site header."
+            ),
+        }
+    }
 
 
 def api_error(

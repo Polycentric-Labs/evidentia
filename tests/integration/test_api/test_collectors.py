@@ -467,11 +467,15 @@ class TestOcsfCollectEndpoint:
         message = r.json()["detail"]["message"].lower()
         assert "private" in message or "loopback" in message or "link-local" in message
 
-    def test_url_mode_allowed_only_with_block_private_ips_false(self, api_client: TestClient) -> None:
-        """With the explicit opt-out the guard is SKIPPED, so the request
-        proceeds to the actual fetch — which fails on connection refusal
-        (no listener on 127.0.0.1:1). The KEY assertion: the error is NOT
-        the SSRF policy refusal, proving the guard was bypassed."""
+    def test_url_mode_allowed_only_with_block_private_ips_false(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the explicit opt-out, for a host that the operator listed,
+        the guard is SKIPPED, so the request proceeds to the actual fetch,
+        which fails on connection refusal (no listener on 127.0.0.1:1).
+        The KEY assertion: the error is NOT the SSRF policy refusal,
+        proving the guard was bypassed."""
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "ocsf=127.0.0.1:1")
         r = api_client.post(
             "/api/collectors/ocsf/collect",
             json={
