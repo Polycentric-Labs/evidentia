@@ -407,6 +407,10 @@ URL = "https://github.com/x/one/releases/download"
         ("npx -p one two\nnpx --package=three four", {("one", "latest"), ("three", "latest")}),
         ("npm exec --package @x/one --package two -- three", {("@x/one", "latest"), ("two", "latest")}),
         ("npx -y -- one two", {("one", "latest")}),
+        # npx downloads nothing with this option, so it runs the version of the lock file
+        ("npx --no-install one two\nnpm exec --no -- three", set()),
+        ("npx one --no-install\nnpx --no-installer two", {("one", "latest"), ("two", "latest")}),
+        ("npx --no-install one && npx two", {("two", "latest")}),
         (
             "uv tool install --with one two\npipx install --preinstall three four",
             {("one", "latest"), ("two", "latest"), ("three", "latest"), ("four", "latest")},

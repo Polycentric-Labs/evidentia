@@ -40,7 +40,8 @@ What counts as a limit:
   GitHub release download (``latest`` when it names none), a version in an install
   command of pip, pipx, uv, npm, npx or go, and ``name==1.2`` anywhere. A tool that
   pip, pipx, uv, npm or npx takes without a version, with only a floor or by a tag
-  such as ``next`` counts as ``latest``.
+  such as ``next`` counts as ``latest``. ``npx --no-install`` counts for nothing: it
+  runs only what ``npm ci`` installed from the lock file.
 - In the Python files of ``scripts/``: a download or an install command that one
   string holds together with the version.
 - A container image pinned by digest, and in a Dockerfile also a base image with a
@@ -419,6 +420,9 @@ def _packages(line: str) -> Iterator[str]:
         others: list[str] = []
         first_is_a_package = not (uv_run or injects)
         for option, word in pairwise(["", *re.findall(_WORD, arguments)]):
+            if runs_a_tool and command.startswith("np") and word in ("--no", "--no-install"):
+                named, others = [], []  # npm downloads nothing then, so `npm ci` chose the version
+                break
             if word.startswith("-") or takes_a_value.fullmatch(option):
                 continue
             if option in ("--with", "-w"):
