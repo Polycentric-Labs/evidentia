@@ -70,7 +70,10 @@ OIDC identity. `--sign-with-sigstore` finds the identity of GitHub
 Actions, Google Cloud, GitLab CI, Buildkite and CircleCI by itself. On
 another platform, for example in a cluster on AWS or Azure, request a
 token with the audience `sigstore` and pass it in `SIGSTORE_ID_TOKEN`.
-A complete workflow for GitHub Actions:
+
+In GitHub Actions, the
+[gap analysis action](#end-to-end-sign-with-the-gap-analysis-action) can
+do it for you. A complete workflow without it:
 
 ```yaml
 # .github/workflows/compliance.yml
@@ -160,6 +163,45 @@ The hidden question would end up in the variable, in front of the token.
 The `grep` part of the command removes it. If a browser does open but you
 cannot use it, for example a text browser in the terminal, write
 `get-identity-token --oauth-force-oob` to get the link.
+
+---
+
+## End-to-end: sign with the gap analysis action
+
+In GitHub Actions the
+[gap analysis action](../.github/actions/gap-analysis/README.md) writes the AR
+and signs it when you set two inputs. It works from v0.14.0 on.
+
+```yaml
+- uses: polycentric-labs/evidentia/.github/actions/gap-analysis@v0.14.0
+  with:
+    inventory: my-controls.yaml
+    frameworks: nist-800-53-rev5-moderate,soc2-tsc
+    github-token: ${{ secrets.GITHUB_TOKEN }}
+    emit-oscal-ar: 'true'
+    emit-sigstore-bundle: 'true'
+```
+
+The workflow needs these permissions:
+
+```yaml
+permissions:
+  contents: read        # check out the repository
+  pull-requests: write  # comment on a pull request
+  id-token: write       # the identity that Sigstore signs with
+```
+
+The files are in the workspace and in the artifact of the run:
+
+```
+.evidentia-out/
+├── gap-report.json
+├── oscal-ar.json
+└── oscal-ar.sigstore.json     ← the bundle (cert + signature + Rekor proof)
+```
+
+`evidentia oscal verify` looks for the bundle at `oscal-ar.json.sigstore.json`.
+Pass `--sigstore-bundle oscal-ar.sigstore.json`, or it finds no signature.
 
 ---
 

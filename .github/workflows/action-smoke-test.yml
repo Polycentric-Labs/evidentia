@@ -1,20 +1,23 @@
-# Composite action smoke test (v0.7.3 P0 S2).
+# Composite action smoke test.
 #
-# Runs the consumer-facing `./.github/actions/gap-analysis` composite
-# action against the bundled Meridian fintech v2 sample inventory on
-# every PR that touches the action surface or the underlying CLI.
-# Catches the kind of action.yml ↔ CLI drift surfaced as the
-# `--bundle` vs `--sigstore-bundle` mismatch in v0.7.0 Step 4 — a
-# CLI-flag rename that broke the action only after release because no
-# integration test exercised the action against the same-PR CLI source.
+# Runs `./.github/actions/gap-analysis` the way an outside team does: on a
+# runner where nothing of Evidentia is installed. Never add a step that
+# installs the working copy. That hides what the action itself installs, and
+# up to v0.13.3 it was the wrong package.
 #
-# Why use the local PR source instead of the latest PyPI release:
-# the historical drift bug was a PR that updated the CLI flag in the
-# SAME commit batch as the action.yml. PyPI hadn't published yet; the
-# action.yml change tested-green against the latest PyPI release; it
-# failed only after evidentia-core was published with the flag rename.
-# Pre-installing evidentia-core from the PR's local source forces the
-# smoke test to validate the action against the same-PR CLI.
+# The job uses the action twice, because each way finds other faults:
+#   - With wheels of this pull request. A pull request can change a CLI flag
+#     and the action together, and the release on PyPI does not know the flag.
+#   - With the default version from PyPI, which is what a team gets. Between
+#     a version bump and its publication, that is the release before.
+#
+# A step of a job cannot be expected to fail. So the last step runs the life
+# of a whole repository with the same wheels: a first push, a second push, a
+# pull request that makes compliance worse, one that improves it, and one
+# without any baseline.
+#
+# Nothing is signed here, because that needs `id-token: write`. release.yml
+# signs with Sigstore on a tag push.
 
 name: Composite action smoke test
 
@@ -26,10 +29,15 @@ on:
       - 'packages/evidentia/**'
       - 'packages/evidentia-core/**'
       - 'packages/evidentia-ai/**'
+      - 'packages/evidentia-collectors/**'
+      - 'packages/evidentia-eval/**'
+      - 'packages/evidentia-integrations/**'
+      - 'examples/meridian-fintech/**'
       - 'examples/meridian-fintech-v2/**'
+      - 'tests/unit/test_gap_analysis_action/**'
   workflow_dispatch:
 
-# JUSTIFIED: composite-action smoke test posts PR comments with the smoke results
+# JUSTIFIED: the action under test comments on the pull request (pull-requests: write)
 permissions:
   contents: read
   pull-requests: write  # composite action posts a sticky PR comment
@@ -51,86 +59,85 @@ jobs:
           version: "0.13.17"
           python-version: '3.12'
 
-      - name: Sync workspace + install evidentia-core editable from PR
-        # The composite action below runs `python -m pip install
-        # "evidentia-core>=0.7,<0.8"` as one of its steps. By
-        # pre-installing the PR's evidentia-core in editable mode and
-        # putting the uv venv's Python first on PATH, the composite
-        # action's pip install becomes a no-op (pip reports
-        # "Requirement already satisfied" because the editable install
-        # already meets the version range), preserving the PR's CLI
-        # source as the one actually exercised.
+      - name: Build the wheels of this pull request
+        # The package with the command, and the ones that it needs.
         run: |
-          uv sync --locked --all-packages
-          # Editable install of the local source; --no-deps because
-          # uv sync already locked + installed every dep from uv.lock.
-          # No PyPI fetch happens here, so OpenSSF Scorecard's
-          # Pinned-Dependencies signal is satisfied.
-          #
-          # NOTE (v0.7.6): switched from `python -m pip install` to
-          # `uv pip install`. The uv-managed venv does not include the
-          # `pip` module by default (uv has its own resolver), so the
-          # original `python -m pip install` errored with
-          # "No module named pip" on every run. `uv pip install`
-          # provides the same surface against the active venv without
-          # needing a separate `python -m ensurepip` bootstrap.
-          uv pip install -e packages/evidentia-core --no-deps
-          .venv/bin/evidentia version
-          # Make the uv venv the default Python for downstream steps,
-          # so the composite action's `python -m pip install` and
-          # `evidentia` invocations resolve to our editable install.
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          for package in evidentia evidentia-core evidentia-ai evidentia-collectors evidentia-eval evidentia-integrations; do
+            uv build --wheel --package "$package" --out-dir "$RUNNER_TEMP/wheels"
+          done
 
       - name: Run gap-analysis composite action against Meridian
+        id: wheels
         uses: ./.github/actions/gap-analysis
         with:
           inventory: examples/meridian-fintech-v2/my-controls.yaml
           frameworks: nist-800-53-rev5-moderate,soc2-tsc
+          wheel-dir: ${{ runner.temp }}/wheels
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # Smoke test runs in reporting-only mode — Meridian is a
-          # demo scenario, not a real compliance program, so a
-          # regression here does not need to fail the PR. The smoke
-          # test succeeds when the action.yml runs end-to-end without
-          # error, regardless of what the gap report says.
+          # evidentia.yml judges the sample. This job is about the action, and
+          # it still fails when the tool or a step of the action fails.
           fail-on-regression: 'false'
           emit-oscal-ar: 'true'
-          # Sigstore is intentionally OFF — Sigstore needs the runner
-          # to have id-token: write and a working OIDC binding, which
-          # is brittle to test in PR contexts. SLSA build provenance and
-          # Sigstore are exercised by release.yml on tag push (covered
-          # separately by S3).
-          emit-sigstore-bundle: 'false'
+
+      - name: Run it as an outside team does, with the release from PyPI
+        id: published
+        uses: ./.github/actions/gap-analysis
+        with:
+          # An older release refuses a field that it does not know, so this is
+          # the small sample, which hardly ever changes.
+          inventory: examples/meridian-fintech/my-controls.yaml
+          frameworks: nist-800-53-rev5-moderate
+          # GitHub refuses this token, as it refuses to let the read-only token
+          # of a fork comment. The action must go on, with a warning.
+          github-token: not-a-token
+          fail-on-regression: 'false'
+          output-dir: .evidentia-published
+
+      - name: Download the uploaded reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ steps.wheels.outputs.artifact-name }}
+          path: ${{ runner.temp }}/artifact
 
       - name: Verify expected outputs landed
-        # Strong-form drift detection: not just "did the action run"
-        # but "did each documented output exist + parse?". Catches
-        # silent regressions where the action runs to completion but
-        # produces malformed or missing artifacts.
+        # An output that names a missing file is a fault too, so this starts
+        # from the outputs and not from the names of the files.
+        env:
+          WHEELS: ${{ toJSON(steps.wheels.outputs) }}
+          PUBLISHED: ${{ toJSON(steps.published.outputs) }}
         run: |
-          set -e
-          OUT="${{ github.workspace }}/.evidentia-out"
-          ls -la "$OUT"
-
-          # gap-report.json — required output
-          test -f "$OUT/gap-report.json" \
-            || (echo "FAIL: gap-report.json missing" && exit 1)
-          .venv/bin/python -c "
+          python3 - <<'EOF'
           import json
-          report = json.load(open('$OUT/gap-report.json'))
-          assert 'gaps' in report, 'gap-report.json missing gaps key'
-          print(f\"OK: gap-report.json — {len(report['gaps'])} gaps\")
-          "
+          import os
+          import shutil
+          from pathlib import Path
 
-          # oscal-ar.json — emit-oscal-ar=true was requested
-          test -f "$OUT/oscal-ar.json" \
-            || (echo "FAIL: oscal-ar.json missing despite emit-oscal-ar=true" && exit 1)
-          .venv/bin/python -c "
-          import json
-          ar = json.load(open('$OUT/oscal-ar.json'))
-          assert 'assessment-results' in ar, 'oscal-ar.json not OSCAL AR'
-          print('OK: oscal-ar.json — valid OSCAL AR root')
-          "
+          assert shutil.which("evidentia") is None, "a step before the action has installed the command"
+          # Only a pull request has a base branch to compare with.
+          compared = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+          holds = {"gap-report-path": "gaps"}
+          if compared:
+              holds |= {"baseline-path": "gaps", "diff-json-path": "summary", "diff-markdown-path": "gap diff"}
 
-          echo ''
-          echo 'Smoke test PASSED.'
+          for use, more in (("WHEELS", {"oscal-ar-path": "assessment-results"}), ("PUBLISHED", {})):
+              outputs = json.loads(os.environ[use])
+              print(use, json.dumps(outputs, indent=2))
+              paths = {name: Path(value) for name, value in outputs.items() if name.endswith("-path") and value}
+              expected = holds | more
+              assert set(paths) == set(expected), f"{use} names {sorted(paths)}"
+              for name, text in expected.items():
+                  assert text in paths[name].read_text(encoding="utf-8"), f"{name} has no {text}"
+              assert (outputs["result"] == "not-compared") != compared, outputs["result"]
+              if use == "WHEELS":
+                  uploaded = {file.name for file in Path(os.environ["RUNNER_TEMP"], "artifact").iterdir()}
+                  assert uploaded == {path.name for path in paths.values()}, uploaded
+          print("Both uses of the action wrote what their outputs say.")
+          EOF
+
+      - name: Run the life of a repository, with pull requests that must fail
+        # Only the dev group, so this environment has no Evidentia package.
+        env:
+          EVIDENTIA_ACTION_WHEELS: ${{ runner.temp }}/wheels
+        run: >-
+          uv run --locked --only-group dev
+          python -m pytest tests/unit/test_gap_analysis_action/test_scenarios.py -q

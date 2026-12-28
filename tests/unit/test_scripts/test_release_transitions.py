@@ -48,6 +48,7 @@ NPM_LOCK = "packages/evidentia-ui/package-lock.json"
 
 # With the pyproject.toml of every package, all that a candidate moves.
 FILES_OF_THE_BUILD = {
+    ".github/actions/gap-analysis/action.yml",
     "CHANGELOG.md",
     "docs/wiki/6-project/changelog.md",
     "packages/evidentia-ui/openapi.json",

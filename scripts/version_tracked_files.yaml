@@ -560,3 +560,13 @@ anchors:
     desc: >-
       The `# → Evidentia vX.Y.Z / Python 3.12.x` post-offline-install verify
       line. Single in-family literal. LIVE expected-output.
+
+  # ── The gap analysis action ───────────────────────────────────────────
+  - path: ".github/actions/gap-analysis/action.yml"
+    line_contains: "EVIDENTIA_RELEASE: "
+    follows: current_build
+    desc: >-
+      The release that the gap analysis action installs by default, which is the
+      one that its own files belong to. It follows the build and not the newest
+      final release, because the action at the tag of a candidate has to install
+      that candidate. Single in-family literal on the line.

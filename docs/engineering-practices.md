@@ -158,7 +158,7 @@ Evidentia's releases are designed to be independently verifiable end to end:
   `version-limits-watch.yml` fail until someone has looked. Then either the limit
   goes, together with its entry, or the entry says why it stays and gets a new date.
 - **What that register leaves out.** Actions pinned by commit: Dependabot moves the
-  ones in the workflows, but it does not look into `.github/actions/gap-analysis`.
+  ones in the workflows and in `.github/actions/`.
   Lock files, and the caret ranges in `package.json`. Files copied into the
   repository, such as the terminal player of the UI. The Python versions of the CI
   jobs, and the dev container. An image that a workflow names without a digest, or a

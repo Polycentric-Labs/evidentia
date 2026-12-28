@@ -114,8 +114,7 @@ In scope:
 - Distribution surface (PyPI packages `evidentia`, `evidentia-core`,
   `evidentia-collectors`, `evidentia-ai`, `evidentia-api`,
   `evidentia-integrations`, `evidentia-mcp`, `evidentia-eval`).
-- The composite GitHub Action
-  (`.github/actions/gap-analysis/action.yml`).
+- The composite GitHub Action (`.github/actions/gap-analysis/`).
 - The bundled framework catalogs and crosswalk mappings
   (`packages/evidentia-core/src/evidentia_core/catalogs/data/`)
   insofar as a maliciously-crafted catalog could cause harm at

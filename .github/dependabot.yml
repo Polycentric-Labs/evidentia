@@ -244,10 +244,16 @@ updates:
           - "minor"
 
   # ---------------------------------------------------------------------
-  # GitHub Actions (workflow files in .github/workflows/)
+  # GitHub Actions (the workflows, and the actions that we offer to others)
   # ---------------------------------------------------------------------
+  # "/" stands for .github/workflows/. Dependabot does not search for other
+  # actions, so without their folder here the pins in them stay where they are:
+  # those of gap-analysis had fallen two or three majors behind. Only
+  # `directories` takes a wildcard, `directory` does not.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
       day: "monday"

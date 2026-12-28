@@ -309,7 +309,8 @@ def test_real_manifest_keeps_readers_on_the_latest_final_release(check: Any, bum
         "packages/evidentia-ui/package-lock.json",
         "packages/evidentia-ui/openapi.json",
     }
-    assert {e["follows"] for e in manifest["anchors"]} == {"latest_final"}
+    follows_build = [e["path"] for e in manifest["anchors"] if e["follows"] != "latest_final"]
+    assert follows_build == [".github/actions/gap-analysis/action.yml"]
 
 
 @pytest.mark.parametrize(

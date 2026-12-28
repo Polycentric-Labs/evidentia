@@ -44,22 +44,6 @@ entries:
     checked_by: Maintainer
     review_by: 2027-02-15
 
-  - id: gap-analysis-default
-    limits:
-      evidentia-core: "<0.8"
-    where: [.github/actions/gap-analysis/action.yml]
-    why: >-
-      The composite action installs evidentia-core in the range that its input
-      evidentia-version names. The default, >=0.7,<0.8, has not changed since
-      2026-04-24, so a workflow that does not set the input gets 0.7.16.
-    ends: >-
-      The default follows the current release, here and in the README of the
-      action. The same change has to install the package evidentia, because the
-      action calls the evidentia command and evidentia-core does not contain it.
-      It does not have to wait for the date.
-    checked_by: Maintainer
-    review_by: 2027-02-17
-
   - id: uv
     limits:
       uv: "0.13.17"

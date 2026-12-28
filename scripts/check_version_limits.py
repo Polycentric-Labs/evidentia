@@ -56,8 +56,7 @@ releases are exempt: the run decides which one it takes.
 
 Left out:
 
-- actions pinned by commit. Dependabot moves the ones in the workflows, but it does
-  not look into ``.github/actions/gap-analysis``;
+- actions pinned by commit, because Dependabot moves them;
 - lock files, and the caret ranges in package.json;
 - files copied into the repository, such as the terminal player of the UI;
 - the Python versions of the CI jobs;
