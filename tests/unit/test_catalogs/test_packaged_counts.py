@@ -32,7 +32,7 @@ def _refuse(path: Path) -> object:
 
 def _rows() -> dict[str, tuple[str, str]]:
     """The columns Controls and Loaded of the Tier A catalogs."""
-    result = CliRunner().invoke(app, ["catalog", "list", "--tier", "A"])
+    result = CliRunner(env={"COLUMNS": "200"}).invoke(app, ["catalog", "list", "--tier", "A"])
     assert result.exit_code == 0, result.output
     cells = [[cell.strip() for cell in line.split("│")] for line in result.stdout.splitlines()]
     return {row[1]: (row[5], row[8]) for row in cells if len(row) == 10 and row[1]}

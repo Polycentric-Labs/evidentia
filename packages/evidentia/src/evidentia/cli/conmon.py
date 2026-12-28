@@ -1577,11 +1577,13 @@ def conmon_dedup_list(
         return
 
     table = Table(title=f"Alert dedup state — {printable(alert_dedup_file)}")
-    table.add_column("Slug", style="cyan")
-    table.add_column("State", style="yellow")
-    table.add_column("Channel")
-    table.add_column("Last dispatched (UTC)")
-    table.add_column("Suppression remaining", justify="right")
+    # In a narrow terminal every value stays complete, on two lines if necessary. A name that is cut off
+    # does not say which cadence it is.
+    table.add_column("Slug", style="cyan", no_wrap=True)
+    table.add_column("State", style="yellow", overflow="fold")
+    table.add_column("Channel", overflow="fold")
+    table.add_column("Sent (UTC)", overflow="fold", min_width=10)
+    table.add_column("Time left", justify="right", overflow="fold", max_width=7)
 
     for entry in entries:
         remaining_seconds = (entry.last_dispatched + window - now).total_seconds()
@@ -1594,7 +1596,7 @@ def conmon_dedup_list(
             else:
                 remaining_label = f"{remaining_minutes:.1f}m"
         channel = "all" if entry.channel is None else printable(entry.channel)
-        dispatched = entry.last_dispatched.isoformat()
+        dispatched = entry.last_dispatched.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
         table.add_row(printable(entry.slug), printable(entry.state), channel, dispatched, remaining_label)
 
     console.print(table)

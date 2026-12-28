@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -375,7 +376,7 @@ class TestConmonCheck:
             ],
         )
         assert result.exit_code == 1
-        assert "must be a YAML mapping" in result.output
+        assert "must be a YAML mapping" in words(result.output)
 
     def test_human_output_renders_overdue_table(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -1069,37 +1070,30 @@ class TestConmonDedupList:
         ]
 
     def test_lists_entries_table_output(self, runner: CliRunner, tmp_path: Path) -> None:
+        """A terminal of 80 columns shows every value in full. It used to cut off the name and the time."""
         import json as _json
 
         dedup_file = tmp_path / "dedup.json"
         dedup_file.write_text(
             _json.dumps(
                 {
-                    "nist-800-53-rev5-ca7|overdue": "2026-05-17T12:00:00+00:00",
-                    "fedramp-conmon-poam|due_soon": "2026-05-17T13:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|webhook": "2026-05-17T12:00:00+00:00",
+                    "nydfs-500-annual-certification|due_soon": "2026-05-17T15:30:00+02:00",
                 }
             )
         )
 
         result = runner.invoke(
             app,
-            [
-                "conmon",
-                "dedup-list",
-                "--alert-dedup-file",
-                str(dedup_file),
-            ],
+            ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file)],
+            env={"COLUMNS": "80"},
         )
         assert result.exit_code == 0
-        # Use _normalize since rich truncates long slugs in narrow
-        # terminals on CI runners (same fragility class as v0.9.3
-        # TestConmonWatchAlertingFlags). Check for a shorter
-        # substring that won't be truncated.
-        out = _normalize(result.output)
-        assert "nist-800-53-rev5-c" in out  # may truncate trailing "a7"
-        assert "fedramp-conmon-poam" in out
-        assert "overdue" in out
-        assert "due_soon" in out
+        shown = words(result.output)
+        for value in ("nist-800-53-rev5-ca7 overdue webhook 2026-05-17", "nydfs-500-annual-certification due_soon all"):
+            assert value in shown
+        assert "12:00:00" in shown
+        assert "13:30:00" in shown, "the column says UTC"
 
     def test_slug_filter(self, runner: CliRunner, tmp_path: Path) -> None:
         import json as _json

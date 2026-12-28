@@ -1312,10 +1312,11 @@ The entries below have the details and the steps.
   file now has the mode and the group of the one that it replaces.
 - **An alert that failed on one channel is sent again.** `conmon watch` remembered an alert by
   cadence and state, so a mail that went out kept a failed webhook quiet for the whole window. Each
-  channel is remembered on its own now, and `conmon dedup-list` and `GET /api/conmon/dedup-list`
-  show it in `channel`. An entry of an earlier version counts for every channel until its window
-  ends. The API also says how many entries it left out, in `unreadable_records`, and whether the
-  file could be read, in `file_unreadable`. A damaged file no longer stops the alerts.
+  channel is remembered on its own now, and `conmon dedup-list` and `GET /api/conmon/dedup-list` show
+  it in `channel`. The table of the command is also readable in a narrow terminal. An entry of an
+  earlier version counts for every channel until its window ends. The API also says how many entries
+  it left out, in `unreadable_records`, and whether the file could be read, in `file_unreadable`. A
+  damaged file no longer stops the alerts.
 - **`evidence history` does not take an old version for the current one without a word.** If the
   newest file is damaged, the command and the API say that a version is missing. If no version can
   be read, the command says so and no longer "No versions found".

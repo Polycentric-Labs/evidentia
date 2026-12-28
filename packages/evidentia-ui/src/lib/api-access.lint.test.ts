@@ -6,10 +6,14 @@ import { beforeAll, describe, expect, it } from "vitest";
  * The console token is added in `src/lib/http.ts` and nowhere else, so the lint
  * configuration has to refuse every other way to send a request.
  */
+const PAGE = "src/routes/ExamplePage.tsx";
+
 let eslint: ESLint;
-beforeAll(() => {
+beforeAll(async () => {
   eslint = new ESLint();
-});
+  // The first use loads the whole configuration. On a busy runner that takes longer than a test may.
+  await eslint.lintText("", { filePath: PAGE });
+}, 60_000);
 
 async function refusals(code: string, filePath: string): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath });
@@ -17,8 +21,6 @@ async function refusals(code: string, filePath: string): Promise<string[]> {
     .filter((message) => message.severity === 2)
     .map((message) => message.message);
 }
-
-const PAGE = "src/routes/ExamplePage.tsx";
 
 describe("requests outside src/lib/http.ts", () => {
   it.each([

@@ -188,7 +188,7 @@ class TestQuantify:
             ],
         )
         assert result.exit_code == 1
-        assert "list of scenario records" in result.output
+        assert "list of scenario records" in words(result.output)
 
     def test_invalid_scenario_validation_errors(self, runner: CliRunner, tmp_path: Path) -> None:
         scenarios = tmp_path / "bad.yaml"

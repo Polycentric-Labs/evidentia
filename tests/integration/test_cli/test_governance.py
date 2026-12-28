@@ -124,7 +124,7 @@ class TestLinesReport:
             ],
         )
         assert result.exit_code == 1
-        assert "not valid YAML" in result.output
+        assert "not valid YAML" in words(result.output)
 
     def test_invalid_line_of_defense_errors(self, runner: CliRunner, tmp_path: Path) -> None:
         cls = tmp_path / "bad.yaml"
@@ -160,7 +160,7 @@ class TestLinesReport:
             ],
         )
         assert result.exit_code == 1
-        assert "must be a YAML list" in result.output
+        assert "must be a YAML list" in words(result.output)
 
     def test_empty_yaml_renders_empty_report(self, runner: CliRunner, tmp_path: Path) -> None:
         cls = tmp_path / "empty.yaml"
