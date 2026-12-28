@@ -1,6 +1,6 @@
 [project]
 name = "evidentia-eval"
-version = "0.13.3"
+version = "0.14.0rc1"
 description = "DFAH (Determinism-Faithfulness Assurance Harness) for Evidentia: dev-time quality gates for AI output"
 readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
@@ -22,7 +22,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "evidentia-core>=0.13.3,<0.14.0",
+    "evidentia-core>=0.14.0rc1,<0.15.0",
 ]
 
 [project.optional-dependencies]

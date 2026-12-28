@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No changes yet._
+
+## [0.14.0rc1] - 2026-12-28
+
 **Theme**: *Secure defaults, honest results and release candidates.*
 
 A server that other machines can reach asks for a token now, and nobody is an administrator until
