@@ -433,9 +433,20 @@ class TestDriverVersion:
         assert calls == []
         assert f"Evidentia cannot use snowflake-connector-python {version}." in str(exc_info.value)
 
+    @pytest.mark.parametrize(
+        ("running", "advice"),
+        [
+            ((3, 14), 'pip install "evidentia-collectors[snowflake]"'),
+            # Python 3.15 has no version of the driver that Evidentia supports.
+            ((3, 15), "Use Python 3.14 or earlier for this feature."),
+        ],
+    )
     @pytest.mark.parametrize("version", ["2.9.0", "3.18.0", "4.7.0", "4.8", "4.8.0"])
-    def test_a_driver_with_published_holes_does_not_connect(self, monkeypatch: Any, version: str) -> None:
+    def test_a_driver_with_published_holes_does_not_connect(
+        self, monkeypatch: Any, version: str, running: tuple[int, int], advice: str
+    ) -> None:
         """Before 4.7.1, somebody on the network path can pass for Snowflake and gets the sign-in."""
+        monkeypatch.setattr(_python_support, "_RUNNING", running)
         calls = self._install_stub_driver(monkeypatch, version)
         with pytest.raises(SnowflakeCollectorError) as exc_info:
             SnowflakeCollector(account="acme-prod", user="u", password="p").test_connection()
@@ -443,8 +454,8 @@ class TestDriverVersion:
         message = str(exc_info.value)
         assert message.startswith(f"Evidentia cannot use snowflake-connector-python {version}. ")
         assert "CVE-2026-15925" in message
-        assert "version 5" not in message
-        assert message.endswith('pip install "evidentia-collectors[snowflake]"')
+        assert "From version 5 on" not in message
+        assert message.endswith(advice)
 
     def test_the_ssrf_opt_out_does_not_admit_a_newer_driver(self, monkeypatch: Any) -> None:
         calls = self._install_stub_driver(monkeypatch, "5.4.0")
