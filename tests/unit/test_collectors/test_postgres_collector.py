@@ -131,6 +131,13 @@ def _baseline_responses() -> dict[str, Any]:
         ),
         # _probe_write_privilege phase 1
         "default_transaction_read_only": ("on",),
+        # _write_access: release, role attributes, database, schemas, relations, parameters
+        "server_version_num": (160002,),
+        "rolsuper), bool_or": (False, False, False, False, False, False),
+        "'TEMPORARY'": (False, False),
+        "FROM pg_namespace": (0,),
+        "has_sequence_privilege": (0, 0, 0),
+        "FROM pg_parameter_acl": (0,),
         # pg_roles enumeration
         "FROM pg_roles": [
             ("postgres", True, True, True, True, True),  # superuser
@@ -192,25 +199,18 @@ class TestConstructorValidation:
 
 class TestReadOnlyProbe:
     def test_read_only_principal_clean(self) -> None:
-        responses = _baseline_responses()
-        # CREATE TEMP TABLE will succeed in the mock unless we make it
-        # fail. The mock has no failure path for CREATE TEMP TABLE,
-        # so we rely on default_transaction_read_only=on signal +
-        # the savepoint flow always running. To simulate true
-        # read-only, set the create-temp behavior to error out.
-        # The mock currently just no-ops execute() on unknown
-        # queries — so the probe will think CREATE TEMP succeeded.
-        # That's expected for this mock; the assertion below tests
-        # that the read_only_setting is reported correctly.
-        conn = _MockConnection(responses)
+        conn = _MockConnection(_baseline_responses())
         collector = PostgresCollector(connection=conn)
         info = collector.test_connection()
         assert info["user"] == "evidentia_reader"
         assert info["database"] == "appdb"
         assert info["version"].startswith("PostgreSQL 16")
         assert info["read_only"] is True
+        assert info["can_create_temp_table"] is False
+        assert info["write_access"] == "none found"
+        assert info["active_write_test"] is None
 
-    def test_write_priv_detected_when_setting_off(self) -> None:
+    def test_setting_off_is_reported(self) -> None:
         responses = _baseline_responses()
         responses["default_transaction_read_only"] = ("off",)
         conn = _MockConnection(responses)
@@ -447,6 +447,12 @@ class _PrivilegeScriptConnection(_MockTransactionState):
         self.close_calls += 1
 
 
+class _MissingRight(PermissionError):
+    """What the server answers when the login may not create a temporary table."""
+
+    sqlstate = "42501"
+
+
 class _PrivilegeProbeCancellation(BaseException):
     """A synthetic cancellation distinct from ordinary query exceptions."""
 
@@ -463,7 +469,7 @@ class TestQ6PrivilegeProbeRecovery:
     @pytest.mark.parametrize("setting, expected", [("on", True), ("off", False)])
     @pytest.mark.parametrize("denied", [False, True])
     def test_normal_and_expected_denial_preserve_exact_script(self, setting: str, expected: bool, denied: bool) -> None:
-        failure = PermissionError("synthetic denied query") if denied else None
+        failure = _MissingRight("synthetic denied query") if denied else None
         steps = [
             (_PRIVILEGE_SETTING, None),
             (_PRIVILEGE_SAVEPOINT, None),
@@ -473,7 +479,7 @@ class TestQ6PrivilegeProbeRecovery:
         ]
         cursor = _PrivilegeScriptCursor(steps, (setting,))
         connection = _PrivilegeScriptConnection([cursor])
-        collector = PostgresCollector(connection=connection)
+        collector = PostgresCollector(connection=connection, active_write_test=True)
         assert collector._probe_write_privilege(connection) == (expected, not denied)
         assert cursor.executed == [query for query, _failure in steps]
         assert cursor.steps == []
@@ -524,7 +530,7 @@ class TestQ6PrivilegeProbeRecovery:
                 ),
             )
         connection = _PrivilegeScriptConnection(cursors)
-        collector = PostgresCollector(connection=connection)
+        collector = PostgresCollector(connection=connection, active_write_test=True)
         context_calls: list[str] = []
 
         def refuse_context(run_id: str) -> Any:
@@ -561,7 +567,7 @@ class TestQ6PrivilegeProbeRecovery:
         )
         connection = _PrivilegeScriptConnection([cursor])
         with pytest.raises(RuntimeError) as caught:
-            PostgresCollector(connection=connection)._probe_write_privilege(connection)
+            PostgresCollector(connection=connection, active_write_test=True)._probe_write_privilege(connection)
         assert caught.value is failure
         assert cursor.executed == [_PRIVILEGE_SETTING]
         assert cursor.steps == []
@@ -607,7 +613,7 @@ class TestQ6PrivilegeProbeRecovery:
         )
         connection = _PrivilegeScriptConnection([cursor])
         with pytest.raises(_PrivilegeProbeCancellation) as caught:
-            PostgresCollector(connection=connection)._probe_write_privilege(connection)
+            PostgresCollector(connection=connection, active_write_test=True)._probe_write_privilege(connection)
         assert caught.value is cancellation
         assert cursor.executed == [query for query, _failure in prefix]
         assert cursor.steps == []
@@ -628,7 +634,7 @@ class TestQ6PrivilegeProbeRecovery:
         )
         connection = _PrivilegeScriptConnection([cursor])
         with pytest.raises(RuntimeError) as caught:
-            PostgresCollector(connection=connection)._probe_write_privilege(connection)
+            PostgresCollector(connection=connection, active_write_test=True)._probe_write_privilege(connection)
         assert caught.value is failure
         assert cursor.steps == []
         assert cursor.close_calls == 1
@@ -642,7 +648,7 @@ class TestNativeTransactionScope:
         connection.transaction_active = caller_active
         expected_savepoints = {"caller_owned"} if caller_active else set()
         connection.savepoints = set(expected_savepoints)
-        collector = PostgresCollector(connection=connection)
+        collector = PostgresCollector(connection=connection, active_write_test=True)
 
         assert collector._probe_write_privilege(connection) == (True, True)
 
@@ -666,7 +672,7 @@ class TestNativeTransactionScope:
             steps.append((_PRIVILEGE_RELEASE, fault))
         cursor = _PrivilegeScriptCursor(steps)
         connection = _PrivilegeScriptConnection([cursor])
-        collector = PostgresCollector(connection=connection)
+        collector = PostgresCollector(connection=connection, active_write_test=True)
 
         with pytest.raises(PostgresQueryError) as caught:
             collector._probe_write_privilege(connection)
@@ -799,7 +805,7 @@ class TestNativeDriverCleanup:
             )
 
         with pytest.raises(_PrivilegeProbeCancellation) as caught:
-            PostgresCollector(connection=conn)._probe_write_privilege(conn)
+            PostgresCollector(connection=conn, active_write_test=True)._probe_write_privilege(conn)
 
         assert caught.value is primary
         assert conn.cursor_instance.close_calls == 1
@@ -817,7 +823,7 @@ class TestNativeDriverCleanup:
         conn.command_failure = _PrivilegeProbeCancellation("Synthetic cleanup cancellation")
 
         with pytest.raises(PostgresQueryError) as caught:
-            PostgresCollector(connection=conn)._probe_write_privilege(conn)
+            PostgresCollector(connection=conn, active_write_test=True)._probe_write_privilege(conn)
 
         assert type(caught.value) is PostgresQueryError
         assert str(caught.value) == "Could not restore the Postgres privilege-probe savepoint."
@@ -844,7 +850,7 @@ class TestNativeDriverCleanup:
         )
 
         with pytest.raises(type(failure)) as caught:
-            PostgresCollector(connection=conn)._probe_write_privilege(conn)
+            PostgresCollector(connection=conn, active_write_test=True)._probe_write_privilege(conn)
 
         assert caught.value is failure
         assert conn.cursor_instance.close_calls == 1
@@ -872,7 +878,7 @@ class TestNativeDriverCleanup:
             raise ambient
         except _PrivilegeProbeCancellation:
             with pytest.raises(type(failure)) as caught:
-                PostgresCollector(connection=conn)._probe_write_privilege(conn)
+                PostgresCollector(connection=conn, active_write_test=True)._probe_write_privilege(conn)
 
         assert caught.value is failure
         assert caught.value is not ambient
@@ -883,9 +889,9 @@ class TestNativeDriverCleanup:
     def test_native_success_and_expected_denial_preserve_caller(self, caller_active: bool, denied: bool) -> None:
         conn = _native_driver_connection(caller_active)
         if denied:
-            conn.body_failure = PermissionError("Synthetic create denial")
+            conn.body_failure = _MissingRight("Synthetic create denial")
 
-        result = PostgresCollector(connection=conn)._probe_write_privilege(conn)
+        result = PostgresCollector(connection=conn, active_write_test=True)._probe_write_privilege(conn)
 
         assert result == (True, not denied)
         assert conn.commands == (['SAVEPOINT "_pg3_1"', 'RELEASE "_pg3_1"'] if caller_active else ["BEGIN", "COMMIT"])

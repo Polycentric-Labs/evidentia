@@ -55,11 +55,17 @@ overrides, this profile fixes the public GitHub destination and refuses redirect
 - **Ingest or convert OCSF** — pull third-party OCSF findings *in* (`collect ocsf`)
   or push Evidentia findings *out* to an OCSF bundle (`collect convert`).
 
-The credentialed collectors only read from the source system, with one exception.
-The SQL adapters run a write-privilege probe on first connect and emit an
-`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if they find more
-access than they should have. For PostgreSQL and MySQL, that probe creates a
-temporary table.
+The credentialed collectors only read from the source system. On first connect
+the SQL adapters read their login's rights from the server's catalog and emit an
+`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if the login could
+write. If the catalog does not settle that, the run is incomplete and its record says
+`write privilege: not determined`. SQL Server and Oracle are asked for broad roles and
+privileges only, such as `db_owner` or `INSERT ANY TABLE`. A login that may write to
+one table gets no finding there.
+
+One test writes, and it is off by default. `evidentia collect sql
+--active-write-test` also creates a temporary table on a PostgreSQL or MySQL
+server and removes it again. Over the API the field is `active_write_test`.
 
 ## The credential model (read this first)
 
@@ -261,6 +267,10 @@ refreshed through the reviewed source procedure. Exit 1 means that the operation
 failed, exit 2 that the input is invalid, and exit 77 that read authorization was
 denied. Without `--output`, stdout contains full JSON only and fixed diagnostics go
 to stderr. Input must be a named regular JSON file of at most 65536 bytes.
+
+`ambiguous` means that more than one record matches and that they may belong to
+different firms, as in a SAM lookup by name. Several exclusion records under the UEI
+that you asked for belong to one firm, so that lookup is `found`.
 
 The **Collect > Public registries** screen uses the same selectors and finite
 forms. It requires fresh API read authentication before an actual request,

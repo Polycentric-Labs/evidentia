@@ -40,6 +40,7 @@ from evidentia_core.models.finding import (
 
 from evidentia_collectors._run_record import RunRecord, listed
 from evidentia_collectors.sql._settings import judge_settings
+from evidentia_collectors.sql._write_access import how_it_was_found, not_determined
 from evidentia_collectors.sql.mssql.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -53,6 +54,8 @@ from evidentia_collectors.sql.mssql.mapping import (
 _log = get_logger("evidentia.collectors.sql.mssql")
 
 COLLECTOR_ID = "sql-mssql-scan"
+
+_WRITING_ROLES = ("sysadmin", "db_owner", "db_datawriter")
 
 # Without these permissions SQL Server leaves rows out of its catalog views and
 # raises no error, so an empty view would read as a server without audits.
@@ -125,6 +128,19 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "to verify per-column protection. Out-of-band review of "
             "the application key-rotation policy is required for "
             "complete SC-28 attestation."
+        ),
+    },
+    {
+        "id": "EVIDENTIA-MSSQL-WRITE-ACCESS-SCOPE",
+        "title": "The write check reads three roles, not single rights",
+        "description": (
+            "The check of the login's own write rights asks whether it is "
+            "a member of sysadmin, or of db_owner or db_datawriter in the "
+            "connected database. It does not look at other databases, at "
+            "other roles such as db_ddladmin or securityadmin, at rights "
+            "granted on the server, a database, a schema or a single "
+            "object, at who owns an object, or at procedures that run "
+            "with the rights of their owner."
         ),
     },
 ]
@@ -319,24 +335,28 @@ class MSSQLCollector:
             "is_db_datawriter": is_writer,
         }
 
-    def _probe_write_privilege(self, conn: Any) -> tuple[bool, bool, bool]:
+    def _probe_write_privilege(self, conn: Any) -> tuple[bool | None, bool | None, bool | None]:
         """Check IS_SRVROLEMEMBER('sysadmin') + IS_ROLEMEMBER('db_owner')
         + IS_ROLEMEMBER('db_datawriter'). Any of the three == True is
-        a least-privilege violation."""
+        a least-privilege violation. None means that the server did not say."""
         cur = conn.cursor()
         try:
             try:
                 cur.execute(
                     "SELECT IS_SRVROLEMEMBER('sysadmin'), IS_ROLEMEMBER('db_owner'), IS_ROLEMEMBER('db_datawriter')"
                 )
-                row = cur.fetchone()
-                is_sysadmin = bool(row[0]) if row else False
-                is_dbo = bool(row[1]) if row else False
-                is_writer = bool(row[2]) if row else False
-                return is_sysadmin, is_dbo, is_writer
+                row = cur.fetchone() or (None, None, None)
             except Exception as e:
-                self._record.error(f"write privilege: could not read the roles of the login: {e}")
-                return False, False, False
+                self._record.error(not_determined(f"could not read the roles of the login: {e}"))
+                return None, None, None
+            # Both functions return NULL when the login may not see the membership.
+            silent = [role for role, answer in zip(_WRITING_ROLES, row, strict=False) if answer is None]
+            if silent:
+                self._record.error(
+                    not_determined(f"the server does not say whether the login is a member of {', '.join(silent)}")
+                )
+            is_sysadmin, is_dbo, is_writer = (None if answer is None else bool(answer) for answer in row[:3])
+            return is_sysadmin, is_dbo, is_writer
         finally:
             cur.close()
 
@@ -511,6 +531,7 @@ class MSSQLCollector:
             description=(
                 f"Principal ({self._cached_user}) connected to "
                 f"{self._cached_db} is a member of: {roles_str}. "
+                f"{how_it_was_found(probe, 'IS_SRVROLEMEMBER and IS_ROLEMEMBER')}"
                 "Production deployments should grant the collector a "
                 "read-only DB role (e.g., db_datareader only); write "
                 "privilege violates AC-6 least-privilege and increases "
@@ -532,6 +553,7 @@ class MSSQLCollector:
                 "is_db_owner": probe["is_db_owner"],
                 "is_db_datawriter": probe["is_db_datawriter"],
                 "roles": roles,
+                "write_access_method": "catalog",
             },
         )
 

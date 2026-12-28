@@ -88,3 +88,19 @@ class TestSeriesVerdicts:
         artifacts = [_artifact(START + timedelta(days=7 * i)) for i in range(8)]
         verdicts = series_verdicts(artifacts, [WEEKLY], today=date(2026, 7, 20))
         assert verdicts[WEEKLY] == SeriesVerdict.GAPPED
+
+    def test_the_default_window_fits_each_cadence(self) -> None:
+        today = date(2026, 7, 20)
+        kept = [
+            _artifact(datetime(2026, 7, 1, tzinfo=UTC) - timedelta(days=360 * i), slug="fedramp-conmon-annual")
+            for i in range(3)
+        ]
+        kept += [_artifact(datetime(2026, 7, 20, tzinfo=UTC) - timedelta(days=7 * i)) for i in range(60)]
+        slugs = ["fedramp-conmon-annual", WEEKLY, "no-such-cadence"]
+        assert series_verdicts(kept, slugs, today=today) == {
+            "fedramp-conmon-annual": SeriesVerdict.CONTINUOUS,
+            WEEKLY: SeriesVerdict.CONTINUOUS,
+            "no-such-cadence": SeriesVerdict.UNKNOWN,
+        }
+        fixed = series_verdicts(kept, slugs, today=today, lookback_days=355)
+        assert fixed["fedramp-conmon-annual"] == SeriesVerdict.INSUFFICIENT

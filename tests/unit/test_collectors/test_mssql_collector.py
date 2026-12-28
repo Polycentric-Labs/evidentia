@@ -110,11 +110,12 @@ def test_collector_id_constant() -> None:
 
 
 def test_blind_spots_documented() -> None:
-    assert len(BLIND_SPOTS) == 3
+    assert len(BLIND_SPOTS) == 4
     ids = [bs["id"] for bs in BLIND_SPOTS]
     assert "EVIDENTIA-MSSQL-EXTENDED-EVENTS" in ids
     assert "EVIDENTIA-MSSQL-AZURE-SQL-FEATURE-MATRIX" in ids
     assert "EVIDENTIA-MSSQL-ALWAYS-ENCRYPTED-COLUMN-VISIBILITY" in ids
+    assert "EVIDENTIA-MSSQL-WRITE-ACCESS-SCOPE" in ids
 
 
 # ── Construction validation ─────────────────────────────────────────

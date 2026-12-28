@@ -46,7 +46,7 @@ daemon-status / daemon-history instead).
 from __future__ import annotations
 
 import os
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +58,6 @@ from evidentia_core.conmon import (
     CycleAttentionState,
     assert_series,
     compute_health,
-    default_window,
     derive_status,
     get_cadence,
     list_cadences,
@@ -66,6 +65,7 @@ from evidentia_core.conmon import (
     next_due,
     read_cadence_evidence,
     read_series_evidence,
+    resolve_window,
     series_verdicts,
 )
 from evidentia_core.conmon.daemon import (
@@ -139,7 +139,7 @@ class CheckRequest(BaseModel):
         description=(
             "Read the server's configured evidence store: a cadence absent from "
             "entries takes the date of its latest artifact (metadata.cadence_slug) "
-            "and every row gains a series verdict over the last 365 days."
+            "and every row gains a series verdict over the default window of its cadence."
         ),
     )
     today: date | None = Field(
@@ -361,22 +361,25 @@ class SeriesRequest(BaseModel):
     since: date | None = Field(
         default=None,
         description=(
-            "Window start. When both 'since' and 'until' are omitted, "
-            "the window is the last 'lookback_days' days ending today. "
-            "When only one of the two is given, the other is filled "
-            "from that same default window (not derived from the given "
-            "bound)."
+            "Window start. Without it the window starts 'lookback_days' "
+            "before today. Without that field too, the default length "
+            "counts back from 'until', or from today if 'until' is "
+            "omitted or later than today."
         ),
     )
     until: date | None = Field(
         default=None,
-        description="Window end. See 'since' for the fill rule.",
+        description="Window end. Omit for today.",
     )
-    lookback_days: int = Field(
-        default=365,
+    lookback_days: int | None = Field(
+        default=None,
         ge=1,
         le=3660,
-        description=("Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365."),
+        description=(
+            "Start the window this many days before today, also when 'until' is given. Not used "
+            "with 'since'. Omit for the default length of the cadence: 365 days, or longer if two "
+            "intervals with tolerance need more."
+        ),
     )
     tolerance_days: int | None = Field(
         default=None,
@@ -424,7 +427,9 @@ def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     a filesystem path, for the same reason no other router here accepts
     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
     matches ``slug`` inside the resolved window, then asserts the dated
-    series (:func:`evidentia_core.conmon.series.assert_series`). A
+    series (:func:`evidentia_core.conmon.series.assert_series`). The
+    default window depends on the cadence; ``series.window_basis`` and
+    ``description`` say which window was used and why. A
     gap-free series is evidence of cadence and nothing more, and
     ``continuous`` is an all-clear only when ``unreadable_files`` is
     empty as well.
@@ -439,30 +444,34 @@ def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
             resource_id=body.slug,
         )
 
-    default_start, default_end = default_window(lookback_days=body.lookback_days)
-    start_date = body.since if body.since is not None else default_start.date()
-    end_date = body.until if body.until is not None else default_end.date()
-    if end_date < start_date:
+    window = resolve_window(
+        cadence,
+        since=body.since,
+        until=body.until,
+        lookback_days=body.lookback_days,
+        tolerance_days=body.tolerance_days,
+    )
+    if window.end < window.start:
+        start_date, end_date = window.start.date().isoformat(), window.end.date().isoformat()
         raise api_error(
             400,
             "invalid_window",
-            f"until ({end_date.isoformat()}) is before since ({start_date.isoformat()}).",
-            since=start_date.isoformat(),
-            until=end_date.isoformat(),
+            f"until ({end_date}) is before since ({start_date}).",
+            since=start_date,
+            until=end_date,
         )
-    window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
-    window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
     evidence = read_series_evidence(
-        get_evidence_store_dir(), body.slug, window_start=window_start, window_end=window_end
+        get_evidence_store_dir(), body.slug, window_start=window.start, window_end=window.end
     )
     series = assert_series(
         body.slug,
         evidence.artifacts,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=window.start,
+        window_end=window.end,
         tolerance_days=body.tolerance_days,
         unreadable_files=evidence.unreadable_files,
+        window_basis=window.basis,
     )
     return SeriesResponse(
         series=series,

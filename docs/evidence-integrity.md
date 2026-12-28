@@ -50,15 +50,18 @@ The honesty-by-design posture is a hard requirement for
 3PAO + federal SI use — auditors trust documented gaps more
 than oversold coverage claims.
 
-### 1.3 Collectors read, with one exception
+### 1.3 Collectors only read unless you ask for a test
 
 The collectors take credentials from the environment or the
 driver's own credential chain (GitHub also from `--token`),
 read from the source system and emit findings. One test
-writes: the PostgreSQL and MySQL collectors create a
-temporary table to learn whether their login can write.
-v0.14 is planned to make that test opt-in (item V14-12 of
-the [v0.14 plan](releases/plans/v0.14-plan.md)).
+writes, and it is off by default: with
+`--active-write-test` the PostgreSQL and MySQL collectors
+also create a temporary table to learn whether their login
+can write. Without it they read the login's rights from the
+catalog. If the catalog does not answer, the run record says
+that the question is not determined, and the run is
+incomplete.
 
 The code does not enforce reading only. `BaseSaaSCollector`,
 which the Vanta, Drata, BitSight, SecurityScorecard and

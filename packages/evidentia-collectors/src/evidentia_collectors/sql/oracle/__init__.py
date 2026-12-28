@@ -37,10 +37,11 @@ Install via the ``[sql-oracle]`` extra::
 
 Required principal privilege: ``GRANT SELECT_CATALOG_ROLE TO
 evidentia_reader;`` plus ``GRANT CREATE SESSION TO
-evidentia_reader;``. The collector probes session privileges +
-DBA-role membership to detect any write capability and emits an
-EVIDENTIA-WRITE-PRIV-DETECTED finding (mapped to NIST AC-6) when
-the principal exceeds read-only.
+evidentia_reader;``. The collector reads whether the login has the
+DBA role, SYSDBA or an ANY-table privilege, and emits an
+EVIDENTIA-WRITE-PRIV-DETECTED finding (mapped to NIST AC-6) if it
+does. The blind spot EVIDENTIA-ORACLE-WRITE-ACCESS-SCOPE says which
+rights it does not look at.
 """
 
 from evidentia_collectors.sql.oracle.collector import (

@@ -161,6 +161,8 @@ def _patch_sigstore_for_signer(
         ),
         "signer_instance": signer_instance,
         "detect_credential": detect_credential_mock,
+        "identity_token_class": identity_token_class,
+        "signing_context": signing_ctx_instance,
         "bundle": bundle,
     }
 
@@ -284,6 +286,89 @@ class TestSigningErrorWrapping:
             signer = make_sigstore_signer()
             with pytest.raises(SigstoreMCPSignerError, match="Sigstore signing failed"):
                 signer(b"some-payload")
+
+
+class TestExpiredIdentityToken:
+    """An identity token lives for minutes, a server over HTTP for days."""
+
+    @staticmethod
+    def _tokens(patches: Any, *valid: bool) -> list[MagicMock]:
+        """Let each constructed token report the given validity."""
+        tokens = [MagicMock(name=f"token-{index}") for index in range(len(valid))]
+        for token, state in zip(tokens, valid, strict=True):
+            token.in_validity_period.return_value = state
+        patches["identity_token_class"].side_effect = tokens
+        return tokens
+
+    def test_a_valid_token_is_used_again(self) -> None:
+        from evidentia_mcp.sigstore_signer import make_sigstore_signer
+
+        patches = _patch_sigstore_for_signer()
+        (token,) = self._tokens(patches, True)
+        with patches["available"], patches["online"], patches["oidc_module"]:
+            signer = make_sigstore_signer()
+            signer(b"one")
+            signer(b"two")
+        assert [call.args for call in patches["signing_context"].signer.call_args_list] == [(token,), (token,)]
+        assert patches["detect_credential"].call_count == 1
+
+    def test_an_expired_token_is_replaced_by_a_new_credential(self) -> None:
+        from evidentia_mcp.sigstore_signer import make_sigstore_signer
+
+        patches = _patch_sigstore_for_signer()
+        first, second = self._tokens(patches, True, True)
+        with patches["available"], patches["online"], patches["oidc_module"]:
+            signer = make_sigstore_signer()
+            signer(b"one")
+            first.in_validity_period.return_value = False
+            assert signer(b"two")["alg"] == "sigstore-keyless"
+            signer(b"three")
+        used = [call.args[0] for call in patches["signing_context"].signer.call_args_list]
+        assert used == [first, second, second]
+        assert patches["detect_credential"].call_count == 2
+
+    @pytest.mark.parametrize("failure", ["nothing found", "detection raises", "still the old token"])
+    def test_a_failed_renewal_says_so_and_the_next_call_tries_again(self, failure: str) -> None:
+        from evidentia_mcp.sigstore_signer import SigstoreMCPSignerError, make_sigstore_signer
+
+        patches = _patch_sigstore_for_signer()
+        first, renewed = MagicMock(name="first"), MagicMock(name="renewed")
+        patches["identity_token_class"].side_effect = [first, renewed]
+        with patches["available"], patches["online"], patches["oidc_module"]:
+            signer = make_sigstore_signer()
+            first.in_validity_period.return_value = False
+            if failure == "nothing found":
+                patches["detect_credential"].return_value = None
+            elif failure == "detection raises":
+                patches["detect_credential"].side_effect = RuntimeError("no answer from the identity provider")
+            else:
+                patches["identity_token_class"].side_effect = RuntimeError("Identity token is malformed or expired")
+            with pytest.raises(SigstoreMCPSignerError, match="identity token has expired") as raised:
+                signer(b"one")
+            patches["signing_context"].signer.assert_not_called()
+            if failure != "nothing found":
+                assert isinstance(raised.value.__cause__, RuntimeError)
+                assert str(raised.value.__cause__) in str(raised.value)
+
+            patches["detect_credential"].side_effect = None
+            patches["detect_credential"].return_value = "fake-oidc-token"
+            patches["identity_token_class"].side_effect = [renewed]
+            assert signer(b"two")["alg"] == "sigstore-keyless"
+        patches["signing_context"].signer.assert_called_once_with(renewed)
+
+    def test_an_explicit_token_is_not_swapped_for_another_identity(self) -> None:
+        """The operator chose this identity, so an ambient one must not take its place."""
+        from evidentia_mcp.sigstore_signer import SigstoreMCPSignerError, make_sigstore_signer
+
+        patches = _patch_sigstore_for_signer()
+        self._tokens(patches, False)
+        with patches["available"], patches["online"], patches["oidc_module"]:
+            signer = make_sigstore_signer(identity_token="explicit-token-value")
+            with pytest.raises(SigstoreMCPSignerError, match="cannot be renewed") as raised:
+                signer(b"one")
+        assert "explicit-token-value" not in str(raised.value)
+        patches["detect_credential"].assert_not_called()
+        patches["signing_context"].signer.assert_not_called()
 
 
 # ── 5. Verifier shape + dispatch behavior ────────────────────────

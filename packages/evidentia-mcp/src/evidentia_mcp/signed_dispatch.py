@@ -3,27 +3,61 @@
 Structured object results retain the existing signed payload contract.
 Content-only results use the content blocks' wire field names. The signature
 is additive metadata; content, structured data, error state, and other result
-fields remain unchanged. Unsupported multi-round results and non-object
-structured values pass through unsigned.
+fields remain unchanged. It covers the structured content and not the text form
+of the same result. Unsupported multi-round results and non-object structured
+values pass through unsigned, and so does the error of a tool that raises. Every
+result says in its metadata whether it was signed.
 """
 
 from __future__ import annotations
 
 import functools
 import json
+import os
 from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import Context
-from mcp.types import CallToolResult, InputRequiredResult
+from mcp.types import CallToolResult, InputRequiredResult, TextContent
 from mcp.types.methods import serialize_server_result
 
-from evidentia_mcp.signatures import _resolve_signer_factory, sign_tool_output
+from evidentia_mcp.signatures import (
+    EVIDENCE_MCP_SIGN_OUTPUTS_ENV_VAR,
+    _record_signing_failure,
+    _resolve_signer_factory,
+    sign_tool_output,
+)
 
 if TYPE_CHECKING:
     from evidentia_mcp.server import EvidentiaMCPServer, ToolDispatch
 
 SIGNED_OUTPUT_META_KEY = "evidentia/signed-tool-output"
 """Result metadata key containing the SignedToolOutput envelope."""
+
+SIGNATURE_STATUS_META_KEY = "evidentia/signature-status"
+"""Result metadata key that says whether this answer was signed.
+
+Present in every result while the operator asks for signatures: ``signed``,
+``failed`` (the envelope says why, or the error text if there was no signer and
+the answer is withheld) or ``not_covered`` (the error of a tool that raised, or a
+kind of result that the envelope cannot carry). It is a notice and not a proof:
+verify the signature.
+"""
+
+
+def _pass_unsigned(result: CallToolResult | InputRequiredResult) -> CallToolResult | InputRequiredResult:
+    """Return a result that the envelope cannot carry, marked if signatures were asked for."""
+    if not os.environ.get(EVIDENCE_MCP_SIGN_OUTPUTS_ENV_VAR):
+        return result
+    kept = {key: value for key, value in (result.meta or {}).items() if key != SIGNED_OUTPUT_META_KEY}
+    return result.model_copy(update={"meta": {**kept, SIGNATURE_STATUS_META_KEY: "not_covered"}})
+
+
+def mark_unwrapped(result: CallToolResult | InputRequiredResult) -> CallToolResult | InputRequiredResult:
+    """Mark a result that never went through the wrapper below.
+
+    The SDK builds one from the exception of a tool, after the wrapper has let it pass.
+    """
+    return result if SIGNATURE_STATUS_META_KEY in (result.meta or {}) else _pass_unsigned(result)
 
 
 def wrap_signed_output(server: EvidentiaMCPServer) -> None:
@@ -47,14 +81,21 @@ def wrap_signed_output(server: EvidentiaMCPServer) -> None:
         result = await inner_call_tool(name, arguments, context)
 
         if isinstance(result, InputRequiredResult):
-            return result
+            return _pass_unsigned(result)
         structured = result.structured_content
         if structured is not None and not isinstance(structured, dict):
             # The existing signature envelope accepts object payloads only.
             # Signing display content would omit this structured value.
-            return result
+            return _pass_unsigned(result)
 
-        signer = _resolve_signer_factory()
+        try:
+            signer = _resolve_signer_factory()
+        except Exception as error:
+            # Without a signer the answer is withheld, so there is nothing to put into an envelope.
+            text = f"The answer is withheld, because it cannot be signed: {_record_signing_failure(error, name)}"
+            return CallToolResult(
+                content=[TextContent(text=text)], is_error=True, meta={SIGNATURE_STATUS_META_KEY: "failed"}
+            )
         if signer is None:
             return result
 
@@ -83,6 +124,7 @@ def wrap_signed_output(server: EvidentiaMCPServer) -> None:
         metadata = {
             **(result.meta or {}),
             SIGNED_OUTPUT_META_KEY: envelope.model_dump(mode="json"),
+            SIGNATURE_STATUS_META_KEY: "signed" if envelope.signature is not None else "failed",
         }
         return result.model_copy(update={"meta": metadata})
 
@@ -90,4 +132,4 @@ def wrap_signed_output(server: EvidentiaMCPServer) -> None:
     server._evidentia_signed_wrapped = True
 
 
-__all__ = ["SIGNED_OUTPUT_META_KEY", "wrap_signed_output"]
+__all__ = ["SIGNATURE_STATUS_META_KEY", "SIGNED_OUTPUT_META_KEY", "mark_unwrapped", "wrap_signed_output"]

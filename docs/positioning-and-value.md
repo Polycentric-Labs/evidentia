@@ -320,10 +320,10 @@ import so the package loads without the optional driver installed. Most
 collectors also publish an explicit `BLIND_SPOTS` list. The ones without
 are named after the list below.
 
-The collectors only read from the source system, with one exception: the
-PostgreSQL and MySQL collectors create a temporary table to test whether
-their login can write. v0.14 is planned to make that test opt-in (item
-V14-12 of the [v0.14 plan](releases/plans/v0.14-plan.md)).
+The collectors only read from the source system. One test writes, and it is
+off by default: with `--active-write-test` the PostgreSQL and MySQL collectors
+also create a temporary table to test whether their login can write. Without
+it they read the login's rights from the catalog.
 
 Two cross-cutting safety properties apply to the whole set:
 

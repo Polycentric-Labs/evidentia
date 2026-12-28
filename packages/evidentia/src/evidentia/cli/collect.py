@@ -459,24 +459,36 @@ def collect_sql(
             "secret-handling protocol."
         ),
     ),
+    active_write_test: bool = typer.Option(
+        False,
+        "--active-write-test",
+        help=(
+            "Also test for write rights by creating a temporary table, which is then "
+            "removed. This writes to the inspected server. postgres and mysql only. "
+            "Without this option the rights are read from the catalog and nothing is changed."
+        ),
+    ),
     block_private_ips: bool = SSRF_BLOCK_OPTION,
     output: Path | None = FINDINGS_OUTPUT_OPTION,
     allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect compliance evidence from a SQL database (read-only).
 
-    v0.7.7 ships --adapter postgres / mysql / sqlite (P0.1+P0.2+P0.3).
-    P0.4 (mssql) / P0.5 (oracle) follow in subsequent commits.
+    Adapters: postgres, mysql, sqlite, mssql, oracle.
 
-    Each adapter is read-only by design and runs a write-privilege
-    verification probe on first connect. Detected write privilege
-    emits an EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST
-    AC-6 (least privilege violation).
+    Each adapter reads from the catalog whether its login could write,
+    and changes nothing. Rights to write emit an
+    EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6 (least
+    privilege violation), which names the rights and says how they were
+    found. If the catalog does not answer, the run is incomplete. For
+    sqlite, which has no logins, the permission of the file counts.
 
     SQLite is special: no auth, no password env var. Pass the database
     file path via --connection-uri (e.g., --connection-uri /var/lib/app/data.db).
     """
     one_of(adapter, ("postgres", "mysql", "sqlite", "mssql", "oracle"), "--adapter")
+    if active_write_test and adapter not in ("postgres", "mysql"):
+        raise typer.BadParameter("offered for postgres and mysql only", param_hint="--active-write-test")
     if not connection_uri:
         raise typer.BadParameter(
             "Expected a connection URI, or the path of the database file for sqlite.", param_hint="--connection-uri"
@@ -506,6 +518,7 @@ def collect_sql(
                 connection_uri=connection_uri,
                 password=password,
                 block_private_ips=block_private_ips,
+                active_write_test=active_write_test,
             )
         if password is None:
             console.print(
@@ -552,6 +565,7 @@ def collect_sql(
                 connection_uri=connection_uri,
                 password=password,
                 block_private_ips=block_private_ips,
+                active_write_test=active_write_test,
             )
         if password is None:
             console.print(

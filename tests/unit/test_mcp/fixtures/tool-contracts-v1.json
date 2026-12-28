@@ -157,7 +157,7 @@
     },
     {
       "name": "conmon_series",
-      "description": "Assert the cadence evidence series for a slug over a window (v0.13).\n\n        Reads artifacts linked to ``slug`` via ``metadata.cadence_slug``\n        from the evidence store, inside the resolved window, then asserts\n        the dated series. A gap-free series is evidence of cadence and\n        nothing more; the reported counts are what the evidence store\n        holds, not what was actually performed.\n\n        Args:\n            slug: Cadence slug (e.g., 'pci-dss-11-6-1-weekly').\n            evidence_store_dir: Optional evidence-store root directory.\n                When ``None`` (default), resolves through\n                ``EVIDENTIA_EVIDENCE_STORE_DIR``, else the platform\n                user-data directory. Resolved against ``--allow-root``\n                when set.\n            since: ISO-8601 date; window start. When both ``since`` and\n                ``until`` are omitted, the window is the last\n                ``lookback_days`` days ending today. When only one of\n                the two is given, the other is filled from that same\n                default window (not derived from the given bound).\n            until: ISO-8601 date; window end. See ``since`` for the\n                fill rule.\n            lookback_days: Look-back window in days. Default 365.\n            tolerance_days: Grace period (days) added to the cadence's\n                interval before a spacing counts as a gap. ``None``\n                (default) uses the cadence-appropriate default.\n\n        Returns:\n            ``{\"series\": <CadenceSeries as a dict>, \"description\": <str>,\n            \"unreadable_records\": <int>, \"unreadable_files\": [<str>, ...]}``.\n            The last two count and name the stored records, as\n            ``<lineage_id>/v<N>.json``, that may belong to the cadence and\n            could not be read. A ``continuous`` verdict is an all-clear\n            only when there are none.\n\n        Raises:\n            ValueError: ``slug`` is not a registered cadence, ``since``/\n                ``until`` are not valid ISO-8601 dates, ``until``\n                precedes ``since``, or (when ``--allow-root`` is set)\n                ``evidence_store_dir`` resolves outside the bound root.\n        ",
+      "description": "Assert the cadence evidence series for a slug over a window (v0.13).\n\n        Reads artifacts linked to ``slug`` via ``metadata.cadence_slug``\n        from the evidence store, inside the resolved window, then asserts\n        the dated series. A gap-free series is evidence of cadence and\n        nothing more; the reported counts are what the evidence store\n        holds, not what was actually performed.\n\n        Args:\n            slug: Cadence slug (e.g., 'pci-dss-11-6-1-weekly').\n            evidence_store_dir: Optional evidence-store root directory.\n                When ``None`` (default), resolves through\n                ``EVIDENTIA_EVIDENCE_STORE_DIR``, else the platform\n                user-data directory. Resolved against ``--allow-root``\n                when set.\n            since: ISO-8601 date; window start. Without it the window\n                starts ``lookback_days`` before today. Without that\n                argument too, the default length counts back from\n                ``until``, or from today if ``until`` is omitted or\n                later than today.\n            until: ISO-8601 date; window end. Omit for today.\n            lookback_days: Start the window this many days before today,\n                also when ``until`` is given. Not used with ``since``.\n                ``None`` (default) uses the default length of the\n                cadence: 365 days, or longer if two intervals with\n                tolerance need more. The result says which window was\n                used and why (``window_basis`` in the series, and the\n                description).\n            tolerance_days: Grace period (days) added to the cadence's\n                interval before a spacing counts as a gap. ``None``\n                (default) uses the cadence-appropriate default.\n\n        Returns:\n            ``{\"series\": <CadenceSeries as a dict>, \"description\": <str>,\n            \"unreadable_records\": <int>, \"unreadable_files\": [<str>, ...]}``.\n            The last two count and name the stored records, as\n            ``<lineage_id>/v<N>.json``, that may belong to the cadence and\n            could not be read. A ``continuous`` verdict is an all-clear\n            only when there are none.\n\n        Raises:\n            ValueError: ``slug`` is not a registered cadence, ``since``/\n                ``until`` are not valid ISO-8601 dates, ``until``\n                precedes ``since``, or (when ``--allow-root`` is set)\n                ``evidence_store_dir`` resolves outside the bound root.\n        ",
       "inputSchema": {
         "properties": {
           "slug": {
@@ -201,9 +201,16 @@
             "title": "Until"
           },
           "lookback_days": {
-            "default": 365,
-            "title": "Lookback Days",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lookback Days"
           },
           "tolerance_days": {
             "anyOf": [

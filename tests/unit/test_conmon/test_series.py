@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
+from evidentia_core.conmon.calendar import BUNDLED_CADENCES, ConmonCadence, get_cadence
 from evidentia_core.conmon.series import (
     CADENCE_SLUG_METADATA_KEY,
     CADENCE_SOURCE_SYSTEM,
     CadenceSeries,
     SeriesVerdict,
+    allowed_gap_days,
     assert_series,
+    default_tolerance_days,
     default_window,
+    resolve_window,
     series_to_finding,
 )
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
@@ -328,3 +333,168 @@ class TestDefaultWindow:
     def test_lookback_must_be_positive(self) -> None:
         with pytest.raises(ValueError):
             default_window(date(2026, 9, 6), lookback_days=0)
+
+
+ANNUAL = "fedramp-conmon-annual"
+TODAY = date(2026, 12, 27)
+
+
+def _cadence(slug: str) -> ConmonCadence:
+    cadence = get_cadence(slug)
+    assert cadence is not None
+    return cadence
+
+
+def _kept_as_late_as_allowed(cadence: ConmonCadence, start: datetime, end: datetime) -> list[EvidenceArtifact]:
+    """The fewest observations that never leave a gap, counted back from the end of the window."""
+    tolerance = default_tolerance_days(cadence)
+    found, later = [], end
+    while later > start:
+        # A spacing counts whole days, so almost a day more than allowed goes unnoticed.
+        spacing = allowed_gap_days(cadence, later.date(), tolerance) + 6
+        earlier = later - timedelta(days=spacing) + timedelta(microseconds=1)
+        while (later - earlier).days > allowed_gap_days(cadence, earlier.date(), tolerance):
+            earlier += timedelta(days=1)
+        found.append(_artifact(earlier, slug=cadence.slug))
+        later = earlier
+    return found
+
+
+class TestWindowFromTheCadence:
+    @pytest.mark.parametrize("today", [date(2024, 2, 29), date(2026, 3, 31), date(2026, 8, 31), TODAY])
+    @pytest.mark.parametrize("cadence", BUNDLED_CADENCES, ids=lambda cadence: cadence.slug)
+    def test_a_cadence_that_was_kept_is_never_insufficient(self, cadence: ConmonCadence, today: date) -> None:
+        window = resolve_window(cadence, today=today)
+        kept = _kept_as_late_as_allowed(cadence, window.start, window.end)
+        series = assert_series(cadence.slug, kept, window_start=window.start, window_end=window.end)
+        assert len(series.observations) >= 2
+        assert series.verdict != SeriesVerdict.INSUFFICIENT, series.describe()
+        # The edge of the window is no observation, and the months after it can be shorter.
+        assert all(gap.boundary for gap in series.gaps), series.describe()
+
+    @pytest.mark.parametrize(
+        ("slug", "days", "basis"),
+        [
+            (WEEKLY, 365, "twelve_months"),
+            (MONTHLY, 365, "twelve_months"),
+            ("nerc-cip-007-r2-patch-evaluation", 365, "twelve_months"),
+            ("glba-314-4-d-semiannual-vulnerability-assessment", 379, "cadence"),
+            (ANNUAL, 743, "cadence"),
+            ("cmmc-l2-triennial", 2203, "cadence"),
+        ],
+    )
+    def test_its_length_follows_the_cadence(self, slug: str, days: int, basis: str) -> None:
+        window = resolve_window(_cadence(slug), today=TODAY)
+        assert (window.start, window.end) == default_window(TODAY, lookback_days=days)
+        assert window.basis == basis
+
+    def test_a_given_length_wins(self) -> None:
+        window = resolve_window(_cadence(ANNUAL), lookback_days=365, today=TODAY)
+        assert (window.start, window.end) == default_window(TODAY, lookback_days=365)
+        assert window.basis == "lookback_days"
+        with pytest.raises(ValueError):
+            resolve_window(_cadence(ANNUAL), lookback_days=0, today=TODAY)
+
+    def test_given_dates_win(self) -> None:
+        window = resolve_window(
+            _cadence(ANNUAL), since=date(2026, 1, 1), until=date(2026, 6, 30), lookback_days=9, today=TODAY
+        )
+        assert (window.start.date(), window.end.date(), window.basis) == (
+            date(2026, 1, 1),
+            date(2026, 6, 30),
+            "dates",
+        )
+
+    def test_one_given_date_leaves_the_other_to_the_default(self) -> None:
+        since = resolve_window(_cadence(ANNUAL), since=date(2026, 1, 1), today=TODAY)
+        assert (since.start.date(), since.end.date(), since.basis) == (date(2026, 1, 1), TODAY, "dates")
+        for end in (date(2021, 6, 30), date(2026, 6, 30), TODAY):
+            annual = resolve_window(_cadence(ANNUAL), until=end, today=TODAY)
+            assert (annual.start, annual.end) == default_window(end, lookback_days=743)
+            assert annual.basis == "cadence"
+            weekly = resolve_window(_cadence(WEEKLY), until=end, today=TODAY)
+            assert (weekly.start, weekly.end) == default_window(end, lookback_days=365)
+            assert weekly.basis == "twelve_months"
+
+    def test_an_end_in_the_future_does_not_move_the_start(self) -> None:
+        """No evidence lies ahead, so a later start would only hide evidence that is there."""
+        end = TODAY + timedelta(days=60)
+        window = resolve_window(_cadence(ANNUAL), until=end, today=TODAY)
+        assert window.start == resolve_window(_cadence(ANNUAL), today=TODAY).start
+        assert (window.end.date(), window.basis) == (end, "cadence")
+
+    def test_a_given_length_still_counts_from_today_when_an_end_is_given(self) -> None:
+        window = resolve_window(_cadence(ANNUAL), until=date(2026, 6, 30), lookback_days=800, today=TODAY)
+        assert window.start == default_window(TODAY, lookback_days=800)[0]
+        assert (window.end.date(), window.basis) == (date(2026, 6, 30), "lookback_days")
+
+    @pytest.mark.parametrize("cadence", BUNDLED_CADENCES, ids=lambda cadence: cadence.slug)
+    def test_a_kept_cadence_can_be_judged_for_a_past_period(self, cadence: ConmonCadence) -> None:
+        window = resolve_window(cadence, until=date(2025, 3, 31), today=TODAY)
+        kept = _kept_as_late_as_allowed(cadence, window.start, window.end)
+        series = assert_series(cadence.slug, kept, window_start=window.start, window_end=window.end)
+        assert series.verdict != SeriesVerdict.INSUFFICIENT, series.describe()
+
+    def test_an_end_at_the_first_day_of_the_calendar_is_no_crash(self) -> None:
+        window = resolve_window(_cadence(ANNUAL), until=date.min, today=TODAY)
+        assert (window.start.date(), window.end.date()) == (date.min, date.min)
+        series = assert_series(ANNUAL, [], window_start=window.start, window_end=window.end)
+        assert series.verdict == SeriesVerdict.INSUFFICIENT
+
+    def test_a_longer_grace_period_needs_a_longer_window(self) -> None:
+        window = resolve_window(_cadence(ANNUAL), tolerance_days=60, today=TODAY)
+        assert (window.start, window.end) == default_window(TODAY, lookback_days=2 * (366 + 60) + 1)
+
+    def test_an_absurd_grace_period_does_not_leave_the_calendar(self) -> None:
+        window = resolve_window(_cadence(ANNUAL), tolerance_days=10**9, today=TODAY)
+        assert (window.start, window.end) == default_window(TODAY, lookback_days=36_600)
+
+    @pytest.mark.parametrize(
+        ("options", "slug", "says"),
+        [
+            ({}, ANNUAL, "The start of the window was derived from the cadence: two intervals with tolerance take 743"),
+            ({}, WEEKLY, "The window has the default length of 365 days, enough for two intervals"),
+            ({"lookback_days": 800}, ANNUAL, "The start of the window was given as a number of days before today."),
+            (
+                {"lookback_days": 800, "until": date(2026, 6, 30)},
+                ANNUAL,
+                "The start of the window was given as a number of days before today.",
+            ),
+            ({"until": date(2026, 6, 30)}, WEEKLY, "The window has the default length of 365 days"),
+            (
+                {"until": TODAY + timedelta(days=60)},
+                WEEKLY,
+                "By default, a window that ends in the future starts 365 days before today, enough for two intervals",
+            ),
+            ({"since": date(2026, 1, 1)}, ANNUAL, "The start of the window was given."),
+        ],
+    )
+    def test_the_result_says_which_window_and_why(self, options: dict[str, Any], slug: str, says: str) -> None:
+        window = resolve_window(_cadence(slug), today=TODAY, **options)
+        series = assert_series(slug, [], window_start=window.start, window_end=window.end, window_basis=window.basis)
+        assert series.window_basis == window.basis
+        assert says in series.describe()
+        assert says in series_to_finding(series).description  # type: ignore[union-attr]
+
+    @pytest.mark.parametrize("ahead", [0, 1, 155])
+    def test_the_text_names_the_default_length_only_for_a_window_that_has_it(self, ahead: int) -> None:
+        window = resolve_window(_cadence(WEEKLY), until=TODAY + timedelta(days=ahead), today=TODAY)
+        series = assert_series(WEEKLY, [], window_start=window.start, window_end=window.end, window_basis=window.basis)
+        assert series.window_basis == "twelve_months"
+        assert (series.window_end.date() - series.window_start.date()).days == 365 + ahead
+        assert ("length of 365 days" in series.describe()) is (ahead == 0)
+
+    def test_a_window_too_short_for_the_question_is_named(self) -> None:
+        def text(days: int) -> str:
+            window = resolve_window(_cadence(ANNUAL), lookback_days=days, today=TODAY)
+            series = assert_series(ANNUAL, [], window_start=window.start, window_end=window.end)
+            assert (series.verdict, series.two_intervals_days) == (SeriesVerdict.INSUFFICIENT, 743)
+            return series.describe()
+
+        assert "The window has 365 days, and two intervals of this cadence take up to 743" in text(365)
+        assert "two intervals of this cadence take" not in text(743)
+
+    def test_a_caller_that_does_not_say_leaves_it_open(self) -> None:
+        series = assert_series(WEEKLY, [], window_start=START, window_end=START + timedelta(days=400))
+        assert series.window_basis is None
+        assert "window" not in series.describe()

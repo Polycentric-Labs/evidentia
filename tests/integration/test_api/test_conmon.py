@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -516,6 +517,39 @@ class TestSeriesEndpoint:
         outdated = [o["lineage_id"] for o in after["series"]["observations"] if o["newer_version_unreadable"]]
         assert outdated == [lineage.name]
         assert "could not be read" in after["description"]
+
+    def test_the_window_follows_the_cadence_unless_one_is_given(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, timedelta
+
+        store = tmp_path / "evidence"
+        monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
+        now = datetime.now(tz=UTC)
+        for days in (30, 390, 1000, 1360):
+            _save_evidence_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+
+        def ask(**fields: Any) -> dict[str, Any]:
+            resp = api_client.post("/api/conmon/series", json={"slug": "fedramp-conmon-annual", **fields})
+            assert resp.status_code == 200, resp.text
+            body: dict[str, Any] = resp.json()
+            return body
+
+        for body in (ask(), ask(lookback_days=None)):
+            assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("continuous", "cadence")
+            assert "derived from the cadence" in body["description"]
+        body = ask(lookback_days=365)
+        assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("insufficient", "lookback_days")
+        assert "take up to 743" in body["description"]
+
+        # An end date alone asks about the time before it.
+        until = now.date() - timedelta(days=980)
+        series = ask(until=until.isoformat())["series"]
+        assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+        assert series["window_start"][:10] == (until - timedelta(days=743)).isoformat()
 
     def test_lookback_days_out_of_range_returns_422(
         self,

@@ -14,11 +14,19 @@ from ._pack import INVENTORY, PACK, RECORDINGS, copy_store, expected, files, rea
 RENAMED_SLUG = ("occ-2026-13a-model-risk", "occ-2026-13-model-risk")
 KEYED_BY_SLUG = {"conmon_state", "conmon_alert_dedup"}
 
+# A series is calculated on reading. v0.14.0 added the days that two intervals can take,
+# which for a monthly cadence is 2 * (31 days + 5 days of tolerance) + 1.
+TWO_MONTHLY_INTERVALS = 73
+
 pytestmark = pytest.mark.filterwarnings("ignore:.*is deprecated:DeprecationWarning")
 
 
 def _expected(version: str, store: str) -> Any:
     recorded = expected(version, store)
+    if store == "conmon_series":
+        assert {series["frequency"] for series in recorded["series"].values()} == {"monthly"}
+        for series in recorded["series"].values():
+            series["two_intervals_days"] = TWO_MONTHLY_INTERVALS
     return json.loads(json.dumps(recorded).replace(*RENAMED_SLUG)) if store in KEYED_BY_SLUG else recorded
 
 

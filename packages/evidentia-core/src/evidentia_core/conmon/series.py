@@ -27,15 +27,19 @@ to :func:`assert_series`.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
 from itertools import pairwise
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
 
 from evidentia_core.audit.provenance import CollectionContext, new_run_id
 from evidentia_core.conmon.calendar import (
+    CONMON_FREQUENCIES,
+    CadenceFrequency,
     ConmonCadence,
     get_cadence,
     interval_days_for,
@@ -69,7 +73,16 @@ COLLECTION_COMPLETE_METADATA_KEY = "collection_complete"
 """``EvidenceArtifact.metadata`` key an importer sets to ``False`` for an incomplete run."""
 
 DEFAULT_LOOKBACK_DAYS = 365
-"""Default look-back window: the twelve months HITECH section 13412 asks for."""
+"""Shortest default look-back window: the twelve months HITECH section 13412 asks for.
+
+:func:`resolve_window` takes a longer one for a cadence that needs it."""
+
+MAX_LOOKBACK_DAYS = 36_600
+"""Longest look-back window, about a hundred years."""
+
+WindowBasis = Literal["dates", "lookback_days", "cadence", "twelve_months"]
+"""What decided where a window starts: a given date, a given number of days, the
+interval of the cadence, or the default of twelve months."""
 
 DAY_BASED_TOLERANCE_DAYS = 2
 """Grace added to a day-granular interval before a spacing counts as a gap."""
@@ -157,6 +170,47 @@ class CadenceSeries(EvidentiaModel):
             "'<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them."
         ),
     )
+    window_basis: WindowBasis | None = Field(
+        default=None,
+        description=(
+            "What decided where the window starts: 'dates' (a given date), 'lookback_days' (a given number "
+            "of days), 'cadence' (its interval) or 'twelve_months' (the default). Null when not recorded."
+        ),
+    )
+    two_intervals_days: int | None = Field(
+        default=None,
+        description=(
+            "Days that two intervals of the cadence can take, tolerance included. In a shorter window a "
+            "cadence that was kept can hold fewer than two observations."
+        ),
+    )
+
+    def _window_days(self) -> int:
+        return _whole_days(self.window_start, self.window_end)
+
+    def _why_this_window(self) -> str:
+        """Say what decided where the window starts. Empty when nobody recorded it."""
+        if self.window_basis == "dates":
+            return " The start of the window was given."
+        if self.window_basis == "lookback_days":
+            return " The start of the window was given as a number of days before today."
+        if self.window_basis == "cadence":
+            return (
+                " The start of the window was derived from the cadence: two intervals with tolerance take "
+                f"{self.two_intervals_days} days."
+            )
+        if self.window_basis == "twelve_months":
+            if self._window_days() > DEFAULT_LOOKBACK_DAYS:
+                # The start counts from today when the end lies ahead, so the window is longer.
+                return (
+                    f" By default, a window that ends in the future starts {DEFAULT_LOOKBACK_DAYS} days before "
+                    "today, enough for two intervals of this cadence."
+                )
+            return (
+                f" The window has the default length of {DEFAULT_LOOKBACK_DAYS} days, enough for two "
+                "intervals of this cadence."
+            )
+        return ""
 
     def _unread_evidence(self) -> str:
         """Say what the verdict had to do without. Empty when everything could be read."""
@@ -181,6 +235,7 @@ class CadenceSeries(EvidentiaModel):
         count = len(self.observations)
         noun = "observation" if count == 1 else "observations"
         head = f"Cadence evidence for {self.slug}: {count} {noun} between {start} and {end}."
+        head += self._why_this_window()
         if self.excluded_observations:
             left = self.excluded_observations
             left_noun = "artifact" if left == 1 else "artifacts"
@@ -190,6 +245,11 @@ class CadenceSeries(EvidentiaModel):
             body = " The slug is not a registered cadence, so no interval could be assessed."
         elif verdict is SeriesVerdict.INSUFFICIENT:
             body = " Fewer than two observations, so no spacing could be assessed."
+            if self.two_intervals_days is not None and self._window_days() < self.two_intervals_days:
+                body += (
+                    f" The window has {self._window_days()} days, and two intervals of this cadence take up "
+                    f"to {self.two_intervals_days}, so this can happen to a cadence that was kept."
+                )
         elif self.gaps:
             worst = max(self.gaps, key=lambda g: g.days)
             plural = "gap" if len(self.gaps) == 1 else "gaps"
@@ -214,8 +274,71 @@ def default_window(
         raise ValueError("lookback_days must be >= 1")
     anchor = today if today is not None else datetime.now(tz=UTC).date()
     end = datetime.combine(anchor, time.max, tzinfo=UTC)
-    start = datetime.combine(anchor - timedelta(days=lookback_days), time.min, tzinfo=UTC)
-    return start, end
+    # The calendar has no day before date.min.
+    first = anchor - timedelta(days=min(lookback_days, (anchor - date.min).days))
+    return datetime.combine(first, time.min, tzinfo=UTC), end
+
+
+@dataclass(frozen=True)
+class SeriesWindow:
+    """A window, and what decided where it starts."""
+
+    start: datetime
+    end: datetime
+    basis: WindowBasis
+
+
+def two_intervals_days(cadence: ConmonCadence, tolerance_days: int | None = None) -> int:
+    """Days that surely hold two observations of a cadence that was kept.
+
+    The last observation may lie one interval plus tolerance before the end of
+    the window, and the one before it as far back again. A spacing counts whole
+    days, which makes the one extra day.
+    """
+    tolerance = default_tolerance_days(cadence) if tolerance_days is None else tolerance_days
+    interval = interval_days_for(cadence)
+    if interval is None:
+        months = CONMON_FREQUENCIES[CadenceFrequency(cadence.frequency)]
+        # The longest stretch of so many months, looked up over one cycle of leap years.
+        starts = [(year, month) for year in range(2021, 2025) for month in range(1, 13)]
+        interval = max(
+            (date(year + (month - 1 + months) // 12, (month - 1 + months) % 12 + 1, 1) - date(year, month, 1)).days
+            for year, month in starts
+        )
+    return 2 * (interval + tolerance) + 1
+
+
+def resolve_window(
+    cadence: ConmonCadence,
+    *,
+    since: date | None = None,
+    until: date | None = None,
+    lookback_days: int | None = None,
+    tolerance_days: int | None = None,
+    today: date | None = None,
+) -> SeriesWindow:
+    """Return the window that a series is asserted over.
+
+    A given date wins, then a given ``lookback_days``, which counts from ``today``.
+    Without either the window starts far enough before its end for two intervals of
+    the cadence, and never less than :data:`DEFAULT_LOOKBACK_DAYS` before it. If
+    ``until`` lies in the future, that length counts from ``today``. The caller
+    checks that the end does not precede the start.
+    """
+    anchor = today if today is not None else datetime.now(tz=UTC).date()
+    basis: WindowBasis = "lookback_days"
+    if lookback_days is None:
+        needed = min(two_intervals_days(cadence, tolerance_days), MAX_LOOKBACK_DAYS)
+        lookback_days = max(needed, DEFAULT_LOOKBACK_DAYS)
+        basis = "cadence" if needed > DEFAULT_LOOKBACK_DAYS else "twelve_months"
+        if until is not None:
+            anchor = min(anchor, until)
+    start, end = default_window(anchor, lookback_days=lookback_days)
+    if since is not None:
+        start, basis = datetime.combine(since, time.min, tzinfo=UTC), "dates"
+    if until is not None:
+        end = datetime.combine(until, time.max, tzinfo=UTC)
+    return SeriesWindow(start=start, end=end, basis=basis)
 
 
 def default_tolerance_days(cadence: ConmonCadence) -> int:
@@ -287,6 +410,7 @@ def assert_series(
     window_end: datetime,
     tolerance_days: int | None = None,
     unreadable_files: Iterable[str] = (),
+    window_basis: WindowBasis | None = None,
 ) -> CadenceSeries:
     """Build the dated series for ``slug`` inside the window and judge it.
 
@@ -305,6 +429,9 @@ def assert_series(
     (:func:`evidentia_core.conmon.evidence.read_series_evidence`). They do not
     change the verdict. The series carries them, and an observation whose
     newer version is among them says so.
+
+    ``window_basis`` is what :func:`resolve_window` says about the window. The
+    series repeats it.
     """
     start = _utc(window_start)
     end = _utc(window_end)
@@ -343,6 +470,7 @@ def assert_series(
             verdict=SeriesVerdict.UNKNOWN,
             excluded_observations=excluded,
             unreadable_files=unreadable,
+            window_basis=window_basis,
         )
     tolerance = tolerance_days if tolerance_days is not None else default_tolerance_days(cadence)
     if tolerance < 0:
@@ -357,6 +485,8 @@ def assert_series(
         "observations": observations,
         "excluded_observations": excluded,
         "unreadable_files": unreadable,
+        "window_basis": window_basis,
+        "two_intervals_days": two_intervals_days(cadence, tolerance),
     }
     if len(observations) < 2:
         return CadenceSeries(**base, verdict=SeriesVerdict.INSUFFICIENT)
@@ -480,15 +610,24 @@ def series_verdicts(
     slugs: Iterable[str],
     *,
     today: date | None = None,
-    lookback_days: int = DEFAULT_LOOKBACK_DAYS,
+    lookback_days: int | None = None,
 ) -> dict[str, SeriesVerdict]:
-    """Assert the default-window series for each slug and return its verdict."""
-    window_start, window_end = default_window(today, lookback_days=lookback_days)
+    """Assert the series of each slug and return its verdict.
+
+    Every cadence has a window of its own (:func:`resolve_window`) unless
+    ``lookback_days`` sets one length for all of them.
+    """
     pool = list(artifacts)
-    return {
-        slug: SeriesVerdict(assert_series(slug, pool, window_start=window_start, window_end=window_end).verdict)
-        for slug in slugs
-    }
+    verdicts: dict[str, SeriesVerdict] = {}
+    for slug in slugs:
+        cadence = get_cadence(slug)
+        if cadence is None:
+            verdicts[slug] = SeriesVerdict.UNKNOWN
+            continue
+        window = resolve_window(cadence, lookback_days=lookback_days, today=today)
+        series = assert_series(slug, pool, window_start=window.start, window_end=window.end)
+        verdicts[slug] = SeriesVerdict(series.verdict)
+    return verdicts
 
 
 __all__: list[str] = [
@@ -496,17 +635,22 @@ __all__: list[str] = [
     "CADENCE_SOURCE_SYSTEM",
     "DAY_BASED_TOLERANCE_DAYS",
     "DEFAULT_LOOKBACK_DAYS",
+    "MAX_LOOKBACK_DAYS",
     "MONTH_BASED_TOLERANCE_DAYS",
     "CadenceSeries",
     "SeriesGap",
     "SeriesObservation",
     "SeriesVerdict",
+    "SeriesWindow",
+    "WindowBasis",
     "allowed_gap_days",
     "assert_series",
     "default_tolerance_days",
     "default_window",
     "latest_observations",
     "merge_evidence_anchors",
+    "resolve_window",
     "series_to_finding",
     "series_verdicts",
+    "two_intervals_days",
 ]

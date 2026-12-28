@@ -44,7 +44,7 @@ import signal
 import sys
 import threading
 import warnings
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +61,6 @@ from evidentia_core.conmon import (
     DaemonConfig,
     assert_series,
     compute_health,
-    default_window,
     derive_status,
     get_cadence,
     list_cadences,
@@ -73,12 +72,14 @@ from evidentia_core.conmon import (
     read_cadence_evidence,
     read_series_evidence,
     resolve_secret,
+    resolve_window,
     run_daemon,
     series_to_finding,
     series_verdicts,
 )
 from evidentia_core.conmon.series import (
     DEFAULT_LOOKBACK_DAYS,
+    MAX_LOOKBACK_DAYS,
     SeriesVerdict,
 )
 from evidentia_core.evidence_store import get_evidence_store_dir
@@ -381,7 +382,7 @@ def conmon_check(
             "Evidence store root. When given, a cadence missing from the state "
             "file takes the date of its latest evidence artifact (matched by "
             "metadata.cadence_slug), and every row gains a series verdict over "
-            "the last 365 days. --state-file becomes optional."
+            "the default window of its cadence, see conmon series. --state-file becomes optional."
         ),
     ),
 ) -> None:
@@ -1577,26 +1578,27 @@ def conmon_series(
         None,
         "--since",
         help=(
-            "ISO-8601 date; window start. When both --since and --until "
-            "are omitted, the window is the last --lookback-days days "
-            "ending today. When only one of the two is given, the other "
-            "is filled from that same default window (not derived from "
-            "the given bound)."
+            "ISO-8601 date; window start. Without it the window starts "
+            "--lookback-days before today. Without that option too, the "
+            "default length counts back from --until, or from today if "
+            "--until is omitted or later than today."
         ),
     ),
     until: str | None = typer.Option(
         None,
         "--until",
-        help="ISO-8601 date; window end. See --since for the fill rule.",
+        help="ISO-8601 date; window end. Omit for today.",
     ),
-    lookback_days: int = typer.Option(
-        DEFAULT_LOOKBACK_DAYS,
+    lookback_days: int | None = typer.Option(
+        None,
         "--lookback-days",
         min=1,
-        max=36_600,
+        max=MAX_LOOKBACK_DAYS,
         help=(
-            f"Look-back window in days, used to fill any bound --since "
-            f"/ --until don't supply. Default {DEFAULT_LOOKBACK_DAYS}."
+            "Start the window this many days before today, also when "
+            "--until is given. Not used with --since. Omit for the default "
+            f"length of the cadence: {DEFAULT_LOOKBACK_DAYS} days, or longer "
+            "if two intervals with tolerance need more."
         ),
     ),
     tolerance_days: int | None = typer.Option(
@@ -1639,6 +1641,10 @@ def conmon_series(
     reported counts are what the evidence store holds, not what was
     performed.
 
+    The default window depends on the cadence, because an annual one needs
+    about two years to hold two observations. The output says which window
+    was used and why.
+
     Exits 0 for ``continuous``, 3 for ``gapped`` and 4 for
     ``insufficient``. ``continuous`` exits 4 as well when a stored record
     that may belong to the cadence could not be read; the output names
@@ -1656,27 +1662,27 @@ def conmon_series(
     since_parsed = _parse_date_or_exit(since, "--since", exit_code=ExitCode.USAGE)
     until_parsed = _parse_date_or_exit(until, "--until", exit_code=ExitCode.USAGE)
 
-    default_start, default_end = default_window(lookback_days=lookback_days)
-    start_date = since_parsed if since_parsed is not None else default_start.date()
-    end_date = until_parsed if until_parsed is not None else default_end.date()
-    if end_date < start_date:
+    window = resolve_window(
+        cadence, since=since_parsed, until=until_parsed, lookback_days=lookback_days, tolerance_days=tolerance_days
+    )
+    if window.end < window.start:
         console.print(
-            f"[red]Error:[/red] --until ({end_date.isoformat()}) is before --since ({start_date.isoformat()})."
+            f"[red]Error:[/red] --until ({window.end.date().isoformat()}) is before "
+            f"--since ({window.start.date().isoformat()})."
         )
         raise typer.Exit(code=2)
-    window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
-    window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
     evidence = read_series_evidence(
-        get_evidence_store_dir(evidence_store), slug, window_start=window_start, window_end=window_end
+        get_evidence_store_dir(evidence_store), slug, window_start=window.start, window_end=window.end
     )
     series = assert_series(
         slug,
         evidence.artifacts,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=window.start,
+        window_end=window.end,
         tolerance_days=tolerance_days,
         unreadable_files=evidence.unreadable_files,
+        window_basis=window.basis,
     )
 
     if emit_findings is not None:

@@ -41,6 +41,7 @@ from evidentia_core.models.finding import (
 
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.sql._settings import judge_settings
+from evidentia_collectors.sql._write_access import how_it_was_found, not_determined
 from evidentia_collectors.sql.oracle.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -55,6 +56,13 @@ from evidentia_collectors.sql.oracle.mapping import (
 _log = get_logger("evidentia.collectors.sql.oracle")
 
 COLLECTOR_ID = "sql-oracle-scan"
+
+
+def _counted(row: Any) -> int:
+    """Return the number of a COUNT query. A row without one is no answer, and not zero."""
+    if not row or row[0] is None:
+        raise ValueError("the server returned no count")
+    return int(row[0])
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -129,6 +137,19 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "appear there, and the check is then not determined. "
             "Operators should provide the server's sqlnet.ora as "
             "out-of-band evidence of in-transit encryption posture."
+        ),
+    },
+    {
+        "id": "EVIDENTIA-ORACLE-WRITE-ACCESS-SCOPE",
+        "title": "The write check reads DBA, SYSDBA and ANY-table rights, not single grants",
+        "description": (
+            "The check of the login's own write rights asks for the DBA "
+            "role, SYSDBA, and the privileges INSERT, UPDATE, DELETE, "
+            "CREATE and DROP ANY TABLE. It does not look at rights granted "
+            "on a single object, at what the login can create or change in "
+            "its own schema, at other system privileges such as ALTER ANY "
+            "TABLE or EXECUTE ANY PROCEDURE, or at procedures that run "
+            "with the rights of their owner."
         ),
     },
 ]
@@ -310,18 +331,16 @@ class OracleCollector:
         try:
             try:
                 cur.execute("SELECT COUNT(*) FROM session_roles WHERE role = 'DBA'")
-                row = cur.fetchone()
-                is_dba = bool((row[0] or 0) > 0) if row else False
+                is_dba = _counted(cur.fetchone()) > 0
             except Exception as e:
-                self._record.error(f"write privilege: could not read session_roles: {e}")
+                self._record.error(not_determined(f"could not read session_roles: {e}"))
                 is_dba = False
 
             try:
                 cur.execute("SELECT COUNT(*) FROM session_privs WHERE privilege = 'SYSDBA'")
-                row = cur.fetchone()
-                is_sysdba = bool((row[0] or 0) > 0) if row else False
+                is_sysdba = _counted(cur.fetchone()) > 0
             except Exception as e:
-                self._record.error(f"write privilege: could not read session_privs: {e}")
+                self._record.error(not_determined(f"could not read session_privs: {e}"))
                 is_sysdba = False
 
             any_table_grants: list[str] = []
@@ -334,7 +353,7 @@ class OracleCollector:
                 )
                 any_table_grants = [str(r[0]) for r in cur.fetchall()]
             except Exception as e:
-                self._record.error(f"write privilege: could not read session_privs: {e}")
+                self._record.error(not_determined(f"could not read session_privs: {e}"))
                 any_table_grants = []
 
             return is_dba, is_sysdba, any_table_grants
@@ -481,7 +500,9 @@ class OracleCollector:
             description=(
                 f"Principal ({self._cached_user}) has: "
                 + "; ".join(flags)
-                + ". Production deployments should grant the collector "
+                + ". "
+                + how_it_was_found(probe, "session_roles and session_privs")
+                + "Production deployments should grant the collector "
                 "SELECT_CATALOG_ROLE + CREATE SESSION only — no DBA "
                 "role, no SYSDBA, no ANY-table grants. Write privilege "
                 "violates AC-6 least-privilege."
@@ -501,6 +522,7 @@ class OracleCollector:
                 "is_dba": probe["is_dba"],
                 "is_sysdba": probe["is_sysdba"],
                 "any_table_grants": probe["any_table_grants"],
+                "write_access_method": "catalog",
             },
         )
 

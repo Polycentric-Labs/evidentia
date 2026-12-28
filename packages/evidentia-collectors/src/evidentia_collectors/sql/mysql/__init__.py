@@ -42,10 +42,12 @@ Required principal privileges:
 - ``SHOW VARIABLES`` (default access)
 - ``SELECT`` on ``performance_schema.keyring_component_status``
   (8.0.24+), which shows a keyring component
-- For the read-only verification probe to pass cleanly, the
-  principal SHOULD lack write privileges. If it has write privs the
+- The principal SHOULD lack write privileges. If it has write privs the
   collector still works but emits an
-  ``EVIDENTIA-WRITE-PRIV-DETECTED`` finding mapped to NIST AC-6.
+  ``EVIDENTIA-WRITE-PRIV-DETECTED`` finding mapped to NIST AC-6. The
+  rights are read with ``SHOW GRANTS``, which every login may do for
+  itself; ``active_write_test=True`` also tries to create a temporary
+  table.
 
 Driver: ``PyMySQL>=1.1`` (pure-Python). Install via the
 ``[sql-mysql]`` extra. MariaDB is supported via the same wire

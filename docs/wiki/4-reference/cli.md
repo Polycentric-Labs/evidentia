@@ -539,6 +539,7 @@ Collect compliance evidence from a SQL database (read-only).
 | `--adapter, -a` | SQL adapter: postgres, mysql, sqlite, mssql, oracle. |
 | `--connection-uri, -u` | Database connection URI WITHOUT embedded password. Example: postgres://reader@db.example.com/app?sslmode=require. Pass the password via the --password-env env var. |
 | `--password-env` | Environment variable containing the DB password. Default: EVIDENTIA_POSTGRES_PASSWORD. The collector refuses to read the password from a CLI flag per the secret-handling protocol. |
+| `--active-write-test` | Also test for write rights by creating a temporary table, which is then removed. This writes to the inspected server. postgres and mysql only. Without this option the rights are read from the catalog and nothing is changed. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
 | `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
 | `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
@@ -571,7 +572,7 @@ Report due-soon + overdue cycles from a tracked-state YAML.
 | `--today` | Override 'today' for deterministic CLI snapshots (YYYY-MM-DD). Production operators omit this flag. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
 | `--json` | Emit JSON instead of human-readable tables. |
-| `--evidence-store` | Evidence store root. When given, a cadence missing from the state file takes the date of its latest evidence artifact (matched by metadata.cadence_slug), and every row gains a series verdict over the last 365 days. --state-file becomes optional. |
+| `--evidence-store` | Evidence store root. When given, a cadence missing from the state file takes the date of its latest evidence artifact (matched by metadata.cadence_slug), and every row gains a series verdict over the default window of its cadence, see conmon series. --state-file becomes optional. |
 
 ### `evidentia conmon dedup-list`
 
@@ -661,9 +662,9 @@ Assert the cadence evidence series for SLUG over a window.
 | --- | --- |
 | `SLUG` | — |
 | `--evidence-store` | Evidence store root directory. Defaults to EVIDENTIA_EVIDENCE_STORE_DIR, else the platform user-data directory (evidentia_core.evidence_store.get_evidence_store_dir). |
-| `--since` | ISO-8601 date; window start. When both --since and --until are omitted, the window is the last --lookback-days days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound). |
-| `--until` | ISO-8601 date; window end. See --since for the fill rule. |
-| `--lookback-days` | Look-back window in days, used to fill any bound --since / --until don't supply. Default 365. |
+| `--since` | ISO-8601 date; window start. Without it the window starts --lookback-days before today. Without that option too, the default length counts back from --until, or from today if --until is omitted or later than today. |
+| `--until` | ISO-8601 date; window end. Omit for today. |
+| `--lookback-days` | Start the window this many days before today, also when --until is given. Not used with --since. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more. |
 | `--tolerance-days` | Grace period (days) added to the cadence's interval before a spacing counts as a gap. Omit for the cadence-appropriate default (evidentia_core.conmon.series.default_tolerance_days). |
 | `--json` | Emit machine-readable JSON instead of rich tables. |
 | `--emit-findings` | Write a JSON array to this path holding the SecurityFinding of a series that is gapped, insufficient, or continuous without all of its evidence, because a record could not be read (evidentia_core.conmon.series.series_to_finding). The array is empty for every other continuous series. |

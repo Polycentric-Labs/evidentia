@@ -20,10 +20,15 @@ one shot::
 
     pip install "evidentia-collectors[sql]"
 
-All adapters are **read-only by design**. They run a write-privilege
-verification probe on first connect; if write privilege is detected,
+All adapters are **read-only by design**. On first connect they read
+from the server's catalog whether their login could write. If it could,
 the adapter emits an ``EVIDENTIA-WRITE-PRIV-DETECTED`` finding mapped
 to NIST AC-6 (least privilege violation) and continues read-only
-collection. Production deployments should grant the adapter a
-read-only DB principal explicitly.
+collection. If the catalog does not answer, the run record says that the
+question is not determined. Production deployments should grant the
+adapter a read-only DB principal explicitly.
+
+The PostgreSQL and MySQL collectors can also test for write rights by
+creating a temporary table. They do so only with
+``active_write_test=True``.
 """

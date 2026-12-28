@@ -52,7 +52,7 @@ def session(body: dict[str, Any]) -> tuple[RegistryReadSession, list[int]]:
 def test_registered_fields_are_literal_and_eft_occurrences_remain_distinct() -> None:
     current, calls = session(source("entity-public.json"))
     result = sam_entity.lookup(current)
-    assert result.lookup_outcome == "ambiguous" and result.collection_status == "partial"
+    assert result.lookup_outcome == "found" and result.collection_status == "partial"
     assert calls == [0] and len(result.observations) == 2
     expected = {
         "ueiSAM": UEI,

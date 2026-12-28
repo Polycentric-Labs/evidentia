@@ -26,10 +26,11 @@ Or via context manager::
 ``collect()`` returns the findings alone, without the record of what the
 run could not read.
 
-No password handling — SQLite has no auth. The collector still
-runs a write-privilege probe (open in read-only mode + try a
-pragma write) and emits EVIDENTIA-WRITE-PRIV-DETECTED if the
-underlying file is writable, mapped to NIST AC-6.
+No password handling: SQLite has no auth. The collector opens the
+file read-only (``mode=ro``), asks the operating system with
+``os.access`` whether the file could be written, and emits
+EVIDENTIA-WRITE-PRIV-DETECTED if so, mapped to NIST AC-6. It writes
+nothing to find out.
 
 Driver: stdlib ``sqlite3`` module — no optional extra needed.
 The ``[sql-sqlite]`` extra is declared empty so users can pin

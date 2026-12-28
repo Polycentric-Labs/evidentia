@@ -87,8 +87,9 @@ def expected_first() -> dict[str, Any]:
 def test_documented_pages_retain_all_agency_and_ordered_action_occurrences() -> None:
     current, calls = session([source("exclusions-first-page.json"), source("exclusions-last-page.json")])
     result = sam_exclusions.lookup(current)
-    assert result.lookup_outcome == "ambiguous" and result.collection_status == "complete"
+    assert result.lookup_outcome == "found" and result.collection_status == "complete"
     assert calls == [0, 1] and len(result.observations) == 11
+    assert {item.match_basis for item in result.observations} == {"exact_identifier"}
     assert result.observations[0].fields == expected_first()
     assert len({item.observation_id for item in result.observations}) == 11
     assert [read.source_records for read in result.source_reads] == [10, 1]
@@ -111,6 +112,16 @@ def test_token_candidates_use_exact_local_name_without_merging_different_occurre
         assert isinstance(uei, str)
         identifiers.add(uei)
     assert identifiers == {UEI, "MNOPQRSTUVWX"}
+
+
+def test_a_name_stays_ambiguous_even_when_every_record_has_the_same_uei() -> None:
+    """The name was asked for, and only a person can say that no other firm has it."""
+    body = source("exclusions-name-collision.json")
+    for record in body["excludedEntity"]:
+        record["exclusionIdentification"]["ueiSAM"] = UEI
+    current, _ = session([body], {"organization_name": "EXAMPLE RESEARCH LLC"})
+    result = sam_exclusions.lookup(current)
+    assert result.lookup_outcome == "ambiguous" and len(result.observations) == 2
 
 
 def test_no_exact_name_is_unavailable_with_match_scope_limit() -> None:
@@ -153,6 +164,7 @@ def test_later_failure_retains_the_first_page_atomically(fault: str) -> None:
     current, calls = session([first, second])
     result = sam_exclusions.lookup(current)
     assert result.collection_status == "partial" and len(result.observations) == 10 and calls == [0, 1]
+    assert result.lookup_outcome == "found" and not result.manifest.is_complete
     assert fault in {item.code for item in result.diagnostics}
     assert result.source_reads[1].admitted_records == 0
 

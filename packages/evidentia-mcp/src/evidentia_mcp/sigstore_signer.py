@@ -32,6 +32,12 @@ The factory:
    the canonical JSON of the tool's output via Fulcio short-lived
    cert + records inclusion in the Rekor transparency log.
 
+An identity token lives for minutes. The signer checks it before each
+signature and resolves a new one in the same way once it has expired.
+If that fails, the answer goes out unsigned, says so, and writes an
+audit event; the next answer tries again. A token that the operator
+passed explicitly cannot be renewed.
+
 The signature dict returned to
 :class:`evidentia_mcp.signatures.SignedToolOutput.signature` carries:
 
@@ -85,6 +91,10 @@ F-V97-mcp-signer-trust. It does NOT eliminate:
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sigstore.oidc import IdentityToken
 
 SignerCallable = Callable[[bytes], dict[str, str]]
 """Same shape as :data:`evidentia_mcp.signatures.SignerCallable`.
@@ -130,24 +140,44 @@ def _ensure_sigstore_online() -> None:
         )
 
 
+def _ambient_identity_token() -> IdentityToken:
+    """Resolve an identity token from the environment, or raise."""
+    from sigstore.oidc import IdentityToken, detect_credential
+
+    raw_token = detect_credential()
+    if raw_token is None:
+        raise SigstoreMCPSignerError(
+            "No OIDC credential detected. Set up GitHub Actions "
+            "OIDC, run in a workload-identity-enabled "
+            "environment, or pass identity_token= explicitly via "
+            "a custom factory wrapper. See "
+            "`evidentia_core.oscal.sigstore` for the file-based "
+            "equivalent and the OIDC providers supported by "
+            "sigstore-python."
+        )
+    return IdentityToken(raw_token)
+
+
 def make_sigstore_signer(
     *,
     identity_token: str | None = None,
 ) -> SignerCallable:
     """Build a Sigstore-keyless signer suitable for MCP dispatch.
 
-    Resolves the OIDC identity ONCE at factory-invocation time and
-    captures it in the returned signer's closure. The shared
+    Resolves the OIDC identity at factory-invocation time. The shared
     :func:`evidentia_core.factory_resolver.resolve_factory` caches
-    the result, so this initialization only runs once per process
-    lifetime per env-var combination.
+    the returned signer for the lifetime of the process, which is longer
+    than a token lives, so the signer resolves a new identity token when
+    the one it holds has expired.
 
     Args:
         identity_token: Explicit raw OIDC token. When ``None``
             (default), :func:`sigstore.oidc.detect_credential` is
             invoked to discover an ambient credential. Operators on
             a platform that it does not know pass the token
-            explicitly.
+            explicitly. Such a token is never replaced: once it has
+            expired, signing fails until the server restarts with a
+            new one.
 
     Returns:
         A :class:`SignerCallable` matching the
@@ -158,42 +188,47 @@ def make_sigstore_signer(
     Raises:
         SigstoreMCPSignerError: When the ``sigstore`` package is
             missing, the deployment is in air-gap mode, or no OIDC
-            credential could be discovered. Surfaces at factory
-            invocation, NOT at first tool dispatch, so operators
-            see misconfigurations at server startup.
+            credential could be discovered. The server calls the
+            factory for the first answer that it has to sign. That
+            answer is then withheld with an error, and the next one
+            calls the factory again.
     """
     _ensure_sigstore_available()
     _ensure_sigstore_online()
 
     from sigstore.models import ClientTrustConfig
-    from sigstore.oidc import IdentityToken, detect_credential
+    from sigstore.oidc import IdentityToken
     from sigstore.sign import SigningContext
 
-    if identity_token is None:
-        raw_token = detect_credential()
-        if raw_token is None:
-            raise SigstoreMCPSignerError(
-                "No OIDC credential detected. Set up GitHub Actions "
-                "OIDC, run in a workload-identity-enabled "
-                "environment, or pass identity_token= explicitly via "
-                "a custom factory wrapper. See "
-                "`evidentia_core.oscal.sigstore` for the file-based "
-                "equivalent and the OIDC providers supported by "
-                "sigstore-python."
-            )
-        token = IdentityToken(raw_token)
-    else:
-        token = IdentityToken(identity_token)
-
+    token = _ambient_identity_token() if identity_token is None else IdentityToken(identity_token)
     ctx = SigningContext.from_trust_config(ClientTrustConfig.production())
 
+    def _valid_token() -> IdentityToken:
+        nonlocal token
+        if token.in_validity_period():
+            return token
+        if identity_token is not None:
+            # An ambient credential could belong to somebody else.
+            raise SigstoreMCPSignerError(
+                "The identity token has expired. It was passed explicitly, so it cannot be renewed here. "
+                "Restart the server with a new token."
+            )
+        try:
+            token = _ambient_identity_token()
+        except Exception as exc:
+            raise SigstoreMCPSignerError(
+                f"The identity token has expired, and a new one could not be obtained: {exc}"
+            ) from exc
+        return token
+
     def _sign(payload: bytes) -> dict[str, str]:
+        valid_token = _valid_token()
         # Per-call signer context: Sigstore caches the Fulcio cert
         # for the OIDC token's TTL, so subsequent calls within that
         # window avoid the cert-issuance round-trip but still pay
         # the Rekor inclusion-proof RPC latency.
         try:
-            with ctx.signer(token) as signer:
+            with ctx.signer(valid_token) as signer:
                 bundle = signer.sign_artifact(payload)
         except Exception as exc:
             # Re-raise as our exception type so the signatures-module

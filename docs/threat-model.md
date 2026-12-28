@@ -2839,6 +2839,11 @@ passes. A FastMCP-1.27 tuple-return contract mismatch (F-V98-01,
 CRITICAL) was caught + fixed in-cycle with real-FastMCP integration
 tests.
 
+The signature covers the structured content only. The text form of the
+same result can be changed in transit without breaking it. Since v0.14.0
+a result also says in `_meta` whether it was signed, and a failed
+signature is an audit event. The status itself is not signed.
+
 ### Surface 3: In-tree Sigstore-keyless MCP signer (NEW v0.9.8 P1.2)
 
 NEW `evidentia_mcp.sigstore_signer` — `make_sigstore_signer()` /

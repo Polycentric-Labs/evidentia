@@ -171,6 +171,31 @@ def _block_private_ips(body: dict[str, Any]) -> bool:
     return body.get("block_private_ips", True) is not False
 
 
+def _active_write_test(body: dict[str, Any], *, offered: bool = True) -> bool:
+    """Read the optional ``active_write_test`` body flag (default False).
+
+    It makes a collector write to the database it inspects, so a value that
+    is no boolean decides nothing and is refused. So is ``true`` for an
+    adapter that has no such test: the caller would believe that it ran.
+    """
+    asked = body.get("active_write_test")
+    if asked is not None and not isinstance(asked, bool):
+        raise api_error(
+            400,
+            "invalid_field",
+            f"active_write_test must be true or false; got {reprlib.repr(asked)}",
+            field="active_write_test",
+        )
+    if asked and not offered:
+        raise api_error(
+            400,
+            "invalid_field",
+            "active_write_test is offered for PostgreSQL and MySQL only.",
+            field="active_write_test",
+        )
+    return bool(asked)
+
+
 def _limit(
     body: dict[str, Any], field: str, *, low: int = 1, high: int | None = 100_000, error: str = "invalid_field"
 ) -> int | None:
@@ -558,7 +583,10 @@ def google_workspace_collect(
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``connection_uri`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -579,10 +607,14 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
     - ``password_env``: env-var name to read the password from.
       Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value
       MUST NOT come through the request body.
+    - ``active_write_test``: optional, default ``false``. ``true`` also
+      creates a temporary table on the server to test for write rights,
+      and rolls it back.
 
-    Response: list of SecurityFinding objects. Read-only by design —
-    detected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED
-    finding mapped to NIST AC-6.
+    Response: list of SecurityFinding objects. The run reads the catalog
+    and changes nothing unless ``active_write_test`` asks for it. If the
+    login holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding
+    (NIST AC-6) names them and says how they were found.
     """
     try:
         from evidentia_collectors.sql.postgres import (
@@ -596,6 +628,7 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
             ("PostgreSQL collector not installed. Run `pip install 'evidentia-collectors[sql-postgres]'`."),
         ) from e
 
+    active_write_test = _active_write_test(payload)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -624,6 +657,7 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
             connection_uri=connection_uri,
             password=password,
             block_private_ips=_block_private_ips(payload),
+            active_write_test=active_write_test,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except PostgresCollectorError as e:
@@ -645,7 +679,10 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``connection_uri`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -665,9 +702,14 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
       embedded password.
     - ``password_env``: env-var name to read the password from.
       Default: ``EVIDENTIA_MYSQL_PASSWORD``.
+    - ``active_write_test``: optional, default ``false``. ``true`` also
+      creates a temporary table on the server to test for write rights,
+      and drops it again.
 
-    Read-only by design — write privilege fires
-    EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
+    The run reads the grants of the login and changes nothing unless
+    ``active_write_test`` asks for it. If the login holds rights to
+    write, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names
+    them and says how they were found.
     """
     try:
         from evidentia_collectors.sql.mysql import (
@@ -681,6 +723,7 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             ("MySQL collector not installed. Run `pip install 'evidentia-collectors[sql-mysql]'`."),
         ) from e
 
+    active_write_test = _active_write_test(payload)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -706,6 +749,7 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             connection_uri=connection_uri,
             password=password,
             block_private_ips=_block_private_ips(payload),
+            active_write_test=active_write_test,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except MySQLCollectorError as e:
@@ -724,7 +768,10 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``connection_uri`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -765,6 +812,7 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             ),
         ) from e
 
+    _active_write_test(payload, offered=False)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -808,7 +856,10 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``connection_uri`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -844,6 +895,7 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             ("Oracle collector not installed. Run `pip install 'evidentia-collectors[sql-oracle]'`."),
         ) from e
 
+    _active_write_test(payload, offered=False)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -887,7 +939,10 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``database_path`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``database_path`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector import failed or database not readable / "
@@ -929,6 +984,7 @@ def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             f"SQLite collector failed to import: {e}",
         ) from e
 
+    _active_write_test(payload, offered=False)
     database_path = str(payload.get("database_path") or "").strip()
     if not database_path:
         raise api_error(

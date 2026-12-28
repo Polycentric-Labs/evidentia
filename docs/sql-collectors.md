@@ -19,7 +19,7 @@ The queries are written for these versions. The adapters are checked against
 recorded or authored responses, not against live servers, and every run record
 says so in `validation`
 ([what the field means](api-stability.md#collection-run-record-v014-provisional)).
-The repository also has one optional test that runs the PostgreSQL adapter
+The repository also has optional tests that run the PostgreSQL adapter
 against a `postgres:16-alpine` container.
 
 Or pull all five at once with the umbrella `[sql]` extra.
@@ -36,29 +36,80 @@ pattern:
   attestation
 - ECS-structured audit logging via
   `evidentia_core.audit.get_logger()`
-- Read-only principal verification probe on first connect
+- Check of the login's own write rights on first connect
 - Explicit `BLIND_SPOTS` list documenting coverage gaps
 - Lazy driver imports — adapters load cleanly without their driver
   installed; the actual connection pulls the driver in
 
 ### Read-only principal verification
 
-Every adapter (except SQLite, which has no DB principal) probes for
-write capability on first connect and emits an
-`EVIDENTIA-WRITE-PRIV-DETECTED` finding mapped to **NIST AC-6 Least
-Privilege** when the principal exceeds read-only:
+On first connect every adapter reads whether its login holds one of the
+rights in this table, and changes nothing to find out. If it does, the
+adapter emits an `EVIDENTIA-WRITE-PRIV-DETECTED` finding mapped to **NIST
+AC-6 Least Privilege**. The finding names the rights and says how they were
+found:
 
-| Adapter | Probe | Triggers |
+| Adapter | Read from | Triggers |
 |---|---|---|
-| Postgres | `default_transaction_read_only` + `CREATE TEMP TABLE` rollback | superuser / non-rolreadonly principal |
-| MySQL | `@@global.read_only` + `@@session.transaction_read_only` + `CREATE TEMPORARY TABLE` rollback | non-read-only principal |
+| Postgres | `pg_roles` and the `has_*_privilege` functions, for the login and every role it inherits from or can switch to | `SUPERUSER`, `CREATEROLE`, `CREATEDB` or `REPLICATION`; membership in `pg_write_server_files` or `pg_execute_server_program`; `ADMIN OPTION` on a role; `CREATE` or `TEMPORARY` on the database; `CREATE` on a schema; ownership of a table, view, materialized view or sequence, or a right to change it; `ALTER SYSTEM` on a parameter |
+| MySQL | `SHOW GRANTS`, for the login and every role granted to it ([on MariaDB with a condition](#mysql--mariadb)) | a grant that changes data, definitions, accounts or files, such as `INSERT`, `CREATE TEMPORARY TABLES` or `FILE`; an administrative right that changes the server, such as `ROLE_ADMIN`, `SYSTEM_VARIABLES_ADMIN` or `RELOAD` |
 | SQLite | `os.access(W_OK)` against the database file | filesystem permits write (collector still uses `file:?mode=ro` URI) |
 | MSSQL | `IS_SRVROLEMEMBER('sysadmin')` + `IS_ROLEMEMBER('db_owner')` + `IS_ROLEMEMBER('db_datawriter')` | sysadmin / db_owner / db_datawriter membership |
 | Oracle | `session_roles` for `DBA` + `session_privs` for `SYSDBA` + ANY-table grants | DBA role / SYSDBA / ANY-table grants |
 
+No finding in a complete run means that the adapter found none of these
+rights. It is no proof that the login cannot write. PostgreSQL and MySQL are
+asked down to the single object. SQL Server and Oracle are asked for the broad
+roles and privileges in the table only: a login with `INSERT` on one table gets
+no finding there. For each server, the blind spot
+`EVIDENTIA-<SERVER>-WRITE-ACCESS-SCOPE` [below](#adapter-specific-notes) names
+what stays out.
+
 A detected write privilege does **not** abort collection — the
 adapter still emits the read-only evidence findings and lets the
 operator decide whether the violation blocks acceptance.
+
+If the catalog does not answer, the run is incomplete and its record says
+`write privilege: not determined`. The absence of the finding then proves
+nothing. A right that another answer proves is still reported.
+
+The same happens on MySQL when the login holds a right that the collector
+does not judge and no right to write. `EXECUTE` is the common one: a stored
+routine can run with the rights of its owner, so the grant alone does not say
+what the login can change. `PROXY` and a right that the collector does not
+know are others. The run record names them. Take the right away, or look at
+the routines yourself.
+
+Two settings look like an answer and are none:
+
+- `default_transaction_read_only` in PostgreSQL is the default of a
+  session. The login can switch it off, so even a superuser can have it
+  on. The finding shows the value and does not decide by it.
+- `read_only` in MySQL is the mode of the server. It says nothing about
+  the grants of the login.
+
+From PostgreSQL 16 on, a role can be granted `WITH INHERIT FALSE, SET FALSE`.
+Such a membership gives the login nothing, so the rights of that role do not
+count. A login that has the `ADMIN OPTION` can grant itself the rest, and that
+option is reported as a right of its own.
+
+PostgreSQL grants `TEMPORARY` on a database to every login. If that is the
+only right found, the finding has the severity `low`. Take the right away
+with `REVOKE TEMPORARY ON DATABASE app FROM PUBLIC;`. Up to PostgreSQL 14,
+every login may also create objects in the schema `public`:
+`REVOKE CREATE ON SCHEMA public FROM PUBLIC;`.
+
+#### The test that writes
+
+`--active-write-test` (REST: `"active_write_test": true`) adds a test for
+PostgreSQL and MySQL: the collector creates a temporary table and removes
+it again. **This writes to the inspected server.** It is off by default,
+and the other adapters refuse the option.
+
+The test adds to what the catalog says and does not replace it. A refusal
+because the right is missing is an answer. Any other refusal, for example
+in a read-only transaction or on a read-only replica, decides nothing and
+becomes a warning in the run record.
 
 ### Values the login may not read
 
@@ -148,7 +199,7 @@ GET /api/collectors/status
 |---|---|---|---|---|---|
 | **AC-2** Account Management | `pg_roles` / `pg_authid` | `mysql.user` | — | `sys.server_principals` | `dba_users` |
 | **AC-3** Access Enforcement | `INFORMATION_SCHEMA` privileges + `max_connections` | `INFORMATION_SCHEMA.USER_PRIVILEGES` + `max_connections` | file ACLs (BLIND_SPOT for distributed FS) | `sys.server_permissions` + user-conn limit | `dba_sys_privs` + sessions/processes |
-| **AC-6** Least Privilege | privilege grants + write-priv probe | privilege grants + write-priv probe | write-priv probe via `os.access(W_OK)` | sysadmin/db_owner/db_datawriter probe + `sys.server_role_members` | DBA role + SYSDBA + ANY-table probe |
+| **AC-6** Least Privilege | privilege grants + the login's own write rights | privilege grants + the login's own write rights | write-priv probe via `os.access(W_OK)` | sysadmin/db_owner/db_datawriter probe + `sys.server_role_members` | DBA role + SYSDBA + ANY-table probe |
 | **AU-2** Event Logging | `pg_settings.log_*` + pgaudit | `general_log` + `audit_log_*` plugin | — (BLIND_SPOT EVIDENTIA-SQLITE-NO-AUDIT-LOG) | `sys.server_audits` | `AUDIT_UNIFIED_ENABLED_POLICIES` (12c+) or `audit_trail` |
 | **AU-3** Content of Audit Records | `log_line_prefix` | `audit_log_format` | — | server-audit specifications | unified-audit policy definitions |
 | **IA-5** Authenticator Management | — (covered via SC-12) | — | — | — | `dba_profiles` PASSWORD resources |
@@ -183,6 +234,12 @@ maps to this control).
   (LUKS / dm-crypt / RDS storage encryption) and not directly
   queryable; cloud-managed Postgres restricts visibility on a
   subset of `pg_settings`.
+- `EVIDENTIA-POSTGRES-WRITE-ACCESS-SCOPE`: the write check looks at the
+  connected database only. It leaves out large objects, the ownership of
+  functions, types, foreign servers and other kinds of objects, functions
+  that run with the rights of their owner, the right to `SET` a parameter in
+  the login's own session, and the roles `pg_signal_backend` and
+  `pg_checkpoint`.
 
 ### MySQL / MariaDB
 
@@ -192,6 +249,11 @@ maps to this control).
   server with table encryption (MySQL 8.0.24 and later) also
   `GRANT SELECT ON performance_schema.keyring_component_status TO
   'reader'@'%';`, which shows a keyring component.
+- A login with roles: MySQL shows a login the grants of all its roles.
+  MariaDB does so for the default role only. If the login has another role,
+  or one that was granted to its role, the write check ends in `not
+  determined` unless the login also has `SELECT` on the database `mysql`.
+  `SET DEFAULT ROLE auditor FOR 'reader'@'%';` is enough for a single role.
 - BLIND_SPOTS:
   - `EVIDENTIA-MYSQL-AUDIT-PLUGIN-COMMUNITY` — Community Edition has
     no built-in audit-log plugin; operators needing AU-2/AU-3
@@ -202,6 +264,9 @@ maps to this control).
     and not exposed via `SHOW VARIABLES`.
   - `EVIDENTIA-MYSQL-CLOUD-MANAGED` — RDS / Aurora / Cloud SQL
     restrict access to certain `SHOW VARIABLES` outputs.
+  - `EVIDENTIA-MYSQL-WRITE-ACCESS-SCOPE`: the write check reads grants. It
+    does not look into stored routines, and rights that MariaDB grants to
+    `PUBLIC` may be missing from the list.
 
 ### SQLite
 
@@ -259,6 +324,11 @@ collector focuses on file + extension-level evidence:
   - `EVIDENTIA-MSSQL-ALWAYS-ENCRYPTED-COLUMN-VISIBILITY` — column-
     master-key presence reported; per-column protection requires
     out-of-band review
+  - `EVIDENTIA-MSSQL-WRITE-ACCESS-SCOPE`: the write check asks for three
+    roles. It does not look at other databases, other roles, rights granted
+    on the server, a database, a schema or an object, ownership, or
+    procedures that run with the rights of their owner. Review
+    `sys.database_permissions` and `sys.server_permissions` for the login.
 
 ### Oracle Database
 
@@ -284,6 +354,11 @@ collector focuses on file + extension-level evidence:
     OS-level configuration, and `V$PARAMETER` normally does not show what
     is set there. The SC-12 check is then `UNKNOWN`, with a warning in the
     run record. Keep the server's `sqlnet.ora` as evidence instead.
+  - `EVIDENTIA-ORACLE-WRITE-ACCESS-SCOPE`: the write check asks for `DBA`,
+    `SYSDBA` and five ANY-table privileges. It does not look at rights on a
+    single object, the login's own schema, other system privileges, or
+    procedures that run with the rights of their owner. Review
+    `dba_tab_privs` and `dba_sys_privs` for the login and its roles.
 
 ## Troubleshooting
 

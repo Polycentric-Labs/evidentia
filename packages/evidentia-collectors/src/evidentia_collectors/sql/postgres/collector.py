@@ -16,7 +16,8 @@ Mirrors the v0.7.0 enterprise-grade collector pattern:
   attestation
 - ECS-structured audit logging via
   ``evidentia_core.audit.get_logger("evidentia.collectors.sql.postgres")``
-- Read-only principal verification probe on first connect
+- Check of the login's own write rights on first connect, from the
+  catalog; a test that writes runs only with ``active_write_test=True``
 - Explicit ``BLIND_SPOTS`` list documenting coverage gaps
 """
 
@@ -50,6 +51,12 @@ from evidentia_core.models.finding import (
 
 from evidentia_collectors._run_record import RunRecord
 from evidentia_collectors.sql._settings import judge_settings
+from evidentia_collectors.sql._write_access import (
+    WriteAccess,
+    how_it_was_found,
+    not_determined,
+    outcome_of_test,
+)
 from evidentia_collectors.sql.postgres.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -74,6 +81,96 @@ _LOG_CONNECTIONS_WHO = frozenset({"on", "true", "yes", "1", "all", "authenticati
 
 # These say that a connection came in, and how long it took to set it up.
 _LOG_CONNECTIONS_NOT_WHO = frozenset({"receipt", "setup_durations"})
+
+# ── Write rights of the login ──────────────────────────────────────
+#
+# The login can use the rights of every role it can switch to, and each of those
+# uses the rights that it inherits. So each question goes through the roles `a` that
+# the login can switch to, itself included, and asks what `a` has with inheritance.
+# The has_*_privilege functions answer that. Role attributes are never inherited.
+
+_RELEASE_SQL = "SELECT current_setting('server_version_num')::int"
+
+# The first releases that have a role membership without the right to switch, the
+# right to run ALTER SYSTEM for one parameter, and the right MAINTAIN. An older
+# server refuses a question that names one of them.
+_HAS_SET_OPTION = 160000
+_HAS_PARAMETER_RIGHTS = 150000
+_HAS_MAINTAIN = 170000
+
+
+def _can_switch_to(release: int) -> str:
+    return f"pg_has_role(session_user, a.oid, '{'SET' if release >= _HAS_SET_OPTION else 'MEMBER'}')"
+
+
+def _role_attributes_sql(release: int) -> str:
+    return (
+        "SELECT bool_or(a.rolsuper), bool_or(a.rolcreaterole), bool_or(a.rolcreatedb), bool_or(a.rolreplication), "
+        "bool_or(EXISTS (SELECT 1 FROM pg_roles f WHERE pg_has_role(a.oid, f.oid, 'USAGE') "
+        "AND f.rolname IN ('pg_write_server_files', 'pg_execute_server_program'))), "
+        "bool_or(EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.admin_option "
+        "AND pg_has_role(a.oid, m.member, 'USAGE'))) "
+        f"FROM pg_roles a WHERE {_can_switch_to(release)}"
+    )
+
+
+def _database_rights_sql(release: int) -> str:
+    return (
+        "SELECT bool_or(has_database_privilege(a.oid, current_database(), 'CREATE')), "
+        "bool_or(has_database_privilege(a.oid, current_database(), 'TEMPORARY')) "
+        f"FROM pg_roles a WHERE {_can_switch_to(release)}"
+    )
+
+
+def _schema_rights_sql(release: int) -> str:
+    return (
+        "SELECT count(*) FROM pg_namespace n WHERE EXISTS ("
+        f"SELECT 1 FROM pg_roles a WHERE {_can_switch_to(release)} "
+        "AND (pg_has_role(a.oid, n.nspowner, 'USAGE') OR has_schema_privilege(a.oid, n.oid, 'CREATE')))"
+    )
+
+
+def _relation_rights_sql(release: int) -> str:
+    """Count the tables with views, the materialized views and the sequences that the login can change.
+
+    Every login may update the view pg_settings, which changes its own session only.
+    INSERT and the like can be granted on a materialized view, but the server refuses
+    to use them there. The CASE keeps has_sequence_privilege away from relations that
+    are no sequence.
+    """
+    maintain = release >= _HAS_MAINTAIN
+    return (
+        "SELECT count(*) FILTER (WHERE c.relkind NOT IN ('m', 'S')), count(*) FILTER (WHERE c.relkind = 'm'), "
+        "count(*) FILTER (WHERE c.relkind = 'S') "
+        "FROM pg_class c WHERE c.relkind IN ('r', 'p', 'v', 'f', 'm', 'S') "
+        "AND c.oid <> 'pg_catalog.pg_settings'::regclass AND EXISTS ("
+        f"SELECT 1 FROM pg_roles a WHERE {_can_switch_to(release)} "
+        "AND (pg_has_role(a.oid, c.relowner, 'USAGE') OR CASE c.relkind "
+        "WHEN 'S' THEN has_sequence_privilege(a.oid, c.oid, 'USAGE, UPDATE') "
+        f"WHEN 'm' THEN {"has_table_privilege(a.oid, c.oid, 'MAINTAIN')" if maintain else 'false'} "
+        f"ELSE has_table_privilege(a.oid, c.oid, 'DELETE, TRUNCATE, TRIGGER{', MAINTAIN' if maintain else ''}') "
+        "OR has_any_column_privilege(a.oid, c.oid, 'INSERT, UPDATE') END))"
+    )
+
+
+def _parameter_rights_sql(release: int) -> str:
+    return (
+        "SELECT count(*) FROM pg_parameter_acl p WHERE EXISTS ("
+        f"SELECT 1 FROM pg_roles a WHERE {_can_switch_to(release)} "
+        "AND has_parameter_privilege(a.oid, p.parname, 'ALTER SYSTEM'))"
+    )
+
+
+_TEMPORARY_TABLES = "TEMPORARY on the database"
+
+
+# SQLSTATE codes for a refused CREATE TEMP TABLE. Only the first says something about a right.
+_INSUFFICIENT_PRIVILEGE = "42501"
+_READ_ONLY_TRANSACTION = "25006"
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -149,6 +246,22 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "findings rather than treated as misconfigurations."
         ),
     },
+    {
+        "id": "EVIDENTIA-POSTGRES-WRITE-ACCESS-SCOPE",
+        "title": "The write check covers the rights in one database",
+        "description": (
+            "The check of the login's own write rights reads role "
+            "attributes, the ADMIN OPTION on roles, the rights on the "
+            "connected database, its schemas, tables, views, materialized "
+            "views and sequences, and ALTER SYSTEM on parameters. It does "
+            "not look at other databases of the server, at large objects, "
+            "at who owns a function, a type, a foreign server or another "
+            "kind of object, at functions that run with the rights of their "
+            "owner, or at a parameter that the login may set in its own "
+            "session. Nor does it report the roles pg_signal_backend and "
+            "pg_checkpoint, which act on the running server."
+        ),
+    },
 ]
 
 
@@ -161,6 +274,10 @@ class PostgresCollector:
     Construct with a ``connection_uri`` (no embedded password) +
     ``password=`` kwarg. Optionally pass an injected ``connection=``
     object for testing.
+
+    By default the collector reads the catalog to learn whether its login
+    can write, and changes nothing. ``active_write_test=True`` also creates
+    a temporary table in a transaction and rolls it back.
 
     Use as a context manager so the connection is closed cleanly::
 
@@ -178,6 +295,7 @@ class PostgresCollector:
         password: str | None = None,
         connection: Any | None = None,
         block_private_ips: bool = True,
+        active_write_test: bool = False,
     ) -> None:
         if not connection_uri and connection is None:
             raise PostgresCollectorError(
@@ -209,6 +327,8 @@ class PostgresCollector:
         # private / internal host opt out via block_private_ips=False
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
+        # Creates a temporary table on the inspected server, so only on request.
+        self._active_write_test = active_write_test
         # Cached on first call to test_connection() — reduces
         # round-trips during a single collect() invocation.
         self._cached_user: str | None = None
@@ -318,7 +438,10 @@ class PostgresCollector:
         """Probe the connection + cache user / database / version.
 
         Returns a dict with ``user``, ``database``, ``version``,
-        ``read_only`` (bool), ``can_create_temp_table`` (bool).
+        ``read_only`` (bool), ``can_create_temp_table`` (bool, or None when
+        nothing answered), ``write_access`` ("found", "none found" or "not
+        determined"), ``write_access_method``, ``write_rights`` (list) and
+        ``active_write_test`` (its outcome, or None when it did not run).
         """
         conn = self._ensure_connected()
         cur = conn.cursor()
@@ -331,29 +454,105 @@ class PostgresCollector:
         finally:
             cur.close()
 
-        # Read-only probe — see _check_write_privilege() for full logic.
-        read_only, can_create_temp = self._probe_write_privilege(conn)
-
+        read_only, created_temp_table = self._probe_write_privilege(conn)
+        access, may_create_temp_table = self._write_access(conn, created_temp_table)
         return {
             "user": self._cached_user,
             "database": self._cached_db,
             "version": self._cached_version,
             "read_only": read_only,
-            "can_create_temp_table": can_create_temp,
+            "can_create_temp_table": may_create_temp_table,
+            **access.facts(),
         }
 
-    def _probe_write_privilege(self, conn: Any) -> tuple[bool, bool]:
-        """Two-phase write-privilege probe.
+    def _write_access(self, conn: Any, created_temp_table: bool | None) -> tuple[WriteAccess, bool | None]:
+        """Read the rights to write from the catalog and add what the active test proved."""
+        active_test = outcome_of_test(created_temp_table) if self._active_write_test else None
+        answer = self._ask(conn, "the release of the server", _RELEASE_SQL, 1)
+        if answer is None:
+            # The other questions depend on it.
+            return WriteAccess(
+                [_TEMPORARY_TABLES] if created_temp_table else [], False, active_test
+            ), created_temp_table
+        release = answer[0]
+        attributes = self._ask(conn, "the attributes of the role", _role_attributes_sql(release), 6)
+        if attributes is not None and attributes[0]:
+            # A superuser has every other right, and is a member of every role.
+            return WriteAccess(["the SUPERUSER attribute"], True, active_test), True
 
-        Phase 1: read ``default_transaction_read_only`` setting. If
-        true, the principal is configured read-only at the role level
-        (the strongest signal).
+        database = self._ask(conn, "the rights on the database", _database_rights_sql(release), 2)
+        schemas = self._ask(conn, "the rights on schemas", _schema_rights_sql(release), 1)
+        relations = self._ask(conn, "the rights on tables and sequences", _relation_rights_sql(release), 3)
+        # Before release 15 only a superuser could run ALTER SYSTEM.
+        parameters: list[Any] | None = [0]
+        if release >= _HAS_PARAMETER_RIGHTS:
+            parameters = self._ask(conn, "the rights on parameters", _parameter_rights_sql(release), 1)
 
-        Phase 2: attempt ``CREATE TEMP TABLE`` in a sub-transaction +
-        roll back. If it succeeds, the principal has write privilege
-        in this session even if Phase 1 said read-only.
+        rights: list[str] = []
+        if attributes is not None:
+            for held, right in zip(
+                attributes[1:],
+                (
+                    "the CREATEROLE attribute",
+                    "the CREATEDB attribute",
+                    "the REPLICATION attribute",
+                    "membership in pg_write_server_files or pg_execute_server_program",
+                    "the ADMIN OPTION on a role, which allows granting it",
+                ),
+                strict=True,
+            ):
+                if held:
+                    rights.append(right)
+        if database is not None and database[0]:
+            rights.append("CREATE on the database")
+        if schemas is not None and schemas[0]:
+            rights.append(f"CREATE on {_count(schemas[0], 'schema')}")
+        if relations is not None and relations[0]:
+            tables = _count(relations[0], "table")
+            rights.append(
+                f"ownership or INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER or MAINTAIN on {tables}, views included"
+            )
+        if relations is not None and relations[1]:
+            rights.append(f"ownership or MAINTAIN on {_count(relations[1], 'materialized view')}")
+        if relations is not None and relations[2]:
+            rights.append(f"ownership, USAGE or UPDATE on {_count(relations[2], 'sequence')}")
+        if parameters is not None and parameters[0]:
+            rights.append(f"ALTER SYSTEM on {_count(parameters[0], 'configuration parameter')}")
+        temporary = created_temp_table
+        if temporary is None and database is not None:
+            temporary = bool(database[1])
+        if temporary:
+            rights.append(_TEMPORARY_TABLES)
+        determined = None not in (attributes, database, schemas, relations, parameters)
+        return WriteAccess(rights, determined, active_test), temporary
 
-        Returns ``(read_only_setting_true, create_temp_succeeded)``.
+    def _ask(self, conn: Any, what: str, query: str, columns: int) -> list[Any] | None:
+        """Return the one row of a catalog query, or record that it gave no answer."""
+        cur = conn.cursor()
+        try:
+            cur.execute(query)
+            row = cur.fetchone()
+        except Exception as e:
+            self._record.error(not_determined(f"could not read {what}: {e}"))
+            return None
+        finally:
+            cur.close()
+        answer = list(row or ())[:columns]
+        if len(answer) < columns or None in answer:
+            self._record.error(not_determined(f"the server gave no answer about {what}"))
+            return None
+        return answer
+
+    def _probe_write_privilege(self, conn: Any) -> tuple[bool, bool | None]:
+        """Read ``default_transaction_read_only`` and, only if asked to, try to write.
+
+        The setting is the default of a session. The login can change it, so
+        it says nothing about rights.
+
+        The active test creates a temporary table in a sub-transaction and
+        rolls it back. Returns the setting and whether the table could be
+        created: None when no test ran or when it was refused for a reason
+        other than a missing right.
         """
         cur = conn.cursor()
         try:
@@ -361,6 +560,8 @@ class PostgresCollector:
             row = cur.fetchone()
             read_only_val = str(row[0]).lower() if row and row[0] else "off"
             read_only_setting = read_only_val in {"on", "true", "1"}
+            if not self._active_write_test:
+                return read_only_setting, None
 
             # Sub-transaction so a failure doesn't poison the parent
             # connection. We always rollback regardless of outcome —
@@ -370,17 +571,16 @@ class PostgresCollector:
             try:
                 with conn.transaction():
                     try:
-                        create_temp_succeeded = False
+                        create_temp_succeeded: bool | None = None
                         try:
                             cur.execute("SAVEPOINT evidentia_priv_probe")
                             cur.execute("CREATE TEMP TABLE evidentia_priv_probe_temp (id int) ON COMMIT DROP")
                             create_temp_succeeded = True
                             cur.execute("ROLLBACK TO SAVEPOINT evidentia_priv_probe")
                             cur.execute("RELEASE SAVEPOINT evidentia_priv_probe")
-                        except Exception:
-                            # Permission denied is expected for a read-only
-                            # principal. Any other error here also means we
-                            # couldn't write — treat as read-only.
+                        except Exception as refusal:
+                            if create_temp_succeeded is None:
+                                create_temp_succeeded = self._read_refusal(refusal)
                             try:
                                 cur.execute("ROLLBACK TO SAVEPOINT evidentia_priv_probe")
                                 cur.execute("RELEASE SAVEPOINT evidentia_priv_probe")
@@ -400,6 +600,19 @@ class PostgresCollector:
             return read_only_setting, create_temp_succeeded
         finally:
             cur.close()
+
+    def _read_refusal(self, refusal: Exception) -> bool | None:
+        """Say what a refused active test proves: False for a missing right, otherwise nothing."""
+        code = getattr(refusal, "sqlstate", None)
+        if code == _INSUFFICIENT_PRIVILEGE:
+            return False
+        reason = (
+            "transactions are read-only in this session or on this server, whatever rights the login has"
+            if code == _READ_ONLY_TRANSACTION
+            else f"{type(refusal).__name__}, SQLSTATE {code or 'unknown'}"
+        )
+        self._record.warn(f"write privilege: the active test did not decide: {reason}")
+        return None
 
     # ── High-level orchestration ────────────────────────────────────
 
@@ -463,7 +676,7 @@ class PostgresCollector:
 
             # Write-privilege violation — emit BEFORE the read-only
             # collection so it appears at the top of the findings list.
-            if not probe["read_only"] or probe["can_create_temp_table"]:
+            if probe["write_access"] == "found":
                 findings.append(self._write_priv_detected_finding(probe, context))
 
             # Each sub-check is independently fault-tolerant: a
@@ -546,21 +759,33 @@ class PostgresCollector:
         probe: dict[str, Any],
         context: CollectionContext,
     ) -> SecurityFinding:
+        rights = probe["write_rights"]
+        only_temporary = rights == [_TEMPORARY_TABLES]
+        method = how_it_was_found(
+            probe, "pg_roles, pg_namespace, pg_class, pg_parameter_acl and the has_*_privilege functions"
+        )
         return SecurityFinding(
             title=(f"Postgres principal {self._cached_user!r} has write privilege"),
             description=(
                 f"The collector's principal ({self._cached_user}) "
-                f"connected to {self._cached_db} with write capability "
-                "detected via the read-only probe ("
-                f"default_transaction_read_only="
-                f"{probe['read_only']!r}, can_create_temp_table="
-                f"{probe['can_create_temp_table']!r}). "
-                "Production deployments should grant the collector a "
+                f"connected to {self._cached_db} with rights to write: {'; '.join(rights)}. "
+                f"{method}"
+                "Rights of roles that it inherits from or can switch to count as well. "
+                f"default_transaction_read_only={probe['read_only']!r} is the default of a "
+                "session, which the login can change, so it is not a protection. "
+                + (
+                    "PostgreSQL grants this right to PUBLIC, that is to every login, and it "
+                    "changes no stored data. REVOKE TEMPORARY ON DATABASE ... FROM PUBLIC "
+                    "takes it away. "
+                    if only_temporary
+                    else ""
+                )
+                + "Production deployments should grant the collector a "
                 "read-only DB role; write privilege violates the "
                 "least-privilege principle (NIST AC-6) and increases "
                 "the blast radius of credential compromise."
             ),
-            severity=Severity.MEDIUM,
+            severity=Severity.LOW if only_temporary else Severity.MEDIUM,
             status=FindingStatus.ACTIVE,
             # v0.10.0: write privilege on the audit principal is a
             # failed least-privilege check.
@@ -574,6 +799,9 @@ class PostgresCollector:
             raw_data={
                 "default_transaction_read_only": probe["read_only"],
                 "can_create_temp_table": probe["can_create_temp_table"],
+                "write_rights": rights,
+                "write_access_method": probe["write_access_method"],
+                "active_write_test": probe["active_write_test"],
             },
         )
 

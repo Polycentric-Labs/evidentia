@@ -17,7 +17,7 @@ import anyio
 import pytest
 from evidentia_mcp.cimd import CIMDDocument, CIMDRegistry
 from evidentia_mcp.server import build_server
-from evidentia_mcp.signed_dispatch import SIGNED_OUTPUT_META_KEY
+from evidentia_mcp.signed_dispatch import SIGNATURE_STATUS_META_KEY, SIGNED_OUTPUT_META_KEY
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp.server.mcpserver import Context
@@ -352,8 +352,13 @@ async def test_signed_content_keeps_wire_fields_and_metadata(
     assert result.is_error == original.is_error == error_result
     assert result.structured_content == original.structured_content
     assert result.meta is not None
-    assert {key: value for key, value in result.meta.items() if key != SIGNED_OUTPUT_META_KEY} == original.meta
     envelope = result.meta[SIGNED_OUTPUT_META_KEY]
+    assert original.meta is not None
+    assert result.meta == {
+        **original.meta,
+        SIGNED_OUTPUT_META_KEY: envelope,
+        SIGNATURE_STATUS_META_KEY: "signed",
+    }
     payload = {"result": [block.model_dump(mode="json", by_alias=True) for block in result.content]}
     assert envelope["payload"] == payload
     assert payload["result"][1]["mimeType"] == "image/png"

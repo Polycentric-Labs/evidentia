@@ -861,10 +861,26 @@ object from `structuredContent`, or the established content-only `result` list
 with standard optional fields restored. They do not authenticate `tool_name`,
 `signed_at`, the outer error flag, unrelated metadata, or display content when
 the structured object is signed. Clients must check for a signature and verify
-it before trusting the payload. Signer invocation failures retain the existing
-`signature=null` / `signing_error` envelope. Invalid enabled signer factories
-produce an error instead of unsigned success. The signing wrapper leaves non-object structured results and SDK input-request
-control flow unsigned. The modern SDK path can carry these shapes; legacy
+it before trusting the payload. The text form of a structured result (`content`)
+is not covered by the signature. A client that needs signed data must read the
+`payload` of the envelope, not the text. Signer invocation failures retain the existing
+`signature=null` / `signing_error` envelope and write the audit event
+`evidentia.sign.signing_failed`. Invalid enabled signer factories
+produce an error instead of unsigned success. That error has no envelope. It gives
+the reason in its text and writes the same audit event, and the answer of the tool
+is withheld. The signing wrapper leaves unsigned: non-object structured results,
+SDK input-request control flow, and the tool-error result of a call that raised.
+
+While signing is on, the metadata of every result has the key
+`evidentia/signature-status`: `signed`, `failed` (the envelope says why, or the
+error text when the signer factory failed) or `not_covered` (a tool-error result
+of a call that raised, or a kind of result that the envelope cannot carry; both
+have no envelope). The key is absent when signing is off. It is a notice for the
+reader and not signed itself, so it does not replace the check of the signature. A
+call that ends in a protocol error, such as one that the CIMD registry denies, has
+no result and therefore no status.
+
+The modern SDK path can carry the shapes that stay unsigned; legacy
 schema validation rejects them. None of the original fourteen tools declares such an
 output.
 
@@ -949,6 +965,10 @@ variables, with the status proposed for each of them in v1.0.
 | **NORMATIVE** | **2026-12-25** | **Description of `verify_signed_artifact` (v0.14.0).** The description of this MCP tool now names the field `collection_completeness` of its report. The captured contract in the test suite records the new text. The names, parameters and schemas of all tools are unchanged. |
 | **NORMATIVE** | **2026-12-25** | **Two fields of the gap report (v0.14.0).** `GapAnalysisReport` gains the optional fields `system_name` and `inventory_sha256`. The reader of Evidentia inventories fills the first from the `system_name` key of the file, and the rows of `GET /api/gap/reports` carry it as well. The second is the SHA-256 of the text of an inventory in the body of `POST /api/gap/analyze`. Such a report has `inventory_source: null`, no longer the path of a temporary file on the server, and the gap store keeps it under its text, organization, system name and frameworks. The next run with the same four replaces it, and its links to tickets go with it. Stored reports keep their keys. |
 | **NORMATIVE** | **2026-12-26** | **Answers of the server in the OpenAPI document (v0.14.0).** Every operation except `GET /api/health` and `GET /api/version` documents the 401 `authentication_required` and the 403 `rbac_denied`. The operations of the areas that keep data document the 409 `newer_schema_version`, which this page had named as an exception. Only the document changed: the API gives the same answers as before. |
+| **NORMATIVE** | **2026-12-27** | **Write rights of a SQL login (v0.14.0).** A default changes: `collect sql` no longer creates a temporary table on a PostgreSQL or MySQL server to learn whether its login can write. It reads the rights of the login from the catalog. The new option `--active-write-test`, off by default, and the new body field `active_write_test` of `POST /api/collectors/sql/postgres/collect` and `POST /api/collectors/sql/mysql/collect` add the old test. A value that is no boolean gives 400 `invalid_field`, and so does `true` for the other three SQL routes; their command exits 2. The finding `EVIDENTIA-WRITE-PRIV-DETECTED` keeps its id and status and now depends on the rights that the login holds, no longer on `default_transaction_read_only` or `read_only`. A login that holds none has no finding even when the server accepts writes, and a superuser has one even when its transactions are read-only by default. Rights that the old test could not see count as well, such as ownership of a materialized view, the `REPLICATION` attribute and `ALTER SYSTEM` on a parameter in PostgreSQL, or `ROLE_ADMIN` in MySQL. SQL Server and Oracle are asked for the same broad roles and privileges as before, and a right on a single object gives no finding there. When `TEMPORARY` on the database is the only right, the severity is `low`. Its `raw_data` gains `write_rights`, `write_access_method` and `active_write_test`, and `can_create_temp_table` can be `null`. When the catalog does not answer, the run is incomplete with the reason `write privilege: not determined`. For MySQL that includes a login without a proven right to write that holds a right the collector does not judge, such as `EXECUTE` or `PROXY`; for SQL Server it includes a role membership that the server returns as `NULL`, and `is_sysadmin`, `is_db_owner` and `is_db_datawriter` are then `null`. |
+| **NORMATIVE** | **2026-12-27** | **Several SAM records of one firm (v0.14.0).** A registry lookup by UEI (`sam-exclusions` and `sam-entity`) that returns more than one record has the `lookup_outcome` `found`, no longer `ambiguous`, when every record carries that UEI. A complete `sam-exclusions` lookup of this kind therefore exits 0 instead of 4. `ambiguous` stays for a lookup by name and for records of different firms. The four values, the models and the schemas are unchanged, and a result that an earlier version wrote with `ambiguous` still loads. |
+| **NORMATIVE** | **2026-12-27** | **Default window of a cadence series (v0.14.0).** A default changes: without a start date and a look-back, `conmon series`, `POST /api/conmon/series` and the MCP tool `conmon_series` no longer always take 365 days. The window is long enough for two intervals of the cadence with tolerance, and never shorter than 365 days, so the default changes for semiannual and longer cadences only. An explicit look-back or date still wins. With an end date and neither a start date nor a look-back, the default changes for every cadence: its length counts back from the end date and no longer from today, so a past period can be judged. An end date in the future does not move the start. A look-back still counts from today. `lookback_days` accepts `null` in the REST body and in the MCP tool, and that is the new default. The `series` verdict of `conmon check` uses the same window. `CadenceSeries` gains `window_basis` (`dates`, `lookback_days`, `cadence`, `twelve_months`, or null in a series that an earlier version wrote) and `two_intervals_days`. The description says which window was used and why. |
+| **NORMATIVE** | **2026-12-27** | **Unsigned MCP answers (v0.14.0).** Additions: with signing on, every result has the metadata key `evidentia/signature-status` (`signed`, `failed`, `not_covered`), also a result without an envelope and the tool-error result of a call that raised, and a failed signature writes `evidentia.sign.signing_failed`. A signer factory that fails still gives an error; that error now has the status `failed` and writes the same event. The Sigstore signer resolves a new identity token when the one it holds has expired. A token that the operator passed explicitly is not replaced. A signer that returns nothing or an empty value has failed: `signature` is null and `signing_error` is set. The envelope has no new field. |
 
 
 ### Public registry collection contract (v0.13)

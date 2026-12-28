@@ -1178,9 +1178,14 @@ export interface paths {
          *       embedded password.
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_MYSQL_PASSWORD``.
+         *     - ``active_write_test``: optional, default ``false``. ``true`` also
+         *       creates a temporary table on the server to test for write rights,
+         *       and drops it again.
          *
-         *     Read-only by design — write privilege fires
-         *     EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
+         *     The run reads the grants of the login and changes nothing unless
+         *     ``active_write_test`` asks for it. If the login holds rights to
+         *     write, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names
+         *     them and says how they were found.
          */
         post: operations["mysql_collect_api_collectors_sql_mysql_collect_post"];
         delete?: never;
@@ -1239,10 +1244,14 @@ export interface paths {
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value
          *       MUST NOT come through the request body.
+         *     - ``active_write_test``: optional, default ``false``. ``true`` also
+         *       creates a temporary table on the server to test for write rights,
+         *       and rolls it back.
          *
-         *     Response: list of SecurityFinding objects. Read-only by design —
-         *     detected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED
-         *     finding mapped to NIST AC-6.
+         *     Response: list of SecurityFinding objects. The run reads the catalog
+         *     and changes nothing unless ``active_write_test`` asks for it. If the
+         *     login holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding
+         *     (NIST AC-6) names them and says how they were found.
          */
         post: operations["postgres_collect_api_collectors_sql_postgres_collect_post"];
         delete?: never;
@@ -1700,7 +1709,9 @@ export interface paths {
          *     a filesystem path, for the same reason no other router here accepts
          *     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
          *     matches ``slug`` inside the resolved window, then asserts the dated
-         *     series (:func:`evidentia_core.conmon.series.assert_series`). A
+         *     series (:func:`evidentia_core.conmon.series.assert_series`). The
+         *     default window depends on the cadence; ``series.window_basis`` and
+         *     ``description`` say which window was used and why. A
          *     gap-free series is evidence of cadence and nothing more, and
          *     ``continuous`` is an all-clear only when ``unreadable_files`` is
          *     empty as well.
@@ -4082,11 +4093,21 @@ export interface components {
             /** Tolerance Days */
             tolerance_days: number;
             /**
+             * Two Intervals Days
+             * @description Days that two intervals of the cadence can take, tolerance included. In a shorter window a cadence that was kept can hold fewer than two observations.
+             */
+            two_intervals_days?: number | null;
+            /**
              * Unreadable Files
              * @description Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.
              */
             unreadable_files?: string[];
             verdict: components["schemas"]["SeriesVerdict"];
+            /**
+             * Window Basis
+             * @description What decided where the window starts: 'dates' (a given date), 'lookback_days' (a given number of days), 'cadence' (its interval) or 'twelve_months' (the default). Null when not recorded.
+             */
+            window_basis?: ("dates" | "lookback_days" | "cadence" | "twelve_months") | null;
             /**
              * Window End
              * Format: date-time
@@ -4863,7 +4884,7 @@ export interface components {
             today?: string | null;
             /**
              * Use Evidence Store
-             * @description Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the last 365 days.
+             * @description Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the default window of its cadence.
              * @default false
              */
             use_evidence_store: boolean;
@@ -10636,13 +10657,12 @@ export interface components {
         SeriesRequest: {
             /**
              * Lookback Days
-             * @description Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365.
-             * @default 365
+             * @description Start the window this many days before today, also when 'until' is given. Not used with 'since'. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more.
              */
-            lookback_days: number;
+            lookback_days?: number | null;
             /**
              * Since
-             * @description Window start. When both 'since' and 'until' are omitted, the window is the last 'lookback_days' days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound).
+             * @description Window start. Without it the window starts 'lookback_days' before today. Without that field too, the default length counts back from 'until', or from today if 'until' is omitted or later than today.
              */
             since?: string | null;
             /**
@@ -10657,7 +10677,7 @@ export interface components {
             tolerance_days?: number | null;
             /**
              * Until
-             * @description Window end. See 'since' for the fill rule.
+             * @description Window end. Omit for today.
              */
             until?: string | null;
         };
@@ -16254,7 +16274,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16341,7 +16361,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16428,7 +16448,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16515,7 +16535,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16602,7 +16622,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``database_path`` body field (``error: missing_field``). */
+            /** @description Missing ``database_path`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;

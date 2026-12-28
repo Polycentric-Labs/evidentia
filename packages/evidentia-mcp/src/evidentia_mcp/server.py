@@ -48,11 +48,12 @@ from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
 from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
 from evidentia_core.security.paths import validate_within
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_TIMEOUT
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
-from mcp.types import CallToolResult, InputRequiredResult, TextContent
+from mcp.types import CallToolRequestParams, CallToolResult, InputRequiredResult, TextContent
 from pydantic import Field, ValidationError
 from pydantic_core import PydanticSerializationError
 
@@ -155,6 +156,17 @@ class EvidentiaMCPServer(MCPServer[Any]):
                     raise ToolError(f"Error executing tool {name}: {refusal}") from cause
                 cause = cause.__cause__
             raise
+
+    async def _handle_call_tool(
+        self, ctx: ServerRequestContext[Any], params: CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
+        """Mark the results that the SDK builds from an exception, when signatures are asked for."""
+        result = await super()._handle_call_tool(ctx, params)
+        if not self._evidentia_signed_wrapped:
+            return result
+        from evidentia_mcp.signed_dispatch import mark_unwrapped
+
+        return mark_unwrapped(result)
 
 
 def build_server(
@@ -734,7 +746,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         evidence_store_dir: str | None = None,
         since: str | None = None,
         until: str | None = None,
-        lookback_days: int = 365,
+        lookback_days: int | None = None,
         tolerance_days: int | None = None,
     ) -> dict[str, Any]:
         """Assert the cadence evidence series for a slug over a window (v0.13).
@@ -752,14 +764,19 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 ``EVIDENTIA_EVIDENCE_STORE_DIR``, else the platform
                 user-data directory. Resolved against ``--allow-root``
                 when set.
-            since: ISO-8601 date; window start. When both ``since`` and
-                ``until`` are omitted, the window is the last
-                ``lookback_days`` days ending today. When only one of
-                the two is given, the other is filled from that same
-                default window (not derived from the given bound).
-            until: ISO-8601 date; window end. See ``since`` for the
-                fill rule.
-            lookback_days: Look-back window in days. Default 365.
+            since: ISO-8601 date; window start. Without it the window
+                starts ``lookback_days`` before today. Without that
+                argument too, the default length counts back from
+                ``until``, or from today if ``until`` is omitted or
+                later than today.
+            until: ISO-8601 date; window end. Omit for today.
+            lookback_days: Start the window this many days before today,
+                also when ``until`` is given. Not used with ``since``.
+                ``None`` (default) uses the default length of the
+                cadence: 365 days, or longer if two intervals with
+                tolerance need more. The result says which window was
+                used and why (``window_basis`` in the series, and the
+                description).
             tolerance_days: Grace period (days) added to the cadence's
                 interval before a spacing counts as a gap. ``None``
                 (default) uses the cadence-appropriate default.
@@ -778,15 +795,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 precedes ``since``, or (when ``--allow-root`` is set)
                 ``evidence_store_dir`` resolves outside the bound root.
         """
-        from datetime import UTC
         from datetime import date as _date
-        from datetime import datetime as _datetime
-        from datetime import time as _time
 
         from evidentia_core.conmon import get_cadence, read_series_evidence
         from evidentia_core.conmon.series import (
             assert_series,
-            default_window,
+            resolve_window,
         )
         from evidentia_core.evidence_store import get_evidence_store_dir
 
@@ -805,13 +819,17 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         since_parsed = _parse_iso_date(since, "since")
         until_parsed = _parse_iso_date(until, "until")
 
-        default_start, default_end = default_window(lookback_days=lookback_days)
-        start_date = since_parsed if since_parsed is not None else default_start.date()
-        end_date = until_parsed if until_parsed is not None else default_end.date()
-        if end_date < start_date:
-            raise ValueError(f"until ({end_date.isoformat()}) is before since ({start_date.isoformat()})")
-        window_start = _datetime.combine(start_date, _time.min, tzinfo=UTC)
-        window_end = _datetime.combine(end_date, _time.max, tzinfo=UTC)
+        window = resolve_window(
+            cadence,
+            since=since_parsed,
+            until=until_parsed,
+            lookback_days=lookback_days,
+            tolerance_days=tolerance_days,
+        )
+        if window.end < window.start:
+            raise ValueError(
+                f"until ({window.end.date().isoformat()}) is before since ({window.start.date().isoformat()})"
+            )
 
         if evidence_store_dir is not None:
             candidate = Path(evidence_store_dir).expanduser()
@@ -824,14 +842,15 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             store = None
         resolved_store = get_evidence_store_dir(store)
 
-        evidence = read_series_evidence(resolved_store, slug, window_start=window_start, window_end=window_end)
+        evidence = read_series_evidence(resolved_store, slug, window_start=window.start, window_end=window.end)
         series = assert_series(
             slug,
             evidence.artifacts,
-            window_start=window_start,
-            window_end=window_end,
+            window_start=window.start,
+            window_end=window.end,
             tolerance_days=tolerance_days,
             unreadable_files=evidence.unreadable_files,
+            window_basis=window.basis,
         )
         return {
             "series": series.model_dump(mode="json"),

@@ -125,6 +125,9 @@ def postgres_container() -> dict[str, str]:
     # password.)
     cur.execute("CREATE ROLE evidentia_reader WITH LOGIN PASSWORD 'reader_pwd' CONNECTION LIMIT 5")
     cur.execute("ALTER ROLE evidentia_reader SET default_transaction_read_only = on")
+    # A superuser with the same setting: the setting protects nothing.
+    cur.execute("CREATE ROLE evidentia_ro_super WITH SUPERUSER LOGIN PASSWORD 'reader_pwd'")
+    cur.execute("ALTER ROLE evidentia_ro_super SET default_transaction_read_only = on")
     cur.execute("CREATE TABLE compliance_users (id int, role text)")
     cur.execute("INSERT INTO compliance_users VALUES (1, 'admin'), (2, 'auditor'), (3, 'app')")
     cur.execute("GRANT SELECT ON compliance_users TO evidentia_reader")
@@ -138,6 +141,7 @@ def postgres_container() -> dict[str, str]:
         "superuser_password": password,
         "reader_uri": f"postgres://evidentia_reader@127.0.0.1:{port}/postgres",
         "reader_password": "reader_pwd",
+        "ro_super_uri": f"postgres://evidentia_ro_super@127.0.0.1:{port}/postgres",
     }
 
     subprocess.run(
@@ -204,6 +208,56 @@ def test_write_priv_principal_emits_finding(
     assert len(write_priv) == 1, "Superuser principal should fire EVIDENTIA-WRITE-PRIV-DETECTED"
     # AC-6 mapping
     assert "AC-6" in (write_priv[0].control_ids or [])
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_superuser_with_read_only_transactions_is_still_a_writer(
+    postgres_container: dict[str, str], active: bool
+) -> None:
+    with PostgresCollector(
+        connection_uri=postgres_container["ro_super_uri"],
+        password=postgres_container["reader_password"],
+        block_private_ips=False,
+        active_write_test=active,
+    ) as collector:
+        findings, manifest = collector.collect_v2()
+
+    write_priv = [f for f in findings if "WRITE-PRIV-DETECTED" in (f.source_finding_id or "")]
+    assert len(write_priv) == 1
+    assert (write_priv[0].raw_data or {})["write_rights"] == ["the SUPERUSER attribute"]
+    assert manifest.is_complete is True
+    # The server refuses the active test because of the setting, not for want of a right.
+    assert any("the active test did not decide" in warning for warning in manifest.warnings) is active
+
+
+def test_a_reader_without_the_public_right_to_temporary_tables_is_clean(
+    postgres_container: dict[str, str],
+) -> None:
+    import psycopg
+
+    def read(active: bool) -> tuple[list[dict[str, object]], list[str]]:
+        with PostgresCollector(
+            connection_uri=postgres_container["reader_uri"],
+            password=postgres_container["reader_password"],
+            block_private_ips=False,
+            active_write_test=active,
+        ) as collector:
+            findings, manifest = collector.collect_v2()
+        about = [f.raw_data or {} for f in findings if "WRITE-PRIV-DETECTED" in (f.source_finding_id or "")]
+        return about, manifest.errors
+
+    before, _ = read(False)
+    assert [found["write_rights"] for found in before] == [["TEMPORARY on the database"]]
+
+    with psycopg.connect(
+        postgres_container["superuser_uri"], password=postgres_container["superuser_password"], autocommit=True
+    ) as admin:
+        admin.execute("REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC")
+        try:
+            assert read(False) == ([], [])
+            assert read(True) == ([], [])
+        finally:
+            admin.execute("GRANT TEMPORARY ON DATABASE postgres TO PUBLIC")
 
 
 def test_rejects_embedded_password_in_real_uri(

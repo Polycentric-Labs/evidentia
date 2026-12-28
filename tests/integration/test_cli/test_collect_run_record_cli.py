@@ -409,3 +409,20 @@ def test_every_collect_command_offers_allow_incomplete() -> None:
     }
     assert offered == {name: name not in WITHOUT_THE_FLAG for name in offered}
     assert len(offered) > len(WITHOUT_THE_FLAG)
+
+
+@pytest.mark.parametrize("command", [name for name in COMMANDS if "postgres" in name or "mysql" in name])
+def test_the_test_that_writes_runs_only_with_its_option(run: Run, command: str) -> None:
+    assert run(command, _manifest()).exit_code == 0
+    assert _Collector.arguments["active_write_test"] is False
+    assert run(command, _manifest(), "--active-write-test").exit_code == 0
+    assert _Collector.arguments["active_write_test"] is True
+
+
+@pytest.mark.parametrize("adapter", ["sqlite", "mssql", "oracle"])
+def test_an_adapter_without_the_test_refuses_the_option(run: Run, adapter: str) -> None:
+    """Otherwise the operator would believe that the test ran."""
+    command = next(name for name in COMMANDS if adapter in name)
+    result = run(command, _manifest(), "--active-write-test")
+    assert result.exit_code == 2
+    assert "postgres and mysql only" in _reasons(result)

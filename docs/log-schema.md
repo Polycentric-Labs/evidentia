@@ -136,7 +136,7 @@ without breaking consumers.
 | `evidentia.sign.key_signed` | DSSE envelope produced via cryptography-native Ed25519/RSA-PSS path (`--sign-with-key`) |
 | `evidentia.sign.sigstore_signed` | Sigstore bundle produced |
 | `evidentia.sign.sigstore_skipped_airgap` | Sigstore refused in air-gap mode |
-| `evidentia.sign.signing_failed` | Signing raised an error |
+| `evidentia.sign.signing_failed` | Signing raised an error, or an MCP answer went out unsigned although signing is on |
 | `evidentia.verify.started` | Verification run begins |
 | `evidentia.verify.digest_passed` / `digest_failed` | Per-resource digest check |
 | `evidentia.verify.signature_passed` / `signature_failed` | Signature check |

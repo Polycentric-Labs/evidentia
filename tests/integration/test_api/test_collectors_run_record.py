@@ -350,3 +350,38 @@ def test_a_page_on_another_origin_may_read_the_headers(api_client: TestClient) -
     response = api_client.get("/api/health", headers={"Origin": "http://localhost:8000"})
     exposed = response.headers["access-control-expose-headers"].split(", ")
     assert set(exposed) == {COMPLETE, REASON}
+
+
+@pytest.mark.parametrize("route", ["sql/postgres", "sql/mysql"])
+def test_the_test_that_writes_needs_an_explicit_true(collect: Collect, route: str) -> None:
+    def asked(**fields: Any) -> Any:
+        response = collect(route, _manifest(), **fields)
+        assert response.status_code == 200, response.text
+        return _Collector.arguments["active_write_test"]
+
+    assert asked() is False
+    assert asked(active_write_test=None) is False
+    assert asked(active_write_test=False) is False
+    assert asked(active_write_test=True) is True
+
+
+@pytest.mark.parametrize("route", ["sql/postgres", "sql/mysql"])
+@pytest.mark.parametrize("value", ["true", "false", 1, 0, [True]])
+def test_a_value_that_is_no_boolean_does_not_decide_about_writing(collect: Collect, route: str, value: Any) -> None:
+    _Collector.arguments = {}
+    response = collect(route, _manifest(), active_write_test=value)
+    assert response.status_code == 400, response.text
+    assert (response.json()["detail"]["error"], response.json()["detail"]["field"]) == (
+        "invalid_field",
+        "active_write_test",
+    )
+    assert _Collector.arguments == {}
+
+
+@pytest.mark.parametrize("route", ["sql/sqlite", "sql/mssql", "sql/oracle"])
+def test_an_adapter_without_the_test_refuses_the_field(collect: Collect, route: str) -> None:
+    """Otherwise the caller would believe that the test ran."""
+    response = collect(route, _manifest(), active_write_test=True)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["field"] == "active_write_test"
+    assert collect(route, _manifest(), active_write_test=False).status_code == 200

@@ -1111,6 +1111,18 @@
             "title": "Tolerance Days",
             "type": "integer"
           },
+          "two_intervals_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days that two intervals of the cadence can take, tolerance included. In a shorter window a cadence that was kept can hold fewer than two observations.",
+            "title": "Two Intervals Days"
+          },
           "unreadable_files": {
             "description": "Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.",
             "items": {
@@ -1121,6 +1133,24 @@
           },
           "verdict": {
             "$ref": "#/components/schemas/SeriesVerdict"
+          },
+          "window_basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dates",
+                  "lookback_days",
+                  "cadence",
+                  "twelve_months"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What decided where the window starts: 'dates' (a given date), 'lookback_days' (a given number of days), 'cadence' (its interval) or 'twelve_months' (the default). Null when not recorded.",
+            "title": "Window Basis"
           },
           "window_end": {
             "format": "date-time",
@@ -2864,7 +2894,7 @@
           },
           "use_evidence_store": {
             "default": false,
-            "description": "Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the last 365 days.",
+            "description": "Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the default window of its cadence.",
             "title": "Use Evidence Store",
             "type": "boolean"
           },
@@ -16550,12 +16580,18 @@
       "SeriesRequest": {
         "properties": {
           "lookback_days": {
-            "default": 365,
-            "description": "Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365.",
-            "maximum": 3660.0,
-            "minimum": 1.0,
-            "title": "Lookback Days",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 3660.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start the window this many days before today, also when 'until' is given. Not used with 'since'. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more.",
+            "title": "Lookback Days"
           },
           "since": {
             "anyOf": [
@@ -16567,7 +16603,7 @@
                 "type": "null"
               }
             ],
-            "description": "Window start. When both 'since' and 'until' are omitted, the window is the last 'lookback_days' days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound).",
+            "description": "Window start. Without it the window starts 'lookback_days' before today. Without that field too, the default length counts back from 'until', or from today if 'until' is omitted or later than today.",
             "title": "Since"
           },
           "slug": {
@@ -16601,7 +16637,7 @@
                 "type": "null"
               }
             ],
-            "description": "Window end. See 'since' for the fill rule.",
+            "description": "Window end. Omit for today.",
             "title": "Until"
           }
         },
@@ -27360,7 +27396,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27421,7 +27457,7 @@
     },
     "/api/collectors/sql/mysql/collect": {
       "post": {
-        "description": "Run the MySQL / MariaDB collector (v0.7.7 P0.2).\n\nRequest body (required):\n\n- ``connection_uri``: ``mysql://user@host:3306/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MYSQL_PASSWORD``.\n\nRead-only by design — write privilege fires\nEVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
+        "description": "Run the MySQL / MariaDB collector (v0.7.7 P0.2).\n\nRequest body (required):\n\n- ``connection_uri``: ``mysql://user@host:3306/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MYSQL_PASSWORD``.\n- ``active_write_test``: optional, default ``false``. ``true`` also\n  creates a temporary table on the server to test for write rights,\n  and drops it again.\n\nThe run reads the grants of the login and changes nothing unless\n``active_write_test`` asks for it. If the login holds rights to\nwrite, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names\nthem and says how they were found.",
         "operationId": "mysql_collect_api_collectors_sql_mysql_collect_post",
         "parameters": [
           {
@@ -27500,7 +27536,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27640,7 +27676,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27701,7 +27737,7 @@
     },
     "/api/collectors/sql/postgres/collect": {
       "post": {
-        "description": "Run the PostgreSQL collector (v0.7.7 P0.1).\n\nRequest body (required):\n\n- ``connection_uri``: Database URI WITHOUT embedded password\n  (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value\n  MUST NOT come through the request body.\n\nResponse: list of SecurityFinding objects. Read-only by design —\ndetected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
+        "description": "Run the PostgreSQL collector (v0.7.7 P0.1).\n\nRequest body (required):\n\n- ``connection_uri``: Database URI WITHOUT embedded password\n  (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value\n  MUST NOT come through the request body.\n- ``active_write_test``: optional, default ``false``. ``true`` also\n  creates a temporary table on the server to test for write rights,\n  and rolls it back.\n\nResponse: list of SecurityFinding objects. The run reads the catalog\nand changes nothing unless ``active_write_test`` asks for it. If the\nlogin holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding\n(NIST AC-6) names them and says how they were found.",
         "operationId": "postgres_collect_api_collectors_sql_postgres_collect_post",
         "parameters": [
           {
@@ -27780,7 +27816,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27920,7 +27956,7 @@
                 }
               }
             },
-            "description": "Missing ``database_path`` body field (``error: missing_field``)."
+            "description": "Missing ``database_path`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -29269,7 +29305,7 @@
     },
     "/api/conmon/series": {
       "post": {
-        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). A\ngap-free series is evidence of cadence and nothing more, and\n``continuous`` is an all-clear only when ``unreadable_files`` is\nempty as well.",
+        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). The\ndefault window depends on the cadence; ``series.window_basis`` and\n``description`` say which window was used and why. A\ngap-free series is evidence of cadence and nothing more, and\n``continuous`` is an all-clear only when ``unreadable_files`` is\nempty as well.",
         "operationId": "assert_conmon_series_api_conmon_series_post",
         "requestBody": {
           "content": {

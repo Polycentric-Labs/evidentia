@@ -4,8 +4,9 @@ Read-only collector that mirrors the postgres adapter structure
 against MySQL 5.7+ / MariaDB 10.x+ via PyMySQL. Same enterprise-
 grade patterns: typed exceptions, CollectionContext threaded
 through findings, CollectionManifest for completeness attestation,
-ECS-structured audit logging, read-only principal probe,
-BLIND_SPOTS list.
+ECS-structured audit logging, check of the login's own write rights
+(from its grants; a test that writes runs only with
+``active_write_test=True``), BLIND_SPOTS list.
 
 See ``evidentia_collectors.sql.mysql.__init__`` for the public-
 surface walkthrough + credential handling.
@@ -41,8 +42,15 @@ from evidentia_core.models.finding import (
     SecurityFinding,
 )
 
-from evidentia_collectors._run_record import RunRecord
+from evidentia_collectors._run_record import RunRecord, listed
 from evidentia_collectors.sql._settings import judge_settings
+from evidentia_collectors.sql._write_access import (
+    WriteAccess,
+    how_it_was_found,
+    not_determined,
+    outcome_of_test,
+)
+from evidentia_collectors.sql.mysql._grants import Grants, read_grants
 from evidentia_collectors.sql.mysql.mapping import (
     AUDIT_LOG_MAPPINGS,
     CONNECTION_LIMIT_MAPPINGS,
@@ -67,6 +75,16 @@ _UNKNOWN_TABLE = 1146
 # The keyring is a plugin or a component, and MySQL lists each kind in its own table.
 _PLUGINS = "information_schema.PLUGINS"
 _KEYRING_COMPONENT = "performance_schema.keyring_component_status"
+
+# Error numbers for a refused CREATE TEMPORARY TABLE that name a missing right.
+_ACCESS_DENIED = frozenset({1044, 1142, 1227})
+
+_TEST_TABLE = "evidentia_priv_probe_temp"
+
+_MARIADB_ROLE_HINT = (
+    ". MariaDB shows a login the grants of its default role, and those of any other role "
+    "only if the login has SELECT on the database mysql"
+)
 
 
 # ── Typed exception hierarchy ──────────────────────────────────────
@@ -126,6 +144,20 @@ BLIND_SPOTS: list[dict[str, str]] = [
             "rather than treated as misconfigurations."
         ),
     },
+    {
+        "id": "EVIDENTIA-MYSQL-WRITE-ACCESS-SCOPE",
+        "title": "The write check reads grants, not routines",
+        "description": (
+            "The check of the login's own write rights reads SHOW GRANTS, "
+            "including granted roles. A stored routine can run with the "
+            "rights of its owner, and PROXY gives the rights of another "
+            "account. Neither is judged, and neither is a right that the "
+            "collector does not know. If such a right is there and none "
+            "to write was found, the result is 'not determined' and the run "
+            "is incomplete. Rights that MariaDB grants to PUBLIC may be "
+            "missing from the list."
+        ),
+    },
 ]
 
 
@@ -133,7 +165,12 @@ BLIND_SPOTS: list[dict[str, str]] = [
 
 
 class MySQLCollector:
-    """Read-only MySQL / MariaDB evidence collector."""
+    """Read-only MySQL / MariaDB evidence collector.
+
+    By default the collector reads its grants to learn whether its login can
+    write, and changes nothing. ``active_write_test=True`` also creates a
+    temporary table and drops it again.
+    """
 
     def __init__(
         self,
@@ -142,6 +179,7 @@ class MySQLCollector:
         password: str | None = None,
         connection: Any | None = None,
         block_private_ips: bool = True,
+        active_write_test: bool = False,
     ) -> None:
         if not connection_uri and connection is None:
             raise MySQLCollectorError(
@@ -167,6 +205,8 @@ class MySQLCollector:
         # private / internal host opt out via block_private_ips=False
         # (--allow-private-ips on the CLI).
         self._block_private_ips = block_private_ips
+        # Creates a temporary table on the inspected server, so only on request.
+        self._active_write_test = active_write_test
         self._cached_user: str | None = None
         self._record = RunRecord()
         self._cached_db: str | None = None
@@ -266,6 +306,12 @@ class MySQLCollector:
         )
 
     def test_connection(self) -> dict[str, Any]:
+        """Probe the connection and the login's own rights to write.
+
+        ``read_only`` says whether the server or the session is in read-only
+        mode, which is no statement about rights. ``write_access`` is
+        "found", "none found" or "not determined".
+        """
         conn = self._ensure_connected()
         cur = conn.cursor()
         try:
@@ -277,21 +323,91 @@ class MySQLCollector:
         finally:
             cur.close()
 
-        read_only, can_create_temp = self._probe_write_privilege(conn)
+        read_only, created_temp_table = self._probe_write_privilege(conn)
+        access, may_create_temp_table = self._write_access(conn, created_temp_table)
 
         return {
             "user": self._cached_user,
             "database": self._cached_db,
             "version": self._cached_version,
             "read_only": read_only,
-            "can_create_temp_table": can_create_temp,
+            "can_create_temp_table": may_create_temp_table,
+            **access.facts(),
         }
 
-    def _probe_write_privilege(self, conn: Any) -> tuple[bool | None, bool]:
-        """Phase 1: read @@global.read_only / @@session.transaction_read_only.
-        Phase 2: attempt CREATE TEMPORARY TABLE + roll back.
+    def _write_access(self, conn: Any, created_temp_table: bool | None) -> tuple[WriteAccess, bool | None]:
+        """Read the rights to write from the grants and add what the active test proved."""
+        grants = self._own_grants(conn)
+        read_in_full = grants.unknown == 0
+        rights = list(grants.write)
+        if created_temp_table and not grants.temporary_tables:
+            rights.append("a temporary table, which the active test created")
+        if grants.unjudged:
+            message = "SHOW GRANTS lists rights whose effect is not judged here: " + listed(grants.unjudged)
+            if rights:
+                self._record.warn(f"write privilege: {message}")
+            else:
+                # One of them could be a right to write, so this is no clean result.
+                self._record.error(not_determined(message))
+        may_create = created_temp_table
+        if may_create is None and (read_in_full or grants.temporary_tables):
+            may_create = grants.temporary_tables
+        active_test = outcome_of_test(created_temp_table) if self._active_write_test else None
+        return WriteAccess(rights, read_in_full and not grants.unjudged, active_test), may_create
 
-        The first value is ``None`` when the read-only flags could not be read."""
+    def _own_grants(self, conn: Any) -> Grants:
+        """Read the grants of the login and of every role it could switch to."""
+        grants = self._show_grants(conn, "SHOW GRANTS")
+        if "mariadb" in (self._cached_version or "").lower():
+            # MariaDB lists the rights of one role at a time, and a role can hold others.
+            # The loop also visits the roles that are added while it runs.
+            for role in grants.roles:
+                self._add(grants, self._show_grants(conn, f"SHOW GRANTS FOR {role}", _MARIADB_ROLE_HINT))
+        elif grants.roles:
+            using = ", ".join(grants.roles)
+            self._add(grants, self._show_grants(conn, f"SHOW GRANTS FOR CURRENT_USER() USING {using}"))
+        return grants
+
+    @staticmethod
+    def _add(grants: Grants, more: Grants) -> None:
+        for have, new in (
+            (grants.write, more.write),
+            (grants.unjudged, more.unjudged),
+            (grants.roles, more.roles),
+        ):
+            have.extend(item for item in new if item not in have)
+        grants.temporary_tables |= more.temporary_tables
+        grants.unknown += more.unknown
+
+    def _show_grants(self, conn: Any, statement: str, hint: str = "") -> Grants:
+        """Read the answer to one SHOW GRANTS, or record that there was none."""
+        cur = conn.cursor()
+        try:
+            cur.execute(statement)
+            lines = [row[0] if row else None for row in cur.fetchall()]
+        except Exception as e:
+            self._record.error(not_determined(f"could not read {statement}: {e}{hint}"))
+            return Grants(unknown=1)
+        finally:
+            cur.close()
+        grants = read_grants(lines)
+        # Even a login without any right has a line that says so.
+        if grants.unknown or not lines:
+            grants.unknown = grants.unknown or 1
+            self._record.error(not_determined(f"{statement} gave an answer that could not be read in full"))
+        return grants
+
+    def _probe_write_privilege(self, conn: Any) -> tuple[bool | None, bool | None]:
+        """Read the read-only flags and, only if asked to, try to write.
+
+        Either flag can be set or cleared whatever rights the login has. The
+        active test creates a temporary table and drops it, because ROLLBACK
+        does not remove one.
+
+        The first value is ``None`` when the flags could not be read, the
+        second when no test ran or when it was refused for a reason other
+        than a missing right.
+        """
         cur = conn.cursor()
         try:
             try:
@@ -305,19 +421,34 @@ class MySQLCollector:
                 self._record.error(f"write privilege: could not read the read_only flags: {e}")
                 read_only_setting = None
 
-            create_temp_succeeded = False
-            try:
-                cur.execute("START TRANSACTION")
-                cur.execute("CREATE TEMPORARY TABLE evidentia_priv_probe_temp (id int)")
-                create_temp_succeeded = True
-                cur.execute("ROLLBACK")
-            except Exception:
-                with contextlib.suppress(Exception):
-                    cur.execute("ROLLBACK")
+            if not self._active_write_test:
+                return read_only_setting, None
 
-            return read_only_setting, create_temp_succeeded
+            try:
+                cur.execute(f"CREATE TEMPORARY TABLE {_TEST_TABLE} (id int)")
+            except Exception as refusal:
+                return read_only_setting, self._read_refusal(refusal)
+            try:
+                cur.execute(f"DROP TEMPORARY TABLE IF EXISTS {_TEST_TABLE}")
+            except Exception as e:
+                self._record.warn(
+                    f"write privilege: the active test could not drop its temporary table {_TEST_TABLE}, "
+                    f"which stays until the connection closes: {e}"
+                )
+            return read_only_setting, True
         finally:
             cur.close()
+
+    def _read_refusal(self, refusal: Exception) -> bool | None:
+        """Say what a refused active test proves: False for a missing right, otherwise nothing."""
+        number = refusal.args[0] if refusal.args else None
+        if number in _ACCESS_DENIED:
+            return False
+        self._record.warn(
+            f"write privilege: the active test did not decide: {type(refusal).__name__}, "
+            f"error number {number if isinstance(number, int) else 'unknown'}"
+        )
+        return None
 
     # ── High-level orchestration ────────────────────────────────────
 
@@ -371,7 +502,7 @@ class MySQLCollector:
                 types=[EventType.START],
             )
 
-            if probe["read_only"] is False or probe["can_create_temp_table"]:
+            if probe["write_access"] == "found":
                 findings.append(self._write_priv_detected_finding(probe, context))
 
             conn = self._connection
@@ -450,9 +581,11 @@ class MySQLCollector:
             title=(f"MySQL principal {self._cached_user!r} has write privilege"),
             description=(
                 f"Principal ({self._cached_user}) connected to "
-                f"{self._cached_db} with write capability detected via "
-                f"the read-only probe (read_only={probe['read_only']!r}, "
-                f"can_create_temp_table={probe['can_create_temp_table']!r}). "
+                f"{self._cached_db} with rights to write: {listed(probe['write_rights'])}. "
+                f"{how_it_was_found(probe, 'SHOW GRANTS')}"
+                "Rights of granted roles count as well. "
+                f"read_only={probe['read_only']!r} is the mode of the server or the session "
+                "and takes no right away. "
                 "Production deployments should grant the collector a "
                 "read-only DB role; write privilege violates AC-6 "
                 "least-privilege and increases blast radius of "
@@ -472,6 +605,9 @@ class MySQLCollector:
             raw_data={
                 "read_only": probe["read_only"],
                 "can_create_temp_table": probe["can_create_temp_table"],
+                "write_rights": probe["write_rights"],
+                "write_access_method": probe["write_access_method"],
+                "active_write_test": probe["active_write_test"],
             },
         )
 

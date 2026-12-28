@@ -76,7 +76,8 @@ A new model `CadenceSeries` (`evidentia_core/conmon/series.py`):
 | Field | Meaning |
 |---|---|
 | `slug`, `frequency`, `interval_days` | the cadence being asserted |
-| `window_start`, `window_end` | the look-back window (defaults: the cadence's citation, for example twelve months for HITECH 13412) |
+| `window_start`, `window_end` | the look-back window (default: twelve months, as HITECH 13412 asks for, or longer if two intervals of the cadence with tolerance need more) |
+| `window_basis`, `two_intervals_days` | what decided where the window starts, and the days that two intervals of the cadence can take |
 | `observations` | `(collected_at, lineage_id, version)` tuples, oldest first |
 | `gaps` | `(after, before, days, allowed_days, boundary)` where a spacing exceeds the interval plus tolerance; tolerance defaults to two days for day-based cadences and five for month-based ones (month-end drift alone moves a monthly spacing by up to three days); both window edges are assessed and flagged `boundary` |
 | `verdict` | `continuous`, `gapped`, `insufficient` (fewer than two observations), `unknown` (no cadence match) |

@@ -22,7 +22,11 @@ Four design rules govern the signing layer (from the `signatures.py` docstring):
 1. **Signer-agnostic.** The signing backend is operator-supplied via a dotted-path factory env var (`EVIDENTIA_MCP_SIGNER_FACTORY`, format `module.submodule:callable_name`). Production wires Sigstore-keyless; dev/CI wires HMAC for determinism; air-gap wires GPG.
 2. **Opt-in.** Default unset → tools emit raw payloads (backward-compatible). Setting `EVIDENTIA_MCP_SIGN_OUTPUTS` enables the wrapper.
 3. **Envelope format stable.** `SignedToolOutput` is frozen; field additions are non-breaking, removals/renames require a deprecation cycle.
-4. **Failure surfaces as a structured error, not a crash.** A signing failure emits a `SignedToolOutput` with `signature=None` + `signing_error` populated. Operators relying on signed-only output check `signature is not None`.
+4. **Failure surfaces as a structured error, not a crash.** A signing failure emits a `SignedToolOutput` with `signature=None` + `signing_error` populated, and writes the audit event `evidentia.sign.signing_failed`. Operators relying on signed-only output check `signature is not None`.
+
+While signing is on, the metadata of every result also says under `evidentia/signature-status` whether it was signed: `signed`, `failed`, or `not_covered` for the error of a tool that raised or a kind of result that the envelope cannot carry. The status is a notice, not a proof.
+
+**What the signature covers.** It covers `payload`, the structured content of the result. The text form of the same result, which most clients show to the model, is not covered. Read the verified `payload` when the origin of the data matters.
 
 `sign_tool_output(payload, *, tool_name, signer)` canonicalizes the payload to deterministic JSON (`sort_keys=True`, no whitespace, `default=str` as a defense-in-depth fallback) before signing, so the same payload yields byte-identical signing input across hosts and Python sessions. `verify_tool_output(envelope, *, verifier)` reverses it: it returns `False` for an unsigned envelope or a failed verification, never raising. The threat-model boundary is explicit: tool-output signatures defend against in-transit tampering and provide audit-trail provenance; they do **not** defend against compromise of the signing key (which Sigstore keyless avoids by removing key material from the trust path).
 
@@ -32,12 +36,12 @@ The reference backend is `make_sigstore_signer()` in `packages/evidentia-mcp/src
 
 1. Verifies the `sigstore` Python package is importable (the `[sigstore]` extra of `evidentia-core` installs it).
 2. Verifies the deployment is **not** in air-gap mode — Sigstore needs network access to Fulcio (the certificate authority) and Rekor (the transparency log). Air-gap deployments use a GPG-based signer instead.
-3. Resolves an OIDC identity via `sigstore.oidc.detect_credential` (GitHub Actions OIDC, cloud workload identity, ambient env), once, captured in the signer's closure.
+3. Resolves an OIDC identity via `sigstore.oidc.detect_credential` (GitHub Actions OIDC, cloud workload identity, ambient env). The token lives for minutes, so the signer checks it before each signature and resolves a new one in the same way when it has expired. If that fails, the answer is unsigned and says so, and the next one tries again. A token passed as `identity_token=` is never replaced, because an ambient credential could belong to another identity.
 4. Returns a signer that, per call, signs the canonical JSON via a Fulcio short-lived cert and records inclusion in Rekor. The returned signature dict carries `alg: "sigstore-keyless"` and `bundle:` — the full Sigstore bundle JSON (cert chain + signature + Rekor inclusion proof), everything a verifier needs without consulting external key material.
 
 The companion `make_sigstore_verifier(*, expected_identity, expected_issuer)` builds a verifier that checks the bundle **and** that the signing certificate matches the expected OIDC identity + issuer — pinning both prevents a valid signature from a *different* identity (or a different OIDC provider) being accepted. Failures (bad cert chain, Rekor mismatch, identity-policy violation, network outage) collapse to a `False` return; callers wanting structured diagnostics use the file-based `evidentia_core.oscal.sigstore.verify_file` instead.
 
-Configuration errors surface at server startup, not at first tool dispatch, so operators see misconfigurations immediately:
+The server calls the factory for the first answer that it has to sign, not at startup. If the factory fails, the answer is withheld and the client gets an error with the status `failed`. Call one tool after the start to see that signing works:
 
 ```bash
 export EVIDENTIA_MCP_SIGN_OUTPUTS=1

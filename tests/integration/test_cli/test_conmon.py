@@ -1431,3 +1431,61 @@ requirements:
         assert code == 0, output
         [entry] = doc["keySecurityIndicators"]
         assert "(CONMON cadence `occ-2026-13-model-risk`)" in entry["ksiImplementation"][1]
+
+
+def test_an_annual_cadence_can_be_judged_without_options(runner: CliRunner, tmp_path: Path) -> None:
+    store = tmp_path / "evidence"
+    now = datetime.now(tz=UTC)
+    for days in (30, 390):
+        _save_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+    command = ["conmon", "series", "fedramp-conmon-annual", "--evidence-store", str(store), "--json"]
+
+    result = runner.invoke(app, command)
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("continuous", "cadence")
+    assert "derived from the cadence" in body["description"]
+
+    result = runner.invoke(app, [*command, "--lookback-days", "365"])
+    assert result.exit_code == 4, result.output
+    body = json.loads(result.output)
+    assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("insufficient", "lookback_days")
+    assert body["series"]["two_intervals_days"] == 743
+
+    table = runner.invoke(app, command[:-1])
+    assert table.exit_code == 0, table.output
+    assert "derived from the cadence" in " ".join(table.output.split())
+
+
+def test_an_annual_cadence_can_be_judged_for_a_past_period(runner: CliRunner, tmp_path: Path) -> None:
+    """The default length counts back from --until, so the window holds two intervals before it."""
+    store = tmp_path / "evidence"
+    for collected in (datetime(2020, 5, 5, 9, tzinfo=UTC), datetime(2021, 5, 1, 9, tzinfo=UTC)):
+        _save_artifact(store, collected, slug="fedramp-conmon-annual")
+    result = runner.invoke(
+        app,
+        [
+            "conmon",
+            "series",
+            "fedramp-conmon-annual",
+            "--evidence-store",
+            str(store),
+            "--until",
+            "2021-06-01",
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    series = json.loads(result.output)["series"]
+    assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+    assert (series["window_start"][:10], series["window_end"][:10]) == ("2019-05-20", "2021-06-01")
+
+
+def test_check_judges_an_annual_cadence_over_its_own_window(runner: CliRunner, tmp_path: Path) -> None:
+    store = tmp_path / "evidence"
+    for year in (2024, 2025):
+        _save_artifact(store, datetime(year, 7, 25, 9, tzinfo=UTC), slug="fedramp-conmon-annual")
+    result = runner.invoke(app, ["conmon", "check", "--evidence-store", str(store), "--today", "2026-07-20", "--json"])
+    assert result.exit_code == 0, result.output
+    (row,) = json.loads(result.output)["due_soon"]
+    assert (row["slug"], row["series"]) == ("fedramp-conmon-annual", "continuous")

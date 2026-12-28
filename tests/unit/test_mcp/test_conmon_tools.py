@@ -344,6 +344,33 @@ class TestSeries:
         )
         assert result["series"]["verdict"] == "insufficient"
 
+    def test_the_window_follows_the_cadence_unless_one_is_given(self, tmp_path: Path) -> None:
+        store = tmp_path / "store"
+        now = datetime.now(tz=UTC)
+        for days in (30, 390, 1000, 1360):
+            _save_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+
+        def ask(**arguments: Any) -> Any:
+            return _invoke_tool(
+                build_server(),
+                "conmon_series",
+                slug="fedramp-conmon-annual",
+                evidence_store_dir=str(store),
+                **arguments,
+            )
+
+        result = ask()
+        assert (result["series"]["verdict"], result["series"]["window_basis"]) == ("continuous", "cadence")
+        assert "derived from the cadence" in result["description"]
+        result = ask(lookback_days=365)
+        assert (result["series"]["verdict"], result["series"]["window_basis"]) == ("insufficient", "lookback_days")
+
+        # An end date alone asks about the time before it.
+        until = now.date() - timedelta(days=980)
+        series = ask(until=until.isoformat())["series"]
+        assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+        assert series["window_start"][:10] == (until - timedelta(days=743)).isoformat()
+
     def test_unknown_slug_raises_value_error(self, tmp_path: Path) -> None:
         server = build_server()
         with _tool_failure(ValueError, match="Unknown CONMON cadence"):
