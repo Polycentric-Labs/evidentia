@@ -42,7 +42,7 @@ from typing import Annotated, Any, Literal, cast
 
 import yaml
 from evidentia_core._file_problem import first_problem
-from evidentia_core._yaml_dates import DatesAsWritten
+from evidentia_core._yaml_loaders import DatesAsWritten
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
@@ -664,7 +664,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             Two more lists name what was not checked:
             ``unknown_slugs`` the names that are not a cadence, and
             ``left_out_slugs`` the cadences whose date cannot be
-            read. No overdue cadence is an all-clear only when both
+            used. No overdue cadence is an all-clear only when both
             are empty.
 
         Raises:
@@ -711,10 +711,10 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             try:
                 # YAML reads a date with a time as a datetime, and the time does not matter here.
                 anchor = _date.fromisoformat(str(value.date() if isinstance(value, _datetime) else value))
+                due = next_due(slug, anchor)
             except ValueError:
                 left_out_slugs.append(slug)
                 continue
-            due = next_due(slug, anchor)
             state = derive_status(due, today, window_days=window_days)
             row = {
                 "slug": slug,

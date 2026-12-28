@@ -453,7 +453,9 @@ in UTC counts.
 
 The MCP tool `conmon_check_state` reads a state file and no evidence. It checks the
 other entries when it cannot use one: `unknown_slugs` lists the names that are not
-a cadence, and `left_out_slugs` the cadences whose date cannot be read.
+a cadence, and `left_out_slugs` the cadences whose date cannot be used: it is
+missing, it does not exist, or it is so late that the next cycle is after the
+year 9999.
 
 `conmon series`, its API endpoint and its MCP tool have `unreadable_files` and
 `unreadable_records` as well. The verdict stays what the readable records show. A

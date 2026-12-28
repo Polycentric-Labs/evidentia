@@ -209,7 +209,9 @@ class TestConmonCheck:
             ("2026-02-28 25:00:00", "'pci-dss-11-6-1-weekly' → '2026-02-28 25:00:00': expected ISO-8601 date"),
             ("last tuesday", "'pci-dss-11-6-1-weekly' → 'last tuesday': expected ISO-8601 date"),
             ("", "'pci-dss-11-6-1-weekly' → None: expected ISO-8601 date"),
-            ("!!int next week", "could not parse"),
+            ("!!timestamp next week", "'pci-dss-11-6-1-weekly' → 'next week': expected ISO-8601 date"),
+            ("!!int next week", "line 1, column 24"),
+            ("!!bool next week", "line 1, column 24"),
         ],
     )
     def test_a_date_that_cannot_be_read_names_the_file_and_the_reason(
@@ -220,6 +222,23 @@ class TestConmonCheck:
         result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-05-08"])
         assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
         assert _normalize(reason) in _normalize(result.output) and "cycles.yaml" in _normalize(result.output)
+
+    @pytest.mark.parametrize("command", ["check", "health"])
+    @pytest.mark.parametrize("slug", ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"])
+    def test_a_date_without_a_next_cycle_names_the_file_and_the_entry(
+        self, runner: CliRunner, tmp_path: Path, caplog: pytest.LogCaptureFixture, command: str, slug: str
+    ) -> None:
+        """A weekly cadence adds days and a monthly one adds months. Both pass the year 9999."""
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text(f"nist-800-53-rev5-ca7: 2025-01-01\n{slug}: 9999-12-31\n", encoding="utf-8")
+        with caplog.at_level("INFO", logger="evidentia.cli.conmon"):
+            result = runner.invoke(app, ["conmon", command, "--state-file", str(state_file), "--today", "2026-05-08"])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit), result.output
+        assert _normalize(f"cycles.yaml: '{slug}' -> 9999-12-31: the next cycle is after the year 9999") in _normalize(
+            result.output
+        )
+        # No event says that a check took place.
+        assert [record for record in caplog.records if record.name == "evidentia.cli.conmon"] == []
 
     def test_due_soon_cycle_surfaces(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -501,6 +520,17 @@ class TestConmonMarkCompleted:
         )
         assert result.exit_code == 1
         assert state_file.read_text(encoding="utf-8") == "nist-800-53-rev5-ca7: not-a-date"
+        assert _normalize("state.yaml: 'nist-800-53-rev5-ca7' -> 'not-a-date'") in _normalize(result.output)
+        # The cadence is known. The list of cadences does not help with its date.
+        assert "conmon list" not in _normalize(result.output)
+
+    def test_a_date_without_a_next_cycle_can_be_replaced(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("pci-dss-11-6-1-weekly: 9999-12-31", encoding="utf-8")
+        options = ["--when", "2026-05-01", "--state-file", str(state_file)]
+        result = runner.invoke(app, ["conmon", "mark-completed", "pci-dss-11-6-1-weekly", *options])
+        assert result.exit_code == 0, result.output
+        assert state_file.read_text(encoding="utf-8") == "pci-dss-11-6-1-weekly: '2026-05-01'\n"
 
 
 # ── watch alerting flag validation (v0.9.3 P1.2) ──────────────────
@@ -671,6 +701,13 @@ class TestConmonHealth:
         assert "CONMON health" in result.output
         assert "nist-800-53-rev5" in result.output
         assert "fedramp-rev5-mod" in result.output
+
+    def test_a_date_that_does_not_exist_names_the_file_and_the_entry(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text("pci-dss-11-6-1-weekly: 2026-02-30\n", encoding="utf-8")
+        result = runner.invoke(app, ["conmon", "health", "--state-file", str(state_file)])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert _normalize("cycles.yaml: 'pci-dss-11-6-1-weekly' -> '2026-02-30'") in _normalize(result.output)
 
     def test_json_output(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -1217,10 +1254,31 @@ class TestConmonKsi:
         [
             pytest.param(
                 VALID_KSI_STATUS.replace("2026-07-01", "2026-02-30"),
-                "indicators.KSI-CED-RAT.evidence.0.last_updated",
+                "line 14, column 23: | last_updated: 2026-02-30 | ^",
                 id="date-in-the-evidence",
             ),
-            pytest.param(f"{VALID_KSI_STATUS}reviewed: 2026-02-30\n", "reviewed", id="date-under-an-unknown-name"),
+            pytest.param(
+                f"{VALID_KSI_STATUS}reviewed: 2026-02-30\n",
+                "line 17, column 11: | reviewed: 2026-02-30 | ^",
+                id="date-under-an-unknown-name",
+            ),
+            # A text field would take the date as it stands, into a document that goes to FedRAMP.
+            pytest.param(
+                VALID_KSI_STATUS.replace('"1.0.0"', "2026-02-30"),
+                "line 2, column 19: | document_version: 2026-02-30 | ^",
+                id="date-as-the-version",
+            ),
+            pytest.param(
+                VALID_KSI_STATUS.replace('"Q2 training completion report"', "2026-02-30"),
+                "line 13, column 22: | description: 2026-02-30 | ^",
+                id="date-as-the-description-of-evidence",
+            ),
+            pytest.param(
+                VALID_KSI_STATUS.replace("last_updated: 2026-07-01", "text: 2026-02-28 25:00:00"),
+                "line 14, column 15: | text: 2026-02-28 25:00:00 | ^",
+                id="time-as-the-text-of-evidence",
+            ),
+            pytest.param(f"{VALID_KSI_STATUS}final: !!bool maybe\n", "line 17, column 8", id="impossible-answer"),
             pytest.param(f"{VALID_KSI_STATUS}? [a, b]\n: x\n", "found unhashable key", id="list-as-a-name"),
             pytest.param(f"{VALID_KSI_STATUS}size: !!int many\n", "could not parse", id="impossible-number"),
         ],
@@ -1235,6 +1293,14 @@ class TestConmonKsi:
         assert result.exit_code == 2 and isinstance(result.exception, SystemExit), result.output
         assert _normalize(reason) in _normalize(result.output) and "broken.yaml" in _normalize(result.output)
         assert not out.exists()
+
+    def test_a_quoted_date_is_text(self, runner: CliRunner, tmp_path: Path) -> None:
+        status_file = tmp_path / "status.yaml"
+        status_file.write_text(VALID_KSI_STATUS.replace('"1.0.0"', '"2026-02-30"'), encoding="utf-8")
+        out = tmp_path / "sdr.json"
+        result = runner.invoke(app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(out)])
+        assert result.exit_code == 0, result.output
+        assert json.loads(out.read_text(encoding="utf-8"))["metadata"]["version"] == "2026-02-30"
 
     def test_the_date_of_a_cycle_that_does_not_exist_names_the_state_file(
         self, runner: CliRunner, tmp_path: Path

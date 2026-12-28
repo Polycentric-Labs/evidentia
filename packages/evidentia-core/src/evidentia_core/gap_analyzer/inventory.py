@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 from thefuzz import fuzz
 
+from evidentia_core._yaml_loaders import PlacedSafeLoader
 from evidentia_core.catalogs.loader import _iter_mappings, _require_mapping
 from evidentia_core.models.control import (
     ControlImplementation,
@@ -152,7 +153,7 @@ def _parse_json(content: str, source_path: str) -> ControlInventory:
 
 def _parse_evidentia_yaml(content: str, source_path: str) -> ControlInventory:
     """Parse Evidentia YAML format."""
-    data = yaml.safe_load(content)
+    data = yaml.load(content, Loader=PlacedSafeLoader)
     if not isinstance(data, dict) or "controls" not in data:
         raise ValueError("Invalid Evidentia YAML: expected a mapping with 'controls' key")
     return _parse_evidentia_dict(data, source_path, "evidentia")

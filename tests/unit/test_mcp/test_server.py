@@ -288,6 +288,22 @@ class TestGapAnalyze:
                 b"organization: E^controls:^- {id: AC-2, tags: private words}",
                 "tags: Input should be a valid list",
             ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!bool private words}",
+                "line 3, column 8: this value is not a valid bool",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!timestamp private words}",
+                "line 3, column 8: this value is not a valid timestamp",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!int private words}",
+                "line 3, column 8: this value is not a valid int",
+            ),
+            ("inventory.yaml", b'controls:^- {id: !!int ""}', "line 2, column 8: this value is not a valid int"),
             ("inventory.json", b"{", "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
             ("inventory.csv", b"a,b^1,2", "CSV must have a control ID column. "),
             ("inventory.yaml", bytes([255, 254]), "it is not UTF-8 text"),

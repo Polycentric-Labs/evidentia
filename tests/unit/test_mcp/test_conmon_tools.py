@@ -251,7 +251,7 @@ class TestCheckState:
         assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
         assert result["due_soon"] == result["current"] == []
 
-    @pytest.mark.parametrize("date", ["2026-02-30", "2026-13-01", "2026-02-28 25:00:00"])
+    @pytest.mark.parametrize("date", ["2026-02-30", "2026-13-01", "2026-02-28 25:00:00", "!!timestamp soon"])
     def test_a_date_that_does_not_exist_leaves_out_its_own_cadence_only(self, tmp_path: Path, date: str) -> None:
         """Without quotes, YAML takes it for a date and refuses the whole file."""
         state = tmp_path / "state.yaml"
@@ -259,6 +259,25 @@ class TestCheckState:
         result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
         assert result["left_out_slugs"] == ["pci-dss-11-6-1-weekly"] and result["unknown_slugs"] == []
         assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
+
+    @pytest.mark.parametrize("value", ["!!bool maybe", '!!int ""'])
+    def test_a_value_that_does_not_fit_its_yaml_type_names_the_file_and_the_line(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        state = tmp_path / "state.yaml"
+        state.write_text(f"nist-800-53-rev5-ca7: 2025-01-01\npci-dss-11-6-1-weekly: {value}\n", encoding="utf-8")
+        with _tool_failure(ValueError, match=r"(?s)Could not parse state file .*state\.yaml: .*line 2, column 24"):
+            _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+
+    @pytest.mark.parametrize("slug", ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"])
+    def test_a_date_without_a_next_cycle_leaves_out_its_own_cadence_only(self, tmp_path: Path, slug: str) -> None:
+        """A weekly cadence adds days and a monthly one adds months. Both pass the year 9999."""
+        state = tmp_path / "state.yaml"
+        state.write_text(f"{slug}: 9999-12-31\nnist-800-53-rev5-ca7: 2025-01-01\n", encoding="utf-8")
+        result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+        assert result["left_out_slugs"] == [slug] and result["unknown_slugs"] == []
+        assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
+        assert result["due_soon"] == result["current"] == []
 
     def test_a_complete_check_leaves_nothing_out(self, state_file: Path) -> None:
         result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state_file))

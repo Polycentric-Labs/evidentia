@@ -40,6 +40,7 @@ import yaml
 from platformdirs import user_data_dir
 
 from evidentia_core._file_problem import first_problem, place
+from evidentia_core._yaml_loaders import PlacedSafeLoader
 from evidentia_core.catalogs.manifest import (
     FrameworkManifest,
     FrameworkManifestEntry,
@@ -386,7 +387,7 @@ def _read_manifest(directory: Path, budget: NativeBudget) -> FrameworkManifest:
     return _parse_manifest(raw, budget, path)
 
 
-class _ManifestLoader(yaml.SafeLoader):
+class _ManifestLoader(PlacedSafeLoader):
     """Bounded YAML without duplicate keys or shared object aliases."""
 
     def __init__(self, stream: str, budget: NativeBudget) -> None:

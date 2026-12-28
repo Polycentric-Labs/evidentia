@@ -47,7 +47,7 @@ import warnings
 from collections.abc import Hashable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 from evidentia_core import network_guard
@@ -170,7 +170,7 @@ def _load_last_completed_map(
     haven't yet rolled out.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
-    from evidentia_core._yaml_dates import DatesAsWritten
+    from evidentia_core._yaml_loaders import DatesAsWritten
 
     try:
         raw = yaml_mod.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
@@ -220,6 +220,12 @@ def _load_last_completed_map(
             )
             raise typer.Exit(code=1)
     return migrate_deprecated_slugs(out)
+
+
+def _stop_on_date(source: Path | None, problem: ValueError) -> NoReturn:
+    """Exit 1 for a completion date that has no next cycle. ``problem`` names the entry."""
+    console.print(f"[red]Error:[/red] {printable(str(source))}: {printable(problem)}", soft_wrap=True)
+    raise typer.Exit(code=ExitCode.ERROR) from problem
 
 
 # ── list ───────────────────────────────────────────────────────────
@@ -448,6 +454,12 @@ def conmon_check(
             for slug, verdict in series_verdicts(evidence.artifacts, last_completed_map, today=today_parsed).items()
         }
 
+    try:
+        # Before the loop, because the loop writes to the audit log for each cycle.
+        due_dates = {slug: next_due(slug, anchor) for slug, anchor in last_completed_map.items() if get_cadence(slug)}
+    except ValueError as exc:
+        _stop_on_date(resolved_state_file or evidence_store, exc)
+
     overdue: list[dict[str, str]] = []
     due_soon: list[dict[str, str]] = []
     unknown: list[str] = []
@@ -457,7 +469,7 @@ def conmon_check(
         if cadence is None:
             unknown.append(slug)
             continue
-        due = next_due(slug, anchor)
+        due = due_dates[slug]
         state = derive_status(due, today, window_days=window_days)
         days_until_due = (due - today).days
         row = {
@@ -1045,9 +1057,11 @@ def conmon_mark_completed(
     try:
         previous = mark_completed(state_file, slug, parsed_when, use_lock=state_lock)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {printable(exc)}")
-        console.print("[dim]Run `evidentia conmon list` to see available cadences.[/dim]")
-        raise typer.Exit(code=ExitCode.USAGE if get_cadence(slug) is None else ExitCode.ERROR) from exc
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
+        if get_cadence(slug) is None:
+            console.print("[dim]Run `evidentia conmon list` to see available cadences.[/dim]")
+            raise typer.Exit(code=ExitCode.USAGE) from exc
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     cadence = get_cadence(slug)
     assert cadence is not None  # validated by mark_completed
@@ -1128,7 +1142,7 @@ def conmon_ksi(
     its force for each class.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
-    from evidentia_core._yaml_dates import DatesAsWritten
+    from evidentia_core._yaml_loaders import PlacedSafeLoader
     from evidentia_core.fedramp import (
         build_sdr_document,
         frr_coverage,
@@ -1143,7 +1157,9 @@ def conmon_ksi(
     # listed twice) is last-wins-merged by the stock YAML loader, silently
     # dropping the earlier block from the emitted federal SDR. Reject it —
     # a submission artifact must not lose data to a copy-paste slip.
-    class _NoDupKeyLoader(DatesAsWritten):
+    # PlacedSafeLoader refuses a date that does not exist. Kept as text, one
+    # could pass into a text field of that document.
+    class _NoDupKeyLoader(PlacedSafeLoader):
         pass
 
     def _construct_no_dup(loader: yaml_mod.SafeLoader, node: yaml_mod.MappingNode) -> dict[Any, Any]:
@@ -1375,14 +1391,17 @@ def conmon_health(
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
         evidence = read_cadence_evidence(get_evidence_store_dir(evidence_store), state, as_of=today_parsed)
         state, left_out, unreadable = evidence.anchors, evidence.left_out_slugs, evidence.unreadable_files
-    report = compute_health(
-        state=state,
-        today=today,
-        window_days=window_days,
-        framework_filter=framework,
-        left_out_slugs=left_out,
-        unreadable_files=unreadable,
-    )
+    try:
+        report = compute_health(
+            state=state,
+            today=today,
+            window_days=window_days,
+            framework_filter=framework,
+            left_out_slugs=left_out,
+            unreadable_files=unreadable,
+        )
+    except ValueError as exc:
+        _stop_on_date(state_file or evidence_store, exc)
 
     _log.info(
         action=EventAction.CONMON_HEALTH_REPORT_GENERATED,

@@ -53,6 +53,15 @@ class TestGapAnalyze:
         assert detail["error"] == "invalid_body"
         assert "inventory_path or inventory_content" in detail["message"]
 
+    @pytest.mark.parametrize("value", ["!!timestamp soon", "!!bool maybe", '!!int ""', "!!float many", "2026-02-30"])
+    def test_a_value_that_does_not_fit_its_yaml_type_is_a_wrong_request(
+        self, api_client: TestClient, value: str
+    ) -> None:
+        inventory = f"organization: Example\ncontrols:\n  - id: {value}\n"
+        r = api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": inventory})
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_body" and r.json()["detail"]["field"] == "inventory_content"
+
     @pytest.mark.parametrize("bug", [KeyError, TypeError, AttributeError])
     def test_a_bug_in_the_loader_is_no_wrong_request(
         self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, bug: type[Exception]

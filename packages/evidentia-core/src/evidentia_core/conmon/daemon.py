@@ -339,7 +339,7 @@ def load_state_file(
     """
     import yaml as yaml_mod
 
-    from evidentia_core._yaml_dates import DatesAsWritten
+    from evidentia_core._yaml_loaders import DatesAsWritten
 
     try:
         size = path.stat().st_size
@@ -365,7 +365,7 @@ def load_state_file(
     out: dict[str, date] = {}
     for slug, value in without_format_number(raw, str(path)).items():
         if not isinstance(slug, str):
-            raise ValueError(f"cadence keys must be strings; got {slug!r}")
+            raise ValueError(f"{path}: cadence keys must be strings; got {slug!r}")
         if isinstance(value, datetime):
             value = value.date()
         if isinstance(value, date):
@@ -374,9 +374,9 @@ def load_state_file(
             try:
                 out[slug] = date.fromisoformat(value)
             except ValueError as exc:
-                raise ValueError(f"{slug!r} -> {value!r}: expected ISO-8601 date ({exc})") from exc
+                raise ValueError(f"{path}: {slug!r} -> {value!r}: expected ISO-8601 date ({exc})") from exc
         else:
-            raise ValueError(f"{slug!r} -> {value!r}: expected ISO-8601 date string")
+            raise ValueError(f"{path}: {slug!r} -> {value!r}: expected ISO-8601 date string")
     return migrate_deprecated_slugs(out)
 
 
@@ -526,11 +526,14 @@ def poll_once(
     callbacks via :func:`run_daemon`.
     """
     state = load_state_file(config.state_file)
-    return _classify_state(
-        state,
-        today if today is not None else date.today(),
-        config.window_days,
-    )
+    try:
+        return _classify_state(
+            state,
+            today if today is not None else date.today(),
+            config.window_days,
+        )
+    except ValueError as exc:
+        raise ValueError(f"{config.state_file}: {exc}") from exc
 
 
 def _emit_and_dispatch(
