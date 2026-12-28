@@ -139,13 +139,21 @@ def test_a_new_store_folder_is_closed_to_others(
 
 @posix_only
 def test_a_folder_that_passes_its_group_on_keeps_doing_so(shared_store: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """New files and folders then get the group of the store by themselves."""
+    """New files and folders then get the group of the store by themselves.
+
+    Linux needs the setgid bit for that and gives it to a new folder. macOS always
+    passes the group on and gives a new folder no such bit.
+    """
     monkeypatch.setenv(VARIABLE, "group")
     os.chmod(shared_store, 0o2700)
+    (shared_store / "by-hand").mkdir()
+    bit = _mode(shared_store / "by-hand") & stat.S_ISGID
 
-    path = save_evidence(_artifact(), shared_store)
+    folder = save_evidence(_artifact(), shared_store).parent
+    (folder / "by-hand").mkdir()
 
-    assert _mode(path.parent) == 0o2750
+    assert _mode(folder) == 0o750 | bit
+    assert (folder / "by-hand").stat().st_gid == shared_store.stat().st_gid
 
 
 @posix_only
@@ -174,7 +182,13 @@ def test_an_account_outside_the_group_leaves_no_folder(
     """The system takes the setgid bit away from such an account and reports no error."""
     os.chmod(shared_store, 0o2700)
     monkeypatch.setenv(VARIABLE, "group")
-    chmod = os.chmod
+    chmod, mkdir = os.chmod, Path.mkdir
+
+    def mkdir_as_on_linux(folder: Path, *args: Any, **options: Any) -> None:
+        mkdir(folder, *args, **options)
+        chmod(folder, _mode(folder) | stat.S_ISGID)  # macOS does not pass the bit on.
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_as_on_linux)
     monkeypatch.setattr(evidence_store.os, "chmod", lambda path, mode: chmod(path, mode & ~stat.S_ISGID))
 
     with pytest.raises(EvidenceStoreModeError, match="has to be a member"):

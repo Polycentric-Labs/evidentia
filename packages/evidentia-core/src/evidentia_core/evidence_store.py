@@ -306,7 +306,8 @@ def _open_to_group(target: int | Path, mode: int, store: Path) -> None:
         group = store.stat().st_gid
         if os.stat(target).st_gid != group:
             os.chown(target, -1, group)
-        # A store folder that passes its group on (setgid) made this folder one that does so too.
+        # On Linux, a store folder that passes its group on (setgid) made this folder one that does so too.
+        # macOS always passes the group on, and gives a new folder no such bit.
         passes_on = os.stat(target).st_mode & stat.S_ISGID
         os.chmod(target, mode | passes_on)
         if passes_on and not os.stat(target).st_mode & stat.S_ISGID:
