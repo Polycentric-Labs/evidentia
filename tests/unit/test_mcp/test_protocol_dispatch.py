@@ -43,6 +43,63 @@ def _registry(tool: str = "authorization_probe") -> CIMDRegistry:
     )
 
 
+def _drop_generated_titles(recorded: Any, live: Any, made: set[str], key: str = "") -> Any:
+    """Return the recorded schema without the generated titles that the server leaves out.
+
+    Up to 2.3 the MCP SDK put a title on every schema, made from the name of the field, the
+    model or the tool. From 2.4 on it does not, and the package accepts both. Only such a
+    title may be missing: a title somebody wrote, or one that differs, stays in the record
+    and fails the comparison.
+    """
+    if isinstance(recorded, dict) and isinstance(live, dict):
+        generated = made | {key, key.replace("_", " ").title()}
+        return {
+            name: _drop_generated_titles(value, live.get(name), set(), name)
+            for name, value in recorded.items()
+            if not (name == "title" and "title" not in live and isinstance(value, str) and value in generated)
+        }
+    if isinstance(recorded, list) and isinstance(live, list) and len(recorded) == len(live):
+        return [_drop_generated_titles(old, new, set(), key) for old, new in zip(recorded, live, strict=True)]
+    return recorded
+
+
+def _expected_contracts(recorded: list[dict[str, Any]], live: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the recorded contracts in the form that the installed SDK sends them."""
+    sent = {contract["name"]: contract for contract in live}
+    expected = []
+    for contract in recorded:
+        tool = contract["name"]
+        made = {f"{tool}Arguments", f"{tool}Output", f"{tool}DictOutput"}
+        schemas = {
+            field: _drop_generated_titles(contract[field], sent.get(tool, {}).get(field), made)
+            for field in ("inputSchema", "outputSchema")
+        }
+        expected.append({**contract, **schemas})
+    return expected
+
+
+@pytest.mark.parametrize(
+    ("live", "equal"),
+    [
+        ({"properties": {"control_id": {"type": "string"}}}, True),
+        ({"title": "probeArguments", "properties": {"control_id": {"title": "Control Id", "type": "string"}}}, True),
+        ({"title": "Other", "properties": {"control_id": {"type": "string"}}}, False),
+        ({"properties": {"control_id": {"title": "Control", "type": "string"}}}, False),
+        ({"properties": {"control_id": {"type": "integer"}}}, False),
+        ({"properties": {}}, False),
+    ],
+)
+def test_only_a_generated_title_may_be_missing(live: dict[str, Any], equal: bool) -> None:
+    record = {"title": "probeArguments", "properties": {"control_id": {"title": "Control Id", "type": "string"}}}
+    assert (_drop_generated_titles(record, live, {"probeArguments"}) == live) is equal
+
+
+def test_a_written_title_may_not_be_missing() -> None:
+    record = {"properties": {"control_id": {"title": "The control to look up", "type": "string"}}}
+    live = {"properties": {"control_id": {"type": "string"}}}
+    assert _drop_generated_titles(record, live, set()) == record != live
+
+
 @pytest.mark.anyio
 async def test_frozen_tool_contracts(tmp_path: Path, protocol_mode: str) -> None:
     """Compare the server listing with the independently captured v1 wire contract."""
@@ -59,7 +116,7 @@ async def test_frozen_tool_contracts(tmp_path: Path, protocol_mode: str) -> None
         contracts.append({key: wire[key] for key in ("name", "description", "inputSchema", "outputSchema")})
     native_fixture = Path(__file__).parent / "fixtures" / "tool-contracts-native-v1.json"
     native_oracle = json.loads(native_fixture.read_text(encoding="utf-8"))
-    expected = [*oracle["tools"], *native_oracle["tools"]]
+    expected = _expected_contracts([*oracle["tools"], *native_oracle["tools"]], contracts)
     # CPython 3.13+ dedents docstrings during compilation. Compare their prose
     # with standard docstring cleaning; names and schemas remain exact.
     for contract in [*contracts, *expected]:
@@ -542,7 +599,7 @@ async def test_f3_independent_native_tool_record_preserves_old_fourteen(tmp_path
     directory = Path(__file__).parent / "fixtures"
     old = json.loads((directory / "tool-contracts-v1.json").read_text(encoding="utf-8"))
     native = json.loads((directory / "tool-contracts-native-v1.json").read_text(encoding="utf-8"))
-    expected = [*old["tools"], *native["tools"]]
+    expected = _expected_contracts([*old["tools"], *native["tools"]], contracts)
     for contract in [*contracts, *expected]:
         contract["description"] = inspect.cleandoc(contract["description"])
     assert len(contracts) == 15
