@@ -18,8 +18,7 @@ class TableauConfig(BaseModel):
     site + the project to publish into, plus the names of the env
     vars where the PAT token name + secret live.
 
-    Per ``~/.claude/CLAUDE.md`` secret-handling protocol, this
-    object NEVER stores the token secret directly.
+    This object NEVER stores the token secret directly.
     """
 
     model_config = ConfigDict(frozen=True)

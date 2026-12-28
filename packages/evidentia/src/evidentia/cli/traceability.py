@@ -37,6 +37,7 @@ from typing import Any
 
 import typer
 import yaml
+from evidentia_core.audit import note
 from evidentia_core.models.traceability import TraceabilityMatrix
 from evidentia_core.oscal.signing import sign_file as gpg_sign_file
 from evidentia_core.oscal.sigstore import sign_file as sigstore_sign_file
@@ -45,11 +46,14 @@ from evidentia_core.oscal.traceability_exporter import (
 )
 from rich.console import Console
 
+from evidentia.cli._console_text import printable
+from evidentia.cli._rbac import require_role
+
 app = typer.Typer(
     no_args_is_help=True,
     help="Control↔Threat traceability matrix (signed OSCAL profile).",
 )
-console = Console()
+console = Console(emoji=False)
 
 
 @app.command("emit")
@@ -113,14 +117,16 @@ def emit(
     ),
 ) -> None:
     """Emit the Control↔Threat Traceability Matrix as a signable OSCAL profile."""
+    if sign_with_sigstore:
+        require_role("write")  # it goes into the public log of Sigstore, under the name of the caller
     try:
         raw: Any = yaml.safe_load(input_path.read_text(encoding="utf-8"))
         matrix = TraceabilityMatrix.model_validate(raw)
     except yaml.YAMLError as e:
-        console.print(f"[red]Invalid traceability matrix input (YAML parse):[/red] {e}")
+        console.print(f"[red]Invalid traceability matrix input (YAML parse):[/red] {printable(e)}")
         raise typer.Exit(code=2) from e
     except Exception as e:
-        console.print(f"[red]Invalid traceability matrix input:[/red] {e}")
+        console.print(f"[red]Invalid traceability matrix input:[/red] {printable(e)}")
         raise typer.Exit(code=2) from e
 
     if not matrix.mappings:
@@ -130,8 +136,9 @@ def emit(
     profile = traceability_matrix_to_oscal_profile(matrix)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+    note(framework_id=matrix.framework_id, mappings=len(matrix.mappings), controls=len(matrix.control_ids))
     console.print(
-        f"[green]Wrote OSCAL profile:[/green] {output}  "
+        f"[green]Wrote OSCAL profile:[/green] {printable(output)}  "
         f"({len(matrix.mappings)} mappings across "
         f"{len(matrix.control_ids)} controls)"
     )
@@ -141,18 +148,18 @@ def emit(
         try:
             sig = gpg_sign_file(output, key_id=sign_with_gpg)
         except Exception as e:
-            console.print(f"[red]GPG signing failed:[/red] {e}")
+            console.print(f"[red]GPG signing failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
-        console.print(f"[green]GPG signature:[/green] {sig}")
+        console.print(f"[green]GPG signature:[/green] {printable(sig)}")
         signed = True
 
     if sign_with_sigstore:
         try:
             bundle = sigstore_sign_file(output, identity_token=sigstore_identity_token)
         except Exception as e:
-            console.print(f"[red]Sigstore signing failed:[/red] {e}")
+            console.print(f"[red]Sigstore signing failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
-        console.print(f"[green]Sigstore bundle:[/green] {bundle}")
+        console.print(f"[green]Sigstore bundle:[/green] {printable(bundle)}")
         signed = True
 
     if sign_with_key:
@@ -161,15 +168,16 @@ def emit(
         try:
             dsse_out = sign_oscal_file(output, key_path=sign_with_key)
         except Exception as e:
-            console.print(f"[red]DSSE signing failed:[/red] {e}")
+            console.print(f"[red]DSSE signing failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
-        console.print(f"[green]DSSE envelope:[/green] {dsse_out}")
+        console.print(f"[green]DSSE envelope:[/green] {printable(dsse_out)}")
         signed = True
 
     if signed:
         if sign_with_key and not sign_with_gpg and not sign_with_sigstore:
             console.print(
-                f"[dim]Verify with:[/dim] evidentia oscal verify {output} --verify-key <pubkey.pem> --require-signature"
+                f"[dim]Verify with:[/dim] evidentia oscal verify {printable(output)} "
+                "--verify-key <pubkey.pem> --require-signature"
             )
         else:
-            console.print(f"[dim]Verify with:[/dim] evidentia oscal verify {output} --require-signature")
+            console.print(f"[dim]Verify with:[/dim] evidentia oscal verify {printable(output)} --require-signature")

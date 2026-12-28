@@ -527,8 +527,8 @@ def test_a_nessus_finding_has_the_time_of_its_own_scan() -> None:
     assert first == {datetime(2026, 9, 1, 10, 22, 31, tzinfo=UTC)}
     assert last == {datetime(2026, 9, 8, 10, 22, 31, tzinfo=UTC)}
     assert manifest.warnings == ["host(s) missing or unparseable HOST_END; used the collection time as a fallback: web"]
-    assert len(unfinished) == 1
-    assert started <= unfinished.pop() <= datetime.now(UTC)
+    [collected] = unfinished
+    assert started <= collected <= datetime.now(UTC)
 
 
 def test_two_nessus_hosts_differ_also_in_what_the_ingest_does_not_read() -> None:

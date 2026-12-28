@@ -37,6 +37,29 @@ mutating the verified record — this preserves audit-trail integrity. The
 authoritative description lives in
 [Concepts → Data model](../3-concepts/data-model.md#poam-milestones).
 
+### The rules for every change
+
+The command line and the REST API apply the same rules, whether you change one
+milestone or send a whole item:
+
+- The status of a milestone follows the diagram above.
+- The status of an item goes forward only: `open`, `in_progress`, `accepted`, then
+  `remediated` or `not_applicable`. Steps can be left out. The last two are final, so
+  file a new item to take the work up again.
+- A completed or verified milestone cannot be removed from its item. Only
+  `poam delete` removes it, together with the item. Its `evidence_ref` can be
+  replaced but not cleared.
+- A milestone that is not finished can be removed, an overdue one as well. The audit
+  event `evidentia.poam.updated` names it in `removed_milestones`, with the status it
+  had. If it comes back later, it counts as a new one, even with the same ID.
+- A milestone that is already completed or verified when you add it needs an
+  `evidence_ref`. Work that was finished in another tool can come in this way, and
+  the item says what proves it.
+- Two milestones of an item cannot have the same ID. An item that was stored with such
+  a pair before can still be changed, and a finished one of the two stays protected.
+- An item that exists is not replaced by a new one with the same ID. Sending the same
+  item to the API again is a retry and returns the stored one.
+
 ## Step 1 — Materialize POA&M items from a gap report
 
 ```bash
@@ -46,13 +69,20 @@ evidentia poam create --from-gap-report=gap-report.json
 By default this materializes only **critical and high** severity gaps — the
 auditor-defensible default per FedRAMP POA&M guidance (POA&M items track material
 findings; lower-severity gaps are documented in the SSP risk register). Pass
-`--all` to materialize every severity. Existing items are skipped to preserve
-milestone history unless you pass `--overwrite`.
+`--all` to materialize every severity. Existing items are skipped, and the output
+says how many of them differ from the report. `--overwrite` updates them:
 
 ```bash
-# Materialize every gap, replacing any existing items.
+# Materialize every gap, and update the items that exist.
 evidentia poam create --from-gap-report=gap-report.json --all --overwrite
 ```
+
+An update follows the [rules](#the-rules-for-every-change) above. An item that
+would lose its history is named, stays as it is, and makes the command exit 1. So does
+an item whose stored file cannot be read, with and without `--overwrite`. The other
+items are saved. An updated item keeps its date of creation, but milestones that are
+not finished yet and that the report does not have are gone. The audit event names
+them.
 
 ## Step 2 — List and inspect
 
@@ -127,12 +157,13 @@ evidentia poam milestone add <poam-id> `
 evidentia poam milestone update <poam-id> <milestone-id> --status=completed
 ```
 
-The state machine blocks invalid or backward transitions and tells you so:
+The state machine blocks a step that goes back or skips ahead, and names the steps
+that are possible:
 
 ```
-Error: invalid state transition completed → in_progress. Backward + invalid
-transitions are blocked. To re-open work, file a NEW milestone with a fresh
-target_date.
+Error: invalid state transition completed → in_progress of milestone
+3f70eae3-5b1c-4d8e-9a26-7c4f0e1d2b3a. The next status after completed can be
+verified. To re-open work, file a new milestone with a fresh target_date.
 ```
 
 You can also revise a milestone's `--target-date`, `--description`, or
@@ -261,7 +292,15 @@ use `evidentia gap analyze --format oscal-ar`
 
 - "No POA&M with ID … found": confirm the UUID with `evidentia poam list` (the
   first column shows a truncated ID; pass the full UUID).
-- "invalid state transition": the lifecycle is forward-only — file a new
-  milestone instead of rewinding a closed one.
+- "invalid state transition": the lifecycle is forward-only, and the message names
+  the steps that are possible. File a new milestone instead of rewinding a closed
+  one, or a new item instead of reopening a remediated one.
+- "Not readable … its file cannot be read": the file of a stored item is damaged, or
+  your account cannot open it. `poam create` leaves it as it is. Restore
+  `<poam-id>.json` in the store from a backup, then run the command again.
+- "The store … is busy": another program was changing the same store for more
+  than five seconds. Nothing was saved, so run the command again. The empty file
+  `.evidentia.lock` in the folder of the store is part of this. You do not have to
+  delete it.
 - `poam create` materialized fewer items than expected: by default only
   critical+high gaps become items; add `--all`.

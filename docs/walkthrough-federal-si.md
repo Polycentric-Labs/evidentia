@@ -138,11 +138,11 @@ docker pull ghcr.io/polycentric-labs/evidentia:vX.Y.Z
 evidentia catalog list | grep -E "(nist|fedramp|nist-ai-rmf|eu-ai-act)"
 ```
 
-**Expected**: at minimum the bundled NIST 800-53 Rev 5 (baselines
-Low/Moderate/High; 156/323/443 controls respectively after RFC-
-0027/0030), the FedRAMP overlay (Rev 5 baselines + the CR26
-`fedramp-ksi-2026` KSI catalog), NIST AI RMF 1.0, and EU AI Act
-statutory excerpts. Evidentia ships 97 framework catalogs by
+**Expected**: at minimum the bundled NIST 800-53 Rev 5 catalog with
+its Low, Moderate and High baselines, the FedRAMP Rev 5 baselines
+(156, 323 and 410 controls for Low, Moderate and High), the CR26
+`fedramp-ksi-2026` KSI catalog, NIST AI RMF 1.0, and the EU AI Act
+article summaries. Evidentia ships 107 framework catalogs by
 default; this filter narrows to the ones the SI workflow
 exercises.
 
@@ -179,7 +179,7 @@ against the policy-control review cadence.
 If you have a daemon running, run instead:
 
 ```bash
-evidentia conmon watch --poll \
+evidentia conmon watch \
   --state-file tests/data/walkthrough-federal-si/state.yaml \
   --poll-interval 60 \
   --window-days 14 \
@@ -233,7 +233,7 @@ Safety-Impacting / Neither split is collapsed into the single
 high-impact category. NIST AI RMF 1.0 provides the Govern / Map /
 Measure / Manage functions structure. Evidentia surfaces the
 high-impact determination as a first-class field (set via
-`ai-gov set-high-impact`, below), and carries the EU AI Act tier
+`ai-gov set-high-impact` in Step 5), and carries the EU AI Act tier
 classifier as a *secondary* lens — useful for SIs whose AI systems
 also serve EU customers, and as a proxy for the "how risky is this
 AI?" question that NIST AI RMF asks via its Map function. (The
@@ -281,6 +281,23 @@ evidentia ai-gov register \
 + a UUID `system_id`. The registry-store sidecar `_idempotency.json`
 also tracks any `X-Idempotency-Key` headers if the same call is
 re-issued via the REST surface (v0.9.4 P1.3).
+
+The classifier sets the EU AI Act tier. The M-25-21 determination
+is yours to make, so record it on the new entry:
+
+```bash
+EVIDENTIA_AI_REGISTRY_DIR=/tmp/walkthrough-federal-si-registry \
+evidentia ai-gov set-high-impact <system_id> \
+  --determination high_impact \
+  --basis essential_services_access \
+  --rationale "Its scores influence who is hired"
+```
+
+**Expected**: `OMB M-25-21 high-impact classified
+federal-si-resume-screener → high_impact (bases:
+essential_services_access)`. The minimum practices under "What's new
+at v0.11" below can only be recorded on an entry that has this
+determination.
 
 Federal-SI persona note: federal AI Use Case Inventory entries
 (the M-25-21 inventory requirement carried forward from the
@@ -413,11 +430,11 @@ the upstream compliance-trestle library.)
 Three v0.11 surfaces extend the workflow above; they are additive
 (steps 1–8 are unchanged) and map directly onto this persona:
 
-1. **M-25-21 minimum-practice tracking** (extends Steps 4–5). Once a
-   system carries a high-impact determination, record per-practice
-   status for the memo's seven §4(b) minimum practices — including
-   CAIO waiver objects with the annual re-certification and 30-day
-   OMB-report clocks:
+1. **M-25-21 minimum-practice tracking** (extends Steps 4 and 5). Once a
+   system carries a high-impact determination (Step 5), record
+   per-practice status for the memo's seven §4(b) minimum practices,
+   including CAIO waiver objects with the annual re-certification and
+   30-day OMB-report clocks:
 
    ```bash
    EVIDENTIA_AI_REGISTRY_DIR=/tmp/walkthrough-federal-si-registry \
@@ -466,7 +483,7 @@ Three v0.11 surfaces extend the workflow above; they are additive
 | Phase | Capability tested | Federal-SI consumer |
 |---|---|---|
 | 0 | Supply-chain trustworthiness (PEP 740 + cosign + SBOM) | Procurement officer self-attestation |
-| 1 | Catalog discovery — 97 bundled frameworks load | All |
+| 1 | Catalog discovery: 107 bundled frameworks load | All |
 | 2 | CONMON cycle classification — overdue/due_soon bucketing | SI compliance ops; internal SIEM |
 | 3 | Framework health scoring — JSON output for SIEM ingest | SI compliance ops only (NOT PMO-grade) |
 | 4 | EU AI Act tier classification — Annex III + risk attributes | Procurement evaluation; pairs with OMB M-25-21 high-impact |
@@ -477,8 +494,9 @@ Three v0.11 surfaces extend the workflow above; they are additive
 
 If any step diverges from "expected", file a bug ticket
 with the actual output. The integration test
-`tests/integration/test_walkthrough_federal_si.py` runs steps 2-4
-+ 6 in CI to catch regressions in the smoke surface; the full
+`tests/integration/test_walkthrough_federal_si.py` runs steps 2-7
+in CI to catch regressions in the smoke surface. It also reads every
+`ai-gov` command from this page and runs them in order. The full
 end-to-end (including REST endpoints, daemon, and Step 8 OSCAL
 emit) is operator-driven.
 
@@ -516,10 +534,6 @@ conmon flag naming was normalized to `--state-file` at v0.9.6):
 - **SCR Form auto-emit**: Evidentia fires the lifecycle audit
   event but does not generate the FedRAMP-PMO SCR template.
   Operator produces SCR out-of-band.
-- **GUI coverage of the v0.11 federal verbs**: `ai-gov
-  set-practice` and the `ai-gov acquisition` verbs are CLI/API-only
-  pending the next console pass (see
-  [`parity-coverage.md`](parity-coverage.md)).
 - **Real federal-SI operator review**: the v0.9.5 validation was
   AI-persona-driven; a real domain-expert review remains the
   highest-value follow-up.

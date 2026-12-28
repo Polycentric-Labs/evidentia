@@ -110,7 +110,7 @@ Useful for "did our evidence collection run on time?" dashboards.
 pip install "evidentia-integrations[tableau]"
 ```
 
-This pulls in `tableauserverclient>=0.30`, the official Python
+This pulls in `tableauserverclient`, the official Python
 SDK. Pure Python — no native dependencies.
 
 > **CSV vs `.hyper`**: v0.7.8 ships **CSV-datasource** publish
@@ -162,13 +162,16 @@ generate` emits).
 ### REST
 
 ```bash
-# First, save a gap report via /api/gap/analyze (returns a key).
-REPORT_KEY=$(curl -X POST http://localhost:8000/api/gap/analyze \
+# Analyze an inventory. The server saves the report and returns it.
+curl -X POST http://localhost:8000/api/gap/analyze \
     -H "Content-Type: application/json" \
-    -d '{"frameworks": ["nist-800-53-rev5-moderate"], ...}' \
-    | jq -r '.report_key')
+    -d '{"frameworks": ["nist-800-53-rev5-moderate"], "inventory_path": "my-controls.yaml"}' \
+    -o gap-report.json
 
-# Then publish to Tableau:
+# The report does not name its key. The list of saved reports does, newest first.
+REPORT_KEY=$(curl -s http://localhost:8000/api/gap/reports | jq -r '.reports[0].key')
+
+# Publish that report to Tableau:
 curl -X POST "http://localhost:8000/api/integrations/tableau/publish/$REPORT_KEY" \
     -H "Content-Type: application/json" \
     -d '{
@@ -178,10 +181,20 @@ curl -X POST "http://localhost:8000/api/integrations/tableau/publish/$REPORT_KEY
     }'
 ```
 
+`inventory_path` is a file in the folder where the server was started, or
+below it. If other people use the same server, the newest report may be
+theirs. The list also gives the `organization` and the
+`frameworks_analyzed` of every report, so you can pick the right key.
+
 The PAT name + secret values NEVER flow through the request body —
 the API server reads them server-side from the env vars named in
 the body (`pat_name_env` / `pat_secret_env`, defaulting to
 `TABLEAU_PAT_NAME` / `TABLEAU_PAT_SECRET`).
+
+The server signs in to Tableau Cloud (`*.online.tableau.com`) without further
+setup. For Tableau Server the operator adds an entry like
+`tableau=tableau.example.com` to `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
 
 ### Programmatic use
 
@@ -269,6 +282,9 @@ semantics — the typical compliance-dashboard expectation).
 ### REST
 
 ```bash
+# The key of a saved gap report, as in the Tableau example above:
+REPORT_KEY=$(curl -s http://localhost:8000/api/gap/reports | jq -r '.reports[0].key')
+
 curl -X POST "http://localhost:8000/api/integrations/powerbi/publish/$REPORT_KEY" \
     -H "Content-Type: application/json" \
     -d '{
@@ -342,16 +358,18 @@ evidentia collect databricks \
     --workspace-url https://acme.cloud.databricks.com \
     --output databricks-findings.json
 
-# 2. (Optional) Generate AI-driven risk statements from gap output.
-evidentia risk generate \
-    --gaps gap-report.json \
-    --output risks.json
-
-# 3. Run gap analysis against your control inventory.
+# 2. Run gap analysis against your control inventory.
 evidentia gap analyze \
     --inventory my-controls.yaml \
     --frameworks nist-800-53-rev5-moderate \
     --output gap-report.json
+
+# 3. (Optional) Generate AI-driven risk statements from the gap report.
+#    Without this step, leave --risks out of step 4.
+evidentia risk generate \
+    --context system-context.yaml \
+    --gaps gap-report.json \
+    --output risks.json
 
 # 4. Publish to BOTH BI platforms.
 evidentia integrations tableau publish \
@@ -424,6 +442,10 @@ resulting dashboards.
   3.21 by default. Older Tableau Server installations may need
   `TableauConfig.api_version` to be set explicitly to a lower
   version.
+- **`The server answered with a redirect to another address`**: the
+  integration does not take the access token to another host. Use the
+  address that the message names as the server URL. On an API server the
+  operator has to allow that host.
 
 ### Power BI
 

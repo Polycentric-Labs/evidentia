@@ -17,6 +17,13 @@ LOCAL = "http://127.0.0.1:8000/v1"
 PUBLIC = "https://example.com/v1"
 
 
+@pytest.fixture(autouse=True)
+def _no_configuration_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave the environment as the only source of the model."""
+    monkeypatch.delenv("EVIDENTIA_API_CONFIG_FILE", raising=False)
+    monkeypatch.setattr("evidentia_api.config_file.find_config_file", lambda: None)
+
+
 def _set_endpoints(monkeypatch: pytest.MonkeyPatch, endpoints: dict[str, str]) -> None:
     for name in ENDPOINT_VARIABLES:
         monkeypatch.delenv(name, raising=False)
@@ -52,12 +59,9 @@ async def test_cli_and_api_reports_suppress_configured_values(
 ) -> None:
     from evidentia.cli import main as cli
     from evidentia_api.routers import doctor as api_doctor
-    from evidentia_core import config
 
     monkeypatch.setenv("EVIDENTIA_LLM_MODEL", model)
     _set_endpoints(monkeypatch, {} if base is None else dict.fromkeys(ENDPOINT_VARIABLES, base))
-    monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(llm=None))
-    monkeypatch.setattr(api_doctor, "load_config", lambda: SimpleNamespace(llm=None))
     emitted: list[object] = []
     monkeypatch.setattr(cli, "Table", _Table)
     monkeypatch.setattr(cli, "console", SimpleNamespace(print=emitted.append))
@@ -105,12 +109,9 @@ async def test_the_reports_predict_what_an_offline_call_does(model: str, monkeyp
     from evidentia.cli import main as cli
     from evidentia_ai import _offline_completion as boundary
     from evidentia_api.routers import doctor as api_doctor
-    from evidentia_core import config
     from evidentia_core.network_guard import OfflineViolationError
 
     monkeypatch.setenv("EVIDENTIA_LLM_MODEL", model)
-    monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(llm=None))
-    monkeypatch.setattr(api_doctor, "load_config", lambda: SimpleNamespace(llm=None))
     monkeypatch.setattr(cli, "console", SimpleNamespace(print=lambda *cells: None))
     monkeypatch.setattr(boundary.litellm, "api_base", None)
     monkeypatch.setattr(boundary.litellm, "model_alias_map", {})

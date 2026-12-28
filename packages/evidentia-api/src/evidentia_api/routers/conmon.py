@@ -45,12 +45,13 @@ daemon-status / daemon-history instead).
 
 from __future__ import annotations
 
+import logging
 import os
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.conmon import (
     DEFAULT_SUPPRESSION_HOURS,
     AlertDeduper,
@@ -58,7 +59,6 @@ from evidentia_core.conmon import (
     CycleAttentionState,
     assert_series,
     compute_health,
-    default_window,
     derive_status,
     get_cadence,
     list_cadences,
@@ -66,18 +66,22 @@ from evidentia_core.conmon import (
     next_due,
     read_cadence_evidence,
     read_series_evidence,
+    resolve_window,
     series_verdicts,
 )
 from evidentia_core.conmon.daemon import (
+    StateFileError,
     read_daemon_history,
     read_daemon_status,
 )
+from evidentia_core.conmon.series import SeriesVerdict
 from evidentia_core.evidence_store import get_evidence_store_dir
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from evidentia_api._turns import evidence_turn
 from evidentia_api.errors import (
     RBAC_DENIED_403,
     api_error,
@@ -86,10 +90,19 @@ from evidentia_api.errors import (
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
-_log = get_logger("evidentia_api.routers.conmon")
+_log = get_logger("evidentia.api.conmon")
+# For a damaged state file, which no audit event action describes.
+_file_log = logging.getLogger(__name__)
 
 
 # ── request / response models ─────────────────────────────────────
+
+
+def _plausible(value: date) -> date:
+    """Reject years outside 1970 to 9000: next_due arithmetic overflows near the date limits (v0.13.0 review)."""
+    if value.year < 1970 or value.year > 9000:
+        raise ValueError("date must fall between 1970-01-01 and 9000-12-31")
+    return value
 
 
 class NextDueRequest(BaseModel):
@@ -100,6 +113,11 @@ class NextDueRequest(BaseModel):
         description="ISO-8601 date of the last completed cycle.",
     )
 
+    @field_validator("last_completed")
+    @classmethod
+    def _plausible_date(cls, value: date) -> date:
+        return _plausible(value)
+
 
 class NextDueResponse(BaseModel):
     slug: str
@@ -108,13 +126,6 @@ class NextDueResponse(BaseModel):
     frequency: str
     last_completed: date
     next_due: date
-
-
-def _plausible(value: date) -> date:
-    """Reject years outside 1970 to 9000: next_due arithmetic overflows near the date limits (v0.13.0 review)."""
-    if value.year < 1970 or value.year > 9000:
-        raise ValueError("date must fall between 1970-01-01 and 9000-12-31")
-    return value
 
 
 class CheckEntry(BaseModel):
@@ -138,7 +149,7 @@ class CheckRequest(BaseModel):
         description=(
             "Read the server's configured evidence store: a cadence absent from "
             "entries takes the date of its latest artifact (metadata.cadence_slug) "
-            "and every row gains a series verdict over the last 365 days."
+            "and every row gains a series verdict over the default window of its cadence."
         ),
     )
     today: date | None = Field(
@@ -279,7 +290,8 @@ async def compute_next_due(body: NextDueRequest) -> NextDueResponse:
 
 
 @router.post("/conmon/check", dependencies=[require_role("read")])
-async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
+# Not async: FastAPI then runs it in a thread, and a large evidence store does not hold up other requests.
+def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
     """Batch attention-state check across multiple cadences.
 
     Returns cycles bucketed into overdue / due_soon / current.
@@ -301,7 +313,7 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
     unreadable_files: list[str] = []
     if body.use_evidence_store:
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
-        evidence = read_cadence_evidence(get_evidence_store_dir(), anchors, as_of=body.today)
+        evidence = evidence_turn(read_cadence_evidence)(get_evidence_store_dir(), anchors, as_of=body.today)
         anchors = evidence.anchors
         left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
         registered = [slug for slug in anchors if get_cadence(slug) is not None]
@@ -351,6 +363,14 @@ async def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
 # ── series (v0.13, V13-01: cadence evidence series) ──────────────
 
 
+# What the audit record says. The status of the answer is 200 for every verdict.
+_SERIES_RESULTS = {
+    SeriesVerdict.CONTINUOUS: Result.DONE,
+    SeriesVerdict.GAPPED: Result.GATE_FAILED,
+    SeriesVerdict.INSUFFICIENT: Result.INCOMPLETE,
+}
+
+
 class SeriesRequest(BaseModel):
     slug: NonBlankStr = Field(
         max_length=128,
@@ -359,22 +379,25 @@ class SeriesRequest(BaseModel):
     since: date | None = Field(
         default=None,
         description=(
-            "Window start. When both 'since' and 'until' are omitted, "
-            "the window is the last 'lookback_days' days ending today. "
-            "When only one of the two is given, the other is filled "
-            "from that same default window (not derived from the given "
-            "bound)."
+            "Window start. Without it the window starts 'lookback_days' "
+            "before today. Without that field too, the default length "
+            "counts back from 'until', or from today if 'until' is "
+            "omitted or later than today."
         ),
     )
     until: date | None = Field(
         default=None,
-        description="Window end. See 'since' for the fill rule.",
+        description="Window end. Omit for today.",
     )
-    lookback_days: int = Field(
-        default=365,
+    lookback_days: int | None = Field(
+        default=None,
         ge=1,
         le=3660,
-        description=("Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365."),
+        description=(
+            "Start the window this many days before today, also when 'until' is given. Not used "
+            "with 'since'. Omit for the default length of the cadence: 365 days, or longer if two "
+            "intervals with tolerance need more."
+        ),
     )
     tolerance_days: int | None = Field(
         default=None,
@@ -411,7 +434,9 @@ class SeriesResponse(BaseModel):
         }
     ),
 )
-async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
+# Not async, for the same reason as `check_conmon_cycles`.
+@evidence_turn
+def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     """Assert the cadence evidence series for a slug over a window.
 
     Reads the server's own configured evidence store
@@ -420,7 +445,9 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
     a filesystem path, for the same reason no other router here accepts
     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
     matches ``slug`` inside the resolved window, then asserts the dated
-    series (:func:`evidentia_core.conmon.series.assert_series`). A
+    series (:func:`evidentia_core.conmon.series.assert_series`). The
+    default window depends on the cadence; ``series.window_basis`` and
+    ``description`` say which window was used and why. A
     gap-free series is evidence of cadence and nothing more, and
     ``continuous`` is an all-clear only when ``unreadable_files`` is
     empty as well.
@@ -435,30 +462,43 @@ async def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
             resource_id=body.slug,
         )
 
-    default_start, default_end = default_window(lookback_days=body.lookback_days)
-    start_date = body.since if body.since is not None else default_start.date()
-    end_date = body.until if body.until is not None else default_end.date()
-    if end_date < start_date:
+    window = resolve_window(
+        cadence,
+        since=body.since,
+        until=body.until,
+        lookback_days=body.lookback_days,
+        tolerance_days=body.tolerance_days,
+    )
+    if window.end < window.start:
+        start_date, end_date = window.start.date().isoformat(), window.end.date().isoformat()
         raise api_error(
             400,
             "invalid_window",
-            f"until ({end_date.isoformat()}) is before since ({start_date.isoformat()}).",
-            since=start_date.isoformat(),
-            until=end_date.isoformat(),
+            f"until ({end_date}) is before since ({start_date}).",
+            since=start_date,
+            until=end_date,
         )
-    window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
-    window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
     evidence = read_series_evidence(
-        get_evidence_store_dir(), body.slug, window_start=window_start, window_end=window_end
+        get_evidence_store_dir(), body.slug, window_start=window.start, window_end=window.end
     )
     series = assert_series(
         body.slug,
         evidence.artifacts,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=window.start,
+        window_end=window.end,
         tolerance_days=body.tolerance_days,
         unreadable_files=evidence.unreadable_files,
+        window_basis=window.basis,
+    )
+    result = _SERIES_RESULTS[SeriesVerdict(series.verdict)]
+    if result is Result.DONE and series.unreadable_files:
+        result = Result.INCOMPLETE
+    note(
+        result=result,
+        slug=series.slug,
+        verdict=series.verdict,
+        unreadable_records=len(series.unreadable_files),
     )
     return SeriesResponse(
         series=series,
@@ -498,9 +538,17 @@ class HealthRequest(BaseModel):
         ),
     )
 
+    @field_validator("state")
+    @classmethod
+    def _plausible_dates(cls, value: dict[str, date]) -> dict[str, date]:
+        for last_completed in value.values():
+            _plausible(last_completed)
+        return value
+
 
 @router.post("/conmon/health", dependencies=[require_role("read")])
-async def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
+# Not async, for the same reason as `check_conmon_cycles`.
+def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
     """Aggregate CONMON framework health from a state payload.
 
     Mirrors the v0.9.3 P1.3 ``evidentia conmon health`` CLI output
@@ -512,7 +560,7 @@ async def conmon_health_endpoint(body: HealthRequest) -> dict[str, Any]:
     unreadable_files: list[str] = []
     if body.use_evidence_store:
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
-        evidence = read_cadence_evidence(get_evidence_store_dir(), state, as_of=body.today)
+        evidence = evidence_turn(read_cadence_evidence)(get_evidence_store_dir(), state, as_of=body.today)
         state = evidence.anchors
         left_out_slugs, unreadable_files = evidence.left_out_slugs, evidence.unreadable_files
     report = compute_health(
@@ -736,6 +784,7 @@ class MarkCompletedResponse(BaseModel):
                 "(``error: invalid_field``)."
             ),
             403: RBAC_DENIED_403,
+            503: "The state file cannot be used (``error: feature_unavailable``). Nothing was recorded.",
         }
     ),
 )
@@ -766,6 +815,8 @@ async def mark_conmon_completed(
         operator has not configured a state file) OR the slug is not a
         registered cadence.
         422 (FastAPI body validation) on a missing/malformed ``when``.
+        503 when the state file cannot be read. The answer names it
+        without its folder, the server log with it.
 
     RBAC: ``require_role("write")``.
     """
@@ -787,6 +838,9 @@ async def mark_conmon_completed(
         previous = mark_completed(state_file, body.slug, body.when, use_lock=True)
     except NewerFormatError:
         raise
+    except StateFileError as exc:
+        _file_log.warning("POST /api/conmon/mark-completed: %s", exc)
+        raise api_error(503, "feature_unavailable", exc.public) from exc
     except ValueError as exc:
         # Unknown cadence slug — mirrors the CLI's exit-1 user error.
         raise api_error(400, "invalid_field", str(exc), field="slug") from exc
@@ -838,10 +892,18 @@ async def list_conmon_dedup(
     yields an empty result (CLI parity — the verb tolerates a
     not-yet-created file).
 
+    Only reads: a damaged file stays as it is, and the daemon sets
+    it aside when it next needs it.
+
     Returns:
-        200 with ``{"entries": [...], "count": N}``. Each entry is
-        ``{cadence_slug, state, last_dispatched_at,
+        200 with ``{"entries": [...], "count": N,
+        "unreadable_records": N, "file_unreadable": bool}``. Each entry
+        is ``{cadence_slug, state, channel, last_dispatched_at,
         suppression_remaining_minutes}``, newest-dispatched first.
+        ``channel`` is null in an entry of an earlier version, which
+        stands for every channel. ``unreadable_records`` counts the
+        entries that were left out. ``file_unreadable`` is true when the
+        whole file is damaged or cannot be opened.
         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
 
     Auth posture: needs the ``read`` action.
@@ -863,20 +925,26 @@ async def list_conmon_dedup(
         )
 
     deduper = AlertDeduper.from_hours(Path(dedup_file_env), suppression_hours)
-    raw_entries = deduper.list_entries(slug_filter=slug)
+    listing = deduper.read_entries(slug_filter=slug)
     now = datetime.now(tz=UTC)
     window = timedelta(hours=suppression_hours)
 
     entries: list[dict[str, Any]] = []
-    for entry_slug, state_name, ts in raw_entries:
-        remaining_seconds = max(0.0, (ts + window - now).total_seconds())
+    for entry in listing.entries:
+        remaining_seconds = max(0.0, (entry.last_dispatched + window - now).total_seconds())
         entries.append(
             {
-                "cadence_slug": entry_slug,
-                "state": state_name,
-                "last_dispatched_at": ts.isoformat(),
+                "cadence_slug": entry.slug,
+                "state": entry.state,
+                "channel": entry.channel,
+                "last_dispatched_at": entry.last_dispatched.isoformat(),
                 "suppression_remaining_minutes": round(remaining_seconds / 60.0, 1),
             }
         )
 
-    return {"entries": entries, "count": len(entries)}
+    return {
+        "entries": entries,
+        "count": len(entries),
+        "unreadable_records": listing.unreadable_records,
+        "file_unreadable": listing.file_unreadable,
+    }

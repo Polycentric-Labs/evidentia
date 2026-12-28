@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from evidentia_core.audit import note
 from evidentia_core.init_wizard import (
     _PRESET_CONTROLS,
     generate_evidentia_yaml,
@@ -150,5 +151,6 @@ async def init_commit(
         target.write_text(files[filename], encoding="utf-8")
         created.append(filename)
     (directory / ".evidentia").mkdir(exist_ok=True)
+    note(files_created=len(created), files_skipped=len(skipped))
 
     return InitWizardCommitResponse(created=created, skipped=skipped, directory=str(directory))

@@ -246,3 +246,33 @@ def test_f3_native_scope_is_only_an_explicit_operator_grant(runner, registry_fil
         assert {key: value for key, value in current.items() if key != "scope"} == {
             key: value for key, value in original.items() if key != "scope"
         }
+
+
+@pytest.mark.parametrize("client", [None, "readonly-agent"])
+def test_the_migration_keeps_what_it_does_not_know(runner: CliRunner, registry_file: Path, client: str | None) -> None:
+    """RFC 7591 has more fields than Evidentia reads, and an operator may keep notes in the file."""
+    before = json.loads(registry_file.read_text(encoding="utf-8"))
+    before["x-owner"] = {"team": "Plattform für KI"}
+    before["clients"]["claude-desktop"] |= {"contacts": ["ops@example.org"], "software_version": 1.10}
+    before["clients"]["minimal"] = {"client_id": "minimal", "client_name": "No optional field", "jwks": {"keys": []}}
+    registry_file.write_text(json.dumps(before), encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        [
+            "mcp",
+            "cimd-migrate",
+            str(registry_file),
+            "--tools",
+            "new_tool",
+            *(["--client-id", client] if client else []),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    after = json.loads(registry_file.read_text(encoding="utf-8"))
+    for name in [client] if client else before["clients"]:
+        assert "new_tool" in after["clients"][name].pop("scope").split()
+        before["clients"][name].pop("scope", None)
+    assert after == before
+    assert list(after) == list(before) and list(after["clients"]) == list(before["clients"])

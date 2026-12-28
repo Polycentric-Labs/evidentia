@@ -12,8 +12,10 @@ import pytest
 from click import unstyle
 from evidentia.cli import _rbac, _retention_io
 from evidentia.cli.main import app
-from evidentia_collectors.registries import RegistryCollector
+from evidentia_collectors.registries import RegistryCollector, sam_exclusions
+from evidentia_collectors.registries._client import RegistryReadSession
 from evidentia_collectors.registries._contracts import result_bytes
+from evidentia_collectors.registries._sam_http import SamAttempt
 from evidentia_core.rbac import RBACPolicy, Role
 from typer import rich_utils
 from typer.testing import CliRunner, Result
@@ -204,3 +206,31 @@ def test_help_is_safe_and_readable(
         assert word in visible
     for word in ("--token", "--base-url", "--allow-private-ips", "--enable"):
         assert word not in visible
+
+
+def test_a_firm_with_several_exclusions_is_a_settled_lookup(
+    settings: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages = [
+        (Path(__file__).parents[2] / "fixtures/registries/sam_exclusions" / name).read_bytes()
+        for name in ("exclusions-first-page.json", "exclusions-last-page.json")
+    ]
+
+    class SyntheticSAM(SamAttempt):
+        def fetch(self, *args: Any, **kwargs: Any) -> bytes:
+            content = pages[kwargs["page"]]
+            kwargs["consume"](len(content), len(content))
+            self.status_code = 200
+            return content
+
+    request = {"registry": "sam-exclusions", "target": {"uei": "ABCDEFGHIJKL"}}
+    session = RegistryReadSession(request, _sam_factory=SyntheticSAM)
+    result = sam_exclusions.lookup(session)
+    settings[1].write_bytes(json.dumps(request).encode())
+    monkeypatch.setattr(RegistryCollector, "collect_v2", lambda self, selected: result)
+
+    outcome = invoke(settings, selector="sam-exclusions")
+    assert outcome.exit_code == 0, outcome.output
+    published = json.loads(outcome.stdout)
+    assert (published["lookup_outcome"], len(published["observations"])) == ("found", 11)
+    assert outcome.stderr == ""

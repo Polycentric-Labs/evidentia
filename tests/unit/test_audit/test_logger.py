@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
+from pathlib import Path
 
 import pytest
 from evidentia_core.audit.events import (
@@ -15,6 +17,7 @@ from evidentia_core.audit.events import (
 )
 from evidentia_core.audit.logger import (
     ECS_VERSION,
+    MAX_RECORD_TEXT,
     ECSFormatter,
     _build_ecs_record,
     _reset_for_tests,
@@ -24,6 +27,8 @@ from evidentia_core.audit.logger import (
     is_json_mode,
 )
 from evidentia_core.audit.provenance import new_run_id
+
+ROOT = Path(__file__).parents[3]
 
 
 @pytest.fixture(autouse=True)
@@ -312,3 +317,34 @@ def test_build_ecs_record_scrubs_secrets_in_error_field() -> None:
     assert "[REDACTED]" in record["error"]["message"]
     # Non-secret structured fields are preserved verbatim.
     assert record["error"]["type"] == "APIError"
+
+
+def test_no_text_in_a_record_is_as_long_as_a_document(caplog: pytest.LogCaptureFixture) -> None:
+    document = "word " * 50_000
+    # The key lies across the end of what is kept. Half of a key matches no pattern, so the scrubbing comes first.
+    message = "x" * (MAX_RECORD_TEXT - 10) + f" {_AWS_PERM_KEY_EXAMPLE} {document}"
+    log = get_logger("evidentia.test.long")
+    with caplog.at_level(logging.INFO, logger="evidentia"), log.scope(user={"id": document}):
+        log.info(
+            action=EventAction.TPRM_VENDOR_CREATED,
+            message=message,
+            error={"type": "ValueError", "message": document},
+            evidentia={"caller": {"identity": document}, "names": [document, "short"], "count": 7},
+        )
+    [line] = caplog.records
+    kept = document[:MAX_RECORD_TEXT]
+    record = line.ecs_record  # type: ignore[attr-defined]
+    assert len(record["message"]) == MAX_RECORD_TEXT
+    assert "AKIA" not in record["message"]
+    assert record["user"] == {"id": kept}
+    assert record["error"] == {"type": "ValueError", "message": kept}
+    assert record["evidentia"] == {"caller": {"identity": kept}, "names": [kept, "short"], "count": 7}
+    assert line.getMessage() == record["message"]
+
+
+def test_every_audit_logger_belongs_to_the_one_that_gets_the_handler() -> None:
+    """``--json-logs`` and the server set up the logger ``evidentia``. A record of any other one goes nowhere."""
+    sources = [path.read_text(encoding="utf-8") for path in (ROOT / "packages").glob("*/src/**/*.py")]
+    names = [name for source in sources for name in re.findall(r"\bget_logger\(\s*([^)]*?)\s*\)", source)]
+    assert len(names) > 50
+    assert [name for name in names if not re.fullmatch(r'"evidentia(\.\w+)*"|name: str', name)] == []

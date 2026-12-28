@@ -10,6 +10,7 @@ from textwrap import dedent
 import pytest
 from evidentia.cli.main import app
 from evidentia_core.workflow_store import WORKFLOW_STORE_ENV_VAR
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -164,7 +165,8 @@ class TestWorkflowAdvance:
                 "alice@example.com",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --new-status: 'invalid-status'" in words(result.stderr)
 
     def test_advance_unknown_workflow(self, runner: CliRunner) -> None:
         result = runner.invoke(

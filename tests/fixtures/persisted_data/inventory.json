@@ -566,7 +566,9 @@
         "evidentia_api/routers/config.py"
       ],
       "format": "YAML mapping",
-      "environment": [],
+      "environment": [
+        "EVIDENTIA_API_CONFIG_FILE"
+      ],
       "files": {
         "**/evidentia.yaml": {
           "version_field": null,
@@ -1056,7 +1058,8 @@
       "what": "Secrets and keys",
       "modules": [],
       "environment": [
-        "EVIDENTIA_API_AUTH_TOKEN_FILE"
+        "EVIDENTIA_API_AUTH_TOKEN_FILE",
+        "EVIDENTIA_COLLECTOR_KEY_DIR"
       ],
       "options": [
         "collect snowflake --private-key-path",
@@ -1154,6 +1157,14 @@
       ],
       "environment": [],
       "reason": "They exist only while one command or request runs."
+    },
+    {
+      "what": "Lock file of a store",
+      "modules": [
+        "evidentia_core/record_files.py"
+      ],
+      "environment": [],
+      "reason": "The file .evidentia.lock in the folder of a store is empty and means nothing by itself. The module writes the records for the stores that this list names."
     },
     {
       "what": "Files that other programs write",

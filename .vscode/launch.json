@@ -52,14 +52,14 @@
       "name": "evidentia serve — FastAPI + UI",
       "type": "debugpy",
       "request": "launch",
-      "module": "evidentia",
+      "module": "evidentia.cli.main",
       "args": [
+        "--verbose",
         "serve",
         "--host",
         "127.0.0.1",
         "--port",
-        "8000",
-        "--verbose"
+        "8000"
       ],
       "console": "integratedTerminal",
       "justMyCode": false,
@@ -69,16 +69,16 @@
       "name": "evidentia gap analyze — Meridian sample",
       "type": "debugpy",
       "request": "launch",
-      "module": "evidentia",
+      "module": "evidentia.cli.main",
       "args": [
         "gap",
         "analyze",
         "--inventory",
-        "examples/meridian-fintech-v2/inventory.yaml",
+        "examples/meridian-fintech-v2/my-controls.yaml",
         "--frameworks",
         "nist-800-53-rev5-moderate,soc2-tsc",
-        "--format",
-        "console"
+        "--output",
+        "examples/meridian-fintech-v2/report.json"
       ],
       "console": "integratedTerminal",
       "justMyCode": false
@@ -87,9 +87,10 @@
       "name": "evidentia explain — single control",
       "type": "debugpy",
       "request": "launch",
-      "module": "evidentia",
+      "module": "evidentia.cli.main",
       "args": [
         "explain",
+        "control",
         "${input:controlId}",
         "--framework",
         "nist-800-53-rev5"
@@ -101,7 +102,7 @@
       "name": "evidentia doctor",
       "type": "debugpy",
       "request": "launch",
-      "module": "evidentia",
+      "module": "evidentia.cli.main",
       "args": [
         "doctor",
         "--check-air-gap"

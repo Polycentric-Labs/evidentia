@@ -5,7 +5,7 @@ can load their own licensed copies of Tier-C stubs (ISO 27001, SOC 2,
 PCI DSS, HITRUST, etc.) without touching the installed package. The
 directory location follows platform conventions via ``platformdirs``:
 
-- Windows:  ``%APPDATA%\\Evidentia\\catalogs\\``
+- Windows:  ``%LOCALAPPDATA%\\Evidentia\\evidentia\\catalogs\\``
 - macOS:    ``~/Library/Application Support/evidentia/catalogs/``
 - Linux:    ``~/.local/share/evidentia/catalogs/``
 
@@ -14,7 +14,7 @@ or the ``--catalog-dir`` CLI flag (passed through to callers).
 
 User-dir catalogs **shadow bundled catalogs of the same framework_id**
 — precedence is user > bundled. This lets a user import, e.g., a real
-AICPA TSC JSON and have ``evidentia catalog show soc2-tsc CC6.1``
+AICPA TSC JSON and have ``evidentia catalog show soc2-tsc --control CC6.1``
 render their licensed text instead of the stub.
 """
 
@@ -26,6 +26,7 @@ import io
 import json
 import logging
 import os
+import re
 import stat
 import sys
 import threading
@@ -38,6 +39,8 @@ from typing import Any, Literal
 import yaml
 from platformdirs import user_data_dir
 
+from evidentia_core._file_problem import first_problem, place
+from evidentia_core._yaml_loaders import PlacedSafeLoader
 from evidentia_core.catalogs.manifest import (
     FrameworkManifest,
     FrameworkManifestEntry,
@@ -60,6 +63,7 @@ CATALOG_DIR_ENV_VAR = "EVIDENTIA_CATALOG_DIR"
 USER_MANIFEST_FILENAME = "frameworks.yaml"
 _MANIFEST_LIMIT = 4_194_304
 _ENTRY_LIMIT = 4096
+_OVER_LIMIT = "it is larger than 4 MiB, 4096 entries or 64 levels"
 _CATALOG_LIMIT = 16_777_216
 _BSI_ID = "bsi-grundschutz-plus-plus"
 _BSI_PROFILE = "bsi-grundschutz-plus-plus-367d7750"
@@ -98,6 +102,25 @@ class NewerManifestError(CatalogStorageError, NewerFormatError):
         super().__init__("catalog_manifest_invalid")
         self.args = refusal.args
         self.public = refusal.public
+
+
+class UnreadableManifestError(CatalogStorageError):
+    """A damaged manifest: the code for a transaction, the file and its first problem as the text.
+
+    ``public`` names the file without its folder, for an answer to somebody who does not own the machine.
+    """
+
+    def __init__(self, path: Path, problem: str, code: str = "catalog_manifest_invalid", content: bytes = b"") -> None:
+        super().__init__(code)
+        self.args = (f"The manifest of imported catalogs {path} cannot be read: {problem} ({code})",)
+        self.public = f"The manifest of imported catalogs {path.name} cannot be read: {problem} ({code})"
+        # Without the zero bytes, the IDs in a UTF-16 file can be found as well.
+        self._text = content.replace(b"\0", b"").decode("utf-8", "replace")
+
+    def names(self, framework_id: str) -> bool:
+        """Whether the file mentions the framework, so that a catalog of the user may be meant."""
+        ids = "|".join(map(re.escape, (framework_id, *_former_ids(framework_id))))
+        return re.search(rf"(?<![\w-])({ids})(?![\w-])", self._text) is not None
 
 
 def _configured_user_dir(override: Path | None) -> Path:
@@ -349,12 +372,22 @@ def _bounded_read(path: Path, limit: int, budget: NativeBudget, *, absent: bool 
 
 
 def _read_manifest(directory: Path, budget: NativeBudget) -> FrameworkManifest:
-    with _manifest_lock:
-        raw = _bounded_read(directory / USER_MANIFEST_FILENAME, _MANIFEST_LIMIT, budget, absent=True)
-    return _parse_manifest(raw, budget)
+    path = directory / USER_MANIFEST_FILENAME
+    try:
+        with _manifest_lock:
+            raw = _bounded_read(path, _MANIFEST_LIMIT, budget, absent=True)
+    except NativeSourceError as error:
+        if error.code == "processing_deadline_exceeded":
+            raise
+        raise UnreadableManifestError(path, "it is not a regular file, or it changed while it was read") from error
+    except CatalogStorageError as error:
+        raise UnreadableManifestError(path, _OVER_LIMIT, error.code) from error
+    except OSError as error:
+        raise UnreadableManifestError(path, error.strerror or type(error).__name__) from error
+    return _parse_manifest(raw, budget, path)
 
 
-class _ManifestLoader(yaml.SafeLoader):
+class _ManifestLoader(PlacedSafeLoader):
     """Bounded YAML without duplicate keys or shared object aliases."""
 
     def __init__(self, stream: str, budget: NativeBudget) -> None:
@@ -373,7 +406,7 @@ class _ManifestLoader(yaml.SafeLoader):
                 self._budget.check()
             event = self.peek_event()
             if isinstance(event, yaml.AliasEvent):
-                raise CatalogStorageError("catalog_manifest_invalid")
+                raise yaml.YAMLError(f"{place(event.start_mark)}: the alias *{event.anchor} is not supported")
             return super().compose_node(parent, index)
         finally:
             self._depth -= 1
@@ -383,16 +416,15 @@ class _ManifestLoader(yaml.SafeLoader):
         for key_node, value_node in node.value:
             key = self.construct_object(key_node, deep=deep)
             if type(key) is not str or key in result:
-                raise CatalogStorageError("catalog_manifest_invalid")
+                problem = "appears twice" if type(key) is str else "is not a text"
+                raise yaml.YAMLError(f"{place(key_node.start_mark)}: the key {key!r} {problem}")
             result[key] = self.construct_object(value_node, deep=deep)
         return result
 
 
-def _parse_manifest(raw: bytes | None, budget: NativeBudget) -> FrameworkManifest:
+def _parse_manifest(raw: bytes | None, budget: NativeBudget, path: Path) -> FrameworkManifest:
     if raw is None:
         return FrameworkManifest(version=1, frameworks=[])
-    if len(raw) > _MANIFEST_LIMIT:
-        raise CatalogStorageError("catalog_storage_limit_exceeded")
     loader: _ManifestLoader | None = None
     try:
         budget.check()
@@ -401,25 +433,29 @@ def _parse_manifest(raw: bytes | None, budget: NativeBudget) -> FrameworkManifes
         if data is None:
             data = {}
         if type(data) is not dict:
-            raise CatalogStorageError("catalog_manifest_invalid")
+            raise ValueError("it is not a mapping with the key frameworks")
         try:
             refuse_newer_format(data, "The catalog manifest frameworks.yaml", field="version")
         except NewerFormatError as refusal:
             raise NewerManifestError(refusal) from None
         data.setdefault("version", 1)
         data.setdefault("frameworks", [])
-        if type(data["frameworks"]) is not list or len(data["frameworks"]) > _ENTRY_LIMIT:
+        if type(data["frameworks"]) is list and len(data["frameworks"]) > _ENTRY_LIMIT:
             raise CatalogStorageError("catalog_storage_limit_exceeded")
         result = FrameworkManifest.model_validate(data)
-        ids = [entry.id for entry in result.frameworks]
-        if len(ids) != len(set(ids)):
-            raise CatalogStorageError("catalog_manifest_invalid")
+        ids: set[str] = set()
+        for entry in result.frameworks:
+            if entry.id in ids:
+                raise ValueError(f"the framework id {entry.id!r} appears twice")
+            ids.add(entry.id)
         budget.check()
         return result
-    except (yaml.YAMLError, UnicodeError, ValueError) as error:
-        if isinstance(error, (CatalogStorageError, NativeSourceError)):
-            raise
-        raise CatalogStorageError("catalog_manifest_invalid") from error
+    except (NewerManifestError, NativeSourceError):
+        raise
+    except CatalogStorageError as error:
+        raise UnreadableManifestError(path, _OVER_LIMIT, error.code, raw) from error
+    except (yaml.YAMLError, ValueError) as error:
+        raise UnreadableManifestError(path, first_problem(error), content=raw) from error
     finally:
         if loader is not None:
             loader.dispose()
@@ -1212,7 +1248,7 @@ class CatalogManifestTransaction:
                     prior = _bounded_read(output, _MANIFEST_LIMIT, budget, absent=True)
                     ledger["prior_manifest_state"] = "absent" if prior is None else "present"
                     ledger["prior_sha256"] = None if prior is None else hashlib.sha256(prior).hexdigest()
-                    current = _parse_manifest(prior, budget)
+                    current = _parse_manifest(prior, budget, output)
                     proposed = self._next_manifest(current, intent, replacement_bytes, entry, budget)
                     ledger["proposed_sha256"] = hashlib.sha256(proposed).hexdigest()
                     # Validate the fixed success values before any publication.
@@ -1623,16 +1659,40 @@ def load_registered_native_catalog(
             raise NativeSourceError() from error
 
 
+def _former_ids(framework_id: str) -> list[str]:
+    from evidentia_core.catalogs.loader import _FRAMEWORK_ID_ALIASES
+
+    return [old for old, new in _FRAMEWORK_ID_ALIASES.items() if new == framework_id]
+
+
 def find_user_entry(manifest: FrameworkManifest, framework_id: str) -> FrameworkManifestEntry | None:
     """The catalog that the user imported for a framework, or ``None``.
 
     An import from before the framework id was renamed is stored under the
     old id. It counts for the new id unless that one was imported as well.
     """
-    from evidentia_core.catalogs.loader import _FRAMEWORK_ID_ALIASES
+    names = (framework_id, *_former_ids(framework_id))
+    return next((entry for name in names if (entry := manifest.get(name)) is not None), None)
 
-    old_ids = [old for old, new in _FRAMEWORK_ID_ALIASES.items() if new == framework_id]
-    return next((entry for name in (framework_id, *old_ids) if (entry := manifest.get(name)) is not None), None)
+
+def load_user_manifest_for(
+    framework_id: str, bundled_manifest: FrameworkManifest, override: Path | None = None
+) -> FrameworkManifest:
+    """Load the user-dir manifest to look one framework up in it.
+
+    A damaged manifest counts as empty, with a warning, for a packaged framework that the file does
+    not mention. For any other one it is an error, because a catalog of the user may be meant. The
+    packaged one must not take its place unnoticed.
+    """
+    try:
+        return load_user_manifest(override)
+    except UnreadableManifestError as error:
+        if bundled_manifest.get(framework_id) is None or error.names(framework_id):
+            raise
+        # repr() already keeps the id on one line (CWE-117), but CodeQL counts only the call of replace().
+        named = repr(framework_id).replace("\n", " ")
+        logger.warning("%s. The packaged catalog is used for %s.", error, named)
+        return FrameworkManifest(version=1, frameworks=[])
 
 
 def resolve_catalog_path(
@@ -1646,11 +1706,12 @@ def resolve_catalog_path(
 
     Returns ``(path, entry, source)`` where ``source`` is ``"user"`` or
     ``"bundled"``. Raises ``ValueError`` if the framework isn't found in
-    either manifest.
+    either manifest, and :class:`UnreadableManifestError` if a damaged user
+    manifest leaves that open.
     """
     # User manifest wins if the framework is declared there
     if user_manifest is None:
-        user_manifest = load_user_manifest(user_dir_override)
+        user_manifest = load_user_manifest_for(framework_id, bundled_manifest, user_dir_override)
     user_entry = find_user_entry(user_manifest, framework_id)
     if user_entry is not None:
         user_dir = get_user_catalog_dir(user_dir_override)

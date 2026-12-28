@@ -11,7 +11,7 @@ TPRM Vendor model:
     1. Explicit ``override`` argument (CLI flag or test fixture)
     2. ``EVIDENTIA_VENDOR_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir`` —
-       Windows: ``%APPDATA%\\Evidentia\\vendor_store\\``;
+       Windows: ``%LOCALAPPDATA%\\Evidentia\\evidentia\\vendor_store\\``;
        macOS:   ``~/Library/Application Support/evidentia/vendor_store/``;
        Linux:   ``~/.local/share/evidentia/vendor_store/``.
 
@@ -52,11 +52,8 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.tprm import CriticalityTier, Vendor
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import (
-    PathTraversalError,
-    validate_within,
-)
+from evidentia_core.record_files import RecordFiles, StoreListing
+from evidentia_core.security.paths import PathTraversalError
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +111,10 @@ def get_vendor_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", "Evidentia")) / "vendor_store"
 
 
+def _files(vendor_store_dir: Path | None) -> RecordFiles[Vendor]:
+    return RecordFiles(get_vendor_store_dir(vendor_store_dir), Vendor, "vendor record", old_names=True)
+
+
 def save_vendor(
     vendor: Vendor,
     vendor_store_dir: Path | None = None,
@@ -121,47 +122,23 @@ def save_vendor(
     """Persist a vendor record to the user-dir store atomically.
 
     Refreshes ``vendor.updated_at`` to the current UTC time before
-    writing. Returns the absolute path of the written JSON file.
-    The file is a plain ``model_dump_json(indent=2)`` of the vendor
-    — no special framing, so an operator can edit it by hand if
-    needed (and reload via :func:`load_vendor_by_id`).
+    writing. A new record gets the canonical form of its ID, in
+    ``vendor`` as well. Returns the absolute path of the written JSON
+    file. The file is a plain ``model_dump_json(indent=2)`` of the
+    record, so an operator can edit it by hand if needed (and reload
+    via :func:`load_vendor_by_id`).
 
-    Atomic-write semantics (closes v0.7.9 P0.1 Continuous-review
-    M-1): writes to ``<id>.json.tmp`` first then ``os.replace`` to
-    the canonical name. ``os.replace`` is atomic on both POSIX and
-    Windows per the Python docs. A crash mid-write leaves either
-    the prior valid JSON intact OR the new valid JSON in place —
-    never a half-written file that :func:`list_vendors` would have
-    to silently skip.
+    The save holds the lock of the store and replaces the file in one
+    step, so a crash leaves the old record or the new one and never
+    half of one. A caller that loads a record, changes it and saves it
+    holds :func:`evidentia_core.record_files.locked_store` from the
+    load to the save.
     """
-    # Canonicalize before path composition + rewrite vendor.id so
-    # the persisted record + downstream consumers (OSCAL emit etc.)
-    # all agree on the canonical lowercase hyphenated form
-    # (v0.9.0 P5 F-V90-15 carry-back to v0.7.9 precedent).
-    canonical_id = _validate_id_shape(vendor.id)
-    if vendor.id != canonical_id:
-        vendor.id = canonical_id
-    store = get_vendor_store_dir(vendor_store_dir)
-    store.mkdir(parents=True, exist_ok=True)
-
+    vendor_id = _validate_id_shape(vendor.id)
     vendor.updated_at = utc_now()
-    # v0.7.11 P3 harmonization (Step 4 forward-look from v0.7.10
-    # security review): apply validate_within belt-and-suspenders
-    # check on the save path, matching the pattern shipped in
-    # load_vendor_by_id + the v0.7.10 P0.6.1 model_risk_store +
-    # the v0.7.10 P1.5 G2 effective_challenge_store. Even though
-    # `vendor.id` is UUID-shape-validated above + the path is
-    # constructed from a controlled f-string, the validate_within
-    # check defends against future regressions (e.g., if the
-    # shape gate is relaxed to accept ULIDs alongside UUIDs).
-    candidate = store / f"{canonical_id}.json"
-    out_path = validate_within(candidate, store)
-    refuse_to_replace_newer(out_path)
-    tmp_path = store / f"{canonical_id}.json.tmp"
-    tmp_path.write_text(vendor.model_dump_json(indent=2), encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("Saved vendor record (atomic): %s", out_path)
-    return out_path
+    path = _files(vendor_store_dir).write(vendor_id, vendor)
+    logger.debug("Saved vendor record (atomic): %s", path)
+    return path
 
 
 def load_vendor_by_id(
@@ -178,13 +155,7 @@ def load_vendor_by_id(
     resolved-path violation (which the shape check should already
     have rejected — the path check is belt-and-suspenders).
     """
-    canonical_id = _validate_id_shape(vendor_id)
-    store = get_vendor_store_dir(vendor_store_dir)
-    candidate = store / f"{canonical_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return None
-    return Vendor.model_validate_json(path.read_text(encoding="utf-8"))
+    return _files(vendor_store_dir).load(_validate_id_shape(vendor_id))
 
 
 # Numeric ranks used to order CriticalityTier values in
@@ -201,6 +172,13 @@ _TIER_RANK = {
 }
 
 
+def read_vendors(vendor_store_dir: Path | None = None) -> StoreListing[Vendor]:
+    """Read the whole store in the order of :func:`list_vendors`, and say which files could not be read."""
+    listing = _files(vendor_store_dir).read_all()
+    listing.records.sort(key=lambda v: (_TIER_RANK.get(v.criticality_tier, 99), v.name.lower()))
+    return listing
+
+
 def list_vendors(
     vendor_store_dir: Path | None = None,
 ) -> list[Vendor]:
@@ -214,20 +192,7 @@ def list_vendors(
     REST listing. Empty list if the store directory doesn't exist
     or contains no records.
     """
-    store = get_vendor_store_dir(vendor_store_dir)
-    if not store.exists():
-        return []
-    vendors: list[Vendor] = []
-    for path in store.glob("*.json"):
-        try:
-            vendors.append(Vendor.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as exc:  # pragma: no cover — defensive
-            # A malformed file in the store shouldn't crash the listing
-            # of all the well-formed records. Log + skip. Operators
-            # can spot it via the warning + manually inspect.
-            logger.warning("Skipping malformed vendor record %s: %s", path, exc)
-    vendors.sort(key=lambda v: (_TIER_RANK.get(v.criticality_tier, 99), v.name.lower()))
-    return vendors
+    return read_vendors(vendor_store_dir).records
 
 
 def delete_vendor(
@@ -240,15 +205,7 @@ def delete_vendor(
     the well-formed ID had no file on disk. Raises
     :class:`InvalidVendorIdError` on shape violation.
     """
-    canonical_id = _validate_id_shape(vendor_id)
-    store = get_vendor_store_dir(vendor_store_dir)
-    candidate = store / f"{canonical_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return False
-    path.unlink()
-    logger.debug("Deleted vendor record: %s", path)
-    return True
+    return _files(vendor_store_dir).delete(_validate_id_shape(vendor_id))
 
 
 __all__ = [
@@ -259,5 +216,6 @@ __all__ = [
     "get_vendor_store_dir",
     "list_vendors",
     "load_vendor_by_id",
+    "read_vendors",
     "save_vendor",
 ]

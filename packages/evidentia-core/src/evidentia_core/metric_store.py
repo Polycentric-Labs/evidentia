@@ -10,9 +10,7 @@ Storage location precedence:
     2. ``EVIDENTIA_METRIC_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir``
 
-Atomic-write semantics + UUID-shape gate + ``validate_within``
-belt-and-suspenders all match the harmonized v0.7.11 store
-pattern.
+The files follow :class:`evidentia_core.record_files.RecordFiles`.
 """
 
 from __future__ import annotations
@@ -26,11 +24,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.metrics import Metric
 from evidentia_core.models.common import utc_now
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import (
-    PathTraversalError,
-    validate_within,
-)
+from evidentia_core.record_files import RecordFiles, StoreListing
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +35,12 @@ class InvalidMetricIdError(ValueError):
     """Raised when a candidate metric ID isn't a valid UUID string."""
 
 
-def _validate_id_shape(metric_id: str) -> None:
+def _validate_id_shape(metric_id: str) -> str:
+    """Return the canonical form of an ID, or refuse text that is no UUID."""
     if not isinstance(metric_id, str) or not metric_id:
         raise InvalidMetricIdError(f"Invalid metric ID: empty or non-string: {metric_id!r}")
     try:
-        UUID(metric_id)
+        return str(UUID(metric_id))
     except (ValueError, AttributeError, TypeError) as e:
         raise InvalidMetricIdError(
             f"Invalid metric ID: not a UUID-shaped string: {metric_id!r} ({type(e).__name__}: {e})"
@@ -64,76 +59,43 @@ def get_metric_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", appauthor=False)) / "metric_store"
 
 
+def _files(override: Path | None) -> RecordFiles[Metric]:
+    return RecordFiles(
+        get_metric_store_dir(override), Metric, "metric file", old_names=True, outside=InvalidMetricIdError
+    )
+
+
 def save_metric(metric: Metric, *, override: Path | None = None) -> Path:
-    """Persist a metric record. Atomic via os.replace.
+    """Save a metric record in one step, under the lock of the store.
 
-    Mirrors the harmonized v0.7.11 store pattern:
-    UUID-shape gate + ``validate_within`` belt-and-suspenders +
-    atomic ``os.replace(tmp, out_path)`` semantics.
+    A new record gets the canonical form of its ID, in ``metric`` as well. The
+    file has the time of the save in ``updated_at``, and ``metric`` does not.
     """
-    _validate_id_shape(metric.id)
-    store_dir = get_metric_store_dir(override)
-    store_dir.mkdir(parents=True, exist_ok=True)
-
     refreshed = metric.model_copy(update={"updated_at": utc_now()})
-    payload = refreshed.model_dump_json(indent=2)
-
-    candidate = store_dir / f"{metric.id}.json"
-    try:
-        out_path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidMetricIdError(f"Invalid metric ID: path-traversal violation: {metric.id!r}") from e
-    refuse_to_replace_newer(out_path)
-    tmp_path = store_dir / f"{metric.id}.json.tmp"
-    tmp_path.write_text(payload, encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("saved metric %s to %s", metric.id, out_path)
-    return out_path
+    path = _files(override).write(_validate_id_shape(metric.id), refreshed)
+    metric.id = refreshed.id
+    logger.debug("saved metric %s to %s", metric.id, path)
+    return path
 
 
 def load_metric_by_id(metric_id: str, *, override: Path | None = None) -> Metric | None:
-    """Load a metric by ID. Returns None for well-formed-unknown IDs."""
-    _validate_id_shape(metric_id)
-    store_dir = get_metric_store_dir(override)
-    candidate = store_dir / f"{metric_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidMetricIdError(f"Invalid metric ID: path-traversal violation: {metric_id!r}") from e
-    if not path.exists():
-        return None
-    return Metric.model_validate_json(path.read_text(encoding="utf-8"))
+    """Load a metric record by ID. Returns None for well-formed-unknown IDs."""
+    return _files(override).load(_validate_id_shape(metric_id))
+
+
+def read_metrics(*, override: Path | None = None) -> StoreListing[Metric]:
+    """Read the whole store, and say which files could not be read."""
+    listing = _files(override).read_all()
+    # Sort by kind (KRI/KPI/KGI alphabetical) then name (case-insensitive)
+    listing.records.sort(key=lambda m: (m.kind, m.name.lower()))
+    return listing
 
 
 def list_metrics(*, override: Path | None = None) -> list[Metric]:
     """List all metrics sorted by kind (KRI → KPI → KGI) then name."""
-    store_dir = get_metric_store_dir(override)
-    if not store_dir.exists():
-        return []
-    metrics: list[Metric] = []
-    for path in store_dir.glob("*.json"):
-        if path.name.endswith(".tmp"):
-            continue
-        try:
-            metrics.append(Metric.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as e:
-            logger.warning("Skipping malformed metric file %s: %s", path, e)
-            continue
-    # Sort by kind (KRI/KPI/KGI alphabetical) then name (case-insensitive)
-    metrics.sort(key=lambda m: (m.kind, m.name.lower()))
-    return metrics
+    return read_metrics(override=override).records
 
 
 def delete_metric(metric_id: str, *, override: Path | None = None) -> bool:
-    """Delete a metric by ID. Returns True if removed."""
-    _validate_id_shape(metric_id)
-    store_dir = get_metric_store_dir(override)
-    candidate = store_dir / f"{metric_id}.json"
-    try:
-        path = validate_within(candidate, store_dir)
-    except PathTraversalError as e:
-        raise InvalidMetricIdError(f"Invalid metric ID: path-traversal violation: {metric_id!r}") from e
-    if not path.exists():
-        return False
-    path.unlink()
-    return True
+    """Delete a metric record by ID. Returns True if removed."""
+    return _files(override).delete(_validate_id_shape(metric_id))

@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""README capability-count drift gate (Evidentia v0.10.12 Wave 0).
+"""Capability-count drift gate for the README and the other live pages.
 
 The README "capabilities at a glance" table claims four headline counts —
 framework catalogs, inter-framework crosswalks, evidence collectors, MCP tools.
 These drift silently as catalogs / crosswalks / collectors / tools are added.
 This gate derives each count from the live registries / schema and fails if the
 README table disagrees.
+
+Other pages state the same totals in their text. The gate reads those too,
+wherever the number stands beside one of the words in ``_TOTALS``: "107 bundled
+catalogs", "16 crosswalks", "19 credentialed collectors", "15 MCP tools". Write a
+total that way and a part of it in other words ("36 catalogs carry statement
+text", "5 inter-framework crosswalks"). Pages and sections that describe a past
+release keep their numbers and are not read.
 
 Derivations (canonical sources — all pure filesystem, no package import, so the
 gate fits the fast ``consistency`` scope alongside the other doc-staleness
@@ -28,14 +35,15 @@ guards):
   mcp_tools   count of ``@server.tool()`` registrations in evidentia_mcp
               server.py.
 
-The PURE functions (parse_readme_counts, compare_counts, count_crosswalk_files,
-count_mcp_tools, count_collector_endpoints) take inputs and return values, so
-they unit-test against tiny fixtures; load_code_counts() derives the real inputs.
+The PURE functions (parse_readme_counts, compare_counts, find_totals,
+check_pages, count_crosswalk_files, count_mcp_tools, count_collector_endpoints)
+take inputs and return values, so they unit-test against tiny fixtures;
+load_code_counts() and live_pages() derive the real inputs.
 
 Exit codes:
-    0 — PASS (README counts match code)
-    1 — FAIL (a count drifted, or a source could not be read)
-    2 — argparse usage error
+    0  PASS (README and page counts match code)
+    1  FAIL (a count drifted, or a source could not be read)
+    2  argparse usage error
 
 Usage:
     python scripts/check_doc_counts.py
@@ -77,6 +85,54 @@ _LABEL_MATCHERS: tuple[tuple[str, str], ...] = (
 # prose numbers (not pipe-delimited) do not match.
 _TABLE_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([0-9][0-9,]*)\s*\|")
 
+_NUMBER = r"(?<![\w.,-])(\d+)"
+
+
+def _forms(*forms: str) -> re.Pattern[str]:
+    """Join the ways to state one total; a space also matches a line break in a block quote."""
+    return re.compile("|".join(forms).replace(" ", r"\*{0,2}[\s>]+"))
+
+
+_TOTALS = {
+    "catalogs": _forms(
+        _NUMBER + r" (?:bundled (?:framework )?|framework )(?:catalogs|frameworks)\b",
+        _NUMBER + r" frameworks (?:loaded|registered)\b",
+        r"\ball (\d+) catalogs\b",
+        r"\bcatalogs \((\d+)(?: total|\))",
+    ),
+    "crosswalks": _forms(_NUMBER + r" (?:bundled )?crosswalks\b"),
+    "collectors": _forms(
+        _NUMBER + r" (?:credentialed (?:evidence )?|evidence )collectors\b",
+        r"\ball (\d+) collectors\b",
+        r"\bcollectors \((\d+)\)",
+    ),
+    "mcp_tools": _forms(
+        _NUMBER + r" (?:read-mostly )?(?:MCP|Evidentia) tools?\b",
+        _NUMBER + r" tools registered\b",
+        _NUMBER + r"-tool MCP server\b",
+        r"\bMCP (?:server|tool surface) \((\d+) tools\b",
+    ),
+}
+
+# The Dockerfile carries the description that the registry shows for the image, and CITATION.cff the
+# one that people quote.
+_LIVE_PAGES = (
+    "README.md",
+    "CITATION.cff",
+    "Dockerfile",
+    "docs/**/*.md",
+    "marketplace/**/*.md",
+    "packages/*/README.md",
+)
+# These describe one release after another. docs/wiki/6-project mirrors such files, and others
+# that are read at their source.
+_PAST_PAGES = re.compile(
+    r"docs/(?:ROADMAP|capability-matrix|threat-model)\.md$"
+    r"|docs/(?:archive|architecture|designs|releases|wiki/6-project)/"
+    r"|.*v0\.\d"
+)
+_HISTORY_HEADING = re.compile(r"^#+ .*\bversion history\b", re.IGNORECASE | re.MULTILINE)
+
 
 # ───────────────────────── pure functions ────────────────────────────────
 
@@ -116,6 +172,28 @@ def compare_counts(code: dict[str, int], readme: dict[str, int]) -> list[str]:
                 f"{key}: README says {readme[key]} but code derives {code[key]} — update the README capabilities table"
             )
     return errors
+
+
+def find_totals(text: str) -> list[tuple[str, int, int]]:
+    """Return ``(count key, stated number, line)`` for every total that a page states."""
+    history = _HISTORY_HEADING.search(text)
+    live = text[: history.start()] if history else text
+    found = [
+        (key, int(next(filter(None, m.groups()))), live.count("\n", 0, m.start()) + 1)
+        for key, pattern in _TOTALS.items()
+        for m in pattern.finditer(live)
+    ]
+    return sorted(found, key=lambda item: item[2])
+
+
+def check_pages(code: dict[str, int], pages: dict[str, str]) -> list[str]:
+    """One error per stated total that differs from the code."""
+    return [
+        f"{name}:{line}: {key}: the page says {value}, but code derives {code[key]}"
+        for name, text in pages.items()
+        for key, value, line in find_totals(text)
+        if value != code[key]
+    ]
 
 
 def count_crosswalk_files(mappings_dir: Path) -> int:
@@ -204,6 +282,12 @@ def load_code_counts() -> dict[str, int]:
     }
 
 
+def live_pages(root: Path) -> dict[str, str]:
+    """Read the pages that describe Evidentia as it is today, by path from ``root``."""
+    names = {path.relative_to(root).as_posix() for pattern in _LIVE_PAGES for path in root.glob(pattern)}
+    return {name: (root / name).read_text(encoding="utf-8") for name in sorted(names) if not _PAST_PAGES.match(name)}
+
+
 # ─────────────────────────────── main ────────────────────────────────────
 
 
@@ -273,12 +357,14 @@ def main(argv: list[str] | None = None) -> int:
     code = load_code_counts()
     readme = parse_readme_counts(README_PATH.read_text(encoding="utf-8"))
     readme_text = README_PATH.read_text(encoding="utf-8")
-    errors = compare_counts(code, readme) + check_parity_badge(readme_text)
+    pages = live_pages(REPO_ROOT)
+    totals = {name: len(found) for name, text in pages.items() if (found := find_totals(text))}
+    errors = compare_counts(code, readme) + check_parity_badge(readme_text) + check_pages(code, pages)
 
     if args.json:
         print(
             json.dumps(
-                {"ok": not errors, "code": code, "readme": readme, "errors": errors},
+                {"ok": not errors, "code": code, "readme": readme, "pages": totals, "errors": errors},
                 indent=2,
             )
         )
@@ -291,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {key:<11} code={cval!s:>4}  readme={rval!s:>4}")
     badge = _PARITY_BADGE_RE.search(readme_text)
     print(f"  {'parity badge':<11} readme={badge.group('pct') + '%' if badge else '?':>5}")
+    print(f"  {'page totals':<11} {sum(totals.values())} on {len(totals)} of {len(pages)} live pages")
     print()
     if errors:
         print(f"check_doc_counts: FAIL ({len(errors)} issue(s)).")

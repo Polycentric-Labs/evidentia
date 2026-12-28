@@ -146,6 +146,55 @@ def test_different_candidate_identities_are_ambiguous() -> None:
     assert value.manifest.is_complete
 
 
+def _exclusions(*ueis: str) -> RegistryLookupResult:
+    """Exclusion records with these identifiers, in the answer to a request for the first one."""
+    wanted = RegistryLookupRequest.model_validate({"registry": "sam-exclusions", "target": {"uei": ueis[0]}})
+    source = SourceRead.model_validate(
+        {
+            **read(count=len(ueis)).model_dump(mode="python"),
+            "read_id": read_identifier(wanted),
+            "registry": "sam-exclusions",
+            "template": "sam_exclusions_v4",
+            "query_scope": wanted,
+        }
+    )
+    observations = [
+        make_observation(
+            "sam-exclusions",
+            source.read_id,
+            source_identity={"source_row": row},
+            matched_identity=f"sam-exclusions:occurrence:{row}",
+            fields={"exclusionIdentification": {"ueiSAM": uei}},
+            field_coverage={"/exclusionIdentification/ueiSAM": "present"},
+        )
+        for row, uei in enumerate(ueis)
+    ]
+    return make_result(
+        wanted, reads=[source], observations=observations, diagnostics=[], started_at=NOW, finished_at=NOW
+    )
+
+
+def test_several_records_of_the_requested_firm_are_a_definite_result() -> None:
+    value = _exclusions("A" * 12, "A" * 12, "A" * 12)
+    assert (value.lookup_outcome, value.collection_status) == ("found", "complete")
+    assert len({item.matched_identity for item in value.observations}) == 3
+
+
+def test_records_of_different_firms_are_ambiguous_whatever_was_asked() -> None:
+    assert _exclusions("A" * 12, "A" * 12, "B" * 12).lookup_outcome == "ambiguous"
+
+
+def test_a_result_of_v0_13_that_called_them_ambiguous_can_still_be_read() -> None:
+    written = json.loads(result_bytes(_exclusions("A" * 12, "A" * 12)))
+    written["lookup_outcome"] = "ambiguous"
+    assert RegistryLookupResult.model_validate_json(json.dumps(written)).lookup_outcome == "ambiguous"
+
+    written = json.loads(result_bytes(_exclusions("A" * 12)))
+    written["lookup_outcome"] = "ambiguous"
+    with pytest.raises(ValueError):
+        RegistryLookupResult.model_validate_json(json.dumps(written))
+
+
 @pytest.mark.parametrize(
     "path,replacement",
     [
@@ -295,6 +344,10 @@ def test_root_copy_refuses_custom_key_equality() -> None:
         def __eq__(self, other: object) -> bool:
             calls.append("eq")
             return super().__eq__(other)
+
+        def __ne__(self, other: object) -> bool:  # str answers != itself, without asking __eq__
+            calls.append("ne")
+            return super().__ne__(other)
 
         __hash__ = str.__hash__
 

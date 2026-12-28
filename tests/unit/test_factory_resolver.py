@@ -9,6 +9,9 @@ for the v0.9.7 code-review findings that motivated the extraction.
 from __future__ import annotations
 
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Thread
 
 import pytest
 from evidentia_core.factory_resolver import (
@@ -34,6 +37,16 @@ def _counting_factory() -> int:
     global _call_count
     _call_count += 1
     return _call_count
+
+
+def _slow_counting_factory() -> int:
+    """Count like the one above, but leave the other threads time to arrive."""
+    time.sleep(0.2)
+    return _counting_factory()
+
+
+def _factory_that_asks_for_another() -> object:
+    return resolve_factory("EVIDENTIA_TEST_GATE", "EVIDENTIA_TEST_OTHER_FACTORY", purpose="unit test")
 
 
 def _factory_returns_non_tuple() -> str:
@@ -190,6 +203,39 @@ def test_factory_called_once_per_env_combination(
     )
     assert _call_count == 1
     assert first == second == third == 1
+
+
+def test_threads_that_ask_together_share_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Uploads that arrive together are saved in threads, and each of them asks for the mirror."""
+    monkeypatch.setenv("EVIDENTIA_TEST_GATE", "1")
+    monkeypatch.setenv("EVIDENTIA_TEST_FACTORY", "test_factory_resolver_helpers:_slow_counting_factory")
+    together = Barrier(6)
+
+    def ask() -> object:
+        together.wait(timeout=10)
+        return resolve_factory("EVIDENTIA_TEST_GATE", "EVIDENTIA_TEST_FACTORY", purpose="unit test")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        asking = [pool.submit(ask) for _ in range(6)]
+    assert [call.result() for call in asking] == [1] * 6
+    assert _call_count == 1
+
+
+def test_a_factory_may_ask_for_another_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A factory that uses the resolver itself does not wait for its own end."""
+    monkeypatch.setenv("EVIDENTIA_TEST_GATE", "1")
+    monkeypatch.setenv("EVIDENTIA_TEST_FACTORY", "test_factory_resolver_helpers:_factory_that_asks_for_another")
+    monkeypatch.setenv("EVIDENTIA_TEST_OTHER_FACTORY", "test_factory_resolver_helpers:_counting_factory")
+    answers: list[object] = []
+
+    def ask() -> None:
+        answers.append(resolve_factory("EVIDENTIA_TEST_GATE", "EVIDENTIA_TEST_FACTORY", purpose="unit test"))
+
+    # A thread of its own, so that an endless wait fails the test and does not hold up the whole run.
+    asking = Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(timeout=10)
+    assert answers == [1]
 
 
 def test_cache_invalidates_on_env_change(

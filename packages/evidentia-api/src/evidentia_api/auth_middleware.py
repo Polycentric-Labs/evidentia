@@ -2,7 +2,8 @@
 
 The middleware asks :mod:`evidentia_api.caller` who sent each request, stores the answer on
 ``request.state.caller`` and refuses an unauthenticated caller with a 401. A caller whose role is ``deny``,
-by the policy file or by the loopback role, gets a 403. It runs for every HTTP request, routes and static
+by the policy file or by the loopback role, gets a 403, and so does a page of another site that wants to
+change something with a credential that a proxy adds. It runs for every HTTP request, routes and static
 files alike, and it alone decides which paths are open:
 
 - :data:`UNAUTHENTICATED_PATHS`: the liveness probes and the schema, which orchestrators, load balancers
@@ -32,6 +33,7 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from evidentia_core.audit import get_logger
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -39,8 +41,9 @@ from fastapi.responses import JSONResponse
 from starlette._utils import get_route_path
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from evidentia_api.caller import CallerKind, classify, why_not_local
-from evidentia_api.errors import authentication_required
+from evidentia_api.actor import audit_fields
+from evidentia_api.caller import CallerKind, classify, why_cross_origin, why_not_local
+from evidentia_api.errors import authentication_required, cross_origin_refused
 from evidentia_api.rbac_dependency import is_allowed
 from evidentia_api.roles import rbac_denied
 
@@ -51,6 +54,7 @@ if TYPE_CHECKING:
     from starlette.types import Scope
 
 logger = logging.getLogger(__name__)
+_audit = get_logger("evidentia.api.auth")
 
 TOKEN_FILE_ENV = "EVIDENTIA_API_AUTH_TOKEN_FILE"
 
@@ -63,6 +67,8 @@ UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/api/redoc",
     }
 )
+
+_READING_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # These routes ask the policy themselves, before they read the body. They tell a caller it denies (403) from a
 # policy they cannot rely on (503), such as one that names no tenant for the caller. A check in front of them
@@ -177,8 +183,16 @@ class AuthProviderMiddleware(BaseHTTPMiddleware):
                 # RFC 9110 section 11.6.1: a 401 names the scheme to use.
                 headers={"WWW-Authenticate": 'Bearer realm="evidentia"'},
             )
+        # A local caller has passed the stricter rule in why_not_local().
+        if caller.kind is CallerKind.AUTHENTICATED and request.method not in _READING_METHODS:
+            foreign = why_cross_origin(request, getattr(request.app.state, "cors_origins", ()))
+            if foreign is not None:
+                logger.warning("Refused a request that carries a credential: %s.", foreign)
+                return JSONResponse(status_code=403, content=cross_origin_refused())
         # Most reads have no role gate of their own, so "deny" has to be enforced here to mean it.
         route_decides = accepted_by_provider and get_route_path(request.scope) in SELF_AUTHORIZING_PATHS
-        if not route_decides and not is_allowed(request, "read"):
-            return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
-        return await call_next(request)
+        # Every audit event of this request says who sent it, those of the check included.
+        with _audit.scope(**audit_fields(request)):
+            if not route_decides and not is_allowed(request, "read"):
+                return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
+            return await call_next(request)

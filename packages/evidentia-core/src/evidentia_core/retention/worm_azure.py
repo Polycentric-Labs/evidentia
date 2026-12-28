@@ -40,6 +40,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any
 
+from evidentia_core.audit.events import EventAction
 from evidentia_core.retention.metadata import (
     RetentionLifecycleStage,
     RetentionMetadata,
@@ -196,6 +197,7 @@ class AzureImmutableBlobWORM(WORMBackend):
             raise WORMBackendError(
                 f"Azure metadata put failed for record {record_id!r}: {getattr(e, 'message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_PUT, metadata)
 
     def get(self, record_id: str) -> bytes:
         blob = self._container.get_blob_client(self._payload_key(record_id))
@@ -242,6 +244,7 @@ class AzureImmutableBlobWORM(WORMBackend):
             raise WORMBackendError(
                 f"Azure delete failed for record {record_id!r}: {getattr(e, 'message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_PURGED, metadata)
 
     def extend_retention(self, record_id: str, new_lock_until: date) -> RetentionMetadata:
         from evidentia_core.models.common import utc_now
@@ -283,6 +286,7 @@ class AzureImmutableBlobWORM(WORMBackend):
             raise WORMBackendError(
                 f"Azure metadata update failed for record {record_id!r}: {getattr(e, 'message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_EXTENDED, new_metadata)
         return new_metadata
 
     def apply_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -302,6 +306,7 @@ class AzureImmutableBlobWORM(WORMBackend):
             new_metadata.model_dump_json(indent=2).encode("utf-8"),
             overwrite=True,
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_APPLIED, new_metadata)
         return new_metadata
 
     def release_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -321,6 +326,7 @@ class AzureImmutableBlobWORM(WORMBackend):
             new_metadata.model_dump_json(indent=2).encode("utf-8"),
             overwrite=True,
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_RELEASED, new_metadata)
         return new_metadata
 
     def _update_metadata(self, record_id: str, new_metadata: RetentionMetadata) -> None:

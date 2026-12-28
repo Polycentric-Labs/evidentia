@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 from typing import Any, cast
 
+from evidentia_core.audit import Result, note, nothing_to_record
 from evidentia_core.release_cadence._contracts import (
     PollRequest,
     PollResult,
@@ -36,6 +37,13 @@ from evidentia_api._release_cadence_authority import capture_authority
 from evidentia_api.errors import AUTHENTICATION_REQUIRED_401
 
 router = APIRouter()
+
+_SERIES_RESULTS = {
+    "continuous": Result.DONE,
+    "gapped": Result.GATE_FAILED,
+    "insufficient": Result.INCOMPLETE,
+}
+"""Any other state means that the stored records support no answer."""
 
 
 def _load_poll() -> Callable[..., Any]:
@@ -177,12 +185,18 @@ def _accepted(wire: object, captured: bytes, clock: _Invocation, *, series: bool
         raise ReleaseFailure("operation_failed")
     restored = load_json(wire, RESULT_BYTES, budget=clock.budget, max_values=RESULT_BYTES)
     model = ReleaseSeriesResult if series else PollResult
-    checked = model.model_validate(restored)
-    if canonical_bytes(native_model(checked)["request"], REQUEST_BYTES, budget=clock.budget) != captured:
+    answer: dict[str, Any] = native_model(model.model_validate(restored))
+    if canonical_bytes(answer["request"], REQUEST_BYTES, budget=clock.budget) != captured:
         raise ReleaseFailure("operation_failed")
     if canonical_bytes(restored, RESULT_BYTES, budget=clock.budget, max_values=RESULT_BYTES) != wire:
         raise ReleaseFailure("operation_failed")
     clock.check()
+    if series:
+        note(verdict=answer["state"], result=_SERIES_RESULTS.get(answer["state"], Result.FAILED))
+    elif answer["collection_state"] != "complete":
+        note(result=Result.INCOMPLETE)
+    elif answer["persistence"]["state"] not in {"not_requested", "complete"}:
+        note(result=Result.FAILED)
     return Response(wire, media_type="application/json")
 
 
@@ -192,6 +206,9 @@ async def _execute(request: Request, *, series: bool) -> Response:
         clock = _start_invocation()
         authority = capture_authority(request)
         captured, value = await _read_request(request, clock, series=series)
+        note(repository=f"{value['owner']}/{value['repository']}", channel=value["channel"])
+        if not series and not value["persist"]:
+            nothing_to_record()
         authority.require("write" if not series and value["persist"] else "read")
         # Decode the retained request afresh before lending it to the operation.
         value = cast(

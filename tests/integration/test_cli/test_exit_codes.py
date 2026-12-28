@@ -708,6 +708,33 @@ class TestAirGapDiagnostic:
         assert "NOT CHECKED" in text, "telemetry is never checked, and the report has to say so"
         assert ("Review needed: LLM client" in text) == (expected == 3)
 
+    @pytest.mark.parametrize(
+        ("in_the_folder", "named", "expected"),
+        [
+            pytest.param("ollama/synthetic", None, 0, id="folder-local"),
+            pytest.param("openai/synthetic", None, 3, id="folder-hosted"),
+            pytest.param("ollama/synthetic", "openai/synthetic", 3, id="named-hosted"),
+            pytest.param("openai/synthetic", "ollama/synthetic", 0, id="named-local"),
+            pytest.param("ollama/synthetic", "", 3, id="named-without-a-model"),
+        ],
+    )
+    def test_the_named_configuration_file_is_the_one_that_is_judged(
+        self, runner: CliRunner, tmp_path: Path, in_the_folder: str, named: str | None, expected: int
+    ) -> None:
+        """Every other command would use the named file, so an answer for the one in the folder is no answer."""
+
+        def configuration(name: str, model: str) -> str:
+            path = tmp_path / name
+            text = f"organization: Synthetic Co\nllm:\n  model: {model}\n" if model else "organization: Synthetic Co\n"
+            path.write_text(text, encoding="utf-8")
+            return str(path)
+
+        configuration("evidentia.yaml", in_the_folder)
+        options = [] if named is None else ["--config", configuration("named.yaml", named)]
+        result = runner.invoke(app, [*options, "doctor", "--check-air-gap"])
+        assert result.exit_code == expected, result.output
+        assert ("Review needed: LLM client" in _plain(result.output)) == (expected == 3)
+
     def test_the_plain_diagnostic_does_not_judge(self, runner: CliRunner) -> None:
         assert runner.invoke(app, ["doctor"]).exit_code == 0
 
@@ -891,7 +918,7 @@ class TestEvalRiskDeterminism:
         monkeypatch.setattr(RiskStatementGenerator, "generate", generate)
 
     def _faithfulness(self, monkeypatch: pytest.MonkeyPatch, folder: Path, prompt: str, *claims: str) -> list[str]:
-        monkeypatch.setattr("evidentia_eval.claim_extraction.extract_claims", lambda text: list(claims))
+        monkeypatch.setattr("evidentia_eval.claim_extraction.extract_claims", lambda text, **_: list(claims))
         clauses = folder / "clauses.yaml"
         clauses.write_text(f"{prompt}:\n  - {self.CLAUSE}\n", encoding="utf-8")
         return ["--check-faithfulness", "--source-clauses-file", str(clauses)]
@@ -1090,6 +1117,11 @@ class TestGapDiff:
         head_report = _gap_report(folder / "head.json", *head)
         return ["gap", "diff", "--base", base_report, "--head", head_report]
 
+    @staticmethod
+    def _printed(result: Result) -> str:
+        """Leave out the identifier and the time of the comparison."""
+        return re.sub(r'"(id|generated_at)": "[^"]+"', "", result.stdout)
+
     @pytest.mark.parametrize(
         ("base", "head", "expected"),
         [
@@ -1112,13 +1144,15 @@ class TestGapDiff:
         output_format: str,
     ) -> None:
         command = [*self._command(tmp_path, base, head), "--format", output_format]
-        assert runner.invoke(app, command).exit_code == 0, "without the gate option the command only reports"
+        report = runner.invoke(app, command)
+        assert report.exit_code == 0, "without the gate option the command only reports"
         gated = runner.invoke(app, [*command, "--fail-on-regression"])
         assert gated.exit_code == expected, gated.output
+        assert self._printed(gated) == self._printed(report), "the answer of the gate is not part of the report"
 
     def test_the_message_names_the_code_it_exits_with(self, runner: CliRunner, tmp_path: Path) -> None:
         result = runner.invoke(app, [*self._command(tmp_path, [], [_gap()]), "--fail-on-regression"])
-        assert "Exiting with code 3" in _plain(result.output)
+        assert "Exiting with code 3" in _plain(result.stderr)
 
     @pytest.mark.parametrize(
         ("gaps", "expected"),
@@ -1148,7 +1182,8 @@ class TestGapDiff:
 
         gated = runner.invoke(app, [*command, "--fail-on-regression"])
         assert gated.exit_code == expected, gated.output
-        assert f"Exiting with code {expected}" in _plain(gated.output)
+        assert self._printed(gated) == self._printed(report), "the answer of the gate is not part of the report"
+        assert f"Exiting with code {expected}" in _plain(gated.stderr)
 
     def test_a_framework_that_only_the_head_report_covers_is_compared(self, runner: CliRunner, tmp_path: Path) -> None:
         base = _gap_report(tmp_path / "base.json")

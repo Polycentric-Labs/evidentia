@@ -16,17 +16,24 @@ from tempfile import mkdtemp
 from typing import Annotated, NoReturn
 
 import typer
+from evidentia_core.audit import Result, note
+from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
+    FrameworkManifest,
     FrameworkManifestEntry,
     load_manifest,
 )
+from evidentia_core.catalogs.packaged_counts import recorded_count
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
+    CatalogStorageError,
+    UnreadableManifestError,
     catalog_entry_sha256,
     find_user_entry,
     load_user_manifest,
+    load_user_manifest_for,
     resolve_catalog_path,
 )
 from evidentia_core.models.catalog import ControlCatalog, TextDepth
@@ -35,19 +42,24 @@ from evidentia_core.models.open_corpora import ImportResult, NativeSourceError, 
 from evidentia_core.models.threat import TechniqueCatalog, VulnerabilityCatalog
 from evidentia_core.schema_version import newer_format_refusal
 from rich.console import Console
-from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from evidentia.cli._rbac import require_role_cli
+from evidentia.cli._arguments import one_of
+from evidentia.cli._console_text import plain, printable, write_json
 
 app = typer.Typer(help="Framework catalog exploration and user-import commands.")
-console = Console()
+console = Console(emoji=False)
 
 
 # -----------------------------------------------------------------------
 # Discovery & rendering
 # -----------------------------------------------------------------------
+
+
+def _prose(text: str) -> str:
+    """Prepare a text of several lines, such as a description. The border of its panel marks each of them."""
+    return "\n".join(map(printable, text.splitlines()))
 
 
 def _currency_lines(item: ControlCatalog | FrameworkManifestEntry) -> list[str]:
@@ -60,14 +72,14 @@ def _currency_lines(item: ControlCatalog | FrameworkManifestEntry) -> list[str]:
         ("Notice", item.notes),
     ):
         if value is not None:
-            lines.append(f"[bold]{label}:[/bold] {escape(str(value))}")
+            lines.append(f"[bold]{label}:[/bold] {printable(str(value))}")
     return lines
 
 
 def _show_currency(catalog: ControlCatalog) -> None:
-    lines = _currency_lines(catalog)
-    if lines:
-        console.print(Panel("\n".join(lines), title="Catalog currency", border_style="yellow"))
+    currency = _currency_lines(catalog)
+    if currency:
+        console.print(Panel("\n".join(currency), title="Catalog currency", border_style="yellow"))
     for jurisdiction, context in catalog.audit_contexts.items():
         lines = [
             f"Authority: {context.authority}",
@@ -78,7 +90,7 @@ def _show_currency(catalog: ControlCatalog) -> None:
         ]
         if context.notes:
             lines.append(context.notes)
-        console.print(Panel(escape("\n".join(lines)), title=f"Audit context: {escape(jurisdiction)}"))
+        console.print(Panel("\n".join(map(printable, lines)), title=f"Audit context: {printable(jurisdiction)}"))
     if catalog.audit_contexts:
         console.print("Unlisted authorities have no verified audit-version context.", markup=False)
     if catalog.publication_notices:
@@ -89,7 +101,24 @@ def _show_currency(catalog: ControlCatalog) -> None:
         for notice in catalog.publication_notices:
             values = notice.model_dump(mode="json", exclude_none=True)
             lines = [f"{key.replace('_', ' ')}: {value}" for key, value in values.items() if key != "id"]
-            console.print(Panel(escape("\n".join(lines)), title=escape(notice.id)))
+            console.print(Panel("\n".join(map(printable, lines)), title=printable(notice.id)))
+
+
+def _entry_count(entry: FrameworkManifestEntry, source: str) -> int:
+    """Count the entries of a catalog. Whatever keeps it from loading is raised."""
+    from evidentia_core.catalogs.loader import DATA_DIR, load_any_catalog
+
+    if source == "bundled" and (count := recorded_count(DATA_DIR, entry.path)) is not None:
+        return count
+    catalog = load_any_catalog(entry.id, DATA_DIR / entry.path if source == "bundled" else None)
+    # Each type of catalog keeps its entries under a different attribute.
+    entries = {
+        "control": "controls",
+        "technique": "techniques",
+        "vulnerability": "vulnerabilities",
+        "obligation": "obligations",
+    }
+    return len(getattr(catalog, entries[entry.category]))
 
 
 @app.command("list")
@@ -106,7 +135,14 @@ def list_frameworks(
     """List available framework catalogs, with optional filters."""
     registry = FrameworkRegistry.get_instance()
     bundled = registry.manifest
-    user = load_user_manifest()
+    damaged: UnreadableManifestError | None = None
+    try:
+        user = load_user_manifest()
+    except UnreadableManifestError as error:
+        if user_only:
+            raise
+        typer.echo(f"Warning: {plain(error)}. Imported catalogs are missing from this list.", err=True)
+        user, damaged = FrameworkManifest(version=1, frameworks=[]), error
 
     # Build unified row set: user entries shadow bundled entries
     rows: list[tuple[FrameworkManifestEntry, str]] = []
@@ -137,23 +173,11 @@ def list_frameworks(
     table.add_column("Source", style="dim")
     table.add_column("Loaded", justify="center")
 
-    from evidentia_core.catalogs.loader import load_any_catalog
-
     for entry, source in rows:
         try:
-            catalog = load_any_catalog(entry.id)
-            # Count by category - each catalog type stores its items
-            # under a different attribute
-            if entry.category == "control":
-                count = str(len(catalog.controls))  # type: ignore[attr-defined]
-            elif entry.category == "technique":
-                count = str(len(catalog.techniques))  # type: ignore[attr-defined]
-            elif entry.category == "vulnerability":
-                count = str(len(catalog.vulnerabilities))  # type: ignore[attr-defined]
-            elif entry.category == "obligation":
-                count = str(len(catalog.obligations))  # type: ignore[attr-defined]
-            else:
-                count = "?"
+            if damaged is not None and damaged.names(entry.id):
+                raise damaged
+            count = f"{_entry_count(entry, source):d}"
             loaded = "[green]yes[/green]"
         except Exception:
             count = "-"
@@ -162,15 +186,15 @@ def list_frameworks(
         if entry.placeholder:
             flag = " [yellow](stub)[/yellow]"
         if entry.status:
-            flag += f" [yellow]({escape(entry.status)})[/yellow]"
+            flag += f" [yellow]({printable(entry.status)})[/yellow]"
         table.add_row(
-            entry.id,
-            entry.name + flag,
+            printable(entry.id),
+            printable(entry.name) + flag,
             entry.tier,
             entry.category,
             count,
             entry.text_depth or "-",
-            source,
+            printable(source),
             loaded,
         )
 
@@ -193,16 +217,14 @@ def show_catalog(
     try:
         catalog = registry.get_catalog(framework)
     except Exception as e:
-        console.print(f"[red]Error loading catalog '{framework}': {e}[/red]")
+        console.print(f"[red]Error loading catalog '{printable(framework)}': {printable(e)}[/red]")
         raise typer.Exit(code=1) from e
 
     if native_source and not control:
         if catalog.native_source is None:
             console.print("native_source_unavailable", markup=False)
             raise typer.Exit(code=1)
-        console.print_json(
-            json=json.dumps(catalog.native_source.model_dump(mode="json"), ensure_ascii=True), highlight=False
-        )
+        write_json(catalog.native_source.model_dump_json(indent=2))
         return
 
     if not native_source:
@@ -211,7 +233,7 @@ def show_catalog(
     if control:
         ctrl = catalog.get_control(control)
         if not ctrl:
-            console.print(f"[red]Control '{control}' not found in '{framework}'.[/red]")
+            console.print(f"[red]Control '{printable(control)}' not found in '{printable(framework)}'.[/red]")
             raise typer.Exit(code=1)
 
         if native_source:
@@ -220,47 +242,44 @@ def show_catalog(
 
         # Show the license URL in place of licensed body text.
         if ctrl.placeholder and ctrl.license_url:
-            description_block = f"[yellow]\\[Licensed content - see {escape(ctrl.license_url)}][/yellow]"
+            description_block = f"[yellow]\\[Licensed content - see {printable(ctrl.license_url)}][/yellow]"
         else:
-            description_block = escape(ctrl.description)
+            description_block = _prose(ctrl.description)
 
         body = (
-            f"[bold]ID:[/bold] {escape(ctrl.id)}\n"
-            f"[bold]Title:[/bold] {escape(ctrl.title)}\n"
-            f"[bold]Family:[/bold] {escape(ctrl.family or '-')}\n\n"
+            f"[bold]ID:[/bold] {printable(ctrl.id)}\n"
+            f"[bold]Title:[/bold] {printable(ctrl.title)}\n"
+            f"[bold]Family:[/bold] {printable(ctrl.family or '-')}\n\n"
             f"[bold]Description:[/bold]\n{description_block}\n"
         )
         if ctrl.priority:
-            body += f"\n[bold]Priority:[/bold] {escape(ctrl.priority)}\n"
+            body += f"\n[bold]Priority:[/bold] {printable(ctrl.priority)}\n"
         if ctrl.properties:
             body += "\n[bold]Publisher properties:[/bold]\n"
-            body += "\n".join(f"{escape(key)}: {escape(value)}" for key, value in ctrl.properties.items()) + "\n"
+            body += "\n".join(f"{printable(key)}: {printable(value)}" for key, value in ctrl.properties.items()) + "\n"
         if ctrl.objective:
-            body += f"\n[bold]Objective:[/bold]\n{escape(ctrl.objective)}\n"
+            body += f"\n[bold]Objective:[/bold]\n{_prose(ctrl.objective)}\n"
         if ctrl.guidance:
-            body += f"\n[bold]Guidance:[/bold]\n{escape(ctrl.guidance)}\n"
+            body += f"\n[bold]Guidance:[/bold]\n{_prose(ctrl.guidance)}\n"
         if ctrl.enhancements:
             body += f"\n[bold]Enhancements:[/bold] {len(ctrl.enhancements)}\n"
             for enh in ctrl.enhancements[:10]:
-                body += f"  * {escape(enh.id)}: {escape(enh.title)}\n"
-        console.print(Panel(body, title=escape(f"{framework} / {ctrl.id}"), border_style="cyan"))
+                body += f"  * {printable(enh.id)}: {printable(enh.title)}\n"
+        console.print(Panel(body, title=printable(f"{framework} / {ctrl.id}"), border_style="cyan"))
         if ctrl.native_source_ref is not None:
             _show_control_source(catalog, ctrl.id)
         if ctrl.source_rows:
             console.print("[bold]Source evidence[/bold]")
-            console.print_json(
-                json=json.dumps([row.model_dump(mode="json") for row in ctrl.source_rows], ensure_ascii=True, indent=2),
-                highlight=False,
-            )
+            write_json(json.dumps([row.model_dump(mode="json") for row in ctrl.source_rows], indent=2))
         return
 
-    table = Table(title=escape(f"{catalog.framework_name} ({catalog.framework_id})"))
+    table = Table(title=printable(f"{catalog.framework_name} ({catalog.framework_id})"))
     table.add_column("Control ID", style="cyan", no_wrap=True)
     table.add_column("Title")
     table.add_column("Family", style="dim")
 
     for ctrl in catalog.controls:
-        table.add_row(escape(ctrl.id), escape(ctrl.title), escape(ctrl.family or ""))
+        table.add_row(printable(ctrl.id), printable(ctrl.title), printable(ctrl.family or ""))
 
     console.print(table)
     console.print(f"[dim]Total: {len(catalog.controls)} controls[/dim]")
@@ -273,25 +292,27 @@ def show_crosswalk(
     control: str = typer.Option(..., "--control", "-c", help="Source control ID."),
 ) -> None:
     """Show cross-framework mappings for a control."""
+    source, target = map(resolve_framework_id_alias, (source, target))
     registry = FrameworkRegistry.get_instance()
     crosswalk = registry.crosswalk
     mappings = crosswalk.get_mapped_controls(source, control, target)
 
     if not mappings:
         console.print(
-            f"[yellow]No mappings found from {escape(source)}:{escape(control)} to {escape(target)}.[/yellow]"
+            f"[yellow]No mappings found from {printable(source)}:{printable(control)} to {printable(target)}.[/yellow]"
         )
         raise typer.Exit(code=0)
 
     console.print(
-        f"[bold cyan]{escape(source)}[/bold cyan]:{escape(control)} maps to [bold cyan]{escape(target)}[/bold cyan]:"
+        f"[bold cyan]{printable(source)}[/bold cyan]:{printable(control)} "
+        f"maps to [bold cyan]{printable(target)}[/bold cyan]:"
     )
     for m in mappings:
-        title = m.target_control_title or ""
-        rel = f"[dim]\\[{m.relationship}][/dim]"
-        console.print(f"  -> [green]{m.target_control_id}[/green] {title} {rel}")
+        title = printable(m.target_control_title or "")
+        rel = f"[dim]\\[{printable(m.relationship)}][/dim]"
+        console.print(f"  -> [green]{printable(m.target_control_id)}[/green] {title} {rel}")
         if m.notes:
-            console.print(f"     [dim]{m.notes}[/dim]")
+            console.print(f"     [dim]{printable(m.notes)}[/dim]")
 
 
 # -----------------------------------------------------------------------
@@ -300,7 +321,6 @@ def show_crosswalk(
 
 
 @app.command("import")
-@require_role_cli("write")
 def import_catalog(
     source: str | None = typer.Argument(
         None,
@@ -382,9 +402,10 @@ def import_catalog(
                 "without legacy import overrides.",
                 markup=False,
             )
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=2)
         from evidentia_core.catalogs.open_corpora import read_source_directory
 
+        note(profile=native_profile)
         transaction: CatalogManifestTransaction | None = None
         try:
             with native_operation():
@@ -403,9 +424,10 @@ def import_catalog(
         if not isinstance(result, ImportResult) or wire is None:
             console.print("catalog_publication_indeterminate", markup=False)
             raise typer.Exit(code=1)
-        console.print_json(json=wire.decode("utf-8"), highlight=False)
+        write_json(json.dumps(json.loads(wire), indent=2))
         return
 
+    one_of(tier.upper(), ("A", "B", "C", "D"), "--tier")
     if profile is not None:
         from evidentia_core.oscal.profile import resolve_profile
 
@@ -418,7 +440,7 @@ def import_catalog(
                 source_catalog_path=Path(catalog) if catalog is not None else None,
             )
         except Exception as exc:
-            console.print(f"[red]Profile resolution failed: {escape(str(exc))}[/red]")
+            console.print(f"[red]Profile resolution failed: {printable(exc)}[/red]")
             raise typer.Exit(code=1) from exc
         payload = json.dumps(resolved.model_dump(mode="json", exclude_none=True, by_alias=True), indent=2).encode()
         entry = _manifest_entry(
@@ -433,14 +455,14 @@ def import_catalog(
         )
         _commit_catalog(CatalogMutationIntent.legacy(entry, payload, force=force), directory)
         console.print(
-            f"[green]Resolved profile and imported as '{escape(resolved.framework_id)}' "
+            f"[green]Resolved profile and imported as '{printable(resolved.framework_id)}' "
             f"({resolved.control_count} controls)[/green]"
         )
         return
 
     if source is None:
         console.print("[red]Provide a source path, or use --profile for OSCAL profile resolution.[/red]")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=2)
 
     from evidentia_core.catalogs.loader import load_any_catalog
 
@@ -489,7 +511,7 @@ def import_catalog(
             _cleanup_staging(staging_dir)
 
     shadow_note = " (shadows bundled catalog)" if load_manifest().get(resolved_id) is not None else ""
-    console.print(f"[green]Imported '{escape(resolved_id)}'{shadow_note} -> {escape(str(out_path))}[/green]")
+    console.print(f"[green]Imported '{printable(resolved_id)}'{shadow_note} -> {printable(str(out_path))}[/green]")
 
 
 @app.command("where")
@@ -498,17 +520,18 @@ def where_framework(
     catalog_dir: Path | None = typer.Option(None, "--catalog-dir", help="Override user catalog directory."),
 ) -> None:
     """Show where a framework is resolved from (user, bundled, or not found)."""
+    framework_id = resolve_framework_id_alias(framework_id)
     bundled = load_manifest()
-    user = load_user_manifest(catalog_dir)
     try:
         path, entry, source = resolve_catalog_path(
             framework_id,
             bundled_manifest=bundled,
-            user_manifest=user,
             user_dir_override=catalog_dir,
         )
+    except CatalogStorageError:
+        raise
     except ValueError as exc:
-        console.print(f"[red]{exc}[/red]")
+        console.print(f"[red]{printable(exc)}[/red]")
         raise typer.Exit(code=1) from exc
 
     shadow = ""
@@ -516,14 +539,14 @@ def where_framework(
         shadow = " [yellow](shadows bundled catalog)[/yellow]"
     console.print(
         Panel(
-            f"[bold]Framework:[/bold] {entry.name}\n"
-            f"[bold]Source:[/bold] {source}{shadow}\n"
-            f"[bold]Path:[/bold] {path}\n"
+            f"[bold]Framework:[/bold] {printable(entry.name)}\n"
+            f"[bold]Source:[/bold] {printable(source)}{shadow}\n"
+            f"[bold]Path:[/bold] {printable(path)}\n"
             f"[bold]Tier:[/bold] {entry.tier}  "
             f"[bold]Category:[/bold] {entry.category}\n"
             f"[bold]Placeholder:[/bold] {entry.placeholder}\n"
             f"[bold]Text depth:[/bold] {entry.text_depth or '-'}\n" + "\n".join(_currency_lines(entry)),
-            title=framework_id,
+            title=printable(framework_id),
             border_style="cyan",
         )
     )
@@ -534,15 +557,16 @@ def license_info(
     framework_id: str = typer.Argument(..., help="Framework ID."),
 ) -> None:
     """Show licensing information for a framework (tier, terms, source URL)."""
+    framework_id = resolve_framework_id_alias(framework_id)
     bundled = load_manifest()
-    user = load_user_manifest()
+    user = load_user_manifest_for(framework_id, bundled)
     entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
-        console.print(f"[red]Unknown framework '{escape(framework_id)}'.[/red]")
+        console.print(f"[red]Unknown framework '{printable(framework_id)}'.[/red]")
         raise typer.Exit(code=1)
 
     lines = [
-        f"[bold]Framework:[/bold] {entry.name}",
+        f"[bold]Framework:[/bold] {printable(entry.name)}",
         f"[bold]Tier:[/bold] {entry.tier}",
         f"[bold]License required:[/bold] {entry.license_required}",
         f"[bold]Placeholder:[/bold] {entry.placeholder}",
@@ -550,16 +574,15 @@ def license_info(
     ]
     lines.extend(_currency_lines(entry))
     if entry.license:
-        lines.append(f"[bold]License:[/bold] {escape(entry.license)}")
+        lines.append(f"[bold]License:[/bold] {printable(entry.license)}")
     if entry.license_url:
-        lines.append(f"[bold]License URL:[/bold] {escape(entry.license_url)}")
+        lines.append(f"[bold]License URL:[/bold] {printable(entry.license_url)}")
     if entry.source_url:
-        lines.append(f"[bold]Source URL:[/bold] {escape(entry.source_url)}")
-    console.print(Panel("\n".join(lines), title=f"License: {framework_id}", border_style="cyan"))
+        lines.append(f"[bold]Source URL:[/bold] {printable(entry.source_url)}")
+    console.print(Panel("\n".join(lines), title=f"License: {printable(framework_id)}", border_style="cyan"))
 
 
 @app.command("remove")
-@require_role_cli("admin")
 def remove_framework(
     framework_id: str = typer.Argument(..., help="Framework ID to remove."),
     catalog_dir: str | None = typer.Option(None, "--catalog-dir", help="Override user catalog directory."),
@@ -571,19 +594,20 @@ def remove_framework(
     entry = user.get(framework_id)
     if entry is None:
         console.print(
-            f"[red]No user-imported framework '{escape(framework_id)}'. Bundled catalogs cannot be removed.[/red]"
+            f"[red]No user-imported framework '{printable(framework_id)}'. Bundled catalogs cannot be removed.[/red]"
         )
         raise typer.Exit(code=1)
 
     expected_entry = catalog_entry_sha256(entry)
     if not yes:
-        confirm = typer.confirm(f"Remove user-imported framework '{framework_id}' ({entry.name})?")
+        confirm = typer.confirm(f"Remove user-imported framework '{plain(framework_id)}' ({plain(entry.name)})?")
         if not confirm:
             console.print("[yellow]Cancelled.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
 
     _commit_catalog(CatalogMutationIntent.remove(framework_id, expected_entry_sha256=expected_entry), directory)
-    console.print(f"[green]Removed user-imported '{escape(framework_id)}'. Catalog files are retained.[/green]")
+    console.print(f"[green]Removed user-imported '{printable(framework_id)}'. Catalog files are retained.[/green]")
 
 
 # -----------------------------------------------------------------------
@@ -638,13 +662,15 @@ def _catalog_failure(transaction: CatalogManifestTransaction, exc: BaseException
     try:
         observation = transaction.observation
         code = observation.error_code if observation is not None else "catalog_storage_failed"
-        console.print(code, markup=False)
+        console.print(printable(str(code)))
         if observation is not None:
-            console.print_json(json=observation.model_dump_json(), highlight=False)
+            write_json(observation.model_dump_json(indent=2))
         if type(exc) is ValueError and exc.args == ("Framework is already registered; use force to replace it",):
             console.print("Use --force to replace an existing user catalog.", markup=False)
         if (refusal := newer_format_refusal(exc)) is not None:
-            console.print(refusal, markup=False)
+            console.print(printable(refusal))
+        if isinstance(exc, UnreadableManifestError):
+            console.print(printable(exc))
     except BaseException:
         # Reporting must not replace the primary exception, including interruption.
         pass
@@ -668,6 +694,7 @@ def _catalog_success(transaction: CatalogManifestTransaction, result: Path | Imp
 
 def _commit_catalog(intent: CatalogMutationIntent, directory: Path | None) -> Path | ImportResult:
     """Publish through the shared transaction and report its terminal facts."""
+    note(framework_id=intent.framework_id)
     transaction = CatalogManifestTransaction(directory)
     try:
         result = transaction.commit(intent)
@@ -692,8 +719,8 @@ def _show_control_source(catalog: ControlCatalog, control_id: str) -> None:
         enclosing = occurrences[parent]
         parents.append(enclosing.model_dump(mode="json"))
         parent = enclosing.parent_index
-    console.print_json(
-        json=json.dumps(
+    write_json(
+        json.dumps(
             {
                 "framework_id": catalog.framework_id,
                 "control_id": control.id,
@@ -705,7 +732,6 @@ def _show_control_source(catalog: ControlCatalog, control_id: str) -> None:
                     occurrences[index].model_dump(mode="json") for index in bundle.data.context_indices
                 ],
             },
-            ensure_ascii=True,
-        ),
-        highlight=False,
+            indent=2,
+        )
     )

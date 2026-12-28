@@ -69,9 +69,9 @@ Run `evidentia serve --help` for the authoritative set.
 | `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. With `0.0.0.0` other machines can reach the server, and their API requests need the token (see [Auth posture](#auth-posture)). |
 | `--port`, `-p` | `8000` | TCP port to serve on. |
 | `--no-browser` | off | Don't auto-open a browser (use for headless / remote / scripted starts). |
-| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine. The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open. |
+| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine, and the console [asks for the token](#sign-in). The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open. |
 | `--loopback-role` | `editor` | Role of a browser or program on this machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` or `admin`. |
-| `--security-headers` / `--no-security-headers` | auto | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, HSTS, Permissions-Policy). **Auto** = on for a non-loopback host, off for localhost. |
+| `--security-headers` / `--no-security-headers` | auto | Send defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, HSTS). **Auto** = all of them for a non-loopback host, and all but HSTS on localhost. |
 | `--dev` | off | Permissive CORS for the Vite dev server (pairs with `npm run dev` in `packages/evidentia-ui/`). Frontend development only. |
 | `--reload` | off | uvicorn auto-reload for backend development. |
 
@@ -155,7 +155,7 @@ bundled sample) so the Analyze consoles have something to work against.
 
 | Console | Route | Purpose |
 | --- | --- | --- |
-| **Settings** | `/settings` | The project configuration, which you can edit here (saving needs the `admin` role, see [Auth posture](#auth-posture)), per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
+| **Settings** | `/settings` | The project configuration, which you can edit here (saving needs the `admin` role, see [Auth posture](#auth-posture)). It is the file that `evidentia --config FILE serve` names, else the first `evidentia.yaml` in the working directory of the server or above it. Explanations and risk statements use the model and the temperature in it, unless `EVIDENTIA_LLM_MODEL` or `EVIDENTIA_LLM_TEMPERATURE` is set. Also here: per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
 
 ## Auth posture
 
@@ -170,8 +170,10 @@ The server looks at every API request and decides who is calling:
 Two parts of the console depend on this:
 
 1. **The `SecurityPostureBanner`.** While no token is configured, a strip across
-   the top of the workspace says so and names `EVIDENTIA_API_AUTH_TOKEN_FILE`.
-   With a token, and in the static demo bundle, there is no strip.
+   the top of the workspace says who can use the server and which role this
+   session has. It turns into a warning if the page was opened under a name that
+   is not a loopback one: a proxy in between then lets everybody in who can reach
+   it. With a token, and in the static demo bundle, there is no strip.
 
 2. **The "Run" and "Push" buttons of Collect and Integrations.** These two
    consoles make outbound calls with the server's credentials, so their buttons
@@ -186,14 +188,31 @@ evidentia serve --auth-token-file /path/to/token --host 0.0.0.0
 ```
 
 Every `/api/*` route then requires `Authorization: Bearer <token>`, on this
-machine too. For a non-loopback host, `--security-headers` engages automatically.
+machine too.
 
-That is enough for scripts. The console sends no token itself, so for browsers
-put a proxy in front that signs people in and adds the token.
+### Sign-in
+
+The console asks for the token when the server wants one. Paste the line from the
+token file and press **Sign in**. The console keeps the token in the memory of the
+page: a reload forgets it, and so does **Sign out** in the header. That suits one
+operator, or a small team that shares the token. Over plain HTTP the token crosses
+the network unencrypted, and the form says so.
+
+Some parts of the console also do not work over plain HTTP from another machine: the
+catalogs `au-ism` and `cisa-scuba`, an imported BSI catalog, the **SCAP** tab and
+**Release cadence**. They check digests, and a browser allows that only on a page that
+came over https or from `localhost`. The console says so in their place. The command
+line has no such limit. The **Copy** buttons of the starter files, on the home page,
+select the text there, and you copy it with the keyboard.
+
+For several people, put a proxy with TLS in front that signs them in and adds the
+token. The console then asks for nothing.
 [Air-gapped deployments](../air-gapped.md#several-people-behind-nginx) has a
 tested nginx configuration that keeps Evidentia on `127.0.0.1`. Do not put a
 proxy in front of a server without a token, because
 [some proxies look like a local program](../air-gapped.md#a-proxy-that-adds-no-token).
+[Web console security](../wiki/3-concepts/web-console-security.md#the-sign-in) says
+what the console does with the token.
 
 > Keep the default `127.0.0.1` bind if you work alone on one machine. Air-gapped
 > operators can keep everything local: see
@@ -294,11 +313,13 @@ Those two formats need the server's `[ocsf]` extra
 
 - **With `--auth-token-file`**: every `/api/*` route needs
   `Authorization: Bearer <token>` with the contents of the file, also from this
-  machine. The console sends no token, so a browser needs a
-  [proxy that adds it](../air-gapped.md#several-people-behind-nginx).
+  machine. The console asks for it, see [Sign-in](#sign-in). If it says that it
+  has forgotten a token, the server refused that token: compare it with the file,
+  and restart the server after you change the file.
 - **Without a token**: only this machine gets in. A request from another machine,
-  from the host of a container or through a proxy needs one. The server log says
-  what gave the request away, for example `the peer is not a loopback address`.
+  from the host of a container or through a proxy needs one, and the console shows
+  "This server answers only its own computer". The server log says what gave the
+  request away, for example `the peer is not a loopback address`.
 
 The liveness probes `/api/health` and `/api/version` answer either way.
 
@@ -311,9 +332,9 @@ use a policy file, change the role there.
 ### Collect / Integrations "Run" buttons are disabled
 
 No token is configured, and the console holds these buttons back until there is
-one. In a browser you then also need the proxy that adds the token (see
-[Auth posture](#auth-posture)). `evidentia collect` and `evidentia integrations`
-do the same work from the command line without either.
+one. Start the server with `--auth-token-file` and [sign in](#sign-in).
+`evidentia collect` and `evidentia integrations` do the same work from the command
+line without a token.
 
 ### "SECURITY: binding to ..." warning
 
@@ -336,5 +357,6 @@ that plain HTTP sends the token in clear text: put a proxy with TLS in front.
   matrices that only test Python code.
 - Set `EVIDENTIA_API_OFFLINE=1` / `EVIDENTIA_API_DEV=1` to control the
   subprocess-launched server's mode (used internally by `evidentia serve`).
+  `EVIDENTIA_API_CONFIG_FILE` names its configuration file in the same way.
 - The console renders its version from the API (`/api/health`) — never hardcode
   a version literal in a `.tsx` file (the frontend guard hard-fails on one).

@@ -1,5 +1,9 @@
 # Dockerfile dependency pinning policy
 
+The `Dockerfile` pins its base images by digest and its Python packages by hash.
+This page covers the base images first and the packages after that. The sections
+marked as history record the approaches that came before.
+
 ## Automated container platform and base verification
 
 The container-build and release workflows target `linux/amd64` explicitly.
@@ -69,35 +73,162 @@ index manifest and the outputs are kept with the release batch notes. The
 exception therefore extends to the provenance predicate of this digest only; the
 owner's decision is recorded in the v0.13.3 release pull request.
 
+On 2026-12-27 the preparation of v0.14.0 refreshed the pin to index
+`b64a5ab167339b90dbf354078c3cb6dd597816537cd7969fd436f65b851bd982`
+(amd64 child `a05afe5257d4…`, arm64 child `f8d3c79713ce…`) and moved the
+`python:3.13-slim` builder to `8ecf205d1da0…` at its four pin sites. The SBOM
+and the provenance predicates verify strictly (`docker scout attest get
+--verify` found their signatures in the transparency log and validated the
+cosign claims), each bound to the amd64 child, so no exception applies to this
+digest.
+
 Arm64 publisher verification remains unestablished. A matching metadata subject
 does not establish image-layer integrity, runtime compatibility or vulnerability
 status. Each base refresh requires fresh tag/index correspondence and the normal
 build, architecture, smoke, SBOM and security checks. Image signing and release
 publication gates continue to apply.
 
-> Status (v0.8.4): **G4 PATH 2 ACTIVATED — supply-chain hardening
-> complete.** release.yml regenerates `docker/requirements.txt`
-> against PyPI's just-published wheels between Wait-for-PyPI step
-> + docker build step. Both pip-compile + the docker build's
-> `pip install --require-hashes` run inside the same Linux runner
-> against the same PyPI bytes → hashes match by construction.
-> Cross-platform reproducibility no longer required. Closes the
-> recurring Scorecard PinnedDependencies false-positive cycle
-> (alerts #100 → #116 across v0.7.12 → v0.8.3.1) structurally +
-> permanently. The historical v0.8.3 Path 1 attempt + v0.8.3.1
-> revert narrative is preserved below for context.
+## How the image installs its packages
 
-## v0.8.4 G4 Path 2 activation (current)
+Every build installs the list in `docker/requirements.txt` with
+`pip install --require-hashes`. pip then refuses a package that is not on the
+list, and a file whose hash does not match it. The `Dockerfile` itself names no
+Evidentia version. The build argument `INSTALL_SOURCE` decides where the
+Evidentia wheels come from:
 
-The Dockerfile install line reads:
+```dockerfile
+# deps-pypi, the default: everything comes from PyPI
+COPY docker/requirements.txt /tmp/requirements.txt
+RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt
+
+# deps-local (INSTALL_SOURCE=local): the Evidentia wheels come from docker/wheels/
+COPY docker/requirements.txt /tmp/requirements.txt
+COPY docker/wheels/ /tmp/wheels/
+RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes --find-links /tmp/wheels -r /tmp/requirements.txt
+```
+
+This happens in a builder stage, and the finished virtual environment is copied
+into the final image. Both stages stay on Python 3.13, although the packages
+support newer versions. A newer base is a planned migration, so
+[`.github/dependabot.yml`](../.github/dependabot.yml) keeps Dependabot from
+proposing one.
+
+| Who builds | `INSTALL_SOURCE` | `docker/requirements.txt` |
+|---|---|---|
+| `release.yml`, for the image that gets published | `local` | written during the run, for the wheels of the same run |
+| `container-build.yml`, the smoke test for changes to the container | `pypi` | written during the run, for the latest final release on PyPI |
+| You, with `docker build .` in a checkout | `pypi` | the committed file, see [Refreshing the committed preview](#refreshing-the-committed-preview) |
+
+### What a release does
+
+The `build` job of `release.yml` makes the image before anything is published:
+
+1. It builds the eight wheels twice and stops if the two results differ.
+2. It copies the wheels to `docker/wheels/` and writes `docker/requirements.in`:
+   `evidentia[gui]` at the version of the release, and a lower limit for each
+   package whose older releases have a known advisory.
+3. It runs `pip-compile --generate-hashes` in the builder image that the
+   `Dockerfile` pins. The hashes of the Evidentia packages are those of the local
+   wheels. Every other package is resolved on PyPI.
+4. It scans the resulting list with osv-scanner.
+5. It builds the image with `INSTALL_SOURCE=local` and runs the smoke tests.
+
+The jobs that follow publish the same wheels and push the same image. The build
+therefore never waits for PyPI, and an image that fails stops the release while
+nothing is public yet. The release carries the list as
+`evidentia-container-requirements.txt`.
+
+To see the runs of the last releases, and to try a published image:
+
+```bash
+gh run list --repo Polycentric-Labs/evidentia --workflow release.yml --limit 3
+
+docker run --rm ghcr.io/polycentric-labs/evidentia:vX.Y.Z version
+# → "Evidentia vX.Y.Z"
+```
+
+### Refreshing the committed preview
+
+Nothing in the release path reads the committed `docker/requirements.txt`, but
+`docker build .` from a checkout installs it and GitHub scans it, so it should not
+be left behind. One command rewrites it for the last published release:
+
+```bash
+uv run python scripts/check_requirements_drift.py --refresh
+```
+
+It resolves `docker/requirements.in` inside the builder image the Dockerfile pins,
+with the versions in `uv.lock` as constraints. The container pins are then the
+versions the test suite ran against, and the script's comparison reports no drift.
+It needs Docker and network access.
+
+Without `--refresh` the script only compares the two files. Pull requests run it in
+warning mode, because Dependabot moves `uv.lock` every week and cannot regenerate
+this file. Until December 2026 the comparison covered nine named packages, and 31
+advisories in two others went unreported by it.
+
+The weekly post-publish rescan fails when a committed pin has a known advisory. A
+refresh alone does not fix that: it takes its versions from `uv.lock`, so the pin
+stays where it is while the lock still names the affected release. Move the package
+in the lock first, either by merging the Dependabot pull request that updates it or
+with this command, and then run the refresh above:
+
+```bash
+uv lock --upgrade-package <package>
+```
+
+### Resolving the list for an unreleased version
+
+`scripts/bump_version.py --to X.Y.Z --regenerate-requirements` builds the wheels
+from your working copy and writes `docker/requirements.txt` for them. It is a way
+to see the dependency tree before a release. Do not commit the result, because the
+wheels of the release get other hashes: a build on Windows and one on Linux do not
+give the same bytes.
+
+A release needs none of this. Follow the [release checklist](release-checklist.md),
+and `release.yml` writes the list by itself.
+
+## When a PinnedDependencies alert opens
+
+OpenSSF Scorecard reports an install without hashes as a code scanning alert with
+the rule `PinnedDependenciesID`. This lists the open alerts:
+
+```bash
+gh api 'repos/Polycentric-Labs/evidentia/code-scanning/alerts?state=open&per_page=100' \
+  --jq '.[] | {number, rule: .rule.id, file: .most_recent_instance.location.path, line: .most_recent_instance.location.start_line}'
+```
+
+For the `Dockerfile` such an alert is a real finding, because every install there
+has hashes. Fix the line. Three other files install without hashes on purpose, and
+they are why the check scored 9 of 10 on 2026-12-21:
+
+- `.github/workflows/post-publish-smoke.yml` and `post-publish-rescan.yml` install
+  a published release the way a user does.
+- `.clusterfuzzlite/build.sh` installs the workspace packages for fuzzing. Nothing
+  from that build is published.
+
+Their alerts come back under a new number when the line moves. Dismissing one
+changes the public repository, so the maintainer has to agree first:
+
+```bash
+gh api -X PATCH repos/Polycentric-Labs/evidentia/code-scanning/alerts/<N> \
+  -F state=dismissed \
+  -F dismissed_reason="won't fix" \
+  -F dismissed_comment="<why this install has no hashes>"
+```
+
+## Path 2: requirements from PyPI's wheels (v0.8.4 to v0.10.13; history)
+
+In these releases the image was built last, from the wheels that PyPI already
+served. v0.10.16 replaced this with the build described above. The install line
+was:
 
 ```dockerfile
 COPY docker/requirements.txt /tmp/requirements.txt
-RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes \
-                -r /tmp/requirements.txt
+RUN pip install --no-cache-dir --user --require-hashes -r /tmp/requirements.txt
 ```
 
-The release-time regeneration pipeline:
+The release-time regeneration pipeline at v0.8.4:
 
 1. **release.yml `publish-pypi` job** publishes 7 wheels to PyPI
    with PEP 740 attestations (unchanged from v0.7.0+).
@@ -131,98 +262,25 @@ SOURCE_DATE_EPOCH. The pre-tag locally-generated requirements.txt
 had Windows-build hashes; CI uploaded Linux-build wheels with
 different hashes; pip's `--require-hashes` install failed.
 
-**Path 2 (v0.8.4 active)**: pip-compile runs INSIDE the GitHub
-Actions Linux runner AFTER PyPI publish. It downloads the
-just-published wheels from PyPI + computes SHA256 of the
-downloaded bytes. The container's pip install then downloads
-THE SAME wheels from PyPI + verifies the same hashes. Both
-pip-compile + pip install run in the same Linux environment
-against the same PyPI bytes — there's no cross-platform gap to
-bridge.
+**Path 2 (v0.8.4 to v0.10.13)**: pip-compile ran INSIDE the GitHub
+Actions Linux runner AFTER PyPI publish. It downloaded the
+just-published wheels from PyPI and computed the SHA256 of the
+downloaded bytes. The container's pip install then downloaded
+THE SAME wheels from PyPI and verified the same hashes. Both
+steps ran in the same Linux environment against the same PyPI
+bytes, so there was no cross-platform gap to bridge.
 
-The committed `docker/requirements.txt` ships as preview state
-(operators can inspect it pre-tag for audit purposes). The
-release-time regenerated file is what actually gets baked into
-the container; the committed file is overwritten ephemerally
-inside the workflow filesystem.
-
-### Verification
-
-```bash
-# Post-tag: the release pipeline run shows the regen step + the
-# subsequent successful container build
-gh run list --branch main --workflow release --limit 1
-
-# Pull the image + verify it ran the hash-pinned install
-docker pull ghcr.io/polycentric-labs/evidentia:vX.Y.Z
-docker run --rm ghcr.io/polycentric-labs/evidentia:vX.Y.Z version
-# → "Evidentia vX.Y.Z"
-```
+The image could only be built after the release was public, though. If that
+build failed, PyPI had a release without an image, as with v0.10.12.
 
 ### Scorecard impact
 
-PinnedDependencies score moves from 9/10 → **10/10** at the
-v0.8.4 ship-time Scorecard scan + STAYS at 10/10 across
-subsequent releases. The recurring alert pattern
-(#100/#101/#102/#103/#107/#108/#113/#114/#115/#116) does not
-re-fire because the Dockerfile line no longer matches the
-alert pattern's regex.
+The recurring alerts on the Dockerfile
+(#100/#101/#102/#103/#107/#108/#113/#114/#115/#116) ended with
+v0.8.4, because an install with `--require-hashes` counts as
+pinned.
 
-### Refreshing the committed preview
-
-Nothing in the release path reads the committed `docker/requirements.txt`, but
-`docker build .` from a checkout installs it and GitHub scans it, so it should not
-be left behind. One command rewrites it for the last published release:
-
-```bash
-uv run python scripts/check_requirements_drift.py --refresh
-```
-
-It resolves `docker/requirements.in` inside the builder image the Dockerfile pins,
-with the versions in `uv.lock` as constraints. The container pins are then the
-versions the test suite ran against, and the script's comparison reports no drift.
-It needs Docker and network access.
-
-Without `--refresh` the script only compares the two files. Pull requests run it in
-warning mode, because Dependabot moves `uv.lock` every week and cannot regenerate
-this file. Until December 2026 the comparison covered nine named packages, and 31
-advisories in two others went unreported by it.
-
-The weekly post-publish rescan fails when a committed pin has a known advisory. A
-refresh alone does not fix that: it takes its versions from `uv.lock`, so the pin
-stays where it is while the lock still names the affected release. Move the package
-in the lock first, either by merging the Dependabot pull request that updates it or
-with this command, and then run the refresh above:
-
-```bash
-uv lock --upgrade-package <package>
-```
-
-### Local regeneration (operator-facing)
-
-The `bump_version.py --regenerate-requirements` script (v0.7.14
-P1.5 + v0.8.2 + v0.8.3 evolution) still works for local
-inspection / audit / experimentation. It uses uv build with
-SOURCE_DATE_EPOCH for reproducible local wheels, then pip-compile
-against `--find-links=./dist/` for the local-wheel hashes. The
-output is intentionally NOT what release.yml uploads to PyPI
-(different platform → different bytes → different hashes); use
-the locally-regenerated file for understanding the dep tree
-shape, not for CI hash matching.
-
-For the actual release-time hash matching, release.yml does the
-work itself (Path 2 above). Operators tagging a release just
-need:
-
-```bash
-# Bump version (no --regenerate-requirements required for G4 Path 2)
-./scripts/bump_version.py --to X.Y.Z
-git add -p && git commit -m "chore(release): bump to X.Y.Z"
-git tag vX.Y.Z && git push origin main vX.Y.Z
-# release.yml does the rest, including requirements.txt regen
-```
-
-## v0.8.3.1 hot-fix narrative — Path 1 attempted + reverted (preserved for context)
+## v0.8.3.1 hot-fix narrative: Path 1 attempted + reverted (history)
 
 > Why this section exists: the v0.8.3 release attempted G4 Path 1
 > (SOURCE_DATE_EPOCH-driven reproducible builds). It failed at
@@ -240,8 +298,8 @@ first-fire FAILED at the `--require-hashes` install: uv build
 is NOT byte-identical across host platforms (Windows local
 regeneration vs Linux CI build runner) even with the same
 SOURCE_DATE_EPOCH. PyPI publish at v0.8.3 succeeded; container
-build failed; no `ghcr.io/polycentric-labs/evidentia:v0.8.3` image
-was published. v0.8.3.1 hot-fix reverts the Dockerfile install
+build failed; no image of v0.8.3 was published.
+v0.8.3.1 hot-fix reverts the Dockerfile install
 line to the v0.8.2 pattern (`evidentia[gui]==X.Y.Z` exact-
 version pinning) for one cycle while v0.8.4 designs Path 2.
 
@@ -258,7 +316,7 @@ What did NOT work in v0.8.3:
   hash file from PyPI's actual bytes (which is exactly what
   v0.8.4 G4 Path 2 does).
 
-## Historical narrative (v0.7.13 → v0.8.3.1; preserved for context)
+## Exact-version pinning (v0.7.13 to v0.8.3.1; history)
 
 The `Dockerfile` at the repo root used to pin the `evidentia[gui]`
 install to the exact current release version (e.g.,
@@ -268,10 +326,7 @@ file. This was a deliberate trade-off rather than an oversight.
 **Regeneration**: `scripts/bump_version.py --regenerate-requirements
 --to A.B.C` updates the pin in `requirements.in` + invokes
 `pip-compile`. Run inside the pinned base-image
-(`python:3.13-slim@sha256:...`; the container stays on 3.13: the packages
-support newer Python versions, but the base moves only as a deliberate
-migration once DHI coverage of the new version is confirmed; see the
-Dockerfile comment and the dependabot.yml docker ignore rule) so platform-specific
+(`python:3.13-slim@sha256:...`) so platform-specific
 transitives (uvloop, etc.) resolve correctly:
 
 ```bash
@@ -293,14 +348,7 @@ hash-pinned set. A tampered transitive surfaces as
 (#100/#101/#102/#103/#107/#108) does not re-fire because the
 Dockerfile line no longer matches the alert pattern's regex.
 
-## Historical narrative (v0.7.13 → v0.8.1; preserved for context)
-
-The `Dockerfile` at the repo root used to pin the `evidentia[gui]`
-install to the exact current release version (e.g.
-`evidentia[gui]==0.7.12`), **not** a full hash-pinned requirements
-file. This was a deliberate trade-off rather than an oversight.
-
-## Why exact-version, not hash-pinning
+### Why it was an exact version and not hashes
 
 OpenSSF Scorecard's
 [`Pinned-Dependencies`](https://github.com/ossf/scorecard/blob/main/docs/checks.md#pinned-dependencies)
@@ -309,7 +357,7 @@ hashes for every transitive dep) as the "fully pinned" target. It
 flags exact-version-only installs as partially pinned (score 9/10 in
 practice on this repo).
 
-For Evidentia today the trade-off lands on exact-version because:
+At v0.7.13 the trade-off landed on the exact version because:
 
 1. **PEP 740 attestations cover the integrity story.** Every wheel
    pushed to PyPI from this repo carries a Sigstore-signed PEP 740
@@ -325,14 +373,13 @@ For Evidentia today the trade-off lands on exact-version because:
    release cycle. Without tooling that regenerates atomically with
    `bump_version.py`, the file rots within days.
 3. **Container image already carries an end-to-end signature.** The
-   image is cosign-signed (keyless OIDC) at
-   `ghcr.io/polycentric-labs/evidentia:vX.Y.Z` and carries a SLSA build
+   image is cosign-signed (keyless OIDC) and carries a SLSA build
    provenance attestation against its `sha256:` digest. Operators
    verifying the image digest are already confirming that the
    `pip install` produced the expected bytes inside this specific
    immutable image.
 
-## Roadmap to full hash-pinning (v0.8.0+)
+### The plan for full hash-pinning, as written for v0.8.0
 
 The v0.8.0 plan reserves G4 (reproducible-build verification — build
 twice + `sha256sum dist/*` match). The complementary supply-chain
@@ -354,7 +401,7 @@ each release touches 6 wheels and their transitive trees. Folding it
 into G4's reproducible-build work keeps the verification scope
 coherent.
 
-### v0.7.14 P1.5 preview state (2026-05-05)
+### The preview at v0.7.14 (2026-05-05)
 
 Steps 1 + 2 above LANDED in v0.7.14:
 
@@ -389,34 +436,6 @@ across all 6 cloud-WORM extras + the [gui] extra + future v0.8.0
 extras. v0.7.14 ships the [gui]-only file as the canonical test
 case; v0.8.0 G4 validates the full extras matrix + flips the
 Dockerfile install line.
-
-## What to do when the alert re-fires
-
-Each release that bumps the Dockerfile line (`==0.7.12` →
-`==0.7.13`) creates a new SARIF location fingerprint on the next
-Scorecard scan. The dismissal of the prior alert ID does not carry
-forward to the new ID; a fresh alert is created.
-
-Per-release closeout (during `/pre-release-review` Step 7
-post-tag verification):
-
-1. Confirm only the recurring Dockerfile alert is open, not a new
-   real finding. Run:
-   ```
-   gh api repos/polycentric-labs/evidentia/code-scanning/alerts \
-     -q '[.[] | select(.state=="open")] | .[] | {number, file: .most_recent_instance.location.path, line: .most_recent_instance.location.start_line, rule: .rule.id}'
-   ```
-   Expected: one entry pointing at `Dockerfile` line 62 with rule
-   `PinnedDependenciesID`.
-2. Surface the dismissal command to Allen for explicit per-action
-   approval (publishing-authority gated). Sample command:
-   ```
-   gh api -X PATCH repos/polycentric-labs/evidentia/code-scanning/alerts/<N> \
-     -F state=dismissed \
-     -F dismissed_reason="won't fix" \
-     -F dismissed_comment="Recurring Scorecard PinnedDependencies false-positive on Dockerfile pip install. See docs/dockerfile-pinning.md. Full hash-pinning deferred to v0.8.0+."
-   ```
-3. After dismissal, verify CodeQL alert count returns to 0 open.
 
 ## References
 

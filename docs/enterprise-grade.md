@@ -45,12 +45,12 @@ posture has advanced materially across the v0.8.x–v0.10.x line:
   ([GitHub documents](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
   Build Level 2 for its artifact attestations), and on **H7** (PyPI Trusted
   Publisher OIDC was "planned").
-- **Continuous fuzzing** — six `atheris` harnesses + ClusterFuzzLite CI +
-  cross-platform Hypothesis property tests (v0.10.12) harden the
+- **Continuous fuzzing**: seven `atheris` harnesses + ClusterFuzzLite CI +
+  cross-platform Hypothesis property tests (since v0.10.12) harden the
   untrusted-input parsers and credit the OpenSSF Scorecard "Fuzzing"
   check (advances **M1**'s intent via coverage-guided fuzzing; classic
-  mutation testing runs weekly out-of-band via `mutmut.yml` without an
-  enforced kill-rate gate).
+  mutation testing has a weekly run in `mutmut.yml`, which tested nothing
+  until it was repaired on 2026-12-28 and which enforces no score).
 - **WORM evidence store + retention / legal-hold** (v0.9.6) provide
   first-class anti-tamper evidence lineage at the product layer, advancing
   **H8** and **H13** beyond operator-only responsibility.
@@ -65,13 +65,15 @@ posture has advanced materially across the v0.8.x–v0.10.x line:
   rescinded M-24-10), and a signed Control↔Threat traceability **OSCAL
   profile** (v0.10.11 — partially addresses **L4**'s "not OSCAL Profile
   format" note).
-- **CLI↔GUI parity** — the local web console reaches 100% parity across
-  23 consoles (104 of 104 coverable CLI leaves; the remaining 13 leaves are
-  `exempt` by design — daemons, the server launcher, sidebar chrome, and
-  the index-route onboarding wizard), with a documented web-console
-  security model and
-  a default-on SSRF / anti-DNS-rebind network guard across collectors,
-  integrations, and the Tableau publish path.
+- **CLI↔GUI parity**: the local web console reaches 100% parity across
+  23 consoles. All 116 coverable CLI leaves have a screen; the other 13 are
+  `exempt` by design (servers and MCP tooling, the `eval` harness, the
+  explanation cache, `conmon ksi`, and `version` and `init`, which the
+  console shows without a page of their own). The
+  [parity table](parity-coverage.md) lists every leaf. The console has a
+  documented security model, and a default-on SSRF / anti-DNS-rebind
+  network guard covers collectors, integrations, and the Tableau publish
+  path.
 - **107 bundled framework catalogs** across four redistribution tiers
   (updates **L4**'s "82 frameworks" count).
 - **Release + CI hardening (v0.10.13–v0.10.17)** — a distroless
@@ -136,9 +138,9 @@ evidence lineage).
 
 | # | Item | v0.7.0 status |
 |---|---|---|
-| M1 | Mutation testing ≥ 65% | ❌ Not run in CI at v0.7.0. *Later: weekly out-of-band mutmut CI runs since v0.8.2 (`mutmut.yml`: Sundays 03:00 UTC + dispatch); the ≥65% kill-rate gate is not yet enforced.* |
+| M1 | Mutation testing ≥ 65% | ❌ Not run in CI at v0.7.0. *Later: v0.8.2 added a weekly run (`mutmut.yml`), but mutmut crashed at its start and the workflow hid that, so no run tested a mutant until the repair on 2026-12-28. The first real result, measured locally that day for two modules: a score of 66.8% ([details](mutation-testing.md)). The 65% are not enforced.* |
 | M2 | Air-gapped deployment mode | ✅ `--offline` flag refuses network egress; GPG signing works offline |
-| M3 | Multi-cloud + SaaS support | ⚠️ AWS + GitHub at v0.7.0. *Later: grown to 19 collectors (adds Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard); Azure, GCP remain roadmap.* |
+| M3 | Multi-cloud + SaaS support | ⚠️ AWS + GitHub at v0.7.0. *Later: grown to 19 credentialed collectors (adds Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL adapters, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard); Azure, GCP remain roadmap.* |
 | M4 | Performance benchmarks | ⚠️ Not documented; ad-hoc testing on 10k-resource sample |
 | M5 | Dry-run mode | ✅ `dry_run=True` kwarg on all collectors; `--dry-run` CLI flag |
 | M6 | Custom OSCAL finding fields | ✅ `back-matter.resources[].props[]` with Evidentia-namespaced prop extensions |
@@ -151,10 +153,10 @@ evidence lineage).
 
 | # | Item | v0.7.0 status |
 |---|---|---|
-| L1 | Container image (Docker Hub / ECR / ghcr) | ✅ Published to `ghcr.io/polycentric-labs/evidentia` per release with cosign keyless OIDC signing + SLSA build provenance attestation against the image digest (v0.7.5+). Verifiable via `cosign verify` (PEP 740-equivalent for OCI) and `gh attestation verify` (SLSA path); [`verification.md`](verification.md) has the full commands. Repo-root `Dockerfile` + CI smoke test on every Dockerfile-touching PR (`.github/workflows/container-build.yml`) provides an early-warning signal independent of release cadence. |
+| L1 | Container image (Docker Hub / ECR / ghcr) | ✅ Published since v0.7.5, with a cosign keyless signature and a SLSA build provenance attestation for the digest of each image. The address is `ghcr.io/polycentric-labs/evidentia`. The images of v0.7.5 to v0.9.0 are signed too, but they are at [an older address](verification.md#images-from-v075-to-v090) that gets no updates. [`verification.md`](verification.md) has the full commands to check the signature (`cosign verify`) and the provenance (`gh attestation verify`). A CI smoke test builds the image on every pull request that changes the repo-root `Dockerfile` (`.github/workflows/container-build.yml`), so a problem shows up before a release. |
 | L2 | SLA documentation | ❌ Not currently documented |
 | L3 | Terraform / CloudFormation templates | ❌ Not currently provided |
-| L4 | Pre-built compliance profile library | ⚠️ 82 frameworks bundled (v0.2+); not OSCAL Profile format |
+| L4 | Pre-built compliance profile library | ⚠️ 82 frameworks at v0.7.0; not in OSCAL Profile format. *Later: 107 bundled catalogs, still not OSCAL Profiles.* |
 | L5 | Evidence diff / comparison tool | ⚠️ `evidentia gap diff` exists for gap reports; not for evidence-level diff |
 
 ## Scoring

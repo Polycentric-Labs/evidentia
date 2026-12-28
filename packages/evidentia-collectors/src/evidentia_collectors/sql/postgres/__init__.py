@@ -25,7 +25,7 @@ Or via context manager (recommended; cleans up the connection)::
 ``collect()`` returns the findings alone, without the record of what the
 run could not read.
 
-Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
+Credentials:
 
 - The connection URI MAY include the username + database + host but
   MUST NOT include the password. Pass the password via the
@@ -39,10 +39,10 @@ Required principal privileges:
 - ``CONNECT`` on the target database
 - ``SELECT`` on system catalogs: ``pg_roles``, ``pg_authid``,
   ``pg_auth_members``, ``pg_settings``, ``information_schema.*``
-- For the read-only verification probe to pass cleanly, the
-  principal SHOULD lack write privileges. If it has write privs the
+- The principal SHOULD lack write privileges. If it has write privs the
   collector still works but emits an ``EVIDENTIA-WRITE-PRIV-DETECTED``
-  finding mapped to NIST AC-6.
+  finding mapped to NIST AC-6. The rights are read from the catalog;
+  ``active_write_test=True`` also tries to create a temporary table.
 
 Driver: ``psycopg[binary]>=3.1`` (psycopg 3.x). Install via the
 ``[sql-postgres]`` extra.

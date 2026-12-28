@@ -10,8 +10,11 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DigestNotice } from "@/components/common/DigestNotice";
 import { api } from "@/lib/api";
+import { deniedMessage } from "@/lib/api-error";
 import { IS_DEMO } from "@/lib/demo";
+import { digestsAvailable } from "@/lib/digest";
 import {
   RELEASE_SOURCE_PROFILE,
   ReleaseResponseError,
@@ -215,7 +218,8 @@ export function ReleaseOperationPanel({
         setOutcomePage(0);
       }
     } catch (caught) {
-      if (current()) setError(releaseFailureMessage(caught));
+      if (current())
+        setError(deniedMessage(caught) ?? releaseFailureMessage(caught));
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -245,6 +249,7 @@ export function ReleaseOperationPanel({
         </CardDescription>
       </CardHeader>
       <CardContent className="min-w-0 space-y-5">
+        {!digestsAvailable() && <DigestNotice subject="Release cadence" />}
         {IS_DEMO && (
           <div className="rounded border p-3">
             <p>
@@ -375,7 +380,9 @@ export function ReleaseOperationPanel({
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            disabled={!freshAuth || authInvalidated || pending}
+            disabled={
+              !freshAuth || authInvalidated || pending || !digestsAvailable()
+            }
             onClick={() => void submit()}
           >
             {pending

@@ -55,23 +55,30 @@ overrides, this profile fixes the public GitHub destination and refuses redirect
 - **Ingest or convert OCSF** — pull third-party OCSF findings *in* (`collect ocsf`)
   or push Evidentia findings *out* to an OCSF bundle (`collect convert`).
 
-The credentialed collectors only read from the source system, with one exception.
-The SQL adapters run a write-privilege probe on first connect and emit an
-`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if they find more
-access than they should have. For PostgreSQL and MySQL, that probe creates a
-temporary table.
+The credentialed collectors only read from the source system. On first connect
+the SQL adapters read their login's rights from the server's catalog and emit an
+`EVIDENTIA-WRITE-PRIV-DETECTED` finding (mapped to NIST AC-6) if the login could
+write. If the catalog does not settle that, the run is incomplete and its record says
+`write privilege: not determined`. SQL Server and Oracle are asked for broad roles and
+privileges only, such as `db_owner` or `INSERT ANY TABLE`. A login that may write to
+one table gets no finding there.
+
+One test writes, and it is off by default. `evidentia collect sql
+--active-write-test` also creates a temporary table on a PostgreSQL or MySQL
+server and removes it again. Over the API the field is `active_write_test`.
 
 ## The credential model (read this first)
 
 This is the highest-risk surface in Evidentia, so the credential handling is
 deliberate and worth understanding before you run anything:
 
-- **Secrets never pass through a CLI value flag or a request body.** Tokens and
-  passwords are sourced from **server-side environment variables** (or the
-  provider SDK's own credential chain). For example the GitHub collector reads
-  `$GITHUB_TOKEN`; Okta reads `$OKTA_API_TOKEN`; the SQL adapters read a password
-  from an env var you name with `--password-env`. The collectors *refuse* a
-  secret passed as a flag.
+- **Secrets belong in environment variables.** Tokens and passwords come from
+  the environment of your shell or of the server, or from the provider SDK's own
+  credential chain. For example the GitHub collector reads `$GITHUB_TOKEN`; Okta
+  reads `$OKTA_API_TOKEN`; the SQL adapters read a password from an env var you
+  name with `--password-env`. No request body accepts a secret. On the command
+  line there is one exception: `collect github` also has a `--token` option. A
+  value given there shows in the process list, so prefer the variable.
 - **In the web console, the forms only carry non-secret parameters** — region,
   repo, host, options. The browser never sees a key value, and the **Status** tab
   reports only `configured: true/false` plus the env-var name a token came from,
@@ -81,6 +88,10 @@ deliberate and worth understanding before you run anything:
   link-local / multicast / reserved range — including the cloud
   instance-metadata endpoint `169.254.169.254` — *before* a socket opens. You opt
   out per-call with `--allow-private-ips` only for a trusted internal endpoint.
+- **A server sends its credentials only to hosts that its operator allows.** The
+  documented hosts of each vendor work without a setting, and
+  `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` adds others. See
+  [Which hosts the server may contact](#which-hosts-the-server-may-contact).
 
 ## Prerequisites
 
@@ -94,17 +105,25 @@ deliberate and worth understanding before you run anything:
 
 ## Step 1 — See what you can collect
 
-List the whole collector matrix:
+List every collector:
 
 ```bash
 evidentia collect --help
 ```
 
-You will see the credentialed providers (`aws`, `github`, `okta`,
-`google-workspace`, `entra-m365`, `retention`, `sql`, `databricks`, `snowflake`, `vanta`, `drata`, `bitsight`,
-`securityscorecard`) plus the two OCSF verbs (`ocsf` to ingest, `convert` to
-emit). Each subcommand has its
-own `--help` with the exact flags and the env var its secret is read from:
+The subcommands fall into four groups:
+
+- **Systems that need a credential**: `aws`, `github`, `okta`, `google-workspace`,
+  `entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `sql`,
+  `databricks`, `snowflake`, `vanta`, `drata`, `bitsight` and `securityscorecard`.
+  SQLite needs none, and neither does an Entra/M365 run that only reads a DLP export.
+- **Public sources**: `registry` and `release-cadence`. Of these, only the two
+  SAM.gov lookups of `registry` need a key.
+- **Files from a scanner**: `nessus`, `greenbone` and `scap`.
+- **OCSF**: `ocsf` reads OCSF findings, and `convert` writes yours as OCSF.
+
+Each subcommand has its own `--help` with the exact flags and the env var its
+secret is read from:
 
 ```bash
 evidentia collect github --help
@@ -112,8 +131,8 @@ evidentia collect github --help
 
 ## Step 2 — Configure the credential
 
-Each collector documents its credential source in `--help`. The token/password is
-always read from the environment, never a flag. For GitHub:
+Each collector documents its credential source in `--help`. Put the token or
+password into the environment. For GitHub:
 
 **Bash / Linux / macOS**
 
@@ -156,6 +175,56 @@ evidentia collect okta --org-url https://your-org.okta.com --output okta-finding
 ```bash
 evidentia collect google-workspace --customer my_customer --output google-workspace-findings.json
 ```
+
+### AWS
+
+`evidentia collect aws` reads the results of AWS Config and the active findings
+of Security Hub, in one region of one account per run. It takes its credentials
+from the places where the AWS SDK looks for them: environment variables, a
+profile or a role. `--region` and `--profile` choose a different region or
+profile.
+
+Give it an identity that can only read. This policy covers every call that the
+command makes:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "config:DescribeComplianceByConfigRule",
+        "config:GetComplianceDetailsByConfigRule",
+        "config:DescribeConfigRuleEvaluationStatus",
+        "securityhub:GetFindings"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+| Permission | What it is for | What happens when the call fails |
+|---|---|---|
+| `sts:GetCallerIdentity` | Names the account and the identity in the run record | The command stops with exit code 1. AWS answers this call without the permission too, so a failure points to the credential or the network |
+| `config:DescribeComplianceByConfigRule` | The result of every AWS Config rule | The run has no findings from AWS Config |
+| `config:GetComplianceDetailsByConfigRule` | The resources that break a rule. Called only for rules that are `NON_COMPLIANT` | The run has no findings from AWS Config, also not for the rules it had read already |
+| `config:DescribeConfigRuleEvaluationStatus` | Why a rule has no result. Called only when a rule reports `INSUFFICIENT_DATA` | The findings are there, but the run cannot say whether those rules ever ran |
+| `securityhub:GetFindings` | The active findings of Security Hub | The run has no findings from Security Hub |
+
+In each case except the first the run is
+[incomplete](#when-a-run-is-incomplete), and the command exits with 4. The same
+happens when Security Hub is not enabled in the region. Use `--no-security-hub`
+or `--no-config` to leave out a service that you do not use.
+
+IAM Access Analyzer has a collector as well, but no command and no API route yet.
+Python code can use it as `evidentia_collectors.aws.AccessAnalyzerCollector`. It
+needs `access-analyzer:ListFindings` and `access-analyzer:GetAnalyzer`. The second
+one matters because a disabled analyzer still lists its old findings: without the
+permission, the run record can only warn that the state of the analyzer is
+unknown.
 
 ### Public registry lookups
 
@@ -202,6 +271,10 @@ refreshed through the reviewed source procedure. Exit 1 means that the operation
 failed, exit 2 that the input is invalid, and exit 77 that read authorization was
 denied. Without `--output`, stdout contains full JSON only and fixed diagnostics go
 to stderr. Input must be a named regular JSON file of at most 65536 bytes.
+
+`ambiguous` means that more than one record matches and that they may belong to
+different firms, as in a SAM lookup by name. Several exclusion records under the UEI
+that you asked for belong to one firm, so that lookup is `found`.
 
 The **Collect > Public registries** screen uses the same selectors and finite
 forms. It requires fresh API read authentication before an actual request,
@@ -656,6 +729,134 @@ as the connection URI:
 evidentia collect sql --adapter sqlite --connection-uri /var/lib/app/data.db --output sqlite-findings.json
 ```
 
+## Which hosts the server may contact
+
+On the command line you type the host yourself, and the credential in your
+environment is your own. The REST API and the console are different. There the
+request names the host, and the server signs in with a credential that the caller
+never sees. So the operator of the server decides which hosts are allowed, and
+nothing in a request can add one.
+
+The hosts in the second column work without a setting. `*.` stands for one or more
+labels. For any other host the operator adds an entry like the one in the last
+column.
+
+| Integration | Allowed without an entry | An entry is needed for | Example |
+|---|---|---|---|
+| Vanta | `api.vanta.com`, `api.vanta-gov.com` | A gateway of your own | `vanta=vanta-gateway.example.com` |
+| Drata | `public-api.drata.com`, `public-api.eu.drata.com`, `public-api.apac.drata.com` | A gateway of your own | `drata=drata-gateway.example.com` |
+| BitSight | `api.bitsighttech.com` | A gateway of your own | `bitsight=bitsight-gateway.example.com` |
+| SecurityScorecard | `api.securityscorecard.io` | A gateway of your own | `securityscorecard=ssc-gateway.example.com` |
+| Google Workspace | `admin.googleapis.com` | A gateway of your own | `google-workspace=google-gateway.example.com` |
+| GitHub | `api.github.com` | GitHub Enterprise Server and GHE.com | `github=github.example.com` |
+| Okta | `*.okta.com`, `*.oktapreview.com`, `*.okta-emea.com`, `*.okta-gov.com`, `*.okta.mil` | A custom domain | `okta=login.example.com` |
+| Databricks | `*.cloud.databricks.com`, `*.gcp.databricks.com`, `*.azuredatabricks.net`, `*.databricks.azure.cn`, `*.databricks.azure.us`, `*.cloud.databricks.us`, `*.cloud.databricks.mil` | A custom workspace URL | `databricks=data.example.com` |
+| Snowflake | `*.snowflakecomputing.com`, `*.snowflakecomputing.cn` | A private link, which has a private address | `snowflake=acme.privatelink.snowflakecomputing.com` |
+| Tableau | `*.online.tableau.com` | Tableau Server | `tableau=tableau.example.com` |
+| PostgreSQL | None | Every server | `postgres=db.example.com` |
+| MySQL, MariaDB | None | Every server | `mysql=db.example.com:3307` |
+| SQL Server | None | Every server | `mssql=sql.example.com` |
+| Oracle | None | Every server | `oracle=ora.example.com:1522` |
+| OCSF feed (sends no credential) | Every public host over HTTPS | A private address | `ocsf=feeds.internal.example.com` |
+
+Set the variable where the server runs, with commas between the entries:
+
+```bash
+export EVIDENTIA_COLLECTOR_ALLOWED_HOSTS="github=github.example.com,postgres=db.example.com,mysql=db.example.com:3307"
+evidentia serve
+```
+
+- An entry adds to the hosts in the table. It takes none of them away.
+- Without a port, an entry means port 443, or the usual port of the database.
+  Another port needs an entry of its own.
+- `*.example.com` allows every name below `example.com`, but not `example.com`
+  itself. No entry allows every host.
+- The server uses HTTPS. `http://` in front of the host, as in
+  `github=http://github.internal.example.com:8080`, allows plain HTTP for that host.
+  The credential then travels in clear text. Okta, Tableau and OCSF feeds always use
+  HTTPS, so an entry with `http://` for one of them stops the server when it starts.
+- An address of Okta must have no path, as in `https://your-org.okta.com`, unless its
+  host has an entry. Any customer of Okta can put a flow of Okta Workflows behind a
+  path, and that flow would see the token.
+- An unknown integration or an entry that cannot be read stops the server when it
+  starts.
+- `"block_private_ips": false` in a request works only for a host that has an
+  entry. A host from the second column is not enough, because its name could still
+  lead to a private address.
+
+SQLite reads a file and contacts no host. Power BI is in the list of integrations
+too (`powerbi`), but the server always publishes to `api.powerbi.com`, and no
+request can change that.
+
+### What a refusal looks like
+
+The answer has status 403 and names the setting. The console shows the same text.
+
+```json
+{
+  "detail": {
+    "error": "not_allowed_by_operator",
+    "field": "base_url",
+    "setting": "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS",
+    "example": "github=github.example.com",
+    "message": "The github integration must not connect to github.example.com. The operator of this server allows a host with the environment variable EVIDENTIA_COLLECTOR_ALLOWED_HOSTS, for example EVIDENTIA_COLLECTOR_ALLOWED_HOSTS=github=github.example.com"
+  }
+}
+```
+
+An address that two programs could read differently gets a 400 with the error
+`invalid_field`: a user name or password in the URL, an IP address written as one
+number, several hosts in a PostgreSQL URI, or an option of the connection string
+that names another host. `http://` for Okta or Tableau gets the same answer.
+
+### Key files and AWS profiles
+
+Two more fields of a request choose a credential of the server, and both need the
+operator:
+
+- **Key and certificate files.** `private_key_path` of Snowflake and the options
+  `sslkey`, `sslcert`, `sslrootcert` and `sslcrl` of PostgreSQL work only for files
+  in the folder that `EVIDENTIA_COLLECTOR_KEY_DIR` names. It has to be the full path
+  of a folder that exists. A path in the request can be relative to it.
+- **AWS profiles.** `profile` works only for a name in
+  `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`, a list with commas. Without `profile`
+  in the request the server uses its own AWS credentials, as before.
+
+### Model names
+
+The routes that ask an AI model, `/api/explain` and `/api/risk/generate`, take a
+`model` in the request. It has to be a plain name, such as `gpt-4o` or
+`ollama/llama3.1:8b`. LiteLLM, which calls the providers, reads an address out of some
+names, and the key of the server would go there. For any other model the operator sets
+`EVIDENTIA_LLM_MODEL`, or `llm.model` in the `evidentia.yaml` of the server.
+
+### Redirects and links to the next page
+
+No collector or integration takes a credential to another host, port or scheme,
+whether the server answers with a redirect or with a link to the next page. A
+collection then fails, or its result is marked as incomplete. After a redirect, the
+error or the reason names the address that was refused, or says that the address has
+no single reading. This holds on the command line too. If your Tableau Server or
+gateway redirects to another name, use that name.
+Snowflake is the exception: its driver follows redirects by itself.
+
+### Moving from a version before v0.14.0
+
+Versions up to v0.13.3 sent the credential to whatever host the request named.
+[What was affected](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-host-in-a-request-v0140)
+has the list. The command line needs no change. For a server:
+
+1. Collect the hosts that your API calls and console users send. They are in the
+   fields `base_url`, `org_url`, `workspace_url`, `account`, `server_url`,
+   `connection_uri` and `url`.
+2. For each host that the table does not allow already, add an entry like the
+   example in its row.
+3. Requests that name a key file, an AWS profile or a model with an address in its
+   name need the settings above.
+4. Restart the server, and run each collection once.
+5. If people whom you would not give those credentials could use the API of an
+   affected version, replace the credentials.
+
 ## When a run is incomplete
 
 A collection can end normally and still have missed something. A permission was
@@ -750,8 +951,9 @@ whole run record.
   manifest inside the result says `is_complete: true` even then, because the whole
   file was read. The reason is on stderr and in the diagnostics.
 - `convert` does not carry the record over to a new file. Keep the one that belongs
-  to the findings you converted. After a conversion in place the record stays,
-  because it still describes the same run.
+  to the findings you converted. If that record says that something is missing, the
+  command repeats the reason on stderr and still exits with 0. After a conversion in
+  place the record stays, because it still describes the same run.
 - If `--output` is a pipe or a device, there is no place for a second file. The
   command says so on stderr.
 
@@ -795,11 +997,28 @@ for the export side.
 
 ## Running collectors in the web console
 
-Everything above also works from the browser. Start the server with
+Every subcommand also has a place in the browser. Start the server with
 `evidentia serve` and open the **Collect** screen from the sidebar (under
-**Connect**, route `/collect`). Its nine tabs are **Collectors**, **Entra/M365**, **Storage retention**, **Enterprise retention**,
-**OCSF ingest**, **Nessus scan**, **Greenbone report**, **Convert** and **Status**.
-The Entra/M365 and Storage retention tabs retain the full result alongside the finding cards.
+**Connect**, route `/collect`). These are its tabs:
+
+| Tab | What it runs |
+|---|---|
+| **Collectors** | `aws`, `github`, `okta`, `google-workspace`, `sql` for PostgreSQL, `databricks`, `snowflake`, `vanta`, `drata`, `bitsight` and `securityscorecard`. The other SQL databases have an API route but no form |
+| **Entra/M365** | `entra-m365` |
+| **Storage retention** | `retention` |
+| **Enterprise retention** | `enterprise-retention` |
+| **Public registries** | `registry` |
+| **Incident clock** | `incident-clock` |
+| **Release cadence** | `release-cadence` |
+| **SCAP** | `scap` |
+| **OCSF ingest** | `ocsf` |
+| **Nessus scan** | `nessus` |
+| **Greenbone report** | `greenbone` |
+| **Convert** | `convert` |
+| **Status** | Nothing. It shows which collectors are installed and which credentials the server has |
+
+The tabs from Entra/M365 to SCAP return one result with its scope and its limits,
+and offer the complete result as a download.
 
 ![The Collect screen](../images/screen-collect.png)
 
@@ -809,9 +1028,9 @@ Collectors make credentialed, network-egressing calls, so the console refuses to
 run them on an **unauthenticated** deployment. The page reads the backend's
 `auth_configured` flag and, when it is false, shows a red **"Collectors disabled"**
 banner and disables every credentialed **Run** button. To enable them, point
-`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and open
-the console through a proxy that adds the token, because the console sends none
-itself ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
+`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and enter
+the token when the console asks for it. For several people, a proxy signs them in and
+adds the token instead ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
 
 The guard sits in the browser. On the server, a program on the same machine can
 start most collectors without a token; `evidentia serve --loopback-role deny`
@@ -838,9 +1057,15 @@ auth-gated like the credentialed collectors.
 3. **Confirm, then run.** Because a run hits a live external API, the button is a
    two-step: clicking **Run collector** reveals a red **Confirm — run collector**
    button (and a **Cancel**). Confirming issues the run; the page shows
-   **Running…** and then a finding count with per-finding cards (severity,
-   source system, title, description, resource id). Errors — including the
-   provider's own message — are surfaced inline as escaped text.
+   **Running…** and then the result. Errors, including the
+   provider's own message, are surfaced inline as escaped text.
+4. **Read what the run covered.** Above the findings, the page says whether the run
+   is complete. **Incomplete run** comes with the reasons, for example a limit that
+   the source had more data for. If the form has a field for that limit, a button
+   leads to it: raise the limit and run again. An incomplete run with no findings
+   says nothing about what it did not read. Warnings, which do not make a run
+   incomplete, are listed apart. Below come the finding count and one card for each
+   finding (severity, source system, title, description, resource id).
 
 ### OCSF ingest tab
 
@@ -848,8 +1073,9 @@ Choose **Inline content** (paste OCSF JSON — a single finding object or an arr
 parsed locally, no network) or **URL** (fetch from an `https://` endpoint). URL
 mode shows a **Block private IPs (SSRF guard)** checkbox that is **checked by
 default**; unchecking it pops a warning that the URL may resolve to a private /
-loopback / link-local / metadata address — only opt out for a trusted internal
-endpoint. Click **Ingest OCSF** to run.
+loopback / link-local / metadata address, so only opt out for a trusted internal
+endpoint. The server accepts the opt-out only for a host that its operator listed.
+Click **Ingest OCSF** to run.
 
 ### Convert tab
 
@@ -865,10 +1091,12 @@ on the server — as booleans plus the env-var name a token was sourced from. It
 never returns a token value. Use it to confirm a provider is ready before you try
 to run it.
 
-Under the hood the console calls `POST /api/collectors/<provider>/collect` (and
-`/api/collectors/ocsf/collect`, `/api/collectors/convert`,
-`GET /api/collectors/status`) — the same engine the CLI drives, so the two paths
-produce identical findings.
+Under the hood the console calls the REST API. Most tabs use
+`POST /api/collectors/<provider>/collect`. The others are
+`/api/collectors/sql/<database>/collect`, `/api/collectors/registry`,
+`/api/collectors/incident-clock`, `/api/collect/release-cadence`,
+`/api/collectors/convert` and `GET /api/collectors/status`. The CLI drives the same
+engine, so the two paths produce identical findings.
 
 ## What's next
 
@@ -883,20 +1111,24 @@ produce identical findings.
 ## Got stuck?
 
 - **Console Run buttons are greyed out / "Collectors disabled" banner**: the
-  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
-  `evidentia serve`, and front the console with a reverse proxy that injects the
-  bearer header (the console sends none itself; see the serve guide). Local-only Convert and OCSF *inline* ingest stay enabled
-  regardless.
+  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE`, restart
+  `evidentia serve` and [sign in](serve-the-web-ui.md#sign-in). Local-only Convert
+  and OCSF *inline* ingest stay enabled regardless.
 - **`... collector not installed. Run pip install ...`** — install the provider
   extra named in the message (e.g. `evidentia-collectors[aws]`,
   `evidentia-core[ocsf]`).
 - **"Env var '…' is not set or is empty"** — the server has no credential for that
   provider. Export the named env var (CLI) or set it in the server environment
   (console) and re-run; confirm with the **Status** tab.
-- **An OCSF URL is refused / SSRF error** — the host resolved to a private /
+- **An OCSF URL is refused / SSRF error**: the host resolved to a private /
   loopback / link-local / metadata address and the default guard blocked it. Use a
-  public URL, or pass `--allow-private-ips` (CLI) / uncheck **Block private IPs**
-  (console) *only* for a trusted internal endpoint.
+  public URL, or pass `--allow-private-ips` (CLI) *only* for a trusted internal
+  endpoint. In the console, uncheck **Block private IPs**; the operator has to list
+  the host first, as below.
+- **"The ... integration must not connect to ..."**: the operator of the server has
+  not allowed that host. Add it to `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` and restart
+  the server. The message shows the entry. See
+  [Which hosts the server may contact](#which-hosts-the-server-may-contact).
 - **A finding shows `compliance_status: unknown`**: inspect its source limitations and diagnostics.
   Some collectors use this for an indeterminate sub-check. Storage retention observations always
   retain unknown compliance status because configuration alone does not assess object enforcement.

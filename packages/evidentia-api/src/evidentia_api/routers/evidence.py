@@ -19,13 +19,14 @@ Endpoints:
     lineage id → 404.
   - ``GET /evidence/{lineage_id}/history`` — walk a lineage chain,
     returning every persisted version sorted by version ascending
-    (the store already sorts). Invalid lineage id → 404.
+    (the store already sorts), and how many could not be read.
+    Invalid lineage id → 404.
   - ``GET /evidence/{lineage_id}/versions/{version}`` — render one
     specific version; 404 when the version is absent OR the lineage
     id is malformed.
 
-RBAC posture: mirrors the CLI's ``@require_role_cli`` gates on these
-exact verbs (``save`` = ``write``; ``history`` / ``show`` = ``read``).
+RBAC posture: the same roles as the CLI commands (``save`` = ``write``;
+``history`` / ``show`` = ``read``).
 Without a policy file (``EVIDENTIA_RBAC_POLICY_FILE``) an authenticated
 caller passes both, and a local caller passes what its loopback role allows.
 
@@ -41,14 +42,17 @@ from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.evidence_store import (
     EvidenceWORMViolation,
     InvalidEvidenceIdError,
-    list_lineage,
     load_evidence_version,
+    read_lineage,
     save_evidence,
 )
 from evidentia_core.models.evidence import EvidenceArtifact
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Response
+from pydantic import TypeAdapter
 
+from evidentia_api._turns import evidence_turn
 from evidentia_api.errors import (
+    EVIDENCE_STORE_MODE_503,
     RBAC_DENIED_403,
     api_error,
     error_responses,
@@ -57,6 +61,7 @@ from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
 _log = get_logger("evidentia.api.evidence")
+_HISTORY = TypeAdapter(dict[str, Any])
 
 
 # ── save ───────────────────────────────────────────────────────────
@@ -75,10 +80,12 @@ _log = get_logger("evidentia.api.evidence")
                 "(``error: worm_violation``); ``detail`` carries the "
                 "canonical ``next_version`` recovery hint."
             ),
+            503: EVIDENCE_STORE_MODE_503,
         }
     ),
 )
-async def save_evidence_artifact(
+# Not async: FastAPI then runs it in a thread, and other requests need not wait for the WORM mirror.
+def save_evidence_artifact(
     payload: EvidenceArtifact,
 ) -> dict[str, Any]:
     """Persist an evidence artifact (new lineage or new version).
@@ -151,6 +158,7 @@ async def save_evidence_artifact(
 
 @router.get(
     "/evidence/{lineage_id}/history",
+    response_model=dict[str, Any],
     dependencies=[require_role("read")],
     responses=error_responses(
         {
@@ -159,15 +167,21 @@ async def save_evidence_artifact(
         }
     ),
 )
-async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
+# Not async either: a long chain takes seconds to read.
+@evidence_turn
+def get_evidence_history(lineage_id: str) -> Response:
     """Walk a lineage chain — every persisted version, sorted ascending.
 
     A well-formed but unknown lineage id returns an empty envelope
     (``total=0``). A malformed lineage id → 404 (shape-violation
     normalized per the poam/TPRM precedent).
+
+    ``unreadable_records`` is the number of versions that could not be
+    read and are left out. If it is not 0, the last version in the answer
+    may not be the current one.
     """
     try:
-        artifacts = list_lineage(lineage_id)
+        lineage = read_lineage(lineage_id)
     except InvalidEvidenceIdError as exc:
         raise api_error(
             404,
@@ -177,6 +191,7 @@ async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
             resource_id=lineage_id,
         ) from exc
 
+    artifacts = lineage.versions
     _log.info(
         action=EventAction.EVIDENCE_LINEAGE_QUERIED,
         outcome=EventOutcome.SUCCESS,
@@ -186,10 +201,13 @@ async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
             "version_count": len(artifacts),
         },
     )
-    return {
+    # FastAPI would write out a returned dict on the event loop.
+    history = {
         "total": len(artifacts),
         "items": [a.model_dump(mode="json") for a in artifacts],
+        "unreadable_records": len(lineage.unreadable),
     }
+    return Response(_HISTORY.dump_json(history), media_type="application/json")
 
 
 # ── show ───────────────────────────────────────────────────────────
@@ -206,7 +224,8 @@ async def get_evidence_history(lineage_id: str) -> dict[str, Any]:
         }
     ),
 )
-async def get_evidence_version(
+# Not async, so that nobody else has to wait for a slow disk.
+def get_evidence_version(
     lineage_id: str,
     version: int = Path(ge=1, description="Sequence number within the chain (>=1)."),
 ) -> EvidenceArtifact:

@@ -336,7 +336,8 @@ def test_a_gate_refuses_a_caller_that_no_middleware_vouched_for(policy: object) 
             app.add_middleware(AuthProviderMiddleware)
 
         @app.get("/api/gated", dependencies=[require_role("read")])
-        def gated() -> None: ...
+        def gated() -> None:
+            return None
 
         return app
 
@@ -349,7 +350,8 @@ def test_an_identity_from_other_middleware_counts_as_authenticated() -> None:
     app = _behind_a_login(FastAPI(), "alice@example.com")
 
     @app.get("/gated", dependencies=[require_role("admin")])
-    def gated() -> None: ...
+    def gated() -> None:
+        return None
 
     assert TestClient(app).get("/gated").status_code == 200
     app.state.rbac_policy = RBACPolicy(identities={"alice@example.com": Role.READER}, default_role=Role.ADMIN)

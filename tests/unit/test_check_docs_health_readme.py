@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -164,6 +165,68 @@ class TestCheckReadmeRecentReleasesCurrentRealReadme:
             ("readme_recent_releases_current", cdh.Severity.FAIL)
         ]
         assert "python scripts/gen_readme_releases.py" in result.findings[0].message
+
+
+class TestCheckReadmeRecentReleasesCurrentWithoutItsSources:
+    """A check that cannot do its work has failed: a warning would let the strict run pass."""
+
+    @pytest.fixture
+    def tree(self, cdh: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A copy of the files that the check reads, which a test can take away or damage."""
+        for name in (
+            "CHANGELOG.md",
+            "README.md",
+            "packages/evidentia-core/pyproject.toml",
+            "scripts/gen_readme_releases.py",
+            "scripts/release_version.py",
+        ):
+            copy = tmp_path / name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO_ROOT / name, copy)
+        monkeypatch.setattr(cdh, "__file__", str(tmp_path / "scripts" / "check_docs_health.py"))
+        monkeypatch.setattr(sys, "path", [*sys.path])  # the generator adds its folder
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    def test_the_copy_passes(self, cdh: Any, tree: Path) -> None:
+        result = cdh.CheckResult()
+        cdh.check_readme_recent_releases_current(result)
+        assert result.findings == []
+
+    @pytest.mark.parametrize(
+        ("name", "content", "message"),
+        [
+            ("scripts/gen_readme_releases.py", None, "gen_readme_releases.py not found"),
+            ("scripts/gen_readme_releases.py", b"import no_such_module\n", "no_such_module"),
+            ("scripts/gen_readme_releases.py", b"def broken(:\n", "could not import gen_readme_releases.py"),
+            ("CHANGELOG.md", None, "CHANGELOG.md"),
+            ("CHANGELOG.md", b"\xff\xfe", "could not evaluate the release list"),
+            ("packages/evidentia-core/pyproject.toml", None, "pyproject.toml missing"),
+            ("packages/evidentia-core/pyproject.toml", b"[project]\n", "could not evaluate the release list"),
+        ],
+        ids=[
+            "no-generator",
+            "generator-without-its-import",
+            "broken-generator",
+            "no-changelog",
+            "unreadable-changelog",
+            "no-pyproject",
+            "no-version",
+        ],
+    )
+    def test_a_source_that_cannot_be_used_fails(
+        self, cdh: Any, tree: Path, name: str, content: bytes | None, message: str
+    ) -> None:
+        if content is None:
+            (tree / name).unlink()
+        else:
+            (tree / name).write_bytes(content)
+        result = cdh.CheckResult()
+        cdh.check_readme_recent_releases_current(result)
+        assert [(f.check, f.severity) for f in result.findings] == [
+            ("readme_recent_releases_current", cdh.Severity.FAIL)
+        ]
+        assert message in result.findings[0].message
 
 
 class TestPublicVendorHostPolicy:

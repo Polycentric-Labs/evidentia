@@ -40,6 +40,20 @@ LLM_TRANSIENT_EXCEPTIONS: tuple[type[BaseException], ...] = (
     _litellm_exc.BadGatewayError,
 )
 
+NETWORK_ATTEMPTS = 3
+"""How often both generators ask the provider before a transient failure is final.
+
+instructor does not repeat a call that failed, only one with an answer that does not fit the model. Its own
+count, ``max_retries``, starts again with every one of these attempts.
+"""
+
+
+def attempts_before(error: BaseException) -> int | None:
+    """Return how often the model was asked before ``error``, or None if nobody counted."""
+    if isinstance(error, LLM_TRANSIENT_EXCEPTIONS):
+        return NETWORK_ATTEMPTS
+    return getattr(error, "n_attempts", None)  # instructor counts the answers that did not fit
+
 
 class EvidentiaAIError(Exception):
     """Base exception for any evidentia-ai generation failure.
@@ -109,6 +123,7 @@ class ExplainGenerationFailed(ExplainError):
 
 __all__ = [
     "LLM_TRANSIENT_EXCEPTIONS",
+    "NETWORK_ATTEMPTS",
     "EvidentiaAIError",
     "ExplainError",
     "ExplainGenerationFailed",
@@ -116,4 +131,5 @@ __all__ = [
     "LLMValidationError",
     "RiskGenerationFailed",
     "RiskStatementError",
+    "attempts_before",
 ]

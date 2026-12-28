@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate ``.local/pre-release-review/osps-conformance.yaml`` schema.
+"""Validate the schema of a machine-readable copy of ``docs/OSPS-CONFORMANCE.md``.
 
 Schema (v1):
 
@@ -15,11 +15,10 @@ Schema (v1):
     not gate on rationale presence).
   - ``evidence`` (optional for non-PASS) — list of ``{type, url}`` pairs.
 
-Companion to :doc:`/OSPS-CONFORMANCE.md`. The CI gate at
-``.github/workflows/verify-osps-conformance.yml`` calls this script on
-every push to ``main``; the YAML companion is gitignored so the script
-emits a soft warning (non-error) when the file is absent on fresh
-clones.
+The page is the source, and its YAML copy is not part of the repository.
+``.github/workflows/verify-osps-conformance.yml`` runs this script when it
+finds a copy; a fresh checkout has none, and the workflow then prints a
+warning and goes on.
 
 Usage::
 
@@ -31,8 +30,7 @@ Exit codes:
 - ``1`` — schema violation(s); error(s) printed to stderr.
 - ``2`` — argv / file-not-found / yaml-parse error.
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this
-script is read-only — it never edits, pushes, tags, or publishes.
+This script is read-only: it never edits, pushes, tags, or publishes.
 """
 
 from __future__ import annotations

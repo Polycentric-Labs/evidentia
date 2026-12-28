@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from unittest.mock import Mock
 
 import pytest
 from evidentia_core.gap_analyzer.reporter import export_report
-from evidentia_core.gap_store import list_reports
+from evidentia_core.gap_store import list_reports, save_report
 from evidentia_core.models.gap import GapAnalysisReport
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -51,6 +52,35 @@ class TestGapAnalyze:
         detail = r.json()["detail"]
         assert detail["error"] == "invalid_body"
         assert "inventory_path or inventory_content" in detail["message"]
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "!!timestamp soon",
+            "!!bool maybe",
+            '!!int ""',
+            "!!float many",
+            "2026-02-30",
+            "!!bool {=: maybe}",
+            "!!timestamp {=: 2026-01-01}",
+        ],
+    )
+    def test_a_value_that_does_not_fit_its_yaml_type_is_a_wrong_request(
+        self, api_client: TestClient, value: str
+    ) -> None:
+        inventory = f"organization: Example\ncontrols:\n  - id: {value}\n"
+        r = api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": inventory})
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_body" and r.json()["detail"]["field"] == "inventory_content"
+
+    @pytest.mark.parametrize("bug", [KeyError, TypeError, AttributeError])
+    def test_a_bug_in_the_loader_is_no_wrong_request(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, bug: type[Exception]
+    ) -> None:
+        # The loader raises a ValueError for everything that is wrong with a file.
+        monkeypatch.setattr("evidentia_api.routers.gaps.load_inventory", Mock(side_effect=bug("a bug")))
+        with pytest.raises(bug, match="a bug"):
+            api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": "controls: []"})
 
     def test_runs_with_inline_content(self, api_client: TestClient, meridian_inventory: str) -> None:
         r = api_client.post(
@@ -204,6 +234,38 @@ class TestGapReports:
         path.write_text(json.dumps(report), encoding="utf-8")
         (row,) = api_client.get("/api/gap/reports").json()["reports"]
         assert (row["organization"], row["system_name"]) == (report["organization"], None)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to open a file that is being replaced")
+    def test_a_report_that_is_being_replaced_has_a_row(
+        self, api_client: TestClient, synthetic_vex_report: GapAnalysisReport, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = save_report(synthetic_vex_report)
+        original = Path.read_text
+        refused: list[Path] = []
+
+        def refuse_once(self: Path, *args: Any, **kwargs: Any) -> str:
+            if self == path and not refused:
+                refused.append(self)
+                raise PermissionError(13, "Permission denied", str(self))
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", refuse_once)
+
+        body = api_client.get("/api/gap/reports").json()
+
+        assert ([row["key"] for row in body["reports"]], refused) == ([path.stem], [path])
+
+    def test_a_report_that_is_deleted_meanwhile_is_not_missing(
+        self, api_client: TestClient, synthetic_vex_report: GapAnalysisReport, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from evidentia_api.routers import gaps as routes
+
+        path = save_report(synthetic_vex_report)
+        monkeypatch.setattr(routes, "list_reports", lambda: [path.with_name("a" * 16 + ".json"), path])
+
+        body = api_client.get("/api/gap/reports").json()
+
+        assert (body["total"], body["unreadable_records"]) == (1, 0)
 
 
 class TestGapExport:

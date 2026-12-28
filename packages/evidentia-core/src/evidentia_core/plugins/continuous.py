@@ -1,8 +1,8 @@
 """Continuous evidence-source plugin contract (v0.9.3 P1.4).
 
 Protocol for plugins that poll external systems (cloud APIs, SIEM
-feeds, ticketing status, security scanners) and feed the results
-into the CONMON daemon's audit-event stream.
+feeds, ticketing status, security scanners) for evidence that
+supports a CONMON cadence.
 
 Design constraints:
 
@@ -15,15 +15,12 @@ Design constraints:
 - **Health probe**: ``health_check()`` returns a quick "is the
   source reachable + credentialed?" signal so operators can verify
   config before scheduling polls.
-- **Failure-tolerant**: per-source failures must raise; the
-  CONMON daemon's wrapper (TBD v0.9.4) catches + logs and keeps
-  the rest of the schedule running.
+- **Failure-tolerant**: per-source failures must raise, so that the
+  caller can log them and keep the rest of the schedule running.
 
-Future v0.9.4 wires this Protocol into ``evidentia conmon watch
---continuous --plugin <name>``. v0.9.3 P1.4 ships only the
-Protocol + reference impl; production wrappers around the v0.7.x
-SaaS/cloud collectors are deferred to v0.9.4 once the daemon
-integration shape is locked.
+No command loads these plugins. ``evidentia conmon watch`` polls the
+dates in its state file and nothing else, so call ``poll()`` from
+your own scheduler.
 
 Reference implementation:
 
@@ -103,20 +100,18 @@ class ContinuousEvidenceSource(Protocol):
         operators rely on poll cadence for liveness signals.
 
         Raises:
-            Exception: Any transport/auth/parse error. The v0.9.4
-                daemon catches + logs + continues; the
-                implementation should NOT retry internally (the
-                daemon's poll interval IS the retry).
+            Exception: Any transport/auth/parse error. The caller
+                catches + logs + continues; the implementation
+                should NOT retry internally (the caller's poll
+                interval IS the retry).
         """
 
     def health_check(self) -> bool:
         """Quick reachability + credential check.
 
         Returns True if the source is reachable + credentials are
-        valid + the configured cadence_slug exists. Used by
-        operator config validation (``evidentia conmon watch
-        --continuous --plugin <name> --validate`` v0.9.4) to fail
-        fast before scheduling a broken plugin.
+        valid + the configured cadence_slug exists. Call it before
+        you schedule the plugin, so that a broken one fails fast.
 
         Implementations should keep this fast (under 5s); a slow
         health check defeats its purpose. Concretely: hit a cheap
@@ -134,8 +129,7 @@ class NoopContinuousSource:
     Returns an empty list on every poll; always reports healthy.
     Useful as:
 
-    - A test fixture so the v0.9.4 daemon-integration tests can
-      exercise the wiring without external dependencies.
+    - A test fixture that needs no external system.
     - A template for plugin authors: copy this class, replace the
       poll/health-check bodies with your actual implementation.
     """

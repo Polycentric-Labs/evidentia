@@ -41,11 +41,13 @@ complete than the embedded run records show fails, too: see
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.oscal.completeness import (
     CompletenessCheck,
     check_completeness,
@@ -53,6 +55,8 @@ from evidentia_core.oscal.completeness import (
     writable_text,
 )
 from evidentia_core.oscal.digest import digest_bytes, parse_digest, repeated_name
+
+_audit = get_logger("evidentia.oscal.verify")
 
 CheckKind = Literal["digest", "gpg", "sigstore", "dsse"]
 VerifyStatus = Literal["verified", "failed", "not_verified"]
@@ -380,7 +384,9 @@ def _read_document(report: VerifyReport) -> dict[str, Any] | None:
         return dict(pairs)
 
     try:
-        document = json.loads(report.ar_path.read_text(encoding="utf-8"), object_pairs_hook=build)
+        raw = report.ar_path.read_bytes()
+        note(document_sha256=hashlib.sha256(raw).hexdigest())
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=build)
     except json.JSONDecodeError as e:
         report.errors.append(f"Malformed JSON: {e}")
         return None
@@ -405,6 +411,39 @@ def _read_document(report: VerifyReport) -> dict[str, Any] | None:
             return None
     report.errors.append("Not an OSCAL document: no OSCAL model, such as assessment-results, at the top level")
     return None
+
+
+def _record_digests(report: VerifyReport) -> None:
+    """Write one audit event for all digests of the document."""
+    wrong = [check.resource_uuid for check in report.digest_checks if not check.valid]
+    if not report.digest_checks:
+        return
+    (_audit.warning if wrong else _audit.info)(
+        action=EventAction.VERIFY_DIGEST_FAILED if wrong else EventAction.VERIFY_DIGEST_PASSED,
+        outcome=EventOutcome.FAILURE if wrong else EventOutcome.SUCCESS,
+        message=f"{len(report.digest_checks) - len(wrong)} of {len(report.digest_checks)} digests fit their evidence",
+        evidentia={
+            "digests_checked": len(report.digest_checks),
+            "digests_failed": len(wrong),
+            # The document supplies these names, so neither their length nor their number is certain.
+            "failed_resources": [str(uuid)[:36] for uuid in wrong[:20]],
+        },
+    )
+
+
+def _note_verdict(report: VerifyReport) -> None:
+    """Tell the audit record of the command or the request what came out."""
+    results = {"verified": Result.DONE, "failed": Result.GATE_FAILED}
+    note(
+        result=results.get(report.status, Result.FAILED if report.errors else Result.NOT_VERIFIED),
+        digests_checked=len(report.digest_checks),
+        digests_failed=sum(not check.valid for check in report.digest_checks),
+        gpg_valid=report.signature_valid,
+        sigstore_valid=report.sigstore_signature_valid,
+        dsse_valid=report.dsse_signature_valid,
+        skipped_checks=sorted({skipped.check for skipped in report.skipped_checks}) or None,
+        errors=len(report.errors),
+    )
 
 
 def verify_ar_file(
@@ -471,14 +510,44 @@ def verify_ar_file(
     need a specific GPG signer asserted should check the returned fingerprint,
     or use the Sigstore path with identity pinning.
     """
-    ar_path = Path(ar_path)
-    report = VerifyReport(ar_path=ar_path)
+    report = VerifyReport(ar_path=Path(ar_path))
+    _audit.info(action=EventAction.VERIFY_STARTED, message="Verifying an OSCAL document")
+    _check_document(
+        report,
+        require_signature=require_signature,
+        signature_path=signature_path,
+        gnupghome=gnupghome,
+        check_sigstore=check_sigstore,
+        sigstore_bundle_path=sigstore_bundle_path,
+        expected_sigstore_identity=expected_sigstore_identity,
+        expected_sigstore_issuer=expected_sigstore_issuer,
+        verify_key_path=verify_key_path,
+        dsse_bundle_path=dsse_bundle_path,
+    )
+    _note_verdict(report)
+    return report
 
+
+def _check_document(
+    report: VerifyReport,
+    *,
+    require_signature: bool,
+    signature_path: str | Path | None,
+    gnupghome: str | Path | None,
+    check_sigstore: bool,
+    sigstore_bundle_path: str | Path | None,
+    expected_sigstore_identity: str | None,
+    expected_sigstore_issuer: str | None,
+    verify_key_path: str | Path | None,
+    dsse_bundle_path: str | Path | None,
+) -> None:
+    ar_path = report.ar_path
     ar_doc = _read_document(report)
     if ar_doc is None:
-        return report
+        return
 
     report.digest_checks = verify_digests(ar_doc)
+    _record_digests(report)
     report.skipped_checks = _skipped_digests(ar_doc)
 
     # Content that does not fit its digest could show anything.
@@ -516,7 +585,7 @@ def verify_ar_file(
         report.signature_valid = False
         report.sigstore_signature_valid = False
         report.dsse_signature_valid = False
-        return report
+        return
 
     # Every signature that is present gets its own verdict: trouble with one
     # must not hide what another has to say.
@@ -531,8 +600,6 @@ def verify_ar_file(
     if require_signature and True not in confirmed and not report.errors:
         report.errors.append("Signature required but the only signature found was not checked")
         report.required_signature_missing = True
-
-    return report
 
 
 def _could_not_run(report: VerifyReport, check: CheckKind, error: str) -> None:

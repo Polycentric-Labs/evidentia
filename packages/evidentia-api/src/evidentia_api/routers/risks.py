@@ -26,6 +26,7 @@ from collections.abc import AsyncIterator
 from importlib import import_module
 from pathlib import Path
 
+from evidentia_core.audit import Result, note
 from evidentia_core.gap_store import (
     InvalidReportKeyError,
     load_report_by_key,
@@ -48,9 +49,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
+from evidentia_api._egress import MODEL_403, model_name
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import RiskGenerateRequest
+from evidentia_api.server_log import log_failed_generation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -116,7 +120,8 @@ def _pick_gaps(
 async def _stream_risk_generation(
     report: GapAnalysisReport,
     selected_gaps: list[ControlGap],
-    model: str | None,
+    model: str,
+    temperature: float | None,
     context_path: Path | None,
 ) -> AsyncIterator[str]:
     """Produce SSE-compatible JSON strings for each generation phase."""
@@ -130,17 +135,20 @@ async def _stream_risk_generation(
             RiskStatementGenerator,
         )
     except ImportError as e:  # pragma: no cover — evidentia-ai is required
+        note(result=Result.FAILED, error=type(e).__name__)
         yield json.dumps({"phase": "error", "detail": f"evidentia-ai not available: {e}"})
         return
 
     total = len(selected_gaps)
+    note(result=Result.CANCELLED, total=total)  # the caller can leave before the end
     yield json.dumps({"phase": "start", "total": total})
 
     if total == 0:
+        note(result=Result.DONE, succeeded=0, failed=0)
         yield json.dumps({"phase": "done", "generated": 0, "failed": 0})
         return
 
-    generator = RiskStatementGenerator(model=model) if model else RiskStatementGenerator()
+    generator = RiskStatementGenerator(model=model, temperature=temperature)
 
     # Load context. RiskStatementGenerator requires a typed SystemContext;
     # there's no raw-dict overload. If no path given or the file can't be
@@ -149,6 +157,7 @@ async def _stream_risk_generation(
     from evidentia_ai.risk_statements.templates import SystemContext
 
     if context_path is None or not context_path.is_file():
+        note(result=Result.FAILED)
         yield json.dumps(
             {
                 "phase": "error",
@@ -166,6 +175,7 @@ async def _stream_risk_generation(
         # the client, and a pydantic error carries an excerpt of the file's
         # values. Log the detail server-side and send a fixed message.
         _warn_malformed_context(context_path, e)
+        note(result=Result.FAILED, error=type(e).__name__)
         problem = "could not be parsed as a SystemContext; see the server log for the parser message."
         if newer_format_refusal(e) is not None:
             problem = "has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
@@ -185,7 +195,7 @@ async def _stream_risk_generation(
             risk = await generator.generate_async(gap, system_context)
             return index, gap, risk, None
         except Exception as e:
-            logger.exception("Risk generation failed for gap %s", gap.id)
+            log_failed_generation(logger, f"Risk generation failed for gap {gap.id}", e)
             # Provider error text stays in the log (v0.13.0 review, CWE-209).
             return (
                 index,
@@ -241,6 +251,8 @@ async def _stream_risk_generation(
                 }
             )
 
+    result = Result.DONE if not failed else Result.INCOMPLETE if generated else Result.FAILED
+    note(result=result, succeeded=generated, failed=failed)
     yield json.dumps({"phase": "done", "generated": generated, "failed": failed})
 
 
@@ -249,13 +261,14 @@ async def _stream_risk_generation(
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: "Write permission denied (``error: rbac_denied``).",
+            403: MODEL_403,
             400: (
                 "Malformed ``report_key`` (``error: invalid_id``) or a "
                 "``context_path`` outside the server's working directory "
                 "(``error: invalid_body``); raised before the SSE stream starts."
             ),
             404: ("No such stored report (``error: not_found``); raised before the SSE stream starts."),
+            500: f"{UNREADABLE_CONFIG_500} Raised before the SSE stream starts.",
         }
     ),
 )
@@ -263,11 +276,13 @@ async def _stream_risk_generation(
 def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
     """Generate risk statements for selected gaps, streaming progress via SSE.
 
-    The 400 / 404 documented above are raised by the ``context_path``
-    containment check and the ``_load_report`` lookup BEFORE the stream
-    starts; mid-stream failures ride inside the event stream as
-    ``phase: error`` messages instead.
+    The 400 / 403 / 404 / 500 documented above are raised by the checks of
+    ``model`` and ``context_path``, the ``_load_report`` lookup and the
+    reading of the configuration file BEFORE the stream starts; mid-stream
+    failures ride inside the event stream as ``phase: error`` messages
+    instead.
     """
+    chosen = model_name(payload.model)
     # v0.13.0 review H2 (CWE-22): context_path is a server filesystem path
     # taken from the body. Confine it to the working directory, as
     # ``inventory_path`` already is on ``POST /api/gap/analyze``; a path
@@ -286,12 +301,14 @@ def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
             ) from exc
     report = _load_report(payload.report_key)
     selected = _pick_gaps(report, payload.gap_ids, payload.top_n)
+    model, temperature = server_llm_settings(chosen)
 
     async def _event_stream() -> AsyncIterator[dict[str, str]]:
         async for chunk in _stream_risk_generation(
             report=report,
             selected_gaps=selected,
-            model=payload.model,
+            model=model,
+            temperature=temperature,
             context_path=context_path,
         ):
             yield {"data": chunk}

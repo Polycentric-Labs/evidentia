@@ -28,6 +28,7 @@ Public surface:
   - :class:`WorkflowStepEvent` — one timestamped state-transition
   - :class:`WorkflowStep` — a step definition + history
   - :class:`Workflow` — a workflow definition + step list
+  - :func:`start_workflow`: turn a definition into a running workflow
   - :func:`advance_workflow_step` — transition a step's status
   - :func:`current_step_index` — find the active step in a workflow
   - :func:`evaluate_workflow` — overall workflow status from steps
@@ -41,6 +42,8 @@ from enum import Enum
 
 from pydantic import Field
 
+from evidentia_core.governance._markdown import plain_text
+from evidentia_core.governance.attribution import ACTOR_NAME_SCHEMA, Attribution
 from evidentia_core.models.common import (
     EvidentiaModel,
     current_version,
@@ -88,6 +91,10 @@ class WorkflowStepEvent(EvidentiaModel):
     note: str | None = Field(
         default=None,
         description="Optional rationale / approval note.",
+    )
+    attribution: Attribution | None = Field(
+        default=None,
+        description="How Evidentia knows the actor. None in a record from before v0.14.0.",
     )
 
 
@@ -137,11 +144,9 @@ class WorkflowStep(EvidentiaModel):
 class Workflow(EvidentiaModel):
     """A governance workflow definition + execution state.
 
-    Stepwise execution: callers transition steps in order via
-    :func:`advance_workflow_step`. The first step is auto-promoted
-    from PENDING → IN_PROGRESS when the workflow is created (if
-    operators want a strictly draft-then-start flow, they can
-    explicitly mark the workflow DRAFT until the first transition).
+    :func:`start_workflow` turns a definition into a running workflow.
+    From then on callers transition the steps in order via
+    :func:`advance_workflow_step`.
     """
 
     id: str = Field(default_factory=new_id)
@@ -169,7 +174,14 @@ class Workflow(EvidentiaModel):
         default=WorkflowStatus.DRAFT,
         description="Overall workflow status (derived from step states).",
     )
-    initiator: str = Field(description="Identity (typically email) that initiated the workflow.")
+    initiator: str = Field(
+        description="Identity (typically email) that initiated the workflow.",
+        json_schema_extra=ACTOR_NAME_SCHEMA,
+    )
+    attribution: Attribution | None = Field(
+        default=None,
+        description="How Evidentia knows the initiator. None in a record from before v0.14.0.",
+    )
 
     # Auto-populated metadata
     created_at: datetime = Field(default_factory=utc_now)
@@ -220,6 +232,35 @@ def evaluate_workflow(workflow: Workflow) -> WorkflowStatus:
     return WorkflowStatus.IN_PROGRESS
 
 
+def start_workflow(definition: Workflow, *, initiator: str, attribution: Attribution) -> Workflow:
+    """Return a new workflow at its first step, with the texts of ``definition``.
+
+    Whatever ``definition`` says about status, history and time is left out.
+    Whoever writes a definition could otherwise start with approved steps.
+    """
+    steps = [
+        step.model_copy(
+            update={
+                "status": (WorkflowStepStatus.PENDING if index else WorkflowStepStatus.IN_PROGRESS).value,
+                "history": [],
+            }
+        )
+        for index, step in enumerate(definition.steps)
+    ]
+    now = utc_now()
+    workflow = definition.model_copy(
+        update={
+            "steps": steps,
+            "initiator": initiator,
+            "attribution": attribution,
+            "created_at": now,
+            "updated_at": now,
+            "evidentia_version": current_version(),
+        }
+    )
+    return workflow.model_copy(update={"status": evaluate_workflow(workflow).value})
+
+
 class WorkflowAdvanceError(ValueError):
     """Raised when an attempted step transition violates workflow rules."""
 
@@ -231,6 +272,7 @@ def advance_workflow_step(
     new_status: WorkflowStepStatus,
     actor: str,
     note: str | None = None,
+    attribution: Attribution | None = None,
 ) -> Workflow:
     """Transition a step to a new status + return an updated workflow.
 
@@ -244,6 +286,9 @@ def advance_workflow_step(
         terminal (APPROVED / REJECTED / SKIPPED)
       - Only PENDING / IN_PROGRESS steps can transition to
         APPROVED / REJECTED / SKIPPED / IN_PROGRESS
+
+    ``attribution`` says how the caller of this function knows ``actor``,
+    see :func:`evidentia_core.governance.attribution.attribute`.
 
     Raises :class:`WorkflowAdvanceError` on any rule violation.
 
@@ -275,6 +320,7 @@ def advance_workflow_step(
         from_status=WorkflowStepStatus(target_step.status),
         to_status=new_status,
         note=note,
+        attribution=attribution,
     )
     new_step = target_step.model_copy(
         update={
@@ -312,8 +358,13 @@ def advance_workflow_step(
 
 
 def _format_event(e: WorkflowStepEvent) -> str:
-    note = f" — {e.note}" if e.note else ""
-    return f"`{e.occurred_at.isoformat()}` **{e.actor}**: {e.from_status} → {e.to_status}{note}"
+    note = f" — {plain_text(e.note)}" if e.note else ""
+    who = f"**{plain_text(e.actor)}**{_known(e.attribution)}"
+    return f"`{e.occurred_at.isoformat()}` {who}: {e.from_status} → {e.to_status}{note}"
+
+
+def _known(attribution: Attribution | None) -> str:
+    return f" ({attribution.describe()})" if attribution else ""
 
 
 def generate_workflow_log(workflow: Workflow) -> str:
@@ -326,7 +377,8 @@ def generate_workflow_log(workflow: Workflow) -> str:
       3. Per-step event narrative (timestamped + actor-tagged)
 
     Output is deterministic — same input produces the same output
-    character-for-character.
+    character-for-character. Text that a caller wrote stays on its line
+    and is escaped, so it cannot pass for a line of the log.
     """
     sections: list[str] = []
     overall = evaluate_workflow(workflow).value
@@ -339,14 +391,14 @@ def generate_workflow_log(workflow: Workflow) -> str:
         )
 
     sections.append(
-        f"# Workflow Audit Log — {workflow.name}\n\n"
+        f"# Workflow Audit Log — {plain_text(workflow.name)}\n\n"
         f"_Process-as-code governance workflow log per v0.7.11 P1.5 G5._\n\n"
         f"{breach_callout}"
         f"**ID**: `{workflow.id}`  \n"
-        f"**Subject**: {workflow.subject or '_not specified_'}  \n"
-        f"**Initiator**: {workflow.initiator}  \n"
+        f"**Subject**: {plain_text(workflow.subject) if workflow.subject else '_not specified_'}  \n"
+        f"**Initiator**: {plain_text(workflow.initiator)}{_known(workflow.attribution)}  \n"
         f"**Status**: `{overall}`  \n"
-        f"**Description**: {workflow.description}  \n"
+        f"**Description**: {plain_text(workflow.description)}  \n"
         f"**Created**: {workflow.created_at.isoformat()}  \n"
         f"**Updated**: {workflow.updated_at.isoformat()}  \n"
     )
@@ -359,7 +411,8 @@ def generate_workflow_log(workflow: Workflow) -> str:
     rows = []
     for i, step in enumerate(workflow.steps):
         sla = f"{step.sla_days}d" if step.sla_days else "—"
-        rows.append(f"| {i} | {step.name} | {step.required_role} | {step.status} | {sla} | {len(step.history)} |")
+        name, role = plain_text(step.name), plain_text(step.required_role)
+        rows.append(f"| {i} | {name} | {role} | {step.status} | {sla} | {len(step.history)} |")
     sections.append(
         "## Steps\n\n"
         "| # | Name | Required role | Status | SLA | Events |\n"
@@ -369,9 +422,10 @@ def generate_workflow_log(workflow: Workflow) -> str:
     # ── §3 Per-step event narrative ─────────────────────────────
     sections.append("## Event narrative\n")
     for i, step in enumerate(workflow.steps):
-        sections.append(f"### Step {i} — {step.name} (`{step.status}`)\n\n**Required role**: {step.required_role}\n")
+        name, role = plain_text(step.name), plain_text(step.required_role)
+        sections.append(f"### Step {i} — {name} (`{step.status}`)\n\n**Required role**: {role}\n")
         if step.description:
-            sections.append(f"**Description**: {step.description}\n")
+            sections.append(f"**Description**: {plain_text(step.description)}\n")
         if not step.history:
             sections.append("_No events yet._\n")
         else:

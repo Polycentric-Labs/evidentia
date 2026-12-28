@@ -1,4 +1,4 @@
-# Evidentia capability matrix (v0.7.0 baseline · re-validated through v0.13.0)
+# Evidentia capability matrix (v0.7.0 baseline · re-validated through v0.14.0)
 
 > Step-4 deliverable from the v0.7.0 comprehensive review (2026-04-25).
 > Functional + code-review + adversarial smoke testing of every public
@@ -12,11 +12,47 @@
 > and only authenticated callers are admins there by default. The token
 > makes its holder one, unless a policy file gives it a lower role
 > ([threat model](threat-model.md#serve-posture-who-gets-in-t3)).
+> Since v0.14.0 the console can also send the token itself, without a proxy
+> ([threat model](threat-model.md#the-token-in-a-browser)).
 >
 > Cross-link to: [enterprise-grade.md](enterprise-grade.md) (the quality
 > bar), [positioning-and-value.md](positioning-and-value.md) (where this
 > sits in the market), [testing-playbook.md](testing-playbook.md) (the
 > operational test loop).
+
+---
+
+## Re-validation snapshot 2026-12-28 (v0.14.0 PRE-TAG): secure defaults and honest results
+
+v0.14.0 adds no catalog, collector or emitter. It changes what the existing surfaces do by default and
+what they say when they do not know something. Unchanged subsystems are REUSED from the v0.13.0 matrix
+below; this snapshot covers the difference.
+
+### Surface delta: changed or new in v0.14.0
+
+| # | Surface | Kind | Verification |
+|---|---|---|---|
+| 1 | Who may call the API: a token for every caller from another machine, `--loopback-role` for local ones | API/CLI/container | installed package and image tested from inside and outside (`check_container_access.py`) |
+| 2 | Sign-in of the console, a content security policy without inline scripts, views of partial and unverified answers | UI | 25 browser tests against the real server with a real token file |
+| 3 | A role for every command (`evidentia_core.operations`), exit code 77 for a refusal | CLI | the table is compared with the command tree and the routes; a command without a row needs `admin` |
+| 4 | An audit event for the outcome of each operation, also after a failure or a refusal; the caller is named | CLI/API | table-driven tests over every row; the log of a real server process |
+| 5 | The run record of a collection, exit code 4, `--allow-incomplete`, the statement in the OSCAL Assessment Result | CLI/API/OSCAL | every collector has a record; `oscal verify` computes the statement again |
+| 6 | One meaning per exit code ([exit-codes.md](exit-codes.md)) | CLI | a test per code and command that scripts branch on |
+| 7 | Allowed hosts, key folder, AWS profiles and trusted proxies ([threat model](threat-model.md#the-host-in-a-request-v0140)) | API | route tests with made-up tokens; the address is checked before a credential is looked up |
+| 8 | Alerts per channel, checked at each delivery | Daemon | redirect, second name resolution, offline mode, one failed channel out of two |
+| 9 | One set of rules for POA&M changes; a lock per store from the read to the write | CLI/API | brute-force comparison of milestone changes; eight processes with 80 changes to one item |
+| 10 | Rights of a SQL login read from the catalog, without a write | Collector | PostgreSQL, MySQL and MariaDB servers; "not determined" is an incomplete run |
+| 11 | Status words of OSCAL and CISO Assistant, inventory entries that claim the same control | Core | the order of the entries does not change the report |
+| 12 | Stores of 0.11.2, 0.12.1 and 0.13.3 as fixtures; files of a later version refused by name | Core | loaded, updated in a copy and listed in the test suite |
+| 13 | The gap analysis action installs its own release and compares with the base commit | Action | runs on a clean runner in CI |
+| 14 | Release candidates; `evidentia-acceptance-kit.py` on the release page | Release | rehearsed locally; the kit runs on the packages of each pull request |
+| 15 | Python 3.15 | Platform | the whole suite runs on it |
+
+### Parity baseline (G27 cross-surface walk)
+
+`check_parity` is green on all 5 checks: **116 full / 0 api-only / 0 cli-only / 13 exempt = 100.0% GUI
+coverage**. The API has 142 operations on 122 paths, the command line 33 groups with 129 commands, and
+the MCP server 15 tools.
 
 ---
 
@@ -37,8 +73,8 @@ matrices; this snapshot covers the delta and the review that gated it.
 | 3 | `collect scap`, raw XML API, console tab | CLI/API/UI | collector probe 7 of 7 vectors; 8 MiB raw cap (exact boundary UNVERIFIED) |
 | 4 | `collect incident-clock` (Jira, PagerDuty, ServiceNow), API and console | CLI/API/UI | reviewed in full: bounded DNS worker, limit-exact reader, whole-page admission; audit events added |
 | 5 | `collect registry` (FedRAMP, CMVP, FCC snapshots; TLS, RDAP, SAM, InCommon, security.txt live) and `collect release-cadence` | CLI/API/UI | 720 release-cadence tests; registry egress pinned with a thread-id check; snapshot freshness is stale at tag time (owner decision, v0.13.1 plan) |
-| 6 | `collect storage-retention`, `collect enterprise-retention`, `collect entra-m365`, `collect google-workspace` | CLI/API/UI | identity and retention partition: no HIGH; Google Workspace env name confined and route gated in the review |
-| 7 | Native catalog sources (Australian ISM, CISA M365), `catalog import --native`, `POST /api/catalog/import-native`, MCP `get_catalog_native` | CLI/API/MCP/UI | core probe: CLI, API and MCP agree; BSI refusals; locked import and remove; the 16 MiB raw cap is exact |
+| 6 | `collect retention`, `collect enterprise-retention`, `collect entra-m365`, `collect google-workspace` | CLI/API/UI | identity and retention partition: no HIGH; Google Workspace env name confined and route gated in the review |
+| 7 | Native catalog sources (Australian ISM, CISA M365), `catalog import --native-profile`, `POST /api/catalog/import-native`, MCP `get_catalog_native` | CLI/API/MCP/UI | core probe: CLI, API and MCP agree; BSI refusals; locked import and remove; the 16 MiB raw cap is exact |
 | 8 | CycloneDX 1.7 VEX exports, `--vex-spec-version` | CLI/API/UI | 1.6 and 1.7 schema-valid and deterministic; selectors refuse before export effects |
 | 9 | FedRAMP SCN writer and offline validator | Library | golden round trip; review M4 added date format checks and the URI rule |
 | 10 | MCP SDK 2.2 typed dispatch, scope before handler and signer, CIMD registry | MCP | 412 MCP tests; Host/Origin and body-limit tests; 15 tools, append-only |
@@ -60,8 +96,8 @@ The review added role gates to every mutating REST operation (decision D8:
 updates, outbound pushes, store writes and paid LLM paths, `read` for
 compute-only operations); the default policy keeps every identity admin, so
 existing deployments see no change. The earlier claims that the ai-gov CLI
-verbs are "RBAC write-gated" referred to their REST twins; the CLI verbs rely
-on the operator shell until v0.13.1. The console carries no bearer token of
+verbs are "RBAC write-gated" referred to their REST twins; the CLI verbs ask
+the role policy since v0.14.0. The console carries no bearer token of
 its own, so an authenticated deployment needs a proxy that injects the header
 (documented in the serve guide; a token field is a v0.13.1 item).
 
@@ -177,7 +213,7 @@ The unified CLI + API + UI capability inventory (`check_parity --json`) is green
 on all 4 checks. The **42 api-only** (REST exists, no GUI yet) + **43 cli-only**
 (no REST, no GUI) rows are the **known, debt-ratcheted** parity gaps — the
 v0.10.9+ GUI build-out roadmap — not new findings; the cli-only floor holds at
-its 43 baseline. The 7 GUI-covered CLI leaves (`poam list/show/milestone-update`,
+its 43 baseline. The 7 GUI-covered CLI leaves (`poam list/show/milestone update`,
 `tprm vendor list/add`, `conmon list`, `explain control`) flipped api-only →
 full this cycle.
 
@@ -269,7 +305,7 @@ touched subsystem with a PROCEED-CLEAN verdict. Logged for audit trail.
 |---|---|---|---|
 | 1 | `evidentia gap analyze --format ocsf` | CLI | Symmetric counterpart to v0.10.0 SARIF emit + v0.10.1 OCSF ingest. Closes the integration-survey.md §3 row 15 ("Splunk/Datadog/Elastic ingest OCSF natively"). Output is a JSON array of OCSF Compliance Findings (class_uid 2003). |
 | 2 | `evidentia_core.gap_analyzer.ocsf.gap_report_to_ocsf_array(report)` | Library | Maps `GapReport` → `list[ComplianceFinding]`. Embeds `gap.model_dump(mode="json")` under `unmapped["evidentia"]["gap"]` for round-trip fidelity (mirrors v0.10.0 SecurityFinding pattern). |
-| 3 | `verify_signed_artifact` MCP tool (#13) | MCP | Thin wrapper exposing `verify_ar_file` to Claude clients. Path-gated via `validate_within(candidate, --allow-root)`. Auto-routed through CIMD scope gate (no per-tool exception list — confirmed at server.py:135). Returns SignedToolOutput envelope per v0.9.8 wrap_signed_output convention. |
+| 3 | `verify_signed_artifact` MCP tool (#13) | MCP | Thin wrapper exposing `verify_ar_file` to Claude clients. Path-gated via `validate_within(candidate, --allow-root)`. Auto-routed through CIMD scope gate (no per-tool exception list: `build_server` in `evidentia_mcp/server.py` gates every registered tool). Returns SignedToolOutput envelope per v0.9.8 wrap_signed_output convention. |
 | 4 | `OutputFormat = Literal[..., "ocsf"]` extension | Library (additive) | Append-only addition to the frozen `OutputFormat` literal per `docs/api-stability.md` §3 (additive-optional). No breaking change. |
 | 5 | `scripts/run_osv_scan.py` | Build tooling | NEW. Reads the project's CycloneDX SBOM, runs `osv-scanner` over it, fails CI on any HIGH+ finding. Subprocess uses list-form args (no shell=True); stdlib only (subprocess + shutil + tomllib + pathlib + argparse). |
 | 6 | `verify-changelog.yml` PR-time gate | CI | Lesson from v0.10.3 move-tag re-fire. Gates CHANGELOG `[X.Y.Z]` block presence keyed off `pyproject.toml [project].version`. Per v0.10.4 P5. |
@@ -2209,10 +2245,10 @@ v0.8.x → v0.9.x line.
 
 | Surface | Test path | Coverage |
 |---|---|---|
-| `evidentia conmon watch --poll` daemon | `tests/unit/test_conmon/test_daemon.py` + `tests/integration/test_cli/test_conmon.py` | Daemon lifecycle (STARTED → poll → STOPPED via SIGINT/SIGTERM); state-file YAML `safe_load`; min-60s poll-interval double-enforce; `--state-file` atomic write; PollResult attention-bucket classification; on_due_soon / on_overdue callback dispatch |
+| `evidentia conmon watch` daemon | `tests/unit/test_conmon/test_daemon.py` + `tests/integration/test_cli/test_conmon.py` | Daemon lifecycle (STARTED → poll → STOPPED via SIGINT/SIGTERM); state-file YAML `safe_load`; min-60s poll-interval double-enforce; `--state-file` atomic write; PollResult attention-bucket classification; on_due_soon / on_overdue callback dispatch |
 | `evidentia conmon mark-completed <slug> --when YYYY-MM-DD` | `tests/integration/test_cli/test_conmon.py` | First-mark (previous=None) + subsequent-mark (previous=prior date); CONMON_CYCLE_MARKED_COMPLETED audit emit with both previous + new values; ValueError on unknown slug |
 | `SMTPAlertChannel` + `WebhookAlertChannel` | `tests/unit/test_integrations/test_alerting/test_smtp.py` (8 tests including new STARTTLS-strip regression) + `test_webhook.py` (timestamp + HMAC verification) | STARTTLS-only with `has_extn` assertion (Step 5.A F-V93-S1 fix); credential rejection of CLI value flags; HMAC-SHA256 over `f"{timestamp}.{body}"` (Step 5.A F-V93-S3 fix); HTTPError + URLError mapped to typed RuntimeError |
-| `AlertDeduper` (file-backed dedup state) | `tests/unit/test_conmon/test_alerting.py` | Per-(slug, state) 24h suppression; corrupted-state backup to `.json.corrupt-<utc-iso>` (Step 5.A F-V93-Q10 fix); single-writer contract documented |
+| `AlertDeduper` (file-backed dedup state) | `tests/unit/test_conmon/test_alerting.py`, `tests/unit/test_conmon/test_alert_channels.py` | Per-(slug, state, channel) 24h suppression; corrupted-state backup to `.json.corrupt-<utc-iso>` (Step 5.A F-V93-Q10 fix); single-writer contract documented |
 | `evidentia conmon health` + `GET /api/conmon/health` | `tests/unit/test_conmon/test_health.py` + `tests/integration/test_api/test_conmon.py` | Per-framework attention-bucket counts; cross-framework overall health score; REST 10000-entry cap; framework-filter; dead `unknown` field removal (Step 5.A F-V93-Q1 fix) |
 | `ContinuousEvidenceSource` Protocol + `NoopContinuousSource` | `tests/unit/test_plugins/test_continuous.py` (107 LOC; 10 tests) | Protocol-only contract; Noop reference exercises the surface; production refs deferred to v0.9.4 per documented scope-cut |
 | 6 new CONMON EventActions | `tests/unit/test_audit/test_events.py` (naming convention) + various integration tests | DAEMON_STARTED / STOPPED / POLL_FAILED (Step 5.A F-V93-Q5 addition) / CYCLE_MARKED_COMPLETED / ALERT_DISPATCHED / SUPPRESSED / HEALTH_REPORT_GENERATED |
@@ -2266,7 +2302,7 @@ PROCEED-CLEAN of v0.7.x → v0.8.x → v0.9.x line.
 |---|---|---|
 | `evidentia_core.security.FileLock` | `tests/unit/test_security_file_lock.py` (8 tests) | POSIX `fcntl.flock` + Windows `msvcrt.locking`; 4-writer concurrent test confirms no last-writer-wins; FileLockTimeout on contended acquire; exception-path cleanup |
 | `--state-lock` CLI flag (watch + mark-completed) | Existing CLI tests + smoke verification | Opt-in lock wrapping mark_completed + AlertDeduper.mark_dispatched read-modify-write |
-| `WebhookConfig` SSRF guard | `tests/unit/test_integrations/test_alerting/test_webhook.py` (8 new tests) | Default-deny http:// + loopback + RFC1918 + cloud-metadata; opt-in passthrough for legitimate cases; unresolvable hostname raises clearly |
+| `WebhookConfig` SSRF guard | `tests/unit/test_integrations/test_alerting/test_webhook.py` (8 new tests), since v0.14.0 also `test_delivery.py` | Default-deny http:// + loopback + RFC1918 + cloud-metadata; opt-in passthrough for legitimate cases; unresolvable hostname raises clearly. Since v0.14.0: checked again at every delivery, no redirect followed, offline mode honored |
 | `TokenBucketRateLimiter` + `RateLimitMiddleware` | `tests/unit/test_rate_limit.py` (10 tests) + `tests/integration/test_api/test_ai_gov.py::TestRateLimit` | Constructor validation; burst + refill + per-client isolation; LRU eviction; reset; real-time smoke; HTTP 429 + Retry-After header |
 | `X-Idempotency-Key` on POST /api/ai-gov/register | `tests/integration/test_api/test_ai_gov.py::TestIdempotency` (3 tests) | Same key + body returns prior system_id; same key + different body returns 409; no key creates fresh entries |
 | `GET /api/conmon/daemon-status` + status sidecar | `tests/integration/test_api/test_conmon.py::TestDaemonStatusEndpoint` + `TestDaemonStatusUnitHelpers` (7 tests) | 404 when env unset or file missing; 200 with payload; 404 on corrupt JSON; write/read round-trip; atomic write |
@@ -2315,7 +2351,7 @@ this).
 | Surface | Test path | Coverage |
 |---|---|---|
 | `evidentia_core.security.atomic_write_text` | `tests/unit/test_security_atomic_write.py` (10 tests) | Basic write + overwrite + parent-dir create + custom encoding + package alias re-export; cleanup on write failure + replace failure + secondary-OSError suppression; no-partial-writes-observable invariant; `.tmp` suffix contract |
-| `EVIDENTIA_TRUST_PROXY_HEADERS` + ProxyHeadersMiddleware auto-wire | `tests/integration/test_api/test_proxy_headers.py` (8 tests) | Off by default; explicit True; env-var "1"; env-var non-"1"; explicit False overrides env; smoke-test (no route break); middleware-stack inspection |
+| `EVIDENTIA_TRUST_PROXY_HEADERS` + ProxyHeadersMiddleware auto-wire | `tests/integration/test_api/test_proxy_headers.py` (8 tests), since v0.14.0 also `test_trusted_proxies.py` | Off by default; explicit True; env-var "1"; env-var non-"1"; explicit False overrides env; smoke-test (no route break); middleware-stack inspection. Since v0.14.0: only the proxies in `EVIDENTIA_TRUSTED_PROXIES` count, and a forged address passes neither the rate limit nor the rules for a local caller |
 | `evidentia_core.rbac` package (Role / RBACPolicy / check_permission / load_policy_from_file) | `tests/unit/test_rbac.py` (21 tests) | Role hierarchy; policy resolution (known/unknown/None identity); default permissive; check_permission per action; deny + deny-by-default; unknown-action raise; YAML policy load; missing/invalid file raise; invalid role value raise; FastAPI `require_role()` dependency |
 | `EvidenceArtifact.version` + `lineage_id` + `predecessor_id` + `new_version()` | `tests/unit/test_evidence_versioning.py` (7 tests) | Default-version-1 backward-compat; effective_lineage_id fallback; new_version bumps + fresh id + lineage preserved across chain; field-update overrides; v0.7.x → v0.9.4 JSON loads as v=1 |
 | `GET /api/conmon/daemon-history?limit=N` + daemon `--history-file` | `tests/integration/test_api/test_conmon.py::TestDaemonHistoryEndpoint` + `TestDaemonHistoryHelpers` (8 tests) | 404 when env/file unset; 200 with snapshots; limit truncates to most recent; corrupt-line tolerance; append/read round-trip; max_entries cap; empty-file return |

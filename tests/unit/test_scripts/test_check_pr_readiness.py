@@ -139,8 +139,6 @@ def synthetic_snapshot(checker: Any, policy: Any) -> ROW:
                 for step in job["steps"]:
                     if step["name"] in inactive:
                         step["conclusion"] = "skipped"
-            elif workflow == checker.MERIDIAN:
-                next(step for step in job["steps"] if step["name"] == checker.CACHE_SEED)["conclusion"] = "skipped"
             check = {
                 **completed(job["name"]),
                 "id": next_job,

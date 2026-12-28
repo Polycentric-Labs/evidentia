@@ -14,6 +14,9 @@ Verifies that:
 from __future__ import annotations
 
 import json
+import stat
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,6 +36,7 @@ from evidentia_core.plugins.marketplace import (
     LocalDirectoryMarketplaceProvider,
 )
 from evidentia_core.plugins.storage import FilesystemStorageBackend
+from evidentia_core.record_files import LOCK_FILE_NAME, StoreLockError, locked_store
 from evidentia_core.schema_version import NewerFormatError
 from pydantic import BaseModel, ConfigDict, Field, RootModel, computed_field
 
@@ -309,6 +313,37 @@ class TestFilesystemStorageBackend:
         ids = sorted(backend.list_records())
         assert ids == ["alice", "bob"]
 
+    def test_a_save_that_breaks_off_leaves_the_old_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = _backend(_SampleRecord(name="old", value=1), tmp_path)
+        backend.save(record_id="rec1", record=_SampleRecord(name="old", value=1))
+        write_text = Path.write_text
+
+        def breaks_off(path: Path, data: str, *args: Any, **options: Any) -> int:
+            write_text(path, data[: len(data) // 2], *args, **options)
+            raise OSError("The disk is full.")
+
+        with monkeypatch.context() as patch, pytest.raises(OSError, match="disk is full"):
+            patch.setattr(Path, "write_text", breaks_off)
+            backend.save(record_id="rec1", record=_SampleRecord(name="new", value=2))
+
+        assert backend.load("rec1") == _SampleRecord(name="old", value=1)
+        assert list(backend.list_records()) == ["rec1"]
+        assert {path.name for path in tmp_path.iterdir()} <= {"rec1.json", LOCK_FILE_NAME}
+
+    def test_a_save_and_a_delete_wait_for_the_lock(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        backend = _backend(_SampleRecord(name="old", value=1), tmp_path)
+        backend.save(record_id="rec1", record=_SampleRecord(name="old", value=1))
+        monkeypatch.setattr("evidentia_core.record_files.LOCK_TIMEOUT_SECONDS", 0.1)
+
+        with locked_store(tmp_path), ThreadPoolExecutor(1) as other:
+            save = other.submit(backend.save, record_id="rec1", record=_SampleRecord(name="new", value=2))
+            assert isinstance(save.exception(), StoreLockError)
+            assert isinstance(other.submit(backend.delete, "rec1").exception(), StoreLockError)
+
+        assert backend.load("rec1") == _SampleRecord(name="old", value=1)
+
     def test_invalid_id_with_path_separator_rejected(self, tmp_path: Path) -> None:
         backend = FilesystemStorageBackend[_SampleRecord](
             base_dir=tmp_path / "data",
@@ -407,6 +442,16 @@ class TestFilesystemStorageBackend:
             backend.load("rec1")
         backend.save(record_id="rec1", record=record)
         assert json.loads(path.read_text(encoding="utf-8")) == record.model_dump()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no mode bits for the group")
+    def test_a_save_keeps_the_mode_of_the_file(self, tmp_path: Path) -> None:
+        backend = _backend(_OnlyNumberedVersion(), tmp_path)
+        backend.save(record_id="rec1", record=_OnlyNumberedVersion())
+        (tmp_path / "rec1.json").chmod(0o600)
+
+        backend.save(record_id="rec1", record=_OnlyNumberedVersion())
+
+        assert stat.S_IMODE((tmp_path / "rec1.json").stat().st_mode) == 0o600
 
     @pytest.mark.parametrize(
         ("record", "later"),

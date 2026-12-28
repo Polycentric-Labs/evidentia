@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from evidentia_core.audit import note
 from evidentia_core.model_risk import (
     generate_model_documentation,
     generate_validation_report,
@@ -44,8 +45,9 @@ from evidentia_core.model_risk import (
 from evidentia_core.model_risk_store import (
     InvalidModelIdError,
     delete_model,
-    list_models,
+    get_model_store_dir,
     load_model_by_id,
+    read_models,
     save_model,
 )
 from evidentia_core.models.model_risk import (
@@ -54,11 +56,12 @@ from evidentia_core.models.model_risk import (
     Provenance,
     Tier,
 )
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from fastapi.responses import PlainTextResponse
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -169,8 +172,8 @@ async def list_models_endpoint(
             valid=sorted(e.value for e in Provenance),
         )
 
-    all_models = list_models()
-    filtered = _filter_models(all_models, tier, methodology, vendor_or_internal)
+    listing = read_models()
+    filtered = _filter_models(listing.records, tier, methodology, vendor_or_internal)
     total = len(filtered)
     page = filtered[skip : skip + limit]
     return {
@@ -178,6 +181,7 @@ async def list_models_endpoint(
         "skip": skip,
         "limit": limit,
         "models": [m.model_dump(mode="json") for m in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -190,10 +194,11 @@ async def list_models_endpoint(
         {
             403: "Write permission denied (``error: rbac_denied``).",
             422: ("Body-content semantic failure (``error: invalid_body``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def create_model(payload: ModelInventory) -> ModelInventory:
+def create_model(payload: ModelInventory) -> ModelInventory:
     """Create a new model record.
 
     Body shape is the full ModelInventory model. Server fills
@@ -219,6 +224,7 @@ async def create_model(payload: ModelInventory) -> ModelInventory:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
         raise api_error(422, "invalid_body", str(exc)) from exc
+    note(model_id=model.id, model_name=model.name)
     return model
 
 
@@ -265,10 +271,11 @@ async def get_model(model_id: str) -> ModelInventory:
         {
             403: "Write permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``model_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def replace_model(model_id: str, payload: ModelInventory) -> ModelInventory:
+def replace_model(model_id: str, payload: ModelInventory) -> ModelInventory:
     """Replace a model record by ID (full update).
 
     Preserves the original ``id`` + ``created_at`` even if the
@@ -281,34 +288,36 @@ async def replace_model(model_id: str, payload: ModelInventory) -> ModelInventor
     and the client did NOT supply an explicit `next_validation_due`
     — operator override always wins.
     """
-    try:
-        existing = load_model_by_id(model_id)
-    except InvalidModelIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"Model {model_id!r} not found.",
-            resource="model",
-            resource_id=model_id,
-        ) from exc
-    if existing is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"Model {model_id!r} not found.",
-            resource="model",
-            resource_id=model_id,
-        )
-    update: dict[str, object] = {
-        "id": existing.id,
-        "created_at": existing.created_at,
-    }
-    # Operator-explicit `next_validation_due` always wins; only
-    # auto-recompute if anchor exists AND client omitted it.
-    if payload.last_validation_date and payload.next_validation_due is None:
-        update["next_validation_due"] = payload.compute_next_validation_due()
-    model = payload.model_copy(update=update)
-    save_model(model)
+    with locked_store(get_model_store_dir()):
+        try:
+            existing = load_model_by_id(model_id)
+        except InvalidModelIdError as exc:
+            raise api_error(
+                404,
+                "not_found",
+                f"Model {model_id!r} not found.",
+                resource="model",
+                resource_id=model_id,
+            ) from exc
+        if existing is None:
+            raise api_error(
+                404,
+                "not_found",
+                f"Model {model_id!r} not found.",
+                resource="model",
+                resource_id=model_id,
+            )
+        update: dict[str, object] = {
+            "id": existing.id,
+            "created_at": existing.created_at,
+        }
+        # Operator-explicit `next_validation_due` always wins; only
+        # auto-recompute if anchor exists AND client omitted it.
+        if payload.last_validation_date and payload.next_validation_due is None:
+            update["next_validation_due"] = payload.compute_next_validation_due()
+        model = payload.model_copy(update=update)
+        save_model(model)
+    note(model_name=model.name)
     return model
 
 
@@ -320,10 +329,11 @@ async def replace_model(model_id: str, payload: ModelInventory) -> ModelInventor
         {
             403: "Admin permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``model_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_model_endpoint(model_id: str) -> None:
+def delete_model_endpoint(model_id: str) -> None:
     """Delete a model by ID.
 
     Returns 204 on successful delete, 404 on shape-violation OR

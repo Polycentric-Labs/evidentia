@@ -1,14 +1,15 @@
 """Config router: read and write ``evidentia.yaml``.
 
-GET returns the current config file as written (walking CWD -> parents
-for the file). PUT accepts an :class:`EvidentiaConfig` payload, validates
+GET returns the current config file as written: the one that
+``evidentia --config FILE serve`` names, else the first one found walking
+CWD -> parents. PUT accepts an :class:`EvidentiaConfig` payload, validates
 it via Pydantic, and writes the YAML back to the same path.
 
 Neither route expands ``${VAR}`` references. The library expands them at
 load time (:func:`evidentia_core.config.load_config`), so a value written
 as ``${SOME_TOKEN}`` would otherwise come back as the live server value in
 the response body (v0.13.0 review finding C1). Both routes read through
-:func:`evidentia_core.config.load_config_raw`, which returns the
+:func:`evidentia_api.config_file.read_config_file`, which returns the
 placeholder text. The ``llm`` subsection is model + temperature only (no
 API keys); keys are handled by ``/api/llm-status``, which returns booleans
 and source identifiers only.
@@ -25,16 +26,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from evidentia_core.config import (
-    CONFIG_FILENAME,
-    EvidentiaConfig,
-    find_config_file,
-    load_config_raw,
-)
-from evidentia_core.schema_version import NewerFormatError, refuse_to_replace_newer
+from evidentia_core.audit import note
+from evidentia_core.config import CONFIG_FILENAME, EvidentiaConfig
+from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.atomic_write import atomic_write_text
 from fastapi import APIRouter
 
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, config_file, read_config_file
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
@@ -47,20 +45,6 @@ router = APIRouter()
 _MAX_CONFIG_BYTES = 1_048_576
 
 
-def _read_raw(path: Path) -> EvidentiaConfig:
-    try:
-        return load_config_raw(path)
-    except NewerFormatError:
-        raise
-    except ValueError as exc:
-        logger.error("Config file %s is not a YAML mapping: %s", path, exc)
-        raise api_error(
-            500,
-            "internal_error",
-            "The configuration file could not be parsed; see the server log.",
-        ) from exc
-
-
 @router.get(
     "/config",
     response_model=EvidentiaConfig,
@@ -68,7 +52,7 @@ def _read_raw(path: Path) -> EvidentiaConfig:
     responses=error_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            500: "Config file is not a YAML mapping (``error: internal_error``).",
+            500: UNREADABLE_CONFIG_500,
         }
     ),
 )
@@ -79,10 +63,10 @@ async def get_config() -> EvidentiaConfig:
     :class:`EvidentiaConfig`. ``${VAR}`` references are returned as
     placeholders, not expanded.
     """
-    path = find_config_file()
+    path = config_file()
     if path is None:
         return EvidentiaConfig()
-    return _read_raw(path)
+    return read_config_file(path)
 
 
 @router.put(
@@ -116,7 +100,7 @@ async def put_config(payload: EvidentiaConfig) -> EvidentiaConfig:
             f"Unknown top-level key(s): {', '.join(unknown)}. Only the documented evidentia.yaml keys are accepted.",
             unknown_keys=unknown,
         )
-    target = find_config_file() or (Path.cwd() / CONFIG_FILENAME)
+    target = config_file() or (Path.cwd() / CONFIG_FILENAME)
     dumped: dict[str, Any] = payload.model_dump(exclude={"source_path"}, exclude_defaults=False)
     yaml_text = yaml.safe_dump(dumped, sort_keys=False, default_flow_style=False)
     size = len(yaml_text.encode("utf-8"))
@@ -143,6 +127,7 @@ async def put_config(payload: EvidentiaConfig) -> EvidentiaConfig:
 
     _load_config_cached.cache_clear()
 
-    refreshed = _read_raw(target)
+    refreshed = read_config_file(target)
     logger.info("Wrote %s (%d bytes)", target, size)
+    note(keys=sorted(payload.model_fields_set - {"source_path"}))
     return refreshed

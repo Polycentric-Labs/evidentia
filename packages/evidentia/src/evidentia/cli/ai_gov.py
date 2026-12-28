@@ -43,6 +43,8 @@ from pathlib import Path
 
 import typer
 from evidentia_core.ai_governance import (
+    AIAcquisition,
+    AIAcquisitionStore,
     AIRegistryStore,
     AISystemClassification,
     AISystemDescriptor,
@@ -51,28 +53,63 @@ from evidentia_core.ai_governance import (
     EUAIActTier,
     classify,
 )
+from evidentia_core.ai_governance.acquisition_store import InvalidAcquisitionIdError
+from evidentia_core.ai_governance.registry_store import InvalidAISystemIdError
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.record_files import locked_store
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._arguments import iso_date, member, refused, wrong_argument
+from evidentia.cli._console_text import printable, write_json
+from evidentia.cli._listing import records_of
+
 app = typer.Typer(help="AI governance (EU AI Act + NIST AI RMF) — v0.9.3 P2.")
-console = Console()
+console = Console(emoji=False)
 _log = get_logger("evidentia.cli.ai_gov")
+
+
+def _load_entry(store: AIRegistryStore, system_id: str) -> AISystemRegistryEntry:
+    """Load an entry of the registry. A text that is no ID is a wrong argument, an ID without an entry is not."""
+    try:
+        with wrong_argument(InvalidAISystemIdError, "SYSTEM_ID"):
+            entry = store.load(system_id)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {printable(exc)}")
+        raise typer.Exit(code=1) from exc
+    if entry is None:
+        console.print(f"[red]Error:[/red] no registered AI system with ID {printable(repr(system_id))}")
+        raise typer.Exit(code=1)
+    return entry
+
+
+def _load_acquisition(store: AIAcquisitionStore, acquisition_id: str) -> AIAcquisition:
+    """Load a tracked acquisition, by the same rule as ``_load_entry``."""
+    try:
+        with wrong_argument(InvalidAcquisitionIdError, "ACQUISITION_ID"):
+            record = store.load(acquisition_id)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {printable(exc)}")
+        raise typer.Exit(code=1) from exc
+    if record is None:
+        console.print(f"[red]Error:[/red] no tracked acquisition with ID {printable(repr(acquisition_id))}")
+        raise typer.Exit(code=1)
+    return record
 
 
 def _load_descriptor(path: Path) -> AISystemDescriptor:
     """Load + validate an AISystemDescriptor from a YAML file."""
     import yaml as yaml_mod
-    from pydantic import ValidationError
 
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml_mod.YAMLError as exc:
-        console.print(f"[red]Error:[/red] could not parse {path}: {exc}")
+        console.print(f"[red]Error:[/red] could not parse {printable(path)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     if not isinstance(raw, dict):
-        console.print(f"[red]Error:[/red] {path} must be a YAML mapping; got {type(raw).__name__}")
+        console.print(f"[red]Error:[/red] {printable(path)} must be a YAML mapping; got {type(raw).__name__}")
         raise typer.Exit(code=1)
 
     # v0.9.4 P1.4 F-V93-Q14: narrow except to (ValidationError, ValueError)
@@ -81,7 +118,7 @@ def _load_descriptor(path: Path) -> AISystemDescriptor:
     try:
         return AISystemDescriptor.model_validate(raw)
     except (ValidationError, ValueError) as exc:
-        console.print(f"[red]Error:[/red] invalid descriptor: {exc}")
+        console.print(f"[red]Error:[/red] invalid descriptor: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
 
@@ -89,17 +126,17 @@ def _render_classification(
     classification: AISystemClassification,
 ) -> None:
     """Print a bare AISystemClassification."""
-    console.print(f"[bold]{classification.descriptor_name}[/bold]")
+    console.print(f"[bold]{printable(classification.descriptor_name)}[/bold]")
     _render_classification_body(classification)
 
 
 def _render_registry_entry(entry: AISystemRegistryEntry) -> None:
     """Print a registry entry (with descriptor + classification + meta)."""
-    console.print(f"[bold]{entry.descriptor.name}[/bold]")
-    console.print(f"  Provider:           {entry.provider}")
-    console.print(f"  Owner:              {entry.owner}")
+    console.print(f"[bold]{printable(entry.descriptor.name)}[/bold]")
+    console.print(f"  Provider:           {printable(entry.provider)}")
+    console.print(f"  Owner:              {printable(entry.owner)}")
     console.print(f"  Deployment status:  {entry.deployment_status}")
-    console.print(f"  System ID:          {entry.system_id}")
+    console.print(f"  System ID:          {printable(entry.system_id)}")
     _render_classification_body(entry.classification)
 
 
@@ -117,8 +154,8 @@ def _render_classification_body(
     console.print(f"  NIST AI RMF (top):  {classification.applicable_nist_ai_rmf_functions[0]}")
     console.print("  Rationale:")
     for line in classification.rationale:
-        console.print(f"    • {line}")
-    console.print(f"\n[dim italic]{classification.disclaimer}[/dim italic]")
+        console.print(f"    • {printable(line)}")
+    console.print(f"\n[dim italic]{printable(classification.disclaimer)}[/dim italic]")
 
 
 # ── classify ──────────────────────────────────────────────────────
@@ -156,7 +193,7 @@ def ai_gov_classify(
     )
 
     if output_json:
-        typer.echo(classification.model_dump_json(indent=2))
+        write_json(classification.model_dump_json(indent=2))
         return
     _render_classification(classification)
 
@@ -192,22 +229,9 @@ def ai_gov_register(
     ),
 ) -> None:
     """Classify + persist an AI system to the registry."""
+    deployment_status_enum = member(DeploymentStatus, deployment_status, "--deployment-status")
     descriptor = _load_descriptor(descriptor_file)
     classification = classify(descriptor)
-
-    # v0.9.3 F-V93-Q8 review fix: validate --deployment-status upfront
-    # with a friendly error matching the --tier pattern in `list`,
-    # instead of falling through to a Pydantic ValidationError mid-
-    # construction.
-    try:
-        deployment_status_enum = DeploymentStatus(deployment_status)
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown deployment-status "
-            f"{deployment_status!r}. Valid: "
-            f"{', '.join(s.value for s in DeploymentStatus)}"
-        )
-        raise typer.Exit(code=1) from None
 
     try:
         entry = AISystemRegistryEntry(
@@ -217,9 +241,8 @@ def ai_gov_register(
             owner=owner,
             deployment_status=deployment_status_enum,
         )
-    except Exception as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    except ValidationError as exc:
+        raise refused(exc) from exc
 
     store = AIRegistryStore()
     store.save(entry)
@@ -238,8 +261,8 @@ def ai_gov_register(
         },
     )
 
-    console.print(f"[green]Registered[/green] AI system: [bold]{entry.descriptor.name}[/bold]")
-    console.print(f"  system_id: {entry.system_id}")
+    console.print(f"[green]Registered[/green] AI system: [bold]{printable(entry.descriptor.name)}[/bold]")
+    console.print(f"  system_id: {printable(entry.system_id)}")
     console.print(f"  EU AI Act tier: {entry.classification.eu_ai_act_tier}")
 
 
@@ -260,17 +283,12 @@ def ai_gov_list(
     ),
 ) -> None:
     """List registered AI systems."""
+    wanted = None if tier is None else member(EUAIActTier, tier, "--tier").value
     store = AIRegistryStore()
-    entries = store.list_all()
+    entries = records_of(store.read_all(), "AI system record")
 
-    if tier is not None:
-        try:
-            tier_enum = EUAIActTier(tier)
-        except ValueError:
-            console.print(f"[red]Error:[/red] unknown tier {tier!r}. Valid: {', '.join(t.value for t in EUAIActTier)}")
-            raise typer.Exit(code=1) from None
-        # v0.9.3 F-V93-Q7 review fix: drop redundant str() wrapper.
-        entries = [e for e in entries if e.classification.eu_ai_act_tier == tier_enum.value]
+    if wanted is not None:
+        entries = [e for e in entries if e.classification.eu_ai_act_tier == wanted]
 
     if output_json:
         typer.echo(
@@ -294,12 +312,12 @@ def ai_gov_list(
     table.add_column("Owner")
     for e in entries:
         table.add_row(
-            str(e.system_id)[:8] + "…",
-            e.descriptor.name,
+            printable(str(e.system_id)[:8]) + "…",
+            printable(e.descriptor.name),
             str(e.classification.eu_ai_act_tier),
             str(e.deployment_status),
-            e.provider,
-            e.owner,
+            printable(e.provider),
+            printable(e.owner),
         )
     console.print(table)
 
@@ -318,18 +336,10 @@ def ai_gov_show(
 ) -> None:
     """Show one registered AI system in detail."""
     store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
+    entry = _load_entry(store, system_id)
 
     if output_json:
-        typer.echo(entry.model_dump_json(indent=2))
+        write_json(entry.model_dump_json(indent=2))
         return
     _render_registry_entry(entry)
 
@@ -380,62 +390,42 @@ def ai_gov_update(
     v0.9.6 P3: optional ``--emit-scr`` writes a FedRAMP-compatible
     Significant Change Request form alongside the update.
     """
-    from evidentia_core.ai_governance import DeploymentStatus
-
-    store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
-
-    # Validate deployment-status upfront (matches v0.9.3 F-V93-Q8 pattern).
-    deployment_status_enum: DeploymentStatus | None = None
-    if deployment_status is not None:
-        try:
-            deployment_status_enum = DeploymentStatus(deployment_status)
-        except ValueError:
-            console.print(
-                f"[red]Error:[/red] unknown deployment-status "
-                f"{deployment_status!r}. Valid: "
-                f"{', '.join(s.value for s in DeploymentStatus)}"
-            )
-            raise typer.Exit(code=1) from None
-
     # Build update payload — only changed fields.
     updates: dict[str, object] = {}
     if owner is not None:
         updates["owner"] = owner
     if provider is not None:
         updates["provider"] = provider
-    if deployment_status_enum is not None:
-        updates["deployment_status"] = deployment_status_enum
+    if deployment_status is not None:
+        updates["deployment_status"] = member(DeploymentStatus, deployment_status, "--deployment-status")
     if ssp_reference is not None:
         updates["ssp_reference"] = ssp_reference
 
     if not updates:
-        console.print(
-            "[yellow]No fields to update[/yellow] — pass at least one "
-            "of --owner / --provider / --deployment-status / "
-            "--ssp-reference"
+        raise typer.BadParameter(
+            "Pass at least one field to update.",
+            param_hint=["--owner", "--provider", "--deployment-status", "--ssp-reference"],
         )
-        raise typer.Exit(code=1)
 
-    # v0.9.5 F-V94-S12 closure: re-validate the merged dict through
-    # ``model_validate`` so field validators run on the partial-
-    # update path. ``model_copy(update={...})`` bypasses validators
-    # — an operator passing an invalid owner string (e.g., empty)
-    # would silently land in the registry. Validating via
-    # ``model_validate({**entry.model_dump(), **updates})`` runs
-    # all field validators on the merged input AND catches type-
-    # coercion edge cases (DeploymentStatus enum vs. raw string).
-    merged = {**entry.model_dump(mode="python"), **updates}
-    updated = type(entry).model_validate(merged)
-    store.save(updated)
+    store = AIRegistryStore()
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
+
+        # v0.9.5 F-V94-S12 closure: re-validate the merged dict through
+        # ``model_validate`` so field validators run on the partial-
+        # update path. ``model_copy(update={...})`` bypasses validators
+        # — an operator passing an invalid owner string (e.g., empty)
+        # would silently land in the registry. Validating via
+        # ``model_validate({**entry.model_dump(), **updates})`` runs
+        # all field validators on the merged input AND catches type-
+        # coercion edge cases (DeploymentStatus enum vs. raw string).
+        merged = {**entry.model_dump(mode="python"), **updates}
+        try:
+            updated = type(entry).model_validate(merged)
+        except ValidationError as exc:
+            raise refused(exc) from exc
+        store.save(updated)
 
     # v0.9.6 P3: optional SCR emit on the diff between prior + updated.
     if emit_scr is not None:
@@ -459,7 +449,10 @@ def ai_gov_update(
                 "md_path": str(md_path),
             },
         )
-        console.print(f"[green]SCR emitted[/green] ([bold]{scr_form.category}[/bold]) → {json_path}, {md_path}")
+        console.print(
+            f"[green]SCR emitted[/green] ([bold]{scr_form.category}[/bold]) → "
+            f"{printable(json_path)}, {printable(md_path)}"
+        )
 
     _log.info(
         action=EventAction.AI_SYSTEM_UPDATED,
@@ -474,7 +467,7 @@ def ai_gov_update(
         },
     )
 
-    console.print(f"[green]Updated[/green] AI system [bold]{entry.descriptor.name}[/bold]")
+    console.print(f"[green]Updated[/green] AI system [bold]{printable(entry.descriptor.name)}[/bold]")
     _render_registry_entry(updated)
 
 
@@ -489,33 +482,24 @@ def ai_gov_retire(
 
     v0.9.4 P2.3: wires the ``AI_SYSTEM_RETIRED`` EventAction from
     the CLI surface (was previously only fired by the REST DELETE
-    path). Unlike ``ai-gov delete <id>``, this PRESERVES the entry
-    so historical audits can still see the system's classification
-    + ownership history.
+    path). This PRESERVES the entry, so historical audits can still
+    see the system's classification + ownership history.
     """
-    from evidentia_core.ai_governance import DeploymentStatus
-
     store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
+        if entry.deployment_status == DeploymentStatus.RETIRED:
+            console.print(
+                f"[yellow]Already retired[/yellow]: AI system "
+                f"[bold]{printable(entry.descriptor.name)}[/bold] is already in "
+                f"deployment_status=retired"
+            )
+            return
 
-    if entry.deployment_status == DeploymentStatus.RETIRED:
-        console.print(
-            f"[yellow]Already retired[/yellow]: AI system "
-            f"[bold]{entry.descriptor.name}[/bold] is already in "
-            f"deployment_status=retired"
-        )
-        return
-
-    retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
-    store.save(retired)
+        retired = entry.model_copy(update={"deployment_status": DeploymentStatus.RETIRED})
+        store.save(retired)
 
     _log.info(
         action=EventAction.AI_SYSTEM_RETIRED,
@@ -529,7 +513,9 @@ def ai_gov_retire(
         },
     )
 
-    console.print(f"[green]Retired[/green] AI system [bold]{entry.descriptor.name}[/bold] (entry preserved for audit)")
+    console.print(
+        f"[green]Retired[/green] AI system [bold]{printable(entry.descriptor.name)}[/bold] (entry preserved for audit)"
+    )
 
 
 # ── categorize-fips (v0.9.6 P3) ───────────────────────────────────
@@ -576,30 +562,23 @@ def ai_gov_categorize_fips(
         FIPS199Impact,
     )
 
-    store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
-
     try:
         cat = FIPS199Categorization(
-            confidentiality_impact=FIPS199Impact(confidentiality.lower()),
-            integrity_impact=FIPS199Impact(integrity.lower()),
-            availability_impact=FIPS199Impact(availability.lower()),
+            confidentiality_impact=member(FIPS199Impact, confidentiality.lower(), "--confidentiality"),
+            integrity_impact=member(FIPS199Impact, integrity.lower(), "--integrity"),
+            availability_impact=member(FIPS199Impact, availability.lower(), "--availability"),
             rationale=rationale,
         )
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    except ValidationError as exc:
+        raise refused(exc) from exc
 
-    updated = entry.model_copy(update={"fips_199_categorization": cat})
-    store.save(updated)
+    store = AIRegistryStore()
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
+
+        updated = entry.model_copy(update={"fips_199_categorization": cat})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_FIPS_CATEGORIZED,
@@ -624,7 +603,7 @@ def ai_gov_categorize_fips(
     # the validator runs, but we coerce defensively for the f-string.
     overall_str = cat.overall.value if isinstance(cat.overall, FIPS199Impact) else str(cat.overall)
     console.print(
-        f"[green]FIPS 199 categorized[/green] [bold]{entry.descriptor.name}[/bold] "
+        f"[green]FIPS 199 categorized[/green] [bold]{printable(entry.descriptor.name)}[/bold] "
         f"→ overall=[cyan]{overall_str}[/cyan] "
         f"(C={cat.confidentiality_impact}, I={cat.integrity_impact}, "
         f"A={cat.availability_impact})"
@@ -670,28 +649,14 @@ def ai_gov_set_omb_impact(
         stacklevel=2,
     )
 
+    omb_cat = member(OMBImpactCategory, category.lower(), "--category")
     store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
-
-    try:
-        omb_cat = OMBImpactCategory(category.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown OMB category {category!r}. "
-            f"Valid: {', '.join(c.value for c in OMBImpactCategory)}"
-        )
-        raise typer.Exit(code=1) from None
-
-    updated = entry.model_copy(update={"omb_impact": omb_cat})
-    store.save(updated)
+        updated = entry.model_copy(update={"omb_impact": omb_cat})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_OMB_CLASSIFIED,
@@ -704,7 +669,8 @@ def ai_gov_set_omb_impact(
     )
 
     console.print(
-        f"[green]OMB M-24-10[/green] classified [bold]{entry.descriptor.name}[/bold] → [cyan]{omb_cat.value}[/cyan]"
+        f"[green]OMB M-24-10[/green] classified [bold]{printable(entry.descriptor.name)}[/bold] "
+        f"→ [cyan]{omb_cat.value}[/cyan]"
     )
     console.print(
         "[dim italic]Note: OMB M-24-10 was rescinded 2025-04-03 by "
@@ -752,54 +718,31 @@ def ai_gov_set_high_impact(
         OMBHighImpactAssessment,
     )
 
+    determination_enum = member(HighImpactDetermination, determination.lower(), "--determination")
+    basis_enums = [member(HighImpactBasis, raw.lower(), "--basis") for raw in basis]
+
     store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
 
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
-
-    try:
-        determination_enum = HighImpactDetermination(determination.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown determination {determination!r}. "
-            f"Valid: {', '.join(d.value for d in HighImpactDetermination)}"
-        )
-        raise typer.Exit(code=1) from None
-
-    basis_enums: list[HighImpactBasis] = []
-    for raw in basis:
+        # Carry recorded §4(b) practice status (incl. CAIO waiver provenance)
+        # forward across a re-determination — set-high-impact is the only verb
+        # that amends bases/rationale, and the model contract promises the
+        # practices survive it (see OMBHighImpactAssessment.practices).
+        prior = entry.omb_high_impact
         try:
-            basis_enums.append(HighImpactBasis(raw.lower()))
-        except ValueError:
-            console.print(
-                f"[red]Error:[/red] unknown basis {raw!r}. Valid: {', '.join(b.value for b in HighImpactBasis)}"
+            assessment = OMBHighImpactAssessment(
+                determination=determination_enum,
+                bases=basis_enums,
+                rationale=rationale,
+                practices=dict(prior.practices) if prior is not None else {},
             )
-            raise typer.Exit(code=1) from None
+        except ValidationError as exc:
+            raise refused(exc) from exc
 
-    # Carry recorded §4(b) practice status (incl. CAIO waiver provenance)
-    # forward across a re-determination — set-high-impact is the only verb
-    # that amends bases/rationale, and the model contract promises the
-    # practices survive it (see OMBHighImpactAssessment.practices).
-    prior = entry.omb_high_impact
-    try:
-        assessment = OMBHighImpactAssessment(
-            determination=determination_enum,
-            bases=basis_enums,
-            rationale=rationale,
-            practices=dict(prior.practices) if prior is not None else {},
-        )
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    updated = entry.model_copy(update={"omb_high_impact": assessment})
-    store.save(updated)
+        updated = entry.model_copy(update={"omb_high_impact": assessment})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_HIGH_IMPACT_CLASSIFIED,
@@ -817,7 +760,7 @@ def ai_gov_set_high_impact(
     basis_str = ", ".join(b.value for b in basis_enums) if basis_enums else "—"
     console.print(
         f"[green]OMB M-25-21[/green] high-impact classified "
-        f"[bold]{entry.descriptor.name}[/bold] → "
+        f"[bold]{printable(entry.descriptor.name)}[/bold] → "
         f"[cyan]{determination_enum.value}[/cyan] (bases: {basis_str})"
     )
 
@@ -887,8 +830,6 @@ def ai_gov_set_practice(
     practices, including §4(a)(ii) CAIO waivers. Requires an existing
     M-25-21 assessment (run ``ai-gov set-high-impact`` first).
     """
-    from datetime import date as _date
-
     from evidentia_core.ai_governance import (
         HighImpactDetermination,
         MinimumPractice,
@@ -897,51 +838,9 @@ def ai_gov_set_practice(
         PracticeWaiver,
         practice_compliance,
     )
-    from pydantic import ValidationError
 
-    def _parse_date(value: str | None, flag: str) -> _date | None:
-        if value is None:
-            return None
-        try:
-            return _date.fromisoformat(value)
-        except ValueError as exc:
-            console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
-            raise typer.Exit(code=1) from exc
-
-    store = AIRegistryStore()
-    try:
-        entry = store.load(system_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if entry is None:
-        console.print(f"[red]Error:[/red] no registered AI system with ID {system_id!r}")
-        raise typer.Exit(code=1)
-
-    if entry.omb_high_impact is None:
-        console.print(
-            "[red]Error:[/red] no M-25-21 assessment on this entry yet — "
-            "record the high-impact determination first "
-            "(`evidentia ai-gov set-high-impact`)."
-        )
-        raise typer.Exit(code=1)
-
-    try:
-        practice_enum = MinimumPractice(practice.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown practice {practice!r}. Valid: {', '.join(p.value for p in MinimumPractice)}"
-        )
-        raise typer.Exit(code=1) from None
-
-    try:
-        status_enum = PracticeStatus(status.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown status {status!r}. Valid: {', '.join(s.value for s in PracticeStatus)}"
-        )
-        raise typer.Exit(code=1) from None
+    practice_enum = member(MinimumPractice, practice.lower(), "--practice")
+    status_enum = member(PracticeStatus, status.lower(), "--status")
 
     any_waiver_flag = any(
         value is not None
@@ -956,39 +855,52 @@ def ai_gov_set_practice(
     waiver: PracticeWaiver | None = None
     if any_waiver_flag:
         if not (waiver_issued_on and waiver_issued_by and waiver_justification):
-            console.print(
-                "[red]Error:[/red] a waiver needs --waiver-issued-on, "
-                "--waiver-issued-by, and --waiver-justification (the "
-                "CAIO's written determination)."
+            raise typer.BadParameter(
+                "A waiver needs all three (the last is the CAIO's written determination).",
+                param_hint=["--waiver-issued-on", "--waiver-issued-by", "--waiver-justification"],
             )
-            raise typer.Exit(code=1)
-        issued_on = _parse_date(waiver_issued_on, "--waiver-issued-on")
-        assert issued_on is not None  # guarded non-None above
-        waiver = PracticeWaiver(
-            issued_on=issued_on,
-            issued_by=waiver_issued_by,
-            justification=waiver_justification,
-            last_certified_on=_parse_date(waiver_certified_on, "--waiver-certified-on"),
-            reported_to_omb_on=_parse_date(waiver_reported_on, "--waiver-reported-on"),
-        )
+        try:
+            waiver = PracticeWaiver(
+                issued_on=iso_date(waiver_issued_on, "--waiver-issued-on"),
+                issued_by=waiver_issued_by,
+                justification=waiver_justification,
+                last_certified_on=iso_date(waiver_certified_on, "--waiver-certified-on"),
+                reported_to_omb_on=iso_date(waiver_reported_on, "--waiver-reported-on"),
+            )
+        except ValidationError as exc:
+            names = {"issued_by": "--waiver-issued-by", "justification": "--waiver-justification"}
+            raise refused(exc, names) from exc
 
     try:
         record = MinimumPracticeRecord(
             status=status_enum,
             notes=notes,
-            last_reviewed=_parse_date(last_reviewed, "--last-reviewed"),
+            last_reviewed=iso_date(last_reviewed, "--last-reviewed"),
             waiver=waiver,
         )
-    except (ValidationError, ValueError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    except ValidationError as exc:
+        # The rule about the whole record: a waiver goes with the status "waived" and with no other.
+        raise refused(exc, {"": "--status"}) from exc
 
-    assessment = entry.omb_high_impact
-    practices = dict(assessment.practices)
-    practices[practice_enum] = record
-    updated_assessment = assessment.model_copy(update={"practices": practices})
-    updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
-    store.save(updated)
+    store = AIRegistryStore()
+    _load_entry(store, system_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        entry = _load_entry(store, system_id)
+
+        if entry.omb_high_impact is None:
+            console.print(
+                "[red]Error:[/red] no M-25-21 assessment on this entry yet: "
+                "record the high-impact determination first "
+                "(`evidentia ai-gov set-high-impact`)."
+            )
+            raise typer.Exit(code=1)
+
+        assessment = entry.omb_high_impact
+        practices = dict(assessment.practices)
+        practices[practice_enum] = record
+        updated_assessment = assessment.model_copy(update={"practices": practices})
+        updated = entry.model_copy(update={"omb_high_impact": updated_assessment})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_SYSTEM_PRACTICE_RECORDED,
@@ -1013,7 +925,7 @@ def ai_gov_set_practice(
         f"[green]OMB M-25-21[/green] practice "
         f"[bold]{practice_enum.value}[/bold] → "
         f"[cyan]{status_enum.value}[/cyan] on "
-        f"[bold]{entry.descriptor.name}[/bold]"
+        f"[bold]{printable(entry.descriptor.name)}[/bold]"
     )
     console.print(
         f"  Practices: {recorded_count}/{summary.total} recorded "
@@ -1074,22 +986,11 @@ def acquisition_register(
     ),
 ) -> None:
     """Register an AI procurement for M-25-22 lifecycle tracking (v0.11)."""
-    from evidentia_core.ai_governance import AIAcquisition, AIAcquisitionStore
     from evidentia_core.ai_governance.omb_m_25_21 import (
         HighImpactDetermination,
     )
-    from pydantic import ValidationError
 
-    try:
-        determination = HighImpactDetermination(likely_high_impact.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown determination "
-            f"{likely_high_impact!r}. Valid: "
-            f"{', '.join(d.value for d in HighImpactDetermination)}"
-        )
-        raise typer.Exit(code=1) from None
-
+    determination = member(HighImpactDetermination, likely_high_impact.lower(), "--likely-high-impact")
     try:
         acquisition = AIAcquisition(
             name=name,
@@ -1099,9 +1000,9 @@ def acquisition_register(
             covered_note=covered_note,
             linked_system_id=link_system,
         )
-    except (ValidationError, ValueError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    except ValidationError as exc:
+        names = {"name": "NAME", "solicitation_reference": "--solicitation-ref", "linked_system_id": "--link-system"}
+        raise refused(exc, names) from exc
 
     store = AIAcquisitionStore()
     store.save(acquisition)
@@ -1116,8 +1017,8 @@ def acquisition_register(
         },
     )
     console.print(
-        f"[green]Registered[/green] acquisition [bold]{name}[/bold]\n"
-        f"  ID: [cyan]{acquisition.acquisition_id}[/cyan]\n"
+        f"[green]Registered[/green] acquisition [bold]{printable(name)}[/bold]\n"
+        f"  ID: [cyan]{printable(acquisition.acquisition_id)}[/cyan]\n"
         f"  Initial high-impact determination (M-25-21 vocabulary): "
         f"{determination.value}"
     )
@@ -1132,12 +1033,9 @@ def acquisition_list(
     ),
 ) -> None:
     """List tracked AI acquisitions."""
-    from evidentia_core.ai_governance import (
-        AIAcquisitionStore,
-        acquisition_progress,
-    )
+    from evidentia_core.ai_governance import acquisition_progress
 
-    records = AIAcquisitionStore().list_all()
+    records = records_of(AIAcquisitionStore().read_all(), "acquisition record")
     if output_json:
         typer.echo(
             json.dumps(
@@ -1160,8 +1058,8 @@ def acquisition_list(
         progress = acquisition_progress(record)
         determination = record.likely_high_impact
         table.add_row(
-            record.acquisition_id,
-            record.name,
+            printable(record.acquisition_id),
+            printable(record.name),
             determination if isinstance(determination, str) else determination.value,
             f"{progress.total - len(progress.missing)}/{progress.total}",
         )
@@ -1178,21 +1076,9 @@ def acquisition_show(
     ),
 ) -> None:
     """Show one acquisition + its lifecycle progress."""
-    from evidentia_core.ai_governance import (
-        AIAcquisitionStore,
-        acquisition_progress,
-    )
+    from evidentia_core.ai_governance import acquisition_progress
 
-    try:
-        record = AIAcquisitionStore().load(acquisition_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if record is None:
-        console.print(f"[red]Error:[/red] no tracked acquisition with ID {acquisition_id!r}")
-        raise typer.Exit(code=1)
-
+    record = _load_acquisition(AIAcquisitionStore(), acquisition_id)
     progress = acquisition_progress(record)
     if output_json:
         typer.echo(
@@ -1206,17 +1092,17 @@ def acquisition_show(
         )
         return
 
-    console.print(f"[bold]{record.name}[/bold] ({record.acquisition_id})")
+    console.print(f"[bold]{printable(record.name)}[/bold] ({printable(record.acquisition_id)})")
     if record.solicitation_reference:
-        console.print(f"  Solicitation:  {record.solicitation_reference}")
+        console.print(f"  Solicitation:  {printable(record.solicitation_reference)}")
     if record.description:
-        console.print(f"  Description:   {record.description}")
+        console.print(f"  Description:   {printable(record.description)}")
     if record.linked_system_id:
-        console.print(f"  Linked system: {record.linked_system_id}")
+        console.print(f"  Linked system: {printable(record.linked_system_id)}")
     determination = record.likely_high_impact
     console.print(f"  Likely high-impact: {determination if isinstance(determination, str) else determination.value}")
     if record.covered_note:
-        console.print(f"  Coverage note: {record.covered_note}")
+        console.print(f"  Coverage note: {printable(record.covered_note)}")
 
     table = Table(title="M-25-22 §4 lifecycle")
     table.add_column("Phase", style="bold")
@@ -1242,9 +1128,9 @@ def acquisition_show(
             status = rec.status if isinstance(rec.status, str) else rec.status.value
             table.add_row(
                 phase.value,
-                status,
+                printable(status),
                 rec.last_reviewed.isoformat() if rec.last_reviewed else "",
-                (rec.notes or "")[:60],
+                printable((rec.notes or "")[:60]),
             )
     console.print(table)
     console.print(
@@ -1285,68 +1171,33 @@ def acquisition_set_phase(
     ),
 ) -> None:
     """Record an M-25-22 lifecycle-phase status on an acquisition (v0.11)."""
-    from datetime import date as _date
-
     from evidentia_core.ai_governance import (
         AcquisitionPhase,
         AcquisitionPhaseRecord,
         AcquisitionPhaseStatus,
-        AIAcquisitionStore,
         acquisition_progress,
     )
-    from pydantic import ValidationError
 
-    store = AIAcquisitionStore()
-    try:
-        record = store.load(acquisition_id)
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    if record is None:
-        console.print(f"[red]Error:[/red] no tracked acquisition with ID {acquisition_id!r}")
-        raise typer.Exit(code=1)
-
-    try:
-        phase_enum = AcquisitionPhase(phase.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown phase {phase!r}. Valid: {', '.join(p.value for p in AcquisitionPhase)}"
-        )
-        raise typer.Exit(code=1) from None
-
-    try:
-        status_enum = AcquisitionPhaseStatus(status.lower())
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] unknown status {status!r}. Valid: {', '.join(s.value for s in AcquisitionPhaseStatus)}"
-        )
-        raise typer.Exit(code=1) from None
-
-    parsed_reviewed: _date | None = None
-    if last_reviewed is not None:
-        try:
-            parsed_reviewed = _date.fromisoformat(last_reviewed)
-        except ValueError as exc:
-            console.print(
-                f"[red]Error:[/red] --last-reviewed must be ISO-8601 date (YYYY-MM-DD); got {last_reviewed!r}: {exc}"
-            )
-            raise typer.Exit(code=1) from exc
-
+    phase_enum = member(AcquisitionPhase, phase.lower(), "--phase")
+    status_enum = member(AcquisitionPhaseStatus, status.lower(), "--status")
     try:
         phase_record = AcquisitionPhaseRecord(
             status=status_enum,
             notes=notes,
-            last_reviewed=parsed_reviewed,
+            last_reviewed=iso_date(last_reviewed, "--last-reviewed"),
         )
-    except (ValidationError, ValueError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    except ValidationError as exc:
+        raise refused(exc) from exc
 
-    phases = dict(record.phases)
-    phases[phase_enum] = phase_record
-    updated = record.model_copy(update={"phases": phases})
-    store.save(updated)
+    store = AIAcquisitionStore()
+    _load_acquisition(store, acquisition_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(store.directory):
+        record = _load_acquisition(store, acquisition_id)
+
+        phases = dict(record.phases)
+        phases[phase_enum] = phase_record
+        updated = record.model_copy(update={"phases": phases})
+        store.save(updated)
 
     _log.info(
         action=EventAction.AI_ACQUISITION_PHASE_RECORDED,
@@ -1365,7 +1216,7 @@ def acquisition_set_phase(
     progress = acquisition_progress(updated)
     console.print(
         f"[green]M-25-22[/green] phase [bold]{phase_enum.value}[/bold] → "
-        f"[cyan]{status_enum.value}[/cyan] on [bold]{record.name}[/bold]"
+        f"[cyan]{status_enum.value}[/cyan] on [bold]{printable(record.name)}[/bold]"
     )
     console.print(
         f"  Lifecycle: {progress.total - len(progress.missing)}/"

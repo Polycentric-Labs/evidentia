@@ -197,7 +197,7 @@ verdicts stay as they are until the controls are walked again.
 | OSPS-GV-04.01 | M3 | Formal permission-grant review requires ≥2 unassociated contributors. The project has one maintainer, so nobody else reviews the maintainer's own permission grants. | **A second maintainer** (see [`GOVERNANCE.md`](../GOVERNANCE.md)). No date is set. |
 | OSPS-QA-07.01 | M3 | Two-person merge approval requires ≥2 unassociated contributors. The maintainer is the only reviewer for the maintainer's own PRs. | **A second maintainer** (see [`GOVERNANCE.md`](../GOVERNANCE.md)). No date is set. |
 | OSPS-LE-01.01 | M2, M3 | DCO sign-off not yet enforced. Per upstream OSPS-LE-01.01 recommendation, GitHub ToS arguably satisfies (all contributors accept GitHub's contribution-terms clause), but explicit DCO sign-off is the stronger interpretation. Single-maintainer; all commits to date are by the maintainer. | **`.github/workflows/dco.yml` + `Signed-off-by:` trailers** enabled in the same PR that onboards the second contributor (per `GOVERNANCE.md` §Becoming a contributor). |
-| OSPS-VM-04.02 | M3 | VEX documents not yet emitted for non-affecting upstream advisories. Per-release `docs/security-review-vX.Y.Z.md` artifacts narrate non-applicability prose-style for upstream-only vulnerabilities, but no formal CycloneDX-VEX or CSAF-VEX artifact is produced. | **`evidentia vex emit` CLI verb** scoped for **v0.11.x**. The existing per-release security-review prose is the human-readable equivalent in the interim. |
+| OSPS-VM-04.02 | M3 | VEX documents not yet emitted for non-affecting upstream advisories. Per-release `docs/security-review-vX.Y.Z.md` artifacts narrate non-applicability prose-style for upstream-only vulnerabilities, but no formal CycloneDX-VEX or CSAF-VEX artifact is produced. | **A signed VEX document for each release.** The [roadmap](ROADMAP.md) tracks it as `evidentia vex publish --rekor`. No date is set. The existing per-release security-review prose is the human-readable equivalent in the interim. |
 | OSPS-VM-05.03 | M3 | `osv-scanner` is run pre-tag locally (manual gate per `docs/release-checklist.md` Step 7) but is NOT yet integrated as a CI-blocking workflow on pull-request. Dependabot security_updates blocks merging via branch protection when a CVE auto-PR is filed, but there is no programmatic SCA-violation block on arbitrary PRs. | **`verify-osv-scan.yml` workflow** scoped for **v0.10.7** per `docs/releases/plans/v0.10.6-plan.md` §11 backlog. |
 
 ## Re-validation
@@ -226,18 +226,15 @@ updated (either fix the link, restore the missing file, or downgrade
 the verdict to HONEST_GAP with a documented resolution path) before
 the next release.
 
-The machine-readable companion at
-`.local/pre-release-review/osps-conformance.yaml` (gitignored per the
-integration plan's standing operator-deep-dive deferral; the CI gate
-re-derives the data from this MD file on each run, and the YAML
-companion exists for skill-side tooling that wants structured access
-to the same attestation).
+This page is the source of the attestation: the CI gate reads it again
+on every run. The maintainer can also keep a machine-readable copy in
+YAML for tools that want structured access. That copy is not part of the
+repository.
 
 A separate schema validator at
 [`scripts/validate_osps_conformance_yaml.py`](../scripts/validate_osps_conformance_yaml.py)
-checks the YAML companion's schema when it's present (CI emits a
-warning when it's absent, since it's gitignored and won't exist on
-fresh clones — that's expected).
+checks the schema of such a copy. A fresh checkout has none, so CI
+prints a warning and goes on, which is expected.
 
 ## Versioning + change log
 

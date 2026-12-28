@@ -16,23 +16,24 @@ the JSON + signature artifacts.
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import note
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.oscal.verify import DigestCheck, SkippedCheck, VerifyReport, verify_ar_file
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
-from evidentia.cli._console_text import printable
+from evidentia.cli._console_text import printable, write_json
 
 app = typer.Typer(
     no_args_is_help=True,
     help="OSCAL integrity + signature tooling.",
 )
-console = Console()
+console = Console(emoji=False)
 
 _STATUS_LINES = {
     "verified": "[green]PASS[/green]",
@@ -183,6 +184,7 @@ def verify(
             "identity pinning requires both (cosign model)."
         )
 
+    note(document=path.name)
     report = verify_ar_file(
         path,
         require_signature=require_signature,
@@ -215,30 +217,21 @@ def _exit_code(report: VerifyReport) -> ExitCode:
     return ExitCode.ERROR if report.errors else ExitCode.NOT_VERIFIED
 
 
-def _literal(text: str) -> str:
-    """Return text from a document or a library as plain characters.
-
-    Markup, a line break or a terminal code in an evidence title could
-    otherwise put a made-up result on the screen.
-    """
-    return escape("".join(char if char.isprintable() else " " for char in text))
-
-
 def _render_rich(report: VerifyReport) -> None:
     """Human-readable summary of the verification outcome."""
-    console.print(f"[bold]{_literal(str(report.ar_path))}[/bold]: {_STATUS_LINES[report.status]}")
+    console.print(f"[bold]{printable(report.ar_path)}[/bold]: {_STATUS_LINES[report.status]}")
     if report.status == "not_verified" and not report.errors:
         console.print("Nothing was checked, so this says nothing about the document.")
 
     if report.errors:
         console.print("[red]Errors:[/red]")
         for err in report.errors:
-            console.print(f"  - {_literal(err)}")
+            console.print(f"  - {printable(err)}")
 
     if report.warnings:
         console.print("[yellow]Warnings:[/yellow]")
         for warn in report.warnings:
-            console.print(f"  - {_literal(warn)}")
+            console.print(f"  - {printable(warn)}")
 
     if report.skipped_checks:
         _render_skipped(report.skipped_checks)
@@ -279,7 +272,7 @@ def _render_skipped(skipped_checks: list[SkippedCheck]) -> None:
             what = f"Digest of {skipped.title or '(untitled)'} ({skipped.resource_uuid[:8]})".removesuffix(" ()")
         else:
             what = f"{_SIGNATURE_NAMES[skipped.check]} signature"
-        console.print(f"  - {_literal(what)}: {skipped.reason}")
+        console.print(f"  - {printable(what)}: {skipped.reason}")
     hidden = len(skipped_checks) - _SKIPPED_SHOWN
     if hidden > 0:
         console.print(f"  - and {hidden} more, all listed with --json")
@@ -298,7 +291,7 @@ def _render_signature(
     console.print(f"{name} signature: {'[green]valid[/green]' if valid else '[red]INVALID[/red]'}")
     for label, value in details.items():
         if value is not None:
-            console.print(f"  {label}[cyan]{_literal(str(value))}[/cyan]")
+            console.print(f"  {printable(label)}[cyan]{printable(value)}[/cyan]")
 
 
 def _render_completeness(report: VerifyReport) -> None:
@@ -306,7 +299,7 @@ def _render_completeness(report: VerifyReport) -> None:
     check = report.collection_completeness
     if check is not None:
         console.print(f"Collection completeness: [bold]{check.value}[/bold]")
-        console.print(f"  {printable(check.remarks, console)}", emoji=False)
+        console.print(f"  {printable(check.remarks)}")
 
 
 def _render_digest_table(checks: list[DigestCheck]) -> None:
@@ -322,7 +315,7 @@ def _render_digest_table(checks: list[DigestCheck]) -> None:
     table.add_column("Title")
     for c in checks:
         marker = "[green]OK[/green]" if c.valid else "[red]FAIL[/red]"
-        table.add_row(marker, _literal(c.resource_uuid[:8]), _literal(c.title or "(untitled)"))
+        table.add_row(marker, printable(c.resource_uuid[:8]), printable(c.title or "(untitled)"))
     console.print(table)
 
 
@@ -360,5 +353,4 @@ def _emit_json(report: VerifyReport) -> None:
         ],
         "skipped_checks": [asdict(skipped) for skipped in report.skipped_checks],
     }
-    # Titles and remarks quote the source system, and a pipe on Windows is rarely UTF-8.
-    console.print_json(data=payload, ensure_ascii=True)
+    write_json(json.dumps(payload, indent=2))

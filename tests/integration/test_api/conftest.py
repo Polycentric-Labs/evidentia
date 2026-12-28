@@ -24,13 +24,13 @@ def api_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Avoid picking up any parent evidentia.yaml during find_config_file().
     # chdir alone is insufficient — the walk still climbs tmp_path's real
     # ancestors (pytest tmp dirs live under $HOME, which may hold a stray
-    # evidentia.yaml), so bound the router's config search to tmp_path.
+    # evidentia.yaml), so bound the config search of the server to tmp_path.
     monkeypatch.chdir(tmp_path)
-    import evidentia_api.routers.config as _config_router
+    import evidentia_api.config_file as _config_file
 
-    _real_find = _config_router.find_config_file
+    _real_find = _config_file.find_config_file
     monkeypatch.setattr(
-        _config_router,
+        _config_file,
         "find_config_file",
         lambda start=None: _real_find(start=start or Path.cwd(), stop_at=tmp_path),
     )

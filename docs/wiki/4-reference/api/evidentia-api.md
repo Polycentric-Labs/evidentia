@@ -13,21 +13,26 @@ Install: `pip install evidentia-api`. Import root: `evidentia_api`.
 
 ## Submodules
 
-Public submodules + subpackages of `evidentia_api` (import directly, e.g. `from evidentia_api.app import ...`):
+Public submodules + subpackages of `evidentia_api` (import directly, e.g. `from evidentia_api.actor import ...`):
 
+- `evidentia_api.actor`
 - `evidentia_api.app`
+- `evidentia_api.audit_middleware`
 - `evidentia_api.auth_middleware`
 - `evidentia_api.caller`
 - `evidentia_api.cli`
+- `evidentia_api.config_file`
 - `evidentia_api.deprecation`
 - `evidentia_api.deps`
 - `evidentia_api.errors`
+- `evidentia_api.proxies`
 - `evidentia_api.rate_limit`
 - `evidentia_api.rbac_dependency`
 - `evidentia_api.roles`
 - `evidentia_api.routers`
 - `evidentia_api.schemas`
 - `evidentia_api.security_headers`
+- `evidentia_api.server_log`
 
 ## Full signatures
 

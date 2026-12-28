@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("py_ocsf_models")
 
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ocsf"
@@ -44,6 +45,14 @@ def test_collect_ocsf_file_mode_writes_findings_json(runner: CliRunner, tmp_path
     assert findings[1]["compliance_status"] == "warning"
 
 
+@pytest.mark.parametrize("to_file", [True, False])
+def test_collect_ocsf_prints_one_summary(runner: CliRunner, tmp_path: Path, to_file: bool) -> None:
+    output = ["--output", str(tmp_path / "findings.json")] if to_file else []
+    result = runner.invoke(app, ["collect", "ocsf", "--input", str(FIXTURES / "mixed-batch.json"), *output])
+    assert result.exit_code == 0, result.output
+    assert result.output.count("OCSF ingest") == 1
+
+
 def test_collect_ocsf_does_not_leave_the_run_record_of_an_earlier_run(runner: CliRunner, tmp_path: Path) -> None:
     """OCSF findings have no run record, so one from another collector must not vouch for them."""
     out = tmp_path / "findings.json"
@@ -58,7 +67,7 @@ def test_collect_ocsf_does_not_leave_the_run_record_of_an_earlier_run(runner: Cl
 
 
 def test_collect_ocsf_url_mode_rejects_http(runner: CliRunner, tmp_path: Path) -> None:
-    """The CLI surfaces the HTTPS-only policy as a non-zero exit + clear error."""
+    """The CLI surfaces the HTTPS-only policy as a wrong argument + clear error."""
     result = runner.invoke(
         app,
         [
@@ -70,8 +79,9 @@ def test_collect_ocsf_url_mode_rejects_http(runner: CliRunner, tmp_path: Path) -
             str(tmp_path / "out.json"),
         ],
     )
-    assert result.exit_code == 1
-    assert "HTTPS-only" in result.output
+    assert result.exit_code == 2
+    assert "HTTPS-only" in words(result.stderr)
+    assert not (tmp_path / "out.json").exists()
 
 
 def test_collect_ocsf_rejects_unsupported_class_uid(runner: CliRunner, tmp_path: Path) -> None:

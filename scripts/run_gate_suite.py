@@ -108,7 +108,8 @@ _CONSISTENCY_CHECKS: tuple[Check, ...] = (
     ),
     # README capability-count drift: the at-a-glance counts (catalogs /
     # crosswalks / collectors / MCP-tools) must equal the code-derived
-    # truth. Pure-filesystem (parses the catalogs manifest + openapi.json +
+    # truth, and so must the totals that other live pages state.
+    # Pure-filesystem (parses the catalogs manifest + openapi.json +
     # the MCP server source), so it stays in the fast consistency scope.
     Check(
         "doc_counts",

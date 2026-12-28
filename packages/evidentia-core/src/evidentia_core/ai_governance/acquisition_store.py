@@ -12,10 +12,9 @@ v0.7.9 vendor_store + v0.9.0 poam_store pattern):
     3. Platform default via ``platformdirs.user_data_dir`` →
        ``ai_acquisitions/``
 
-Path-traversal protection + UUID-shape validation match
-registry_store exactly. Single-writer per record is the documented
-mode; multi-writer deployments must serialize at the application
-layer.
+The files follow :class:`evidentia_core.record_files.RecordFiles`. A
+caller that loads a record, changes it and saves it holds the lock of
+the store the whole time.
 
 **Trust boundary**: the directory named by
 ``EVIDENTIA_AI_ACQUISITION_DIR`` is a **trusted boundary** — files
@@ -28,7 +27,6 @@ user).
 
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 from uuid import UUID
@@ -37,10 +35,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.ai_governance.omb_m_25_22 import AIAcquisition
 from evidentia_core.models.common import utc_now
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import validate_within
-
-logger = logging.getLogger(__name__)
+from evidentia_core.record_files import RecordFiles, StoreListing
 
 AI_ACQUISITION_ENV_VAR = "EVIDENTIA_AI_ACQUISITION_DIR"
 
@@ -79,71 +74,45 @@ class AIAcquisitionStore:
 
     def __init__(self, store_dir: Path | None = None) -> None:
         self._dir = get_ai_acquisition_dir(store_dir)
+        self._files = RecordFiles(self._dir, AIAcquisition, "AI acquisition file")
 
     @property
     def directory(self) -> Path:
         return self._dir
 
     def save(self, acquisition: AIAcquisition) -> Path:
-        """Persist an acquisition atomically (write to temp + rename).
+        """Persist an acquisition in one step, under the lock of the store.
 
         Bumps ``updated_at`` to now() in-place on the supplied record.
         Returns the absolute path of the written file.
         """
-        canonical = _validate_id_shape(str(acquisition.acquisition_id))
-        # In-place timestamp bump — matches registry_store (model_copy
-        # corrupts UUID-typed fields under use_enum_values).
+        # In place: model_copy would corrupt the UUID type of the ID under use_enum_values.
         acquisition.updated_at = utc_now()
-        self._dir.mkdir(parents=True, exist_ok=True)
-        out_path = validate_within(self._dir / f"{canonical}.json", self._dir)
-        refuse_to_replace_newer(out_path)
-        tmp = out_path.with_suffix(".json.tmp")
-        tmp.write_text(
-            acquisition.model_dump_json(indent=2),
-            encoding="utf-8",
-        )
-        os.replace(tmp, out_path)
-        return out_path
+        return self._files.write(_validate_id_shape(str(acquisition.acquisition_id)), acquisition)
 
     def load(self, acquisition_id: str) -> AIAcquisition | None:
         """Read a single record by ID; returns None for well-formed-but-
         unknown IDs. Raises :class:`InvalidAcquisitionIdError` on shape
         violations."""
-        canonical = _validate_id_shape(str(acquisition_id))
-        candidate = self._dir / f"{canonical}.json"
-        path = validate_within(candidate, self._dir)
-        if not path.is_file():
-            return None
-        return AIAcquisition.model_validate_json(path.read_text(encoding="utf-8"))
+        return self._files.load(_validate_id_shape(str(acquisition_id)))
+
+    def read_all(self) -> StoreListing[AIAcquisition]:
+        """Read the whole store in the order of :meth:`list_all`, and
+        say which files could not be read."""
+        listing = self._files.read_all()
+        listing.records.sort(key=lambda record: record.created_at)
+        return listing
 
     def list_all(self) -> list[AIAcquisition]:
-        """Return every record, sorted by ``created_at`` ascending.
-        Skips files that fail validation (logged as warnings)."""
-        if not self._dir.is_dir():
-            return []
-        records: list[AIAcquisition] = []
-        for path in sorted(self._dir.glob("*.json")):
-            try:
-                records.append(AIAcquisition.model_validate_json(path.read_text(encoding="utf-8")))
-            except Exception as exc:  # pragma: no cover — defensive
-                logger.warning(
-                    "Skipping malformed AI acquisition file %s: %s",
-                    path,
-                    exc,
-                )
-        records.sort(key=lambda a: a.created_at)
-        return records
+        """Return every record, sorted by ``created_at`` ascending
+        (oldest first). Leaves out files that fail validation (logged
+        as warnings); :meth:`read_all` names them."""
+        return self.read_all().records
 
     def delete(self, acquisition_id: str) -> bool:
         """Remove a record. Returns True if a file was actually removed,
         False if the well-formed ID had no record."""
-        canonical = _validate_id_shape(str(acquisition_id))
-        candidate = self._dir / f"{canonical}.json"
-        path = validate_within(candidate, self._dir)
-        if not path.is_file():
-            return False
-        path.unlink()
-        return True
+        return self._files.delete(_validate_id_shape(str(acquisition_id)))
 
 
 __all__ = [

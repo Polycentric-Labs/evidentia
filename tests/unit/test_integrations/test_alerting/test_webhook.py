@@ -154,14 +154,14 @@ class TestWebhookAlertChannel:
         )
         channel = WebhookAlertChannel(cfg)
 
-        with patch("urllib.request.urlopen") as urlopen:
+        with patch("urllib.request.OpenerDirector.open") as opened:
             mock_response = MagicMock()
             mock_response.status = 200
-            urlopen.return_value.__enter__.return_value = mock_response
+            opened.return_value.__enter__.return_value = mock_response
             channel.dispatch(sample_observation)
 
-        assert urlopen.call_count == 1
-        request_arg = urlopen.call_args[0][0]
+        assert opened.call_count == 1
+        request_arg = opened.call_args[0][0]
         assert request_arg.method == "POST"
         assert request_arg.full_url == "https://hooks.example.com/in"
 
@@ -187,13 +187,13 @@ class TestWebhookAlertChannel:
         )
         channel = WebhookAlertChannel(cfg)
 
-        with patch("urllib.request.urlopen") as urlopen:
+        with patch("urllib.request.OpenerDirector.open") as opened:
             mock_response = MagicMock()
             mock_response.status = 200
-            urlopen.return_value.__enter__.return_value = mock_response
+            opened.return_value.__enter__.return_value = mock_response
             channel.dispatch(sample_observation)
 
-        body_bytes = urlopen.call_args[0][0].data
+        body_bytes = opened.call_args[0][0].data
         payload = json.loads(body_bytes.decode("utf-8"))
         assert payload["cadence_slug"] == "nist-800-53-rev5-ca7"
         assert payload["framework"] == "nist-800-53-rev5"
@@ -209,9 +209,9 @@ class TestWebhookAlertChannel:
         )
         channel = WebhookAlertChannel(cfg)
 
-        with patch("urllib.request.urlopen") as urlopen:
+        with patch("urllib.request.OpenerDirector.open") as opened:
             mock_response = MagicMock()
             mock_response.status = 500
-            urlopen.return_value.__enter__.return_value = mock_response
+            opened.return_value.__enter__.return_value = mock_response
             with pytest.raises(RuntimeError, match="status 500"):
                 channel.dispatch(sample_observation)

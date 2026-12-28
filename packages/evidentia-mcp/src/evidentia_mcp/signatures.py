@@ -21,8 +21,13 @@ by the configured Evidentia instance without tampering in transit.
    field-name changes (additions only).
 4. **Failure surfaces as a structured error**. A signing failure
    does NOT crash the tool; instead the tool emits a SignedToolOutput
-   with ``signature=None`` + ``signing_error`` populated. Operators
-   relying on signed-only output check ``signature is not None``.
+   with ``signature=None`` + ``signing_error`` populated, and an audit
+   event records it. Operators relying on signed-only output check
+   ``signature is not None``.
+
+**What the signature covers**: ``payload``, which is the structured
+content of the result (or its content blocks if it has no structured
+content). The text form of the same structured result is not covered.
 
 **v0.9.7 partial scope** (what ships now):
 
@@ -52,8 +57,11 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 
+from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.models.common import EvidentiaModel, utc_now
 from pydantic import Field
+
+_log = get_logger("evidentia.mcp.signatures")
 
 EVIDENCE_MCP_SIGN_OUTPUTS_ENV_VAR = "EVIDENTIA_MCP_SIGN_OUTPUTS"
 """Set to a non-empty value to enable MCP tool output signing.
@@ -182,6 +190,19 @@ def _resolve_signer_factory() -> SignerCallable | None:
     return cast(SignerCallable, signer)
 
 
+def _record_signing_failure(error: Exception, tool_name: str | None) -> str:
+    """Write the audit event of a missing signature and return the reason for the reader."""
+    _log.warning(
+        action=EventAction.SIGN_FAILED,
+        outcome=EventOutcome.FAILURE,
+        message=f"MCP output signing failed for {tool_name or 'an unnamed tool'}",
+        error={"type": type(error).__name__, "message": str(error)},
+        evidentia={"tool_name": tool_name},
+    )
+    # An exception without a text must not leave the reason empty.
+    return str(error) or type(error).__name__
+
+
 def sign_tool_output(
     payload: dict[str, Any],
     *,
@@ -204,7 +225,8 @@ def sign_tool_output(
     Returns:
         A :class:`SignedToolOutput` envelope. The envelope is always
         well-formed; signing failures populate ``signing_error``
-        instead of raising.
+        and write an audit event instead of raising. A signer that
+        returns no signature has failed.
     """
     import json
 
@@ -230,12 +252,14 @@ def sign_tool_output(
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     try:
         sig_dict = resolved_signer(canonical)
+        if not isinstance(sig_dict, dict) or not sig_dict:
+            # It would pass for a signature in a check for "is not None".
+            raise ValueError("The signer returned no signature.")
     except Exception as exc:
-        # Signing failure is non-fatal — emit the envelope with
+        # Signing failure is non-fatal: emit the envelope with
         # signing_error populated. Operators relying on signed-
         # only outputs filter on signature is None.
-        envelope_with_err = envelope.model_copy(update={"signing_error": str(exc)})
-        return envelope_with_err
+        return envelope.model_copy(update={"signing_error": _record_signing_failure(exc, tool_name)})
     return envelope.model_copy(update={"signature": sig_dict})
 
 

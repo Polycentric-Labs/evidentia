@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from evidentia.config import (
     EvidentiaConfig,
     _expand_env_vars,
@@ -13,6 +16,7 @@ from evidentia.config import (
     get_default,
     load_config,
 )
+from evidentia_core.config import llm_settings
 from pydantic import ValidationError
 
 
@@ -239,3 +243,143 @@ def test_get_default_dotted_yaml_path() -> None:
 def test_get_default_nonexistent_path_returns_builtin() -> None:
     cfg = EvidentiaConfig()
     assert get_default(cfg, None, "nonexistent.key", builtin_default="fallback") == "fallback"
+
+
+# -----------------------------------------------------------------------------
+# llm_settings: the model and the temperature of a call
+# -----------------------------------------------------------------------------
+
+FILE = {"model": "ollama/file", "temperature": 0.3}
+VARIABLES = {"EVIDENTIA_LLM_MODEL": "ollama/variable", "EVIDENTIA_LLM_TEMPERATURE": "0.4"}
+
+
+@pytest.mark.parametrize(
+    ("chosen", "variables", "in_the_file", "expected"),
+    [
+        pytest.param({}, {}, {}, (None, None), id="nothing"),
+        pytest.param({}, {}, FILE, ("ollama/file", 0.3), id="file"),
+        pytest.param({}, VARIABLES, FILE, ("ollama/variable", 0.4), id="variables"),
+        pytest.param({"model": "ollama/chosen", "temperature": 0.5}, VARIABLES, FILE, ("ollama/chosen", 0.5), id="all"),
+        pytest.param({"model": "ollama/chosen"}, {}, FILE, ("ollama/chosen", 0.3), id="each-on-its-own"),
+        pytest.param({"temperature": 0.0}, VARIABLES, FILE, ("ollama/variable", 0.0), id="zero-chosen"),
+        pytest.param({}, {}, {"temperature": 0.0}, (None, 0.0), id="zero-in-the-file"),
+        pytest.param({}, dict.fromkeys(VARIABLES, ""), FILE, ("ollama/file", 0.3), id="empty-variables"),
+        pytest.param({}, {"EVIDENTIA_LLM_TEMPERATURE": "warm"}, FILE, ("ollama/file", 0.3), id="no-number"),
+    ],
+)
+def test_llm_settings_take_the_nearest_source(
+    monkeypatch, chosen: dict, variables: dict, in_the_file: dict, expected: tuple[str | None, float | None]
+) -> None:
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    assert llm_settings(EvidentiaConfig(llm=in_the_file), **chosen) == expected
+
+
+# -----------------------------------------------------------------------------
+# Audit events
+# -----------------------------------------------------------------------------
+
+
+def _config_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    records = [record.ecs_record for record in caplog.records if hasattr(record, "ecs_record")]
+    return [record for record in records if record["event"]["action"].startswith("evidentia.config.")]
+
+
+def test_reading_the_file_is_recorded_once_for_each_process(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="evidentia.config")
+    path = _write_yaml(tmp_path / "evidentia.yaml", "organization: Acme\n")
+    load_config(path)
+    load_config(path)
+    (event,) = _config_events(caplog)
+    assert event["event"]["action"] == "evidentia.config.loaded"
+    assert event["evidentia"] == {"config_file": str(path)}
+
+
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        ("organization: ['${SOME_VALUE}']\n", ValidationError),
+        ("- ${SOME_VALUE}\n", ValueError),
+        ("organization: {${SOME_VALUE}\n", yaml.YAMLError),
+    ],
+)
+def test_an_invalid_file_is_recorded_without_its_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    content: str,
+    error: type[Exception],
+) -> None:
+    monkeypatch.setenv("SOME_VALUE", "not-for-the-log")
+    path = _write_yaml(tmp_path / "evidentia.yaml", content)
+    with pytest.raises(error) as raised:
+        load_config(path)
+    (event,) = _config_events(caplog)
+    assert event["event"]["action"] == "evidentia.config.invalid"
+    assert event["event"]["outcome"] == "failure"
+    assert event["evidentia"] == {"config_file": str(path)}
+    assert event["error"] == {"type": raised.type.__name__}
+    assert "not-for-the-log" not in str(event)
+    assert "SOME_VALUE" not in str(event)
+
+
+@pytest.mark.parametrize(
+    ("option", "variable", "source"),
+    [("option-model", None, "command_line"), (None, "variable-model", "environment")],
+)
+def test_an_override_is_recorded_without_its_value(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    option: str | None,
+    variable: str | None,
+    source: str,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="evidentia.config")
+    monkeypatch.delenv("EVIDENTIA_LLM_MODEL", raising=False)
+    if variable:
+        monkeypatch.setenv("EVIDENTIA_LLM_MODEL", variable)
+    config = EvidentiaConfig.model_validate({"llm": {"model": "file-model"}})
+    assert get_default(config, option, "llm.model", env_var="EVIDENTIA_LLM_MODEL") == (option or variable)
+    (event,) = _config_events(caplog)
+    assert event["event"]["action"] == "evidentia.config.override_applied"
+    assert event["evidentia"] == {"setting": "llm.model", "source": source}
+    assert "-model" not in str(event)
+
+
+def test_a_value_that_overrides_nothing_is_not_recorded(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="evidentia.config")
+    same = EvidentiaConfig.model_validate({"organization": "Acme"})
+    assert get_default(same, "Acme", "organization") == "Acme"
+    assert get_default(EvidentiaConfig(), "Acme", "organization") == "Acme"
+    assert get_default(same, None, "organization") == "Acme"
+    assert _config_events(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("option", "variable", "in_the_file", "source"),
+    [
+        pytest.param(0.5, "0.4", 0.3, "command_line", id="option"),
+        pytest.param(None, "0.4", 0.0, "environment", id="variable"),
+        pytest.param(0.3, None, 0.3, None, id="same"),
+        pytest.param(0.5, None, None, None, id="nothing-in-the-file"),
+        pytest.param(None, "warm", 0.3, None, id="no-number"),
+    ],
+)
+def test_an_override_of_the_temperature_is_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    option: float | None,
+    variable: str | None,
+    in_the_file: float | None,
+    source: str | None,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="evidentia.config")
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    if variable is not None:
+        monkeypatch.setenv("EVIDENTIA_LLM_TEMPERATURE", variable)
+    llm_settings(EvidentiaConfig.model_validate({"llm": {"temperature": in_the_file}}), temperature=option)
+    recorded = [event["evidentia"] for event in _config_events(caplog)]
+    assert recorded == ([{"setting": "llm.temperature", "source": source}] if source else [])

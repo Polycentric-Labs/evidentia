@@ -1,6 +1,7 @@
 # DFAH faithfulness calibration corpus (v0.8.3 P1.3)
 
-> Status: 50-entry starter corpus. Operators tune their threshold
+> Status: a starter corpus of 51 entries in `corpus.jsonl`, and six
+> subsets of 24 entries each. Operators tune their threshold
 > via `scripts/tune_faithfulness_threshold.py` against this
 > corpus or extend it with their own labeled data.
 
@@ -24,26 +25,26 @@ threshold per-deployment. Each entry has:
 The `tune_faithfulness_threshold.py` script measures
 false-positive rate (FPR) and false-negative rate (FNR) across
 threshold values 0.0–1.0 in 0.05 increments, recommending the
-threshold that minimizes Youden's J statistic
-(`sensitivity + specificity − 1`) or balanced accuracy.
+threshold that maximizes Youden's J statistic
+(`sensitivity + specificity − 1`).
 
-## Entry categories (50 total, balanced)
+## Entry categories (51 in the starter corpus, balanced)
 
-The starter corpus has 4 entry shapes, ~12-13 entries each:
+The starter corpus has 4 entry shapes, 12 or 13 entries each:
 
-1. **Verbatim faithful** (~12 entries) — claim is a near-verbatim
+1. **Verbatim faithful** (12 entries): claim is a near-verbatim
    copy of a source clause. Both Jaccard + semantic should
    score high. `faithful: true`. Tests both scorers' upper
    tail.
 
-2. **Paraphrase faithful** (~12 entries) — claim semantically
+2. **Paraphrase faithful** (13 entries): claim semantically
    matches a source clause but uses different vocabulary.
    Jaccard scores low (token overlap minimal); semantic scores
    high. `faithful: true`. Tests the differentiator between
    the two scorers — paraphrase precision is exactly where
    sentence-transformers earns its keep.
 
-3. **Semi-related unfaithful** (~13 entries) — claim shares
+3. **Semi-related unfaithful** (13 entries): claim shares
    tokens with source clauses but is about a different topic
    (e.g., "MFA is required for admins" vs source about
    "MFA is required for end users" — same vocabulary, different
@@ -51,7 +52,7 @@ The starter corpus has 4 entry shapes, ~12-13 entries each:
    should score lower (true rejection). `faithful: false`.
    Tests both scorers' false-positive resistance.
 
-4. **Pure hallucination** (~13 entries) — claim has no token
+4. **Pure hallucination** (13 entries): claim has no token
    overlap AND no semantic similarity to any source clause.
    Both scorers should score 0.0. `faithful: false`. Easy-
    case sanity check.
@@ -77,9 +78,9 @@ The `id` field is `<category-prefix>-<3-digit-counter>`:
 The corpus is hand-crafted by Allen + LLM-assisted on the
 source-clauses generation (synthetic but plausible policy
 text drawn from FFIEC IT Examination Handbook + NIST 800-53
-control families). Multi-rater agreement target ≥ 80% — for
-v0.8.3 the corpus is single-rater (Allen); v0.8.4 polish may
-bring in a second rater + reconciliation pass.
+control families). Multi-rater agreement target ≥ 80%. One
+person has labeled the corpus so far (Allen). A second human
+rater and a reconciliation pass are planned for a 1.x release.
 
 ## Extending the corpus
 
@@ -92,8 +93,8 @@ cat >> tests/data/dfah-calibration/corpus.jsonl <<EOF
 EOF
 
 # Re-run threshold tuning
-uv run python scripts/tune_faithfulness_threshold.py \\
-    --corpus tests/data/dfah-calibration/corpus.jsonl \\
+uv run python scripts/tune_faithfulness_threshold.py \
+    --corpus tests/data/dfah-calibration/corpus.jsonl \
     --method jaccard
 ```
 
@@ -171,8 +172,10 @@ a deliberately weak proxy for semantic faithfulness.
 See [`inter-rater-agreement.md`](inter-rater-agreement.md)
 for the full methodology + results + reproduction recipe.
 
-The corpus remains primarily single-rater. v0.8.7 + v0.9.0
-reservations carry the multi-rater work forward.
+The corpus remains primarily single-rater. v0.9.3 compared the
+labels with those of an LLM over all five subsets; the same page
+has the results. A second human rater is planned for a 1.x
+release.
 
 ## Per-framework tuning
 
@@ -204,8 +207,8 @@ uv run python scripts/tune_faithfulness_threshold.py \
     --method jaccard
 ```
 
-The per-framework recommended thresholds appear in
-`docs/dfah-faithfulness.md` operator guide.
+The sweep prints one line for each file, with the threshold it
+recommends.
 
 ## v0.8.6 reservations
 

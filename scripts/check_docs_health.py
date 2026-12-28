@@ -29,7 +29,8 @@ DOC HEALTH (always runs):
                               with exactly 3 entries and the latest release
                               first (replicates
                               ``gen_readme_releases.py --check``; can't
-                              ship a stale releases list). Added E5c.
+                              ship a stale releases list). A list that
+                              cannot be evaluated fails too. Added E5c.
 
 PHRASE AUDIT (config-driven; layered base + private overlay):
 
@@ -846,17 +847,18 @@ def check_readme_recent_releases_current(result: CheckResult) -> None:
     Replicates ``gen_readme_releases.py --check``: the block must be the list
     that CHANGELOG.md gives, with exactly 3 entries AND the latest release
     first. Imports the generator module (stdlib-only sibling) so the assertion
-    logic lives in exactly one place.
+    logic lives in exactly one place. When the generator or one of its sources
+    cannot be used, nothing was checked, and that is a failure as well.
     """
     gen_path = Path(__file__).resolve().parent / "gen_readme_releases.py"
     if not gen_path.exists():
         result.add(
             Finding(
-                Severity.WARN,
+                Severity.FAIL,
                 "readme_recent_releases_current",
                 "<scripts>",
                 None,
-                "gen_readme_releases.py not found; check skipped",
+                "gen_readme_releases.py not found; could not evaluate the release list",
             )
         )
         return
@@ -875,7 +877,7 @@ def check_readme_recent_releases_current(result: CheckResult) -> None:
     except (ImportError, OSError, SyntaxError) as e:
         result.add(
             Finding(
-                Severity.WARN,
+                Severity.FAIL,
                 "readme_recent_releases_current",
                 "<scripts>",
                 None,
@@ -903,11 +905,11 @@ def check_readme_recent_releases_current(result: CheckResult) -> None:
     except (FileNotFoundError, ValueError, OSError) as e:
         result.add(
             Finding(
-                Severity.WARN,
+                Severity.FAIL,
                 "readme_recent_releases_current",
                 "README.md",
                 None,
-                f"could not evaluate current version: {e}",
+                f"could not evaluate the release list: {e}",
             )
         )
         return

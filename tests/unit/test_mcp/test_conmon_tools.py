@@ -26,7 +26,7 @@ from evidentia_core.evidence_store import save_evidence
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.security.paths import PathTraversalError
 from evidentia_mcp.server import EvidentiaMCPServer, build_server
-from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult
 
 
@@ -152,6 +152,10 @@ class TestNextDue:
                 last_completed="not-a-date",
             )
 
+    def test_a_date_without_a_next_cycle_is_refused_with_the_reason(self) -> None:
+        with pytest.raises(ToolError, match="the next cycle is after the year 9999"):
+            _invoke_tool(build_server(), "conmon_next_due", slug="nist-800-53-rev5-ca7", last_completed="9999-12-31")
+
 
 # ── conmon_check_state ─────────────────────────────────────────────
 
@@ -222,7 +226,7 @@ class TestCheckState:
             "conmon_check_state",
             state_file_path=str(state),
         )
-        # Unknown slug filtered silently; CA-7 surfaces in one bucket.
+        # An unknown slug is in no bucket, and the answer names it; CA-7 surfaces in one bucket.
         all_slugs = (
             {e["slug"] for e in result["overdue"]}
             | {e["slug"] for e in result["due_soon"]}
@@ -230,6 +234,58 @@ class TestCheckState:
         )
         assert "nist-800-53-rev5-ca7" in all_slugs
         assert "not-a-real-cadence" not in all_slugs
+        assert result["unknown_slugs"] == ["not-a-real-cadence"]
+        assert result["left_out_slugs"] == []
+
+    def test_a_cadence_without_a_usable_date_is_named(self, tmp_path: Path) -> None:
+        state = tmp_path / "state.yaml"
+        state.write_text(
+            "schema_version: 1\n"
+            "pci-dss-11-6-1-weekly: last tuesday\n"
+            "fedramp-conmon-poam:\n"
+            "2026: 2026-04-01\n"
+            "nist-800-53-rev5-ca7: 2025-01-01T09:30:00Z\n",
+            encoding="utf-8",
+        )
+        result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+        assert result["left_out_slugs"] == ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"]
+        # The number of the file format is not a cadence.
+        assert result["unknown_slugs"] == ["2026"]
+        # A time after the date is no reason to leave a cadence out: `conmon check` reads it too.
+        assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
+        assert result["due_soon"] == result["current"] == []
+
+    @pytest.mark.parametrize("date", ["2026-02-30", "2026-13-01", "2026-02-28 25:00:00", "!!timestamp soon"])
+    def test_a_date_that_does_not_exist_leaves_out_its_own_cadence_only(self, tmp_path: Path, date: str) -> None:
+        """Without quotes, YAML takes it for a date and refuses the whole file."""
+        state = tmp_path / "state.yaml"
+        state.write_text(f"pci-dss-11-6-1-weekly: {date}\nnist-800-53-rev5-ca7: 2025-01-01\n", encoding="utf-8")
+        result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+        assert result["left_out_slugs"] == ["pci-dss-11-6-1-weekly"] and result["unknown_slugs"] == []
+        assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
+
+    @pytest.mark.parametrize("value", ["!!bool maybe", '!!int ""'])
+    def test_a_value_that_does_not_fit_its_yaml_type_names_the_file_and_the_line(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        state = tmp_path / "state.yaml"
+        state.write_text(f"nist-800-53-rev5-ca7: 2025-01-01\npci-dss-11-6-1-weekly: {value}\n", encoding="utf-8")
+        with _tool_failure(ValueError, match=r"(?s)Could not parse state file .*state\.yaml: .*line 2, column 24"):
+            _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+
+    @pytest.mark.parametrize("slug", ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"])
+    def test_a_date_without_a_next_cycle_leaves_out_its_own_cadence_only(self, tmp_path: Path, slug: str) -> None:
+        """A weekly cadence adds days and a monthly one adds months. Both pass the year 9999."""
+        state = tmp_path / "state.yaml"
+        state.write_text(f"{slug}: 9999-12-31\nnist-800-53-rev5-ca7: 2025-01-01\n", encoding="utf-8")
+        result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state))
+        assert result["left_out_slugs"] == [slug] and result["unknown_slugs"] == []
+        assert [entry["slug"] for entry in result["overdue"]] == ["nist-800-53-rev5-ca7"]
+        assert result["due_soon"] == result["current"] == []
+
+    def test_a_complete_check_leaves_nothing_out(self, state_file: Path) -> None:
+        result = _invoke_tool(build_server(), "conmon_check_state", state_file_path=str(state_file))
+        assert result["unknown_slugs"] == result["left_out_slugs"] == []
 
     def test_window_days_respected(self, state_file: Path) -> None:
         server = build_server()
@@ -266,6 +322,24 @@ class TestHealth:
                 "conmon_health",
                 state_file_path=str(tmp_path / "missing.yaml"),
             )
+
+    @pytest.mark.parametrize(
+        ("value", "reason"),
+        [
+            ("9999-12-31", r"state\.yaml: .*the next cycle is after the year 9999"),
+            ("2025-02-30", r"state\.yaml: .*expected ISO-8601 date"),
+        ],
+    )
+    def test_a_state_file_that_cannot_be_reported_on_is_refused_with_the_reason(
+        self, tmp_path: Path, value: str, reason: str
+    ) -> None:
+        state = tmp_path / "state.yaml"
+        state.write_text(f"nist-800-53-rev5-ca7: {value}\n", encoding="utf-8")
+        with pytest.raises(ToolError, match=reason) as refusal:
+            _invoke_tool(build_server(), "conmon_health", state_file_path=str(state))
+        # UnexpectedToolError is a ToolError too, and the client learns nothing from it.
+        assert not isinstance(refusal.value, UnexpectedToolError)
+        assert str(tmp_path) not in str(refusal.value)
 
 
 # ── conmon_series (v0.13, V13-01) ───────────────────────────────────
@@ -343,6 +417,33 @@ class TestSeries:
             evidence_store_dir=str(store),
         )
         assert result["series"]["verdict"] == "insufficient"
+
+    def test_the_window_follows_the_cadence_unless_one_is_given(self, tmp_path: Path) -> None:
+        store = tmp_path / "store"
+        now = datetime.now(tz=UTC)
+        for days in (30, 390, 1000, 1360):
+            _save_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+
+        def ask(**arguments: Any) -> Any:
+            return _invoke_tool(
+                build_server(),
+                "conmon_series",
+                slug="fedramp-conmon-annual",
+                evidence_store_dir=str(store),
+                **arguments,
+            )
+
+        result = ask()
+        assert (result["series"]["verdict"], result["series"]["window_basis"]) == ("continuous", "cadence")
+        assert "derived from the cadence" in result["description"]
+        result = ask(lookback_days=365)
+        assert (result["series"]["verdict"], result["series"]["window_basis"]) == ("insufficient", "lookback_days")
+
+        # An end date alone asks about the time before it.
+        until = now.date() - timedelta(days=980)
+        series = ask(until=until.isoformat())["series"]
+        assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+        assert series["window_start"][:10] == (until - timedelta(days=743)).isoformat()
 
     def test_unknown_slug_raises_value_error(self, tmp_path: Path) -> None:
         server = build_server()

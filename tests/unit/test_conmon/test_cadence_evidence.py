@@ -132,6 +132,44 @@ def test_an_older_version_does_not_pass_for_an_unreadable_correction(store: Path
     assert evidence.unreadable_files == [f"{lineage.name}/v2.json"]
 
 
+def _versions(store: Path, *metadata: dict[str, Any], collected: tuple[datetime, ...] = ()) -> str:
+    """Save one record with a version per entry of ``metadata``, dated by ``collected``, and return its lineage."""
+    dates = collected or (START,) * len(metadata)
+    lineage = _save(store, dates[0], **metadata[0]).parent.name
+    current = load_evidence_version(lineage, 1, store)
+    assert current is not None
+    for changed, when in zip(metadata[1:], dates[1:], strict=True):
+        current = current.new_version(metadata=changed, collected_at=when)
+        save_evidence(current, evidence_store_dir=store)
+    return lineage
+
+
+@pytest.mark.parametrize("newest", [{}, {"cadence_slug": None}, {"cadence_slug": ""}])
+def test_a_record_that_lost_its_link_no_longer_dates_the_cadence(store: Path, newest: dict[str, Any]) -> None:
+    _versions(store, {"cadence_slug": WEEKLY}, newest)
+    evidence = read_cadence_evidence(store, {}, as_of=AS_OF)
+    assert evidence.anchors == {}
+    assert evidence.artifacts == []
+    # Without its name here, the cadence would be missing from the check without a word.
+    assert evidence.left_out_slugs == [WEEKLY]
+    assert evidence.unreadable_files == []
+    assert read_cadence_evidence(store, {WEEKLY: AS_OF}, as_of=AS_OF).left_out_slugs == []
+
+
+def test_a_lost_link_shows_in_an_older_version_that_does_not_load(store: Path) -> None:
+    lineage = _versions(store, {"cadence_slug": WEEKLY}, {})
+    _rewrite(store / lineage / "v1.json", field_of_a_later_release=1)
+    assert read_cadence_evidence(store, {}, as_of=AS_OF).left_out_slugs == [WEEKLY]
+
+
+def test_a_record_that_moved_dates_only_its_new_cadence(store: Path) -> None:
+    """Whoever corrects a wrong link must not see the former cadence in every later check."""
+    _versions(store, {"cadence_slug": WEEKLY}, {"cadence_slug": MONTHLY})
+    evidence = read_cadence_evidence(store, {}, as_of=AS_OF)
+    assert evidence.anchors == {MONTHLY: START.date()}
+    assert evidence.left_out_slugs == []
+
+
 def test_the_default_day_is_today_in_utc(store: Path) -> None:
     now = datetime.now(UTC)
     _save(store, now, cadence_slug=WEEKLY)
@@ -311,3 +349,15 @@ def test_a_damaged_version_that_was_replaced_does_not_matter(store: Path) -> Non
     evidence = _read_june(store)
     assert [artifact.version for artifact in evidence.artifacts] == [2]
     assert evidence.unreadable_files == []
+
+
+@pytest.mark.parametrize("newest", [{}, {"cadence_slug": MONTHLY}], ids=["lost", "moved"])
+def test_a_series_does_not_count_a_record_by_a_link_that_is_gone(store: Path, newest: dict[str, Any]) -> None:
+    _versions(store, {"cadence_slug": WEEKLY}, newest)
+    assert _read_june(store).artifacts == []
+
+
+def test_a_series_does_not_count_a_record_by_a_date_that_was_corrected(store: Path) -> None:
+    link = {"cadence_slug": WEEKLY}
+    _versions(store, link, link, collected=(START, START - timedelta(days=9)))
+    assert _read_june(store).artifacts == []

@@ -22,8 +22,8 @@ from evidentia_core.models.gap import (
     Milestone,
     POAMState,
 )
-from evidentia_core.poam_store import save_poam
-from typer.testing import CliRunner
+from evidentia_core.poam_store import load_poam_by_id, save_poam
+from typer.testing import CliRunner, Result
 
 
 @pytest.fixture()
@@ -159,6 +159,139 @@ class TestPoamCreate:
         assert "0 created" in result.output
         assert "1 skipped (already exist" in result.output
 
+    def _create(self, runner: CliRunner, tmp_path: Path, gaps: list[ControlGap], *options: str) -> Result:
+        report_path = tmp_path / "report.json"
+        report_path.write_text(_make_report(gaps).model_dump_json(), encoding="utf-8")
+        return runner.invoke(app, ["poam", "create", "--from-gap-report", str(report_path), *options])
+
+    def test_create_says_which_items_differ_from_the_report(self, runner: CliRunner, tmp_path: Path) -> None:
+        same, other = _make_gap("AC-2"), _make_gap("AC-3")
+        save_poam(same)
+        path = save_poam(other.model_copy(update={"assigned_to": "somebody"}))
+        before = path.read_bytes()
+
+        result = self._create(runner, tmp_path, [same, other])
+
+        assert result.exit_code == 0, result.output
+        output = " ".join(result.output.split())
+        assert "0 created, 2 skipped (already exist" in output
+        assert "1 of them differ from the report" in output
+        assert path.read_bytes() == before
+
+    def test_overwrite_updates_an_item_and_keeps_its_date(self, runner: CliRunner, tmp_path: Path) -> None:
+        gap = _make_gap()
+        save_poam(gap)
+        changed = gap.model_copy(update={"control_title": "New title", "created_at": gap.created_at.replace(year=2030)})
+
+        result = self._create(runner, tmp_path, [changed], "--overwrite")
+
+        assert result.exit_code == 0, result.output
+        assert "0 created" in result.output and "1 updated" in result.output
+        stored = load_poam_by_id(gap.id)
+        assert stored is not None
+        assert (stored.control_title, stored.created_at) == ("New title", gap.created_at)
+
+    def test_overwrite_does_not_advise_itself_for_an_item_that_is_the_same(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        gap = _make_gap()
+        save_poam(gap)
+
+        result = self._create(runner, tmp_path, [gap], "--overwrite")
+
+        assert result.exit_code == 0, result.output
+        output = " ".join(result.output.split())
+        assert "0 created, 0 updated, 1 unchanged, 0 skipped (severity filter" in output
+        assert "--overwrite" not in output
+
+    def test_overwrite_keeps_an_item_that_the_rules_protect(self, runner: CliRunner, tmp_path: Path) -> None:
+        gap, fine = _make_gap("AC-2"), _make_gap("AC-3")
+        stored = gap.model_copy(deep=True)
+        stored.poam_milestones.append(
+            Milestone(target_date=date(2026, 6, 30), description="done", status=POAMState.VERIFIED)
+        )
+        before = save_poam(stored).read_bytes()
+
+        result = self._create(runner, tmp_path, [gap, fine], "--overwrite")
+
+        assert result.exit_code == 1, result.output
+        output = " ".join(result.output.split())
+        assert "nist-800-53-rev5:AC-2" in output and "cannot be removed" in output
+        assert "1 created" in output and "1 refused" in output
+        assert save_poam(stored).read_bytes() == before
+        assert load_poam_by_id(fine.id) is not None
+
+    def test_create_refuses_a_finished_milestone_without_evidence(self, runner: CliRunner, tmp_path: Path) -> None:
+        gap = _make_gap()
+        gap.poam_milestones.append(
+            Milestone(target_date=date(2026, 6, 30), description="done", status=POAMState.COMPLETED)
+        )
+
+        result = self._create(runner, tmp_path, [gap])
+
+        assert result.exit_code == 1, result.output
+        assert "evidence_ref" in result.output
+        assert load_poam_by_id(gap.id) is None
+
+    @pytest.mark.parametrize("options", [[], ["--overwrite"]], ids=["skip", "overwrite"])
+    @pytest.mark.parametrize(
+        ("content", "reason"),
+        [
+            (b"{", "its file cannot be read"),
+            (b"\xff", "its file cannot be read"),
+            (b'{"schema_version": 99}', "has schema_version 99"),
+        ],
+        ids=["damaged", "no text", "later version"],
+    )
+    def test_an_item_that_cannot_be_read_does_not_stop_the_others(
+        self, content: bytes, reason: str, options: list[str], runner: CliRunner, tmp_path: Path
+    ) -> None:
+        first, damaged, last = (_make_gap(f"AC-{number}") for number in range(1, 4))
+        path = save_poam(damaged)
+        path.write_bytes(content)
+
+        result = self._create(runner, tmp_path, [first, damaged, last], *options)
+
+        assert (result.exit_code, type(result.exception)) == (1, SystemExit), result.output
+        output = " ".join(result.output.split())
+        assert f"Not readable nist-800-53-rev5:AC-2 ({damaged.id})" in output and reason in output
+        untouched = "0 updated, 0 unchanged" if options else "0 skipped (already exist;"
+        assert "2 created" in output and untouched in output and "1 not readable" in output
+        assert load_poam_by_id(first.id) is not None and load_poam_by_id(last.id) is not None
+        assert path.read_bytes() == content
+
+    def test_create_refuses_two_milestones_with_one_id(self, runner: CliRunner, tmp_path: Path) -> None:
+        gap, fine = _make_gap("AC-2"), _make_gap("AC-3")
+        step = Milestone(target_date=date(2026, 6, 30), description="phase 1")
+        gap.poam_milestones = [step, step.model_copy()]
+
+        result = self._create(runner, tmp_path, [gap, fine])
+
+        assert result.exit_code == 1, result.output
+        output = " ".join(result.output.split())
+        assert f"2 milestones have the ID {step.id}" in output
+        assert "1 created" in output and "1 refused" in output
+        assert load_poam_by_id(gap.id) is None
+
+    def test_overwrite_names_the_milestones_that_it_drops(
+        self, runner: CliRunner, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        gap = _make_gap()
+        stored = gap.model_copy(deep=True)
+        stored.poam_milestones = [Milestone(target_date=date(2026, 6, 30), description="x", status=POAMState.OVERDUE)]
+        save_poam(stored)
+
+        with caplog.at_level("INFO", logger="evidentia.cli.poam"):
+            result = self._create(runner, tmp_path, [gap], "--overwrite")
+
+        assert result.exit_code == 0, result.output
+        (event,) = [
+            record.ecs_record["evidentia"]
+            for record in caplog.records
+            if getattr(record, "ecs_record", {}).get("event", {}).get("action") == "evidentia.poam.updated"
+        ]
+        assert event["removed_milestones"] == [{"milestone_id": stored.poam_milestones[0].id, "state": "overdue"}]
+
     def test_create_with_invalid_report_path_errors(
         self,
         runner: CliRunner,
@@ -205,7 +338,7 @@ class TestPoamList:
 
     def test_severity_filter_invalid_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["poam", "list", "--severity", "not-a-real-severity"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown severity" in result.output
 
     def test_default_excludes_remediated(self, runner: CliRunner) -> None:
@@ -250,7 +383,8 @@ class TestPoamShow:
 
     def test_show_invalid_id_shape_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["poam", "show", "../bad"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid POA&M ID" in result.output
 
 
 # ── update ─────────────────────────────────────────────────────────
@@ -293,11 +427,20 @@ class TestPoamUpdate:
         assert result.exit_code == 0
         assert "No changes" in result.output
 
+    def test_update_does_not_reopen_an_item(self, runner: CliRunner) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH).model_copy(update={"status": GapStatus.REMEDIATED.value})
+        before = save_poam(gap).read_bytes()
+        result = runner.invoke(app, ["poam", "update", gap.id, "--status", "open"])
+        assert result.exit_code == 1
+        assert "invalid state transition remediated → open" in " ".join(result.output.split())
+        assert save_poam(gap).read_bytes() == before
+
     def test_update_invalid_status_errors(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
         save_poam(gap)
         result = runner.invoke(app, ["poam", "update", gap.id, "--status", "not-valid"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "invalid --status 'not-valid'" in result.output
 
 
 # ── milestone add ──────────────────────────────────────────────────
@@ -327,6 +470,21 @@ class TestMilestoneAdd:
         assert body["poam_milestones"][0]["description"] == "Deliver Okta integration"
         assert body["poam_milestones"][0]["status"] == "planned"
 
+    def test_a_finished_milestone_names_its_evidence(self, runner: CliRunner) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        save_poam(gap)
+        words = ["poam", "milestone", "add", gap.id, "--target-date", "2026-06-30", "-d", "x", "--status", "completed"]
+
+        refused = runner.invoke(app, words)
+        assert refused.exit_code == 1
+        assert "evidence_ref" in refused.output
+        added = runner.invoke(app, [*words, "--evidence-ref", "CHG-1"])
+        assert added.exit_code == 0, added.output
+
+        stored = load_poam_by_id(gap.id)
+        assert stored is not None
+        assert [m.evidence_ref for m in stored.poam_milestones] == ["CHG-1"]
+
     def test_add_milestone_invalid_date_errors(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
         save_poam(gap)
@@ -343,8 +501,29 @@ class TestMilestoneAdd:
                 "x",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "ISO-8601" in result.output
+
+    def test_add_invalid_status_errors(self, runner: CliRunner) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        save_poam(gap)
+        result = runner.invoke(
+            app,
+            [
+                "poam",
+                "milestone",
+                "add",
+                gap.id,
+                "--target-date",
+                "2027-01-01",
+                "--description",
+                "x",
+                "--status",
+                "not-valid",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "invalid --status 'not-valid'" in result.output
 
 
 # ── milestone update ───────────────────────────────────────────────
@@ -377,6 +556,18 @@ class TestMilestoneUpdate:
         show = runner.invoke(app, ["poam", "show", gap.id, "--json"])
         body = json.loads(show.output)
         assert body["poam_milestones"][0]["status"] == "in_progress"
+
+    @pytest.mark.parametrize("option", ["--status", "--target-date"])
+    def test_a_wrong_value_is_a_wrong_argument(self, runner: CliRunner, option: str) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        milestone = Milestone(target_date=date(2026, 6, 30), description="phase 1")
+        gap.poam_milestones.append(milestone)
+        save_poam(gap)
+
+        result = runner.invoke(app, ["poam", "milestone", "update", gap.id, milestone.id, option, "not-valid"])
+
+        assert result.exit_code == 2
+        assert option in result.output
 
     def test_invalid_backward_transition_blocked(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
@@ -637,6 +828,21 @@ class TestPoamCalendar:
         )
         assert result.exit_code == 0
         assert "Due within 7 day" in result.output
+
+    @pytest.mark.parametrize(("window", "due_soon"), [(None, 0), ("3", 0), ("14", 1)])
+    def test_the_window_option_decides_what_is_due_soon(
+        self, runner: CliRunner, window: str | None, due_soon: int
+    ) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        gap.poam_milestones.append(Milestone(target_date=date(2026, 5, 18), description="in ten days"))
+        save_poam(gap)
+        command = ["poam", "calendar", "--today", "2026-05-08", *(["--window-days", window] if window else [])]
+        machine = json.loads(runner.invoke(app, [*command, "--json"]).output)
+        assert len(machine["due_soon"]) == due_soon
+        assert machine["window_days"] == int(window or 7)
+        text = runner.invoke(app, command)
+        assert text.exit_code == 0
+        assert ("Due within 14 day(s) (1)" in text.output) == bool(due_soon)
 
     def test_calendar_json_output(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)

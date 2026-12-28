@@ -106,11 +106,11 @@ $ evidentia tprm vendor add \
     --name "Experian Identity Verification" \
     --type saas \
     --criticality-tier critical \
-    --relationship-owner vendor-mgmt@bank.example \
+    --owner vendor-mgmt@bank.example \
     --contract-start-date 2025-01-01 \
-    --regulatory-classification financial-services \
+    --regulatory-classification data_processor \
     --region us-east
-Added vendor (id: 7c3e1a8d-2f9b-4a1c-8d5e-3e7f2c8b1d6a)
+✓ Added vendor Experian Identity Verification (id: 7c3e1a8d-2f9b-4a1c-8d5e-3e7f2c8b1d6a)
 ```
 
 ### Step 2 — Model in MRM inventory, cross-linked to vendor
@@ -124,7 +124,7 @@ $ evidentia model-risk model add \
     --vendor-id 7c3e1a8d-2f9b-4a1c-8d5e-3e7f2c8b1d6a \
     --tier tier_1 \
     --owner credit-modeling@bank.example
-Added model (id: 80e8b404-0f2b-4e29-bd8a-617275aa732c)
+Added model Consumer credit-scoring model v2 (id: 80e8b404-0f2b-4e29-bd8a-617275aa732c)
 ```
 
 The `ModelInventory.vendor_id` cross-link is required for
@@ -184,10 +184,10 @@ $ evidentia governance challenge add \
     --challenger-email mrm-director@bank.example \
     --challenger-role "MRM Director (2nd line)" \
     --challenge-date 2026-01-15 \
-    --challenge-topic "Methodology — protected-class fairness review" \
+    --challenge-topic "Protected-class fairness review" \
     --challenge-substance "Show disparate-impact analysis across age + race + gender protected classes per FFIEC fair-lending guidance" \
     --outcome pending
-Logged challenge (id: 47a4fdcf-c71f-4593-9c46-cc64ccd5a22f)
+Logged challenge Protected-class fairness review (id: 47a4fdcf-c71f-4593-9c46-cc64ccd5a22f)
 ```
 
 ### Step 7 — AI-generated risk statements with model linkage

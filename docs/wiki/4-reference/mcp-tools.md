@@ -78,7 +78,7 @@ conmon_health(state_file_path: str) -> dict[str, Any]
 Assert the cadence evidence series for a slug over a window (v0.13).
 
 ```python
-conmon_series(slug: str, evidence_store_dir: str | None = None, since: str | None = None, until: str | None = None, lookback_days: int = 365, tolerance_days: int | None = None) -> dict[str, Any]
+conmon_series(slug: str, evidence_store_dir: str | None = None, since: str | None = None, until: str | None = None, lookback_days: int | None = None, tolerance_days: int | None = None) -> dict[str, Any]
 ```
 
 ### `gap_analyze_sarif`

@@ -50,9 +50,10 @@ describe("Entra/M365 request transport", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const request = { tenant_label: "fixture" };
-    expect(await api.collectEntraM365(request)).toEqual(
-      DEMO_ENTRA_M365_UNAVAILABLE,
-    );
+    expect(await api.collectEntraM365(request)).toEqual({
+      result: DEMO_ENTRA_M365_UNAVAILABLE,
+      rawJson: JSON.stringify(DEMO_ENTRA_M365_UNAVAILABLE),
+    });
     expect(fetchMock.mock.calls[0][0]).toBe(
       "/api/collectors/entra-m365/collect",
     );

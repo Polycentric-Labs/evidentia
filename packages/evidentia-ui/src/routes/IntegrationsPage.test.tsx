@@ -57,6 +57,7 @@ const REPORTS: GapReportListResponse = {
 function health(authConfigured: boolean): HealthResponse {
   return {
     auth_configured: authConfigured,
+    loopback_role: authConfigured ? null : ("editor" as const),
     status: "ok",
     version: "0.10.12",
   };

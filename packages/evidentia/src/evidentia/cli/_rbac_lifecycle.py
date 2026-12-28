@@ -91,6 +91,10 @@ _OVERRIDE_TENANT: str | None = None
 global flag. Takes precedence over :data:`ENV_RBAC_TENANT`."""
 
 
+class NoIdentityError(ValueError):
+    """An option or a variable is there to say who is calling, and it names nobody."""
+
+
 def get_rbac_policy() -> RBACPolicy | TenantRBACPolicy:
     """Return the RBAC policy for this process.
 
@@ -136,16 +140,37 @@ def get_rbac_identity() -> str | None:
        :func:`set_rbac_identity_override`).
     2. :data:`ENV_RBAC_IDENTITY` env var.
     3. ``None`` (anonymous; resolves to ``policy.default_role``).
+       A blank variable counts as an unset one.
 
     v0.9.8: the returned identity may carry an embedded ``@@<tenant>``
     claim (the v0.9.7 multi-tenant convention). Callers wanting the
     *combined* identity (resolved tenant claim merged in from the
     ``--rbac-tenant`` override / env var) use
     :func:`get_rbac_identity_with_tenant_claim` instead.
+
+    Raises:
+        NoIdentityError: The flag is blank, or there is a tenant without
+            a name in front of it. To go on without an identity, or with
+            the one from the variable, would hide the mistake.
     """
-    if _OVERRIDE_IDENTITY is not None:
-        return _OVERRIDE_IDENTITY
-    return os.environ.get(ENV_RBAC_IDENTITY) or None
+    identity = _one_of(_OVERRIDE_IDENTITY, "--rbac-identity", ENV_RBAC_IDENTITY)
+    if identity is not None and not (resolve_tenant_from_identity(identity)[0] or "").strip():
+        raise NoIdentityError(f"{rbac_identity_source()} has a tenant and no name in front of it")
+    return identity
+
+
+def rbac_identity_source() -> str:
+    """Return the option or the variable that the identity comes from, for a message about it."""
+    return "--rbac-identity" if _OVERRIDE_IDENTITY is not None else ENV_RBAC_IDENTITY
+
+
+def _one_of(override: str | None, option: str, variable: str) -> str | None:
+    """Return the value of the option, or else the one of the environment variable, without blanks around it."""
+    if override is None:
+        return os.environ.get(variable, "").strip() or None
+    if not override.strip():
+        raise NoIdentityError(f"{option} is blank")
+    return override.strip()
 
 
 def get_rbac_tenant() -> str | None:
@@ -159,10 +184,11 @@ def get_rbac_tenant() -> str | None:
     3. ``None`` (no operator-supplied claim; if the identity itself
        carries a ``@@<tenant>`` claim that's used instead; otherwise
        the policy's ``default_tenant`` resolves).
+
+    Raises:
+        NoIdentityError: The flag is blank.
     """
-    if _OVERRIDE_TENANT is not None:
-        return _OVERRIDE_TENANT
-    return os.environ.get(ENV_RBAC_TENANT) or None
+    return _one_of(_OVERRIDE_TENANT, "--rbac-tenant", ENV_RBAC_TENANT)
 
 
 def get_rbac_identity_with_tenant_claim() -> str | None:
@@ -204,6 +230,20 @@ def get_rbac_identity_with_tenant_claim() -> str | None:
     # bare_identity is guaranteed non-None when identity is non-None
     # per resolve_tenant_from_identity's contract.
     return f"{bare_identity}{TENANT_CLAIM_SEPARATOR}{tenant}"
+
+
+def get_rbac_caller() -> str | None:
+    """Return the identity for a record: with the tenant, if the operator named one.
+
+    Two tenants that contradict each other are for the role check to refuse. Until then the record has the
+    identity as it was given.
+    """
+    try:
+        return get_rbac_identity_with_tenant_claim()
+    except NoIdentityError:
+        raise
+    except ValueError:
+        return get_rbac_identity()
 
 
 def set_rbac_identity_override(identity: str | None) -> None:

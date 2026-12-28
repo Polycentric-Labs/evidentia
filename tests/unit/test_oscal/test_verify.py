@@ -859,10 +859,11 @@ def test_input_that_is_not_an_oscal_document_is_an_error(tmp_path: Path, content
 def test_a_file_the_system_refuses_to_open_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = _document(tmp_path)
 
-    def refuse(*args: Any, **kwargs: Any) -> str:
+    def refuse(*args: Any, **kwargs: Any) -> Any:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "read_text", refuse)
+    for method in ("read_bytes", "read_text"):
+        monkeypatch.setattr(Path, method, refuse)
     report = verify_ar_file(path)
     assert report.status == "not_verified"
     assert report.errors[0].startswith("Cannot read")

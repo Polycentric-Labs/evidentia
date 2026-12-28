@@ -23,6 +23,8 @@ from abc import ABC, abstractmethod
 from datetime import date
 from pathlib import Path
 
+from evidentia_core.audit.events import EventAction
+from evidentia_core.audit.logger import get_logger
 from evidentia_core.retention.metadata import (
     RetentionMetadata,
     is_locked,
@@ -31,6 +33,8 @@ from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
 )
+
+_log = get_logger("evidentia.retention.worm")
 
 
 class WORMBackendError(RuntimeError):
@@ -95,6 +99,18 @@ class WORMBackend(ABC):
         Raises :class:`WORMBackendError` if ``new_lock_until`` is
         earlier than the current ``lock_until``.
         """
+
+    def _record(self, action: EventAction, metadata: RetentionMetadata) -> None:
+        """Write the audit record of a change that the storage has accepted."""
+        _log.info(
+            action=action,
+            message=f"{type(self).__name__}: {action.value.rpartition('.')[2]} {metadata.id}",
+            evidentia={
+                "record_id": metadata.id,
+                "classification": metadata.classification,
+                "backend": type(self).__name__,
+            },
+        )
 
     def purge_immediately(
         self,
@@ -307,6 +323,7 @@ class LocalFilesystemWORM(WORMBackend):
         # os.replace is atomic on both POSIX and Windows
         os.replace(tmp_payload, payload_path)
         os.replace(tmp_meta, meta_path)
+        self._record(EventAction.RETENTION_RECORD_PUT, metadata)
 
     def get(self, record_id: str) -> bytes:
         payload_path, _ = self._record_path(record_id)
@@ -340,6 +357,7 @@ class LocalFilesystemWORM(WORMBackend):
             )
         payload_path.unlink()
         meta_path.unlink()
+        self._record(EventAction.RETENTION_RECORD_PURGED, metadata)
 
     def extend_retention(self, record_id: str, new_lock_until: date) -> RetentionMetadata:
         metadata = self.get_metadata(record_id)
@@ -362,6 +380,7 @@ class LocalFilesystemWORM(WORMBackend):
         tmp = meta_path.with_suffix(".meta.tmp")
         tmp.write_text(new_metadata.model_dump_json(indent=2), encoding="utf-8")
         os.replace(tmp, meta_path)
+        self._record(EventAction.RETENTION_RECORD_EXTENDED, new_metadata)
         return new_metadata
 
     def _update_metadata(self, record_id: str, new_metadata: RetentionMetadata) -> None:

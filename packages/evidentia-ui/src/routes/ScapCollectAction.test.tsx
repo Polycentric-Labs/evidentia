@@ -105,6 +105,52 @@ test.each([
     ).toBeInTheDocument();
   },
 );
+test.each([
+  [
+    "cadence-empty",
+    "The selected assessment contains no top-level outcome evidence.",
+  ],
+  [
+    "cadence-unevaluated",
+    "The selected assessment contains only unevaluated top-level outcomes.",
+  ],
+])(
+  "%s is announced above the result, although the run is complete",
+  async (id, message) => {
+    render(<ScapCollectAction freshAuth verifyAuth={async () => true} />);
+    const selected = select(id),
+      response = await scapDemoResponse(selected.raw, selected.request, id);
+    fireEvent.change(screen.getByLabelText("Cadence slug (optional)"), {
+      target: { value: selected.request.cadence_slug },
+    });
+    expect(response.result.manifest.is_complete).toBe(true);
+    vi.mocked(api.collectScap).mockResolvedValue(response);
+    fireEvent.click(submit());
+    const region = await screen.findByRole("region", {
+      name: "SCAP collection result",
+    });
+    const alert = screen.getByRole("alert", { name: "Nothing was evaluated" });
+    expect(alert).toHaveTextContent(message);
+    expect(region.querySelector("[role=alert]")).toBe(alert);
+    expect(
+      alert.compareDocumentPosition(screen.getByText("Coverage limits")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  },
+);
+test("a SCAP result with an evaluated outcome raises no alarm", async () => {
+  render(<ScapCollectAction freshAuth verifyAuth={async () => true} />);
+  const selected = select(),
+    response = await scapDemoResponse(
+      selected.raw,
+      selected.request,
+      "xccdf-qualified",
+    );
+  vi.mocked(api.collectScap).mockResolvedValue(response);
+  fireEvent.click(submit());
+  await screen.findByRole("region", { name: "SCAP collection result" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
 test("absent authentication, missing file and invalid index cause zero collection calls", async () => {
   const auth = vi.fn().mockResolvedValue(true),
     view = render(<ScapCollectAction freshAuth={false} verifyAuth={auth} />);

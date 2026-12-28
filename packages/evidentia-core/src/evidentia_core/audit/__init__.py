@@ -1,6 +1,6 @@
 """Audit primitives: structured logging, retry, and provenance (v0.7.0).
 
-Four modules power the Evidentia enterprise-grade audit trail:
+These modules power the Evidentia enterprise-grade audit trail:
 
 - :mod:`.logger` — ECS 8.11 + NIST AU-3 structured logging, with
   Rich-console and JSON output modes.
@@ -10,6 +10,7 @@ Four modules power the Evidentia enterprise-grade audit trail:
   models that satisfy checklist items H5 (collector metadata) and
   B5 (completeness attestation).
 - :mod:`.events` — curated ``event.action`` vocabulary.
+- :mod:`.operation`: one record for the outcome of each operation.
 """
 
 from evidentia_core.audit.events import (
@@ -25,6 +26,13 @@ from evidentia_core.audit.logger import (
     enable_json_logs,
     get_logger,
     is_json_mode,
+)
+from evidentia_core.audit.operation import (
+    Result,
+    note,
+    nothing_to_record,
+    result_of_exit_code,
+    running_operation,
 )
 from evidentia_core.audit.provenance import (
     CollectionContext,
@@ -66,6 +74,7 @@ __all__ = [
     "EvidentiaLogger",
     "GenerationContext",
     "PaginationContext",
+    "Result",
     "build_async_retrying",
     "build_retrying",
     "compute_prompt_hash",
@@ -74,6 +83,10 @@ __all__ = [
     "is_json_mode",
     "is_test_mode",
     "new_run_id",
+    "note",
+    "nothing_to_record",
+    "result_of_exit_code",
+    "running_operation",
     "with_retry",
     "with_retry_async",
 ]

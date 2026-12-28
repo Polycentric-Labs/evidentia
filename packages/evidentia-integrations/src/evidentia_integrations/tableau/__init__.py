@@ -38,7 +38,7 @@ Auth modes supported:
   deprecated by Tableau Cloud and this integration is forward-
   compatible only.
 
-Per ``~/.claude/CLAUDE.md`` secret-handling protocol:
+How the token is handled:
 
 - The integration NEVER accepts a token in code at the CLI surface.
   The CLI surface (``evidentia integrations tableau publish``)

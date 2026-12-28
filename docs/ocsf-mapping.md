@@ -18,8 +18,8 @@ the emerging vendor-neutral schema for security findings. Mapping
 Evidentia findings to and from OCSF makes downstream integrations
 cheap rather than bespoke: any OCSF-aware consumer (SIEMs, AWS
 Security Lake, Datadog, RegScale ingestion) can read Evidentia output
-through one adapter, and — once the v0.10.1 ingestion collector lands
-— any OCSF-emitting tool can be read *into* Evidentia the same way.
+through one adapter, and `evidentia collect ocsf` reads the output of
+any OCSF-emitting tool *into* Evidentia the same way.
 
 Evidentia keeps its **own** Pydantic finding model. OCSF is an
 *interchange* format at the boundary, not the internal representation.
@@ -45,9 +45,10 @@ Compliance Finding is the semantically correct class for
 control-pass/fail findings.
 
 **Note on Prowler / AWS Security Hub.** Prowler emits the OCSF
-**Detection Finding** class, not Compliance Finding. The v0.10.0
-`finding_from_ocsf` direction targets Compliance Finding; the deferred
-v0.10.1 OCSF-ingestion collector adds a Detection Finding path.
+**Detection Finding** class, not Compliance Finding.
+`finding_from_ocsf` reads Compliance Finding, and
+`finding_from_ocsf_detection` reads Detection Finding (§7.A). The
+ingestion collector picks the right one by `class_uid`.
 
 ## 3. The `py-ocsf-models` dependency
 
@@ -363,13 +364,21 @@ Both `gap_report_to_ocsf_array` (Compliance Finding) and
 `[ocsf]` extra (`pip install 'evidentia-core[ocsf]'`); both raise
 `OCSFMappingError` otherwise.
 
-## 8. Deferred to v0.10.1+
+## 8. Collected findings as OCSF
 
-- The third-party **OCSF-ingestion collector** that wires
-  `finding_from_ocsf` to a file/API reader (Prowler, AWS Security Hub).
-  Requires a **Detection Finding** path — that is the class Prowler
-  emits.
-- Migrating the remaining ~11 collectors to populate `compliance_status`
-  and `remediation` explicitly (the 3 pilot collectors — AWS, GitHub,
-  Postgres — do so in v0.10.0).
-- An optional `evidentia collect --format ocsf` output mode.
+Most collectors write a JSON list of `SecurityFinding` objects. To turn
+it into OCSF Compliance Findings, convert the file:
+
+```bash
+evidentia collect convert --input findings.json --format ocsf \
+    --output findings.ocsf.json
+```
+
+Two fields depend on the source of the finding:
+
+- `compliance_status`: AWS, GitHub, Okta, the SQL family, Snowflake,
+  Databricks, Vanta, Drata, BitSight, SecurityScorecard and Google
+  Workspace set it. The other sources report what they saw without a
+  verdict, so their findings say `UNKNOWN`.
+- `remediation`: AWS Security Hub, the GitHub Dependabot and OSPS
+  checks, Nessus and Greenbone fill it. It is empty elsewhere.

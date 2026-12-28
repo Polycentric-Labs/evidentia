@@ -44,7 +44,7 @@ kept in step with it. Numbering matches that header.
 | # | Check | Script | Blocks on |
 |---|---|---|---|
 | 1 | `check_action_pins` | `scripts/pre_push/check_action_pins.sh` | an unpinned `uses:` in `.github/workflows/` (only when `pinact` is installed — see below) |
-| 2 | `check_secrets` | `scripts/pre_push/check_secrets.sh` | a secret-shaped filename or content pattern in the push range |
+| 2 | `check_secrets` | `scripts/pre_push/check_secrets.sh` | a secret-shaped filename or content pattern in the push range, or a file that could not be scanned |
 | 3 | `check_changelog_present` | `scripts/pre_push/check_changelog_present.py` | a `pyproject.toml` version bump with no matching `## [X.Y.Z]` CHANGELOG block |
 | 4 | `check_docs_health` | `scripts/check_docs_health.py --strict` | any doc-health FAIL (exit 2) |
 | 5 | `check_wiki_mirrors_drift` | `scripts/wiki/sync_mirrors.py --check` | a canonical source page differing from its committed wiki mirror |
@@ -56,7 +56,7 @@ kept in step with it. Numbering matches that header.
 | 11 | `check_version_consistency` | `scripts/check_version_consistency.py` | a tracked file missing the current version, or an unclassified version literal |
 | 12 | `check_commit_signatures` | inline (`git log --format=%G?`) | any unsigned commit in the push range (closes the F-V107-1 admin-bypass path) |
 | 13 | `check_readme_regen` | `scripts/gen_readme_releases.py` | a stale README Recent-Releases block |
-| 14 | `check_doc_counts` | `scripts/check_doc_counts.py` | a README at-a-glance count that disagrees with code-derived truth |
+| 14 | `check_doc_counts` | `scripts/check_doc_counts.py` | a README at-a-glance count, or a total of catalogs, collectors or MCP tools on another live page, that disagrees with code-derived truth |
 | 15 | `check_ruff` | `ruff check . --no-cache` | any lint error (shifted left from CI so a cached pass cannot hide one) |
 | 16 | `check_roadmap_currency` | `scripts/check_roadmap_currency.py` | a ROADMAP status heading disagreeing with the CHANGELOG, more than one open cycle, or an open cycle with no on-disk plan doc |
 | 17 | `check_public_surface` | `scripts/check_public_surface.py` | a frozen model module, symbol or callable that does not resolve, an undocumented model module, a frozen import that no longer resolves, an MCP frozen-tool/live-server mismatch, or a frozen env var that vanished from `packages/*/src` |
@@ -187,6 +187,9 @@ config/foo.txt`). Content scans always use `grep -l` (filenames-only) so a
 matching line is never echoed. This is a hard requirement: a secret-scanner
 that leaks the secret in its error output is worse than no scanner.
 
+When `grep` fails on a file, the check blocks the push and names the file,
+because a file that was not scanned is not clean.
+
 ### 9. check_uv_lock_pin_drift
 
 Guards against the v0.10.0 third-party-pin-over-bump pattern: a workspace
@@ -284,9 +287,8 @@ Every bypass appends a JSONL row to `.local/hooks/pre-push-bypass.log`
 {"timestamp": "2026-06-10T12:00:00Z", "user": "Allen Byrd", "branch": "main", "reason": "...", "head": "<sha>"}
 ```
 
-Per the publishing-authority protocol, bypassing the gate does not bypass
-the push approval itself — a push to a remote is still a deliberate,
-explicitly-approved action.
+Bypassing the gate does not bypass the approval of the push itself. A push
+to a remote is still a deliberate step that needs the maintainer's yes.
 
 ---
 

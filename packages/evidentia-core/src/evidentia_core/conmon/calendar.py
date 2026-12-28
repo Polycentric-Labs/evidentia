@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import calendar as stdlib_calendar
 import warnings
-from datetime import date, timedelta
+from datetime import MAXYEAR, date, timedelta
 from enum import Enum
 
 from pydantic import Field, model_validator
@@ -436,7 +436,9 @@ def next_due(slug: str, last_completed: date) -> date:
     """Compute the next-due date for a registered cadence.
 
     Raises ``KeyError`` for unknown slugs (operator should
-    :func:`get_cadence` first OR register a custom cadence).
+    :func:`get_cadence` first OR register a custom cadence), and
+    ``ValueError`` when the next cycle is after the year 9999, where
+    dates end.
 
     Day-granular cadences (weekly, biweekly, custom) add their day
     interval directly. Month arithmetic is calendar-aware: rolls year correctly, clamps
@@ -446,12 +448,18 @@ def next_due(slug: str, last_completed: date) -> date:
     cadence = _REGISTRY.get(slug)
     if cadence is None:
         raise KeyError(f"Unknown CONMON cadence slug {slug!r}; available: {sorted(_REGISTRY.keys())}")
+    too_late = f"{slug!r} -> {last_completed}: the next cycle is after the year {MAXYEAR}"
     day_interval = interval_days_for(cadence)
     if day_interval is not None:
-        return last_completed + timedelta(days=day_interval)
+        try:
+            return last_completed + timedelta(days=day_interval)
+        except OverflowError as exc:
+            raise ValueError(too_late) from exc
     cadence_months = CONMON_FREQUENCIES[CadenceFrequency(cadence.frequency)]
     new_month = last_completed.month + cadence_months
     new_year = last_completed.year + (new_month - 1) // 12
+    if new_year > MAXYEAR:
+        raise ValueError(too_late)
     new_month = ((new_month - 1) % 12) + 1
     last_day_of_target_month = stdlib_calendar.monthrange(new_year, new_month)[1]
     new_day = min(last_completed.day, last_day_of_target_month)

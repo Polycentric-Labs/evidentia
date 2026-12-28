@@ -1,6 +1,6 @@
 # CONMON daemon deployment (v0.9.3 P1.1)
 
-> Operator deployment guide for `evidentia conmon watch --poll`.
+> Operator deployment guide for `evidentia conmon watch`.
 > Covers systemd (Linux), launchd (macOS), and Windows Service Manager.
 > All examples are REFERENCES — operators retain full control over
 > service-manager choice + lifecycle.
@@ -306,13 +306,22 @@ Both opt-ins exist because legitimate operator setups exist:
   PagerDuty proxy), on-cluster Slack-bridge, or RFC1918-internal
   webhook endpoint
 
-**DNS rebinding caveat**: the SSRF guard resolves the hostname at
-config-construction time. If the IP changes after daemon start
-(intentional DNS rebinding), the underlying `urlopen` hits the new
-IP and bypasses the guard. Operators in adversarial-DNS
-environments should pin the host to a known IP in `/etc/hosts` or
-configure their resolver to reject TTL-0 responses for non-local
-hostnames.
+**At every delivery** the daemon resolves the name again, applies the
+same rules to the address and connects to the address that it checked.
+So a name that points to an internal address later on is refused too.
+It follows no redirect: use the final URL of the receiver. Versions up
+to v0.13.3 checked the address only at startup and followed redirects.
+
+The daemon connects to the receiver directly and ignores `http_proxy` and
+`https_proxy`, because a proxy would look the name up again. Versions up to
+v0.13.3 used that proxy. If a proxy is the only way out of the network,
+send alerts by mail, or to a receiver inside the network that passes them
+on.
+
+**Offline mode** (`evidentia --offline conmon watch`) refuses alerts by
+webhook and by mail, unless the host is on the
+[list of allowed hosts](air-gapped.md#what---offline-guards). A mail
+relay on a private address needs no option in either mode.
 
 **Diagnostic**: rejection raises `ValueError` at daemon startup
 (BEFORE the poll loop), with a message naming the rejected IP and

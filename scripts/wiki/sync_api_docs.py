@@ -43,9 +43,8 @@ Modes
     regenerated; exit 1 + print which pages drifted. (CI / pre-tag gate;
     wired into ``sync-wiki.yml`` before the wiki push.)
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only reads source/data + writes the
-in-tree wiki API pages.
+This script NEVER pushes, tags, or publishes. It only reads source/data +
+writes the in-tree wiki API pages.
 """
 
 from __future__ import annotations

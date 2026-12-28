@@ -21,7 +21,6 @@ from evidentia_core.conmon.series import (
     CADENCE_SLUG_METADATA_KEY,
     _utc,
     latest_observations,
-    latest_versions,
     merge_evidence_anchors,
 )
 from evidentia_core.evidence_store import EvidenceLineage, list_lineages, read_lineage
@@ -36,7 +35,7 @@ class CadenceEvidence:
     """Last completion per cadence: the recorded date, else the latest stored observation."""
 
     artifacts: list[EvidenceArtifact]
-    """The stored records that are linked to a cadence."""
+    """The stored records that are linked to a cadence, each at its current version."""
 
     left_out_slugs: list[str]
     """Cadences that have stored evidence, none of which counts, and no recorded date."""
@@ -50,7 +49,7 @@ class SeriesEvidence:
     """What the evidence store holds for the series of one cadence, and what could not be read."""
 
     artifacts: list[EvidenceArtifact]
-    """The stored versions that are linked to the cadence and dated inside the window."""
+    """The stored records whose current version is linked to the cadence and dated inside the window."""
 
     unreadable_files: list[str]
     """``<lineage_id>/v<N>.json`` of each current record that does not load and may belong to the cadence."""
@@ -75,16 +74,26 @@ def _named_cadence(path: Path) -> str | None:
         return None
 
 
+def _links(lineage: EvidenceLineage, evidence_store_dir: Path) -> set[str | None]:
+    """Return what every version of ``lineage`` names as its cadence, except an unreadable current one.
+
+    Versions count whether they load or not, because one that does not load
+    can still show its link.
+    """
+    older = [name for name in lineage.unreadable_versions if name != lineage.unreadable_head]
+    return {_link(version.metadata) for version in lineage.versions} | {
+        _named_cadence(evidence_store_dir / name) for name in older
+    }
+
+
 def _may_belong_to(slug: str, lineage: EvidenceLineage, head: str, evidence_store_dir: Path) -> bool:
     """Say whether ``head``, the unreadable current version of ``lineage``, may be evidence of ``slug``.
 
     It may if an older version or its own JSON names the cadence. It also may
     if nothing says where it belongs: its own JSON cannot tell, and no older
-    version names a cadence. Older versions count whether they load or not,
-    because one that does not load can still show its link.
+    version names a cadence.
     """
-    older = {_link(version.metadata) for version in lineage.versions}
-    older |= {_named_cadence(evidence_store_dir / name) for name in lineage.unreadable_versions if name != head}
+    older = _links(lineage, evidence_store_dir)
     current = _named_cadence(evidence_store_dir / head)
     if slug in older or current == slug:
         return True
@@ -102,20 +111,30 @@ def read_cadence_evidence(
     ``as_of`` is the day of the check; evidence with a later date does not
     count. The default is today in UTC, because evidence is dated in UTC:
     west of it, a scan of this evening already carries tomorrow's date.
+
+    A record counts by the newest version that loads. If that one no longer
+    names a cadence, the record dates none, and ``left_out_slugs`` gets the
+    cadences that its older versions name. If it names another cadence, the
+    record belongs to that one, and the one before is not listed. Otherwise a
+    wrong link that somebody corrected would stay in every later check.
     """
     artifacts: list[EvidenceArtifact] = []
     unreadable_files: list[str] = []
     named: set[str | None] = set()
     for lineage_id in list_lineages(evidence_store_dir):
         lineage = read_lineage(lineage_id, evidence_store_dir)
-        artifacts.extend(a for a in lineage.versions if CADENCE_SLUG_METADATA_KEY in a.metadata)
         if lineage.unreadable_head is not None:
             unreadable_files.append(lineage.unreadable_head)
             named.add(_named_cadence(evidence_store_dir / lineage.unreadable_head))
-    for artifact in latest_versions(artifacts):
-        link = artifact.metadata[CADENCE_SLUG_METADATA_KEY]
-        # A link that is not text matches no cadence, so name it as it stands.
-        named.add(str(link) if link else None)
+        if not lineage.versions:
+            continue
+        current = lineage.versions[-1]
+        if link := current.metadata.get(CADENCE_SLUG_METADATA_KEY):
+            artifacts.append(current)
+            # A link that is not text matches no cadence, so name it as it stands.
+            named.add(str(link))
+        else:
+            named |= _links(lineage, evidence_store_dir)
     day = as_of if as_of is not None else datetime.now(UTC).date()
     anchors = merge_evidence_anchors(recorded, latest_observations(artifacts, as_of=day))
     return CadenceEvidence(
@@ -135,9 +154,10 @@ def read_series_evidence(
 ) -> SeriesEvidence:
     """Return the evidence of the cadence ``slug`` that is dated inside the window.
 
-    A version stays in the answer when a newer one does not load; the name of
-    the newer one is then in ``unreadable_files``. The window does not narrow
-    that list, because the date in a file that does not load proves nothing.
+    The link and the date of a record are those of the newest version that
+    loads. If a newer one does not load, its name is in ``unreadable_files``.
+    The window does not narrow that list, because the date in a file that does
+    not load proves nothing.
     """
     start, end = _utc(window_start), _utc(window_end)
     artifacts: list[EvidenceArtifact] = []
@@ -146,7 +166,7 @@ def read_series_evidence(
         lineage = read_lineage(lineage_id, evidence_store_dir)
         artifacts.extend(
             version
-            for version in lineage.versions
+            for version in lineage.versions[-1:]
             if version.metadata.get(CADENCE_SLUG_METADATA_KEY) == slug and start <= _utc(version.collected_at) <= end
         )
         head = lineage.unreadable_head

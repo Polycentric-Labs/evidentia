@@ -243,14 +243,21 @@ class BaseSaaSCollector(ABC):
         Raises:
             SaaSAuthError: HTTP 401 or 403.
             SaaSConnectionError: network/TLS/DNS/timeout.
-            SaaSQueryError: HTTP >= 400 (other than 401/403).
+            SaaSQueryError: HTTP >= 300 (other than 401/403), or a
+                ``path`` that names another origin than ``base_url``.
         """
         # Lazy-import httpx (matches _ensure_client).
         import httpx
 
         from evidentia_core.network_guard import pin_resolved_host
+        from evidentia_core.security.egress import describe_status, foreign_origin
 
         client = self._ensure_client()
+        # A path can be a link that the service returned, and the client sends its token with every request.
+        if httpx.URL(path).is_absolute_url and foreign_origin(path, self._base_url) is not None:
+            raise self.QUERY_ERROR_CLASS(
+                f"{type(self).__name__} API linked to another address than {self._base_url}, so it was not read"
+            )
         # F-V1010-S1: pin the validated resolution across the request so
         # httpx's connection-time re-resolution cannot rebind to a private
         # address. No-op when self._pinned_ips is empty (injected client or
@@ -275,9 +282,10 @@ class BaseSaaSCollector(ABC):
             )
             auth_err.status_code = resp.status_code
             raise auth_err
-        if resp.status_code >= 400:
+        # The client follows no redirect, because the token would go along.
+        if resp.status_code >= 300:
             query_err = self.QUERY_ERROR_CLASS(
-                f"{type(self).__name__} API error on GET {path}: HTTP {resp.status_code}"
+                f"{type(self).__name__} API error on GET {path}: {describe_status(resp)}"
             )
             query_err.status_code = resp.status_code
             raise query_err

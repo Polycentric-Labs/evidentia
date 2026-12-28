@@ -20,6 +20,8 @@ from evidentia_core.conmon import (
     save_state_file,
 )
 
+CA7 = "nist-800-53-rev5-ca7"
+
 # ── DaemonConfig validation ───────────────────────────────────────
 
 
@@ -93,6 +95,37 @@ class TestStateFileRoundTrip:
         with pytest.raises(ValueError, match="ISO-8601 date"):
             load_state_file(state_file)
 
+    @pytest.mark.parametrize(
+        ("line", "reason"),
+        [
+            (f"{CA7}: 2026-02-30", f"'{CA7}' -> '2026-02-30': expected ISO-8601 date ("),
+            (f"{CA7}: 2026-02-28 25:00:00", f"'{CA7}' -> '2026-02-28 25:00:00': expected ISO-8601 date ("),
+            (f"{CA7}: last tuesday", f"'{CA7}' -> 'last tuesday': expected ISO-8601 date ("),
+            (f"{CA7}: [2026-02-01]", f"'{CA7}' -> [datetime.date(2026, 2, 1)]: expected ISO-8601 date string"),
+            ("2026: 2026-02-01", "cadence keys must be strings; got 2026"),
+        ],
+    )
+    def test_load_names_the_file_and_the_entry(self, tmp_path: Path, line: str, reason: str) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text(f"{line}\n", encoding="utf-8")
+        with pytest.raises(ValueError) as refusal:
+            load_state_file(state_file)
+        assert str(refusal.value).startswith(f"{state_file}: {reason}")
+
+    @pytest.mark.parametrize("slug", ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"])
+    def test_a_poll_names_the_file_and_the_entry_without_a_next_cycle(self, tmp_path: Path, slug: str) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text(f"{CA7}: 2026-02-01\n{slug}: 9999-12-31\n", encoding="utf-8")
+        with pytest.raises(ValueError) as refusal:
+            poll_once(DaemonConfig(state_file=state_file), today=date(2026, 5, 25))
+        assert str(refusal.value) == f"{state_file}: '{slug}' -> 9999-12-31: the next cycle is after the year 9999"
+
+    def test_load_names_a_file_with_an_impossible_number(self, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: !!int next week\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=r"could not parse .*state\.yaml"):
+            load_state_file(state_file)
+
     def test_load_rejects_invalid_yaml(self, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
         state_file.write_text("nist:: not valid: yaml:\n", encoding="utf-8")
@@ -137,7 +170,7 @@ class TestMarkCompleted:
 
     def test_emits_audit_event(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
         state_file = tmp_path / "state.yaml"
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             mark_completed(
                 state_file,
                 "nist-800-53-rev5-ca7",
@@ -208,7 +241,7 @@ class TestRunDaemon:
         def fake_sleep(_seconds: float) -> None:
             shutdown.set()
 
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(cfg, shutdown_event=shutdown, sleep_fn=fake_sleep)
 
         action_values = {getattr(r, "ecs_record", {}).get("event", {}).get("action") for r in caplog.records}
@@ -265,7 +298,7 @@ class TestRunDaemon:
             raise RuntimeError("simulated downstream failure")
 
         # Should NOT raise; should still emit DAEMON_STOPPED.
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(
                 cfg,
                 on_overdue=bad_handler,
@@ -289,7 +322,7 @@ class TestRunDaemon:
             shutdown.set()
 
         # Should not raise; should still emit DAEMON_STOPPED.
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(cfg, shutdown_event=shutdown, sleep_fn=fake_sleep)
 
         action_values = {getattr(r, "ecs_record", {}).get("event", {}).get("action") for r in caplog.records}

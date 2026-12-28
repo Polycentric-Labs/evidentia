@@ -52,20 +52,32 @@ means that the command never exits with that code.
 All other commands exit 0 when they finished, and 1 or 2 when they did not. That
 includes `collect ocsf` and `collect convert`, which change the format of
 existing findings and collect nothing themselves, and the commands that show
-dates without judging them, such as `conmon next` and `retention report`. Some
-of these commands answer a wrong value, a malformed date for example, with 1 and
-not with 2.
+dates without judging them, such as `conmon next` and `retention report`.
+
+An ID that is not a UUID is a wrong argument (2). An ID that no record has is
+an answer that the command had to look for (1).
 
 ### Commands that can exit 77
 
-Only these ask the role policy before they start:
+Every command asks the role policy before it starts, except `serve`, `version`,
+`doctor` and `mcp doctor`. The server that the first one starts asks it about
+each request instead. This is the lowest role that each of the others needs:
 
-- `catalog import` and `catalog remove`
-- `collect entra-m365`, `collect retention`, `collect enterprise-retention`,
-  `collect registry`, `collect incident-clock`, `collect scap` and
-  `collect release-cadence`
-- `conmon release-series`
-- `evidence save`, `evidence history` and `evidence show`
+| Role | Commands |
+|---|---|
+| `reader` | `mcp serve`, `catalog list`, `catalog show`, `catalog crosswalk`, `catalog where`, `catalog license-info`, `gap diff`, `risk quantify`, `explain cache where`, `eval stub-smoke`, `eval verify`, `collect aws`, `collect github`, `collect okta`, `collect google-workspace`, `collect entra-m365`, `collect sql`, `collect databricks`, `collect snowflake`, `collect vanta`, `collect drata`, `collect bitsight`, `collect securityscorecard`, `collect ocsf`, `collect convert`, `collect retention`, `collect enterprise-retention`, `collect registry`, `collect incident-clock`, `collect scap`, `collect release-cadence`, `integrations jira test`, `integrations jira status-map`, `integrations servicenow test`, `oscal verify`, `traceability emit`, `tprm concentration-report`, `tprm vendor list`, `tprm vendor show`, `tprm dd-questionnaire generate`, `tprm dd-questionnaire ingest`, `model-risk model list`, `model-risk model show`, `model-risk doc generate`, `model-risk validation-report generate`, `governance lines-report`, `governance challenge list`, `governance challenge show`, `governance metrics list`, `governance metrics show`, `governance metrics report`, `governance workflow status`, `governance workflow list`, `governance workflow log`, `retention list`, `retention show`, `retention report`, `poam list`, `poam show`, `poam calendar`, `conmon list`, `conmon next`, `conmon check`, `conmon health`, `conmon dedup-list`, `conmon ksi`, `conmon series`, `conmon release-series`, `ai-gov classify`, `ai-gov list`, `ai-gov show`, `ai-gov acquisition list`, `ai-gov acquisition show`, `evidence history`, `evidence show` |
+| `editor` | `init`, `catalog import`, `gap analyze`, `risk generate`, `explain control`, `eval risk-determinism`, `collect nessus`, `collect greenbone`, `integrations jira push`, `integrations jira sync`, `integrations servicenow push`, `integrations tableau publish`, `integrations powerbi publish`, `tprm vendor add`, `tprm vendor edit`, `model-risk model add`, `model-risk model edit`, `governance challenge add`, `governance metrics add`, `governance metrics observe`, `governance workflow run`, `governance workflow advance`, `retention set`, `retention extend`, `retention transition`, `poam create`, `poam update`, `poam milestone add`, `poam milestone update`, `conmon watch`, `conmon mark-completed`, `ai-gov register`, `ai-gov update`, `ai-gov retire`, `ai-gov categorize-fips`, `ai-gov set-omb-impact`, `ai-gov set-high-impact`, `ai-gov set-practice`, `ai-gov acquisition register`, `ai-gov acquisition set-phase`, `evidence save` |
+| `admin` | `mcp cimd-migrate`, `catalog remove`, `explain cache clear`, `tprm vendor delete`, `model-risk model delete`, `governance metrics delete`, `governance workflow delete`, `retention delete`, `poam delete` |
+
+Three of the commands for a reader have an option that needs an editor:
+
+- `collect release-cadence --persist` stores the result.
+- `eval stub-smoke` publishes a signature in the public log of Sigstore when it
+  signs its output. That is so with `--sign`, and in a GitHub Actions job with
+  `id-token: write` unless you pass `--no-sign`.
+- `traceability emit --sign-with-sigstore` publishes one, too.
+
+Without a policy file every command runs.
 
 ### Files that do not exist
 
@@ -162,13 +174,17 @@ several commands exited 0 whatever they found.
 
 | Command | Outcome | Before | Now |
 |---|---|---|---|
+| Every command in the [table of roles](#commands-that-can-exit-77) except the 13 that asked before | A role policy that gives the caller too low a role | The command ran | 77 |
 | `gap diff --fail-on-regression` | A regression | 1 | 3 |
 | `gap diff --fail-on-regression` | A head report that leaves out a framework of the base report | 0 | 4 |
 | `gap diff` | A report that does not exist | 2 | 1 |
-| `gap analyze` | A framework whose catalog has no controls in force, or only blank framework names | 0 | 1 |
+| `gap analyze` | A framework whose catalog has no controls in force | 0 | 1 |
+| `gap analyze` | Only blank framework names, such as `--frameworks ,` | 0 | 2 |
 | `gap analyze` | An inventory whose `controls` is empty but not a list, such as `{}` | 0 | 1 |
 | `gap analyze` | An OSCAL component definition or a CISO Assistant export with `{}` or an empty text where a list belongs | 0 | 1 |
+| `gap analyze` | An OSCAL component definition with a requirement that has no `control-id` | 0 | 1 |
 | `gap analyze` | A CSV inventory with a line that ends before the control ID, such as a total | 1 | 0 |
+| `tprm dd-questionnaire ingest` | A questionnaire whose `format` is not known | 0 | 1 |
 | `oscal verify` | A failed check | 1 | 3 |
 | `oscal verify` | Nothing to check, or every check skipped | 0 | 5 |
 | `oscal verify` | Embedded evidence that cannot be read or was taken out | 0 | 3 |
@@ -193,14 +209,43 @@ several commands exited 0 whatever they found.
 | `conmon check`, `conmon health` | With `--evidence-store`, a record that cannot be read or a cadence whose evidence does not count | 0 | 4 |
 | `poam calendar` | A record it cannot read | 0 | 4 |
 | `conmon check`, `conmon health`, `poam calendar` | Nothing to check | 0 | 5 |
+| `poam create` | With `--overwrite`, an item that would lose its history | 0 | 1 |
+| `poam create`, `poam milestone add` | A milestone that is finished from the start and names no evidence | 0 | 1 |
+| `poam create` | An item with two milestones that have the same ID | 0 | 1 |
+| `poam update` | A status that goes back | 0 | 1 |
 | `conmon series`, `conmon release-series` | A gap in the series | 0 | 3 |
 | `conmon series`, `conmon release-series` | Too few observations | 0 | 4 |
 | `conmon series` | No gap, but a record that may belong to the series cannot be read | 0 | 4 |
 | `conmon watch` | Alerts without `--alert-dedup-file` | 1 | 2 |
 | `doctor --check-air-gap` | A row to review | 0 | 3 |
+| `doctor --check-air-gap` | `--config FILE`, and the model in FILE needs a review, but not the one in the `evidentia.yaml` of the working directory | 0 | 3 |
+| `doctor --check-air-gap` | `--config FILE`, and only the model in the `evidentia.yaml` of the working directory needs a review | 3 | 0 |
 | `mcp doctor` | A missing tool, or no framework | 1 | 3 |
 | `collect` | An incomplete result | 1, or 0 without a word | 4 |
 | `gap analyze --format oscal-ar` | A run record that says the embedded evidence is incomplete | 0 | 4 |
+| `collect github` | A `--repo` that is not in the form `owner/repo` | 1 | 2 |
+| `collect github`, `collect google-workspace` | A `--base-url` without `https://` or `http://`, or without a host | 1 | 2 |
+| `collect bitsight`, `collect drata`, `collect securityscorecard`, `collect vanta` | A `--base-url` without `https://` or `http://`, or without a host | 0 or 1 | 2 |
+| `collect okta`, `integrations tableau publish` | An `--org-url` or a `--server-url` without `https://`, or without a host | 1 | 2 |
+| `collect databricks` | A `--workspace-url` without a host, such as `https://`. A host name without `https://` is still accepted. | 1 | 2 |
+| `collect ocsf` | An `http://` address as `--input`, or one without a host | 1 | 2 |
+| `collect google-workspace` | A blank `--customer` | 1 | 2 |
+| `collect securityscorecard` | A malformed `--portfolio-id` | 1 | 2 |
+| `collect sql` | An unknown `--adapter`, or a `--connection-uri` that the adapter refuses | 1 | 2 |
+| `collect greenbone`, `collect nessus` | An unknown `--cadence-slug` | 1 | 2 |
+| `ai-gov`, `governance`, `model-risk`, `poam`, `retention`, `tprm` | A value the option does not know, a malformed date, an ID that is not a UUID, or a missing option | 1 | 2 |
+| `model-risk model list` | An unknown `--tier` or `--methodology`, which listed no models | 0 | 2 |
+| `conmon next`, `conmon mark-completed` | An unknown cadence or a malformed date | 1 | 2 |
+| `conmon ksi` | A malformed `--last-updated` | 1 | 2 |
+| `conmon ksi` | A `--status-file` that is not UTF-8, or that has a date that does not exist, a value that does not fit its YAML tag, or a list where a name belongs | 1 | 2 |
+| `catalog import` | No source, an unknown `--tier`, or `--native-profile` together with an option that it does not take | 1 | 2 |
+| `explain control` | An unknown `--format`, or no `--framework` where `evidentia.yaml` does not name exactly one | 1 | 2 |
+| `gap analyze` | An unknown `--format`, or no framework from `--frameworks` or `evidentia.yaml` | 1 | 2 |
+| `init` | An unknown `--preset` | 1 | 2 |
+| `risk generate` | Neither `--gaps` nor `--gap-id` | 1 | 2 |
+| `risk quantify` | An unknown `--method`, or `--iterations` below 1 | 1 | 2 |
+| `integrations jira push` | A `--severity` that holds an unknown name, which was passed over, or no name, such as `,` | 0 | 2 |
+| `integrations jira status-map` | An unknown `--format`, which printed the tables | 0 | 2 |
 
 Three things follow from that:
 
@@ -208,5 +253,8 @@ Three things follow from that:
   for 3. One that tests for any code other than 0 keeps working there.
 - A job that runs a command which used to exit 0 can fail now. If it only wants
   the report, accept 3 as shown above.
-- In the commands of this table, a malformed date such as `--today` and an
-  unknown `--format` of `gap diff` exit 2. They used to exit 1.
+- A script that tests for 1 to notice a wrong argument has to test for 2. That
+  includes a malformed `--today` and an unknown `--format` of `gap diff`. Most of
+  these messages moved to standard error, in the form
+  `Invalid value for --option: reason`. Some commands ignored a wrong value and
+  exited 0. They exit 2 now, and the table has 0 in its `Before` column.

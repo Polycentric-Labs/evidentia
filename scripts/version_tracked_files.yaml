@@ -56,6 +56,10 @@
 #                            check of its own parses every pin, and the bumper
 #                            stops when one of them would stay behind.
 #     json_version         — `"version": "X.Y.Z"` in a package.json.
+#     npm_lock_version     - the two `version` fields of the package itself in a
+#                            package-lock.json: at the top, and in `packages[""]`.
+#                            One pattern covers both, so neither can lag behind,
+#                            and the versions of the dependencies stay out of it.
 #     pip_extra_pin        — `evidentia[gui]==X.Y.Z` (Dockerfile / requirements.in).
 #                            Coverage is advisory: the Dockerfile carries no
 #                            such literal at all (it installs from
@@ -188,6 +192,12 @@ tracked:
     kind: json_version
     follows: current_build
     desc: "The @evidentia/ui frontend package version (kept in lockstep)."
+  - path: "packages/evidentia-ui/package-lock.json"
+    kind: npm_lock_version
+    follows: current_build
+    desc: >-
+      The npm lock repeats the version of @evidentia/ui twice. `npm ci` does not
+      compare it with package.json, so nothing else notices an old one.
   - path: "packages/evidentia-ui/openapi.json"
     kind: json_version
     follows: current_build
@@ -275,8 +285,6 @@ frozen:
   # ── Per-package non-tracked files (siblings of tracked files) ──────────
   - path: "packages/*/README.md"
     desc: "Package READMEs carry historical narrative (e.g. evidentia-eval/README.md extraction note)."
-  - path: "packages/evidentia-ui/package-lock.json"
-    desc: "Generated npm lockfile; full of coincidental dependency versions."
   - path: "packages/evidentia-ui/eslint.config.js"
     desc: "Historical comments ('v0.7.14 P0.3 ESLint 10 flat-config')."
   - path: "packages/evidentia-ui/vite.config.ts"
@@ -552,3 +560,13 @@ anchors:
     desc: >-
       The `# → Evidentia vX.Y.Z / Python 3.12.x` post-offline-install verify
       line. Single in-family literal. LIVE expected-output.
+
+  # ── The gap analysis action ───────────────────────────────────────────
+  - path: ".github/actions/gap-analysis/action.yml"
+    line_contains: "EVIDENTIA_RELEASE: "
+    follows: current_build
+    desc: >-
+      The release that the gap analysis action installs by default, which is the
+      one that its own files belong to. It follows the build and not the newest
+      final release, because the action at the tag of a candidate has to install
+      that candidate. Single in-family literal on the line.

@@ -613,14 +613,16 @@ Retired AI system federal-si-resume-screener (entry preserved for audit)
   not in the registry. Confirm it with `evidentia ai-gov list` (or check you are
   pointed at the right `EVIDENTIA_AI_REGISTRY_DIR`).
 
-- **`Error: Invalid AI system ID format (expected UUID): '…'`** — the argument
-  is not a UUID at all. Copy the full `system_id` from `register` or `list`.
+- **`Invalid value for SYSTEM_ID: Invalid AI system ID format (expected UUID): '…'`**:
+  the argument is not a UUID at all. Copy the full `system_id` from `register` or
+  `list`.
 
-- **`Error: 'severe' is not a valid FIPS199Impact`** — `categorize-fips` ratings
-  must be exactly `low`, `moderate`, or `high` for each of `-c` / `-i` / `-a`.
+- **`Invalid value for --confidentiality: 'severe' is not one of 'low', 'moderate', 'high'.`**:
+  `categorize-fips` ratings must be exactly `low`, `moderate`, or `high` for each
+  of `-c` / `-i` / `-a`.
 
-- **An unknown `--determination` or `--basis` on `set-high-impact`** — the value
-  is out of vocabulary and the verb exits with code `1`, listing the valid
+- **An unknown `--determination` or `--basis` on `set-high-impact`**: the value
+  is out of vocabulary and the verb exits with code `2`, listing the valid
   values. `--determination` must be exactly `high_impact`, `not_high_impact`, or
   `not_assessed`; each `--basis` must be one of `civil_rights_liberties_privacy`,
   `essential_services_access`, `critical_government_resources`,

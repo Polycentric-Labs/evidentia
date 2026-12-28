@@ -1,7 +1,7 @@
 """MarketplaceProvider plugin contract (v0.8.0 P0.4).
 
 Pluggable OSCAL catalog providers. The default behavior is
-unchanged: Evidentia ships 89 bundled catalogs in
+unchanged: Evidentia ships its bundled catalogs in
 ``evidentia_core.catalogs`` (NIST 800-53 / OWASP / CIS / SOC 2 /
 FFIEC IT Handbook / OCC SR 11-7 / etc.). The new plugin contract
 lets out-of-tree authors ship custom catalog providers that pull

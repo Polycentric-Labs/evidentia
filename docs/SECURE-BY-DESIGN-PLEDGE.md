@@ -118,10 +118,12 @@ the tooling allows (and saying so honestly where it does not yet):
   one function, `evidentia_core.security.paths.validate_within`. Since v0.14.0
   it has the form that the stock `py/path-injection` query knows as a check
   (`os.path.realpath`, then `str.startswith`). The query clears a path that went
-  through it and reports one that did not. Before, the query knew neither the
-  function nor a project-authored model of it, so alerts of this CWE-22 class
-  were dismissed one by one with written reasons. A ruleset on `main` blocks a
-  pull request that adds an alert of high or critical severity. Evidence:
+  through it and reports one that did not. On Windows the function refuses a path
+  that names a network share outside the permitted folder before the system looks
+  at it, because Windows signs in to the host of a share as soon as it does. Before,
+  the query knew neither the function nor a project-authored model of it, so alerts
+  of this CWE-22 class were dismissed one by one with written reasons. A ruleset on
+  `main` blocks a pull request that adds an alert of high or critical severity. Evidence:
   `.github/workflows/codeql.yml`, `.github/codeql/codeql-config.yml`,
   `docs/enterprise-grade-accepted-findings.md`.
 - **SSRF guard (CWE-918), secure-by-default + anti-DNS-rebinding.** A single
@@ -146,8 +148,9 @@ the tooling allows (and saying so honestly where it does not yet):
   `tests/fuzz/test_parser_robustness.py`, `tests/property/`.
 - **Strict typing.** `mypy` runs with the Pydantic plugin and
   `disallow_untyped_defs = true` project-wide (`pyproject.toml` `[tool.mypy]`),
-  and the local/CI gate invokes it with `--strict-optional` across all eight
-  source packages (`CLAUDE.md` gate list) — eliminating large classes of
+  and CI invokes it with `--strict-optional` on seven of the eight Python
+  packages (job `typecheck` in `.github/workflows/test.yml`; the development
+  tool `evidentia-eval` is not among them). That eliminates large classes of
   `None`/type-confusion defects before runtime.
 - **Per-release threat model.** `docs/threat-model.md` walks the external-input
   surfaces each release and maps each to a CWE (the doc references CWE-22, -918,
@@ -290,7 +293,7 @@ their own compliance evidence:
   `evidence_store_worm.py`, `audit/provenance.py`,
   `docs/audit-chain-of-custody.md`, `docs/evidence-integrity.md`.
 - **Cryptographic provenance** on outputs (Sigstore/Rekor signing of OSCAL
-  Assessment Results; signed MCP output envelopes / CIMD) so an operator can
+  Assessment Results; signed MCP output envelopes) so an operator can
   detect after-the-fact alteration of an evidence artifact. Evidence:
   `SECURITY.md` → "Supply-chain provenance," `docs/evidence-integrity.md`.
 

@@ -39,61 +39,82 @@ type interchangeably.
 ## Install with the sigstore extra
 
 ```bash
-uv tool install "evidentia[sigstore]"
-# or
-pip install "evidentia-core[sigstore]"
+pip install evidentia "evidentia-core[sigstore]"
+# or, as an isolated tool
+uv tool install evidentia --with "evidentia-core[sigstore]"
 ```
 
-The `[sigstore]` extra pulls in the `sigstore` Python SDK
-(maintained by the Sigstore project). Without the extra,
-`--sign-with-sigstore` and `--check-sigstore` raise an `ImportError`
-with an explicit "install with the [sigstore] extra" hint.
+The `[sigstore]` extra belongs to the `evidentia-core` package. It
+pulls in the `sigstore` Python SDK (maintained by the Sigstore
+project). Without it, `--sign-with-sigstore` stops with a
+`SigstoreNotAvailableError` that names the package to install, and
+`evidentia oscal verify` cannot check a Sigstore bundle.
 
-Verify the install:
+To check the installation in a pip environment, ask the SDK for its
+version:
 
 ```bash
-evidentia doctor --check-sigstore
+python -m sigstore --version
+# → sigstore 4.6.0
 ```
 
-Expects: `OK: sigstore importable; Fulcio + Rekor reachable`.
+This says nothing about the network. Evidentia contacts Fulcio and
+Rekor for the first time when you sign.
 
 ---
 
 ## End-to-end: sign an AR in CI
 
-The cleanest path is signing during a CI run that already has an
-ambient OIDC identity (GitHub Actions, GCP Workload Identity,
-AWS IAM Roles for Service Accounts, etc.). The composite action
-ships with a one-flag toggle:
+The cleanest path is signing during a run that already has an ambient
+OIDC identity. `--sign-with-sigstore` finds the identity of GitHub
+Actions, Google Cloud, GitLab CI, Buildkite and CircleCI by itself. On
+another platform, for example in a cluster on AWS or Azure, request a
+token with the audience `sigstore` and pass it in `SIGSTORE_ID_TOKEN`.
+
+In GitHub Actions, the
+[gap analysis action](#end-to-end-sign-with-the-gap-analysis-action) can
+do it for you. A complete workflow without it:
 
 ```yaml
-- name: Run Evidentia gap analysis + sign AR
-  uses: polycentric-labs/evidentia/.github/actions/gap-analysis@v0
-  with:
-    inventory: my-controls.yaml
-    frameworks: nist-800-53-rev5-moderate,soc2-tsc
-    github-token: ${{ secrets.GITHUB_TOKEN }}
-    emit-oscal-ar: 'true'
-    emit-sigstore-bundle: 'true'   # ← signs the AR with Sigstore
-```
+# .github/workflows/compliance.yml
+name: compliance
 
-Required workflow permissions:
+on:
+  push:
+    branches: [main]
 
-```yaml
 permissions:
   id-token: write     # OIDC token for Fulcio
   contents: read      # actions/checkout
-  pull-requests: write # composite action posts a sticky comment
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Evidentia with the Sigstore SDK
+        run: pip install evidentia "evidentia-core[sigstore]"
+      - name: Write and sign the Assessment Results
+        run: |
+          evidentia gap analyze \
+            --inventory my-controls.yaml \
+            --frameworks nist-800-53-rev5-moderate,soc2-tsc \
+            --format oscal-ar \
+            --output ar.oscal.json \
+            --sign-with-sigstore
 ```
 
 Output:
 
 ```
-.evidentia-out/
-├── gap-report.json
-├── oscal-ar.json
-└── oscal-ar.sigstore.json     ← the bundle (cert + signature + Rekor proof)
+ar.oscal.json
+ar.oscal.json.sigstore.json    ← the bundle (cert + signature + Rekor proof)
 ```
+
+Keep both files, for example with `actions/upload-artifact`.
 
 The bundle is committed to the
 [Rekor transparency log](https://search.sigstore.dev/) at sign time
@@ -104,12 +125,15 @@ later (the bundle's cert + sig are also self-contained).
 
 ## End-to-end: sign locally
 
-Without an ambient OIDC identity, Sigstore falls back to interactive
-browser-based authentication (OAuth via Google / GitHub / Microsoft).
+Your own computer has no ambient OIDC identity, and `evidentia` does not
+start a login. Get an identity token from the Sigstore SDK first. That
+step opens your browser for a login with Google, GitHub or Microsoft.
 This is fine for local testing; not appropriate for production audit
 pipelines.
 
 ```bash
+export SIGSTORE_ID_TOKEN="$(python -m sigstore get-identity-token | grep -o 'eyJ.*')"
+
 evidentia gap analyze \
     --inventory examples/meridian-fintech-v2/my-controls.yaml \
     --frameworks nist-800-53-rev5-moderate,soc2-tsc \
@@ -118,8 +142,66 @@ evidentia gap analyze \
     --sign-with-sigstore
 ```
 
-A browser window opens. Authenticate with your preferred OIDC
-provider; the bundle lands at `ar.oscal.json.sigstore.json`.
+If you installed Evidentia with `uv tool`, write `uvx sigstore` in place
+of `python -m sigstore`. `evidentia` reads the token from
+`SIGSTORE_ID_TOKEN`. The token expires soon after the login, so sign
+right away. The bundle lands at
+`ar.oscal.json.sigstore.json`. Without a token the command writes the
+document, then stops with `No OIDC credential detected` and exit code 1.
+
+### Without a browser
+
+On a server, or over SSH, no browser can open. The command then prints a
+link and waits:
+
+1. Open the link on any computer and log in. The page shows you a code.
+2. Type the code in the terminal that is waiting and press Enter. It does
+   not ask for the code, because the shell collects what the command
+   prints.
+
+The hidden question would end up in the variable, in front of the token.
+The `grep` part of the command removes it. If a browser does open but you
+cannot use it, for example a text browser in the terminal, write
+`get-identity-token --oauth-force-oob` to get the link.
+
+---
+
+## End-to-end: sign with the gap analysis action
+
+In GitHub Actions the
+[gap analysis action](../.github/actions/gap-analysis/README.md) writes the AR
+and signs it when you set two inputs. It works from v0.14.0 on.
+
+```yaml
+- uses: polycentric-labs/evidentia/.github/actions/gap-analysis@v0.14.0
+  with:
+    inventory: my-controls.yaml
+    frameworks: nist-800-53-rev5-moderate,soc2-tsc
+    github-token: ${{ secrets.GITHUB_TOKEN }}
+    emit-oscal-ar: 'true'
+    emit-sigstore-bundle: 'true'
+```
+
+The workflow needs these permissions:
+
+```yaml
+permissions:
+  contents: read        # check out the repository
+  pull-requests: write  # comment on a pull request
+  id-token: write       # the identity that Sigstore signs with
+```
+
+The files are in the workspace and in the artifact of the run:
+
+```
+.evidentia-out/
+├── gap-report.json
+├── oscal-ar.json
+└── oscal-ar.sigstore.json     ← the bundle (cert + signature + Rekor proof)
+```
+
+`evidentia oscal verify` looks for the bundle at `oscal-ar.json.sigstore.json`.
+Pass `--sigstore-bundle oscal-ar.sigstore.json`, or it finds no signature.
 
 ---
 
@@ -152,9 +234,13 @@ Use the strict form when every AR has to be signed.
 ```bash
 evidentia oscal verify ar.oscal.json \
     --require-signature \
-    --expected-identity 'https://github.com/polycentric-labs/evidentia/.github/workflows/release.yml@refs/heads/main' \
+    --expected-identity 'https://github.com/YOUR-ORG/YOUR-REPO/.github/workflows/compliance.yml@refs/heads/main' \
     --expected-issuer 'https://token.actions.githubusercontent.com'
 ```
+
+Put in the workflow that signs your documents. Upper and lower case count
+in the identity: write the owner and the repository the way GitHub shows
+them, for example `Polycentric-Labs` and not `polycentric-labs`.
 
 `--require-signature` fails verification if no detached signature is
 present (defense against an attacker stripping the `.sigstore.json`
@@ -162,9 +248,8 @@ file). A signature that was only skipped does not count either.
 `--expected-identity` + `--expected-issuer` enforce that the
 signer was the specific workflow you trust. Without them, the
 Sigstore verifier accepts ANY validly-signed bundle from ANY OIDC
-issuer (the `UnsafeNoOp` policy), and emits a structured warning
-(`evidentia.oscal.verify_signature_unsafe_noop`) so SIEM operators
-can detect missing-policy verifications in audit logs.
+issuer (the `UnsafeNoOp` policy). The result then has a warning that
+says so, under "Warnings" and, with `--json`, in the list `warnings`.
 
 ### Common identity / issuer combinations
 
@@ -172,7 +257,7 @@ can detect missing-policy verifications in audit logs.
 |---|---|---|
 | GitHub Actions workflow | `https://token.actions.githubusercontent.com` | `https://github.com/<org>/<repo>/.github/workflows/<name>.yml@refs/heads/<branch>` |
 | Google Cloud Run / Workload Identity | `https://accounts.google.com` | service-account email |
-| AWS IAM Roles for Service Accounts | `https://oidc.eks.<region>.amazonaws.com/id/<cluster-id>` | role ARN |
+| Kubernetes on AWS (EKS) | `https://oidc.eks.<region>.amazonaws.com/id/<cluster-id>` | `https://kubernetes.io/namespaces/<namespace>/serviceaccounts/<service-account>` |
 | Local dev, browser-based OAuth (Google) | `https://accounts.google.com` | your verified email |
 | Local dev, browser-based OAuth (GitHub) | `https://github.com/login/oauth` | your verified email |
 
@@ -187,19 +272,24 @@ production verification command.
 
 Sigstore signing requires reaching Fulcio + Rekor on the public
 internet. In air-gap mode, the signing call refuses with a clear
-error and the operator gets routed to GPG:
+error. `--offline` is an option of `evidentia` itself, so it goes before
+the command:
 
 ```bash
-evidentia gap analyze \
+evidentia --offline gap analyze \
     --inventory my-controls.yaml \
     --frameworks fedramp-rev5-high \
     --output ar.oscal.json \
     --format oscal-ar \
-    --offline \
     --sign-with-sigstore
-# → OfflineViolationError: Sigstore requires reaching Fulcio + Rekor.
-#   Use --sign-with-gpg <key-id> instead. See docs/air-gapped.md.
+# → SigstoreAirGapError: Sigstore signing/verification requires network
+#   access to Fulcio (issuer) and Rekor (transparency log). Air-gap mode
+#   forbids both. Use GPG signing [...] for offline deployments.
 ```
+
+The command exits 1, and `ar.oscal.json` is there without a signature.
+Run it again with `--sign-with-gpg <key-id>` or `--sign-with-key <key>`
+in place of `--sign-with-sigstore`. See [`docs/air-gapped.md`](air-gapped.md).
 
 Evidentia does not check a Sigstore bundle in `--offline` mode either,
 because the verifier fetches its trust root from the network. `evidentia
@@ -218,10 +308,12 @@ the bundle out on a connected machine; it is listed the same way.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `ImportError: sigstore` | `[sigstore]` extra not installed | `pip install "evidentia-core[sigstore]"` |
-| `evidentia.oscal.verify_signature_unsafe_noop` warning | No `--expected-identity` set | Pin `--expected-identity` + `--expected-issuer` for production verifies |
-| `OfflineViolationError` on sign | `--offline` set or air-gap doctor flagged the deployment | Use `--sign-with-gpg` instead |
-| Browser doesn't open during local sign | Headless environment | Run on a workstation, OR script around `sigstore sign` directly |
+| `SigstoreNotAvailableError` on sign | `[sigstore]` extra not installed | `pip install "evidentia-core[sigstore]"` |
+| `SigstoreSigningError: No OIDC credential detected` on sign | No ambient identity and no `SIGSTORE_ID_TOKEN` | Get a token first, see [sign locally](#end-to-end-sign-locally) |
+| Warning "accepts ANY signer" on verify | No `--expected-identity` set | Pin `--expected-identity` + `--expected-issuer` for production verifies |
+| `SigstoreAirGapError` on sign | `--offline` set | Use `--sign-with-gpg` or `--sign-with-key` instead |
+| The token command prints a link and waits | No browser can open on this computer | Open the link on another computer, then type the code, see [without a browser](#without-a-browser) |
+| `SigstoreSigningError: Sigstore signing failed: Identity token is malformed or missing claims` | `SIGSTORE_ID_TOKEN` holds more than the token | Get the token again with the whole command under [sign locally](#end-to-end-sign-locally), including its `grep` part |
 | `ConnectionError` against rekor.sigstore.dev | Corporate proxy blocking the public Rekor | Set `HTTPS_PROXY` env var, OR use a Sigstore mirror, OR fall back to GPG |
 | Verify fails on a freshly-signed AR | Clock skew between signer and verifier | Confirm both systems' clocks are within Fulcio's 10-min validity window |
 
@@ -229,24 +321,24 @@ the bundle out on a connected machine; it is listed the same way.
 
 ## What gets signed exactly
 
-The Sigstore signature covers the **canonical-JSON-serialised AR
-document** (RFC 8785 JSON Canonicalization Scheme), not the
-on-disk bytes. This makes signatures stable across OS / locale
-differences and lets a verifier re-canonicalise before checking,
-catching whitespace-only post-sign tampering. The AR's back-matter
-also embeds a SHA-256 digest of every evidence resource, signed
-implicitly by being inside the canonicalised AR.
+The Sigstore signature covers the **bytes of the AR file** as Evidentia
+wrote it. Any later change breaks it, even one that only touches spaces
+or line endings, so store and send the file unchanged. The AR's
+back-matter also embeds a SHA-256 digest of every evidence resource.
+Those digests are part of the signed file. The key-based signature
+(`--sign-with-key`) works differently: it covers the canonical JSON
+content of the document and not its bytes.
 
 If you need to interrogate the bundle directly (e.g., to extract the
 Rekor inclusion timestamp for an audit report), the bundle is a
 JSON document conforming to the Sigstore Bundle v0.3 protobuf
 spec. The relevant fields:
 
-- `verification_material.x509_certificate_chain` — the leaf cert chain
-- `verification_material.tlog_entries[0].inclusion_proof` — Rekor proof
-- `verification_material.tlog_entries[0].integrated_time` — Unix
+- `verificationMaterial.certificate.rawBytes`: the leaf certificate
+- `verificationMaterial.tlogEntries[0].inclusionProof`: Rekor proof
+- `verificationMaterial.tlogEntries[0].integratedTime`: Unix
   timestamp the entry landed in Rekor
-- `messageSignature.signature` — base64-encoded raw signature
+- `messageSignature.signature`: base64-encoded raw signature
 
 ---
 
@@ -333,7 +425,6 @@ binding is digest-based, not tag-based.
   fetch failures + air-gap fallback
 - [GitHub Container Registry — `evidentia` package](https://github.com/polycentric-labs/evidentia/pkgs/container/evidentia)
 - [Sigstore project docs](https://docs.sigstore.dev/)
-- [RFC 8785 — JSON Canonicalization Scheme](https://datatracker.ietf.org/doc/html/rfc8785)
 
 ---
 

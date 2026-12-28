@@ -22,6 +22,8 @@ Public surface:
     out), and returns the resolved argv list ready for
     ``subprocess.run``. On any failure, prints a clear error +
     raises :class:`typer.Exit(code=1)`.
+  - :func:`exit_if_changed`: keeps the edited text and exits when the
+    record changed while the editor was open.
 """
 
 from __future__ import annotations
@@ -29,9 +31,13 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import tempfile
+from datetime import datetime
 
 import typer
 from rich.console import Console
+
+from evidentia.cli._console_text import plain, printable
 
 # Allowlist of editor binaries we permit by default. Covers the
 # common cross-platform set: terminal editors (vi/vim/nvim/nano/
@@ -64,7 +70,7 @@ _DEFAULT_EDITOR_ALLOWLIST = frozenset(
 
 _OPT_OUT_ENV = "EVIDENTIA_EDITOR_ALLOW_ANY"
 
-_console = Console()
+_console = Console(emoji=False)
 
 
 def resolve_editor_or_exit(
@@ -114,7 +120,7 @@ def resolve_editor_or_exit(
     try:
         parts = shlex.split(raw)
     except ValueError as e:
-        _console.print(f"[red]Error:[/red] $EDITOR={raw!r} could not be parsed: {e}")
+        _console.print(f"[red]Error:[/red] $EDITOR={printable(repr(raw))} could not be parsed: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     if not parts:
@@ -127,7 +133,8 @@ def resolve_editor_or_exit(
     resolved = shutil.which(head)
     if resolved is None:
         _console.print(
-            f"[red]Error:[/red] Editor {head!r} not found on $PATH. Install it or set $EDITOR to an editor that is."
+            f"[red]Error:[/red] Editor {printable(repr(head))} not found on $PATH. "
+            "Install it or set $EDITOR to an editor that is."
         )
         raise typer.Exit(code=1)
 
@@ -138,9 +145,9 @@ def resolve_editor_or_exit(
         basename = os.path.basename(resolved).lower()
         if basename not in check_set:
             _console.print(
-                f"[red]Error:[/red] Editor {head!r} (resolved to "
-                f"{resolved}) is not in Evidentia's editor allowlist. "
-                f"Allowed: {sorted(check_set)}.\n"
+                f"[red]Error:[/red] Editor {printable(repr(head))} (resolved to "
+                f"{printable(resolved)}) is not in Evidentia's editor allowlist. "
+                f"Allowed: {printable(str(sorted(check_set)))}.\n"
                 f"To use a non-standard editor, set "
                 f"{_OPT_OUT_ENV}=1 to opt out of the allowlist check "
                 f"(only do this if you trust the binary)."
@@ -150,3 +157,22 @@ def resolve_editor_or_exit(
     # Replace head with the resolved absolute path; preserve any
     # additional argv tokens.
     return [resolved, *parts[1:]]
+
+
+def exit_if_changed(stored: datetime, loaded: datetime, edited: str, what: str, console: Console) -> None:
+    """Exit with code 1 if somebody changed the record while the editor was open.
+
+    ``stored`` and ``loaded`` are the ``updated_at`` of the record now and
+    before the edit. The text of the person goes into a file, because an editor
+    session can hold a lot of work, and the message names that file.
+    """
+    if stored == loaded:
+        return
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as kept:
+        kept.write(edited)
+    console.print(
+        f"[red]Error:[/red] The {printable(what)} changed while the editor was open, so nothing was saved. "
+        "Your text is in:"
+    )
+    typer.echo(plain(kept.name))
+    raise typer.Exit(code=1)

@@ -376,22 +376,22 @@ Key flags (confirm the full set with `evidentia risk generate --help`):
 | `--emit-trace` | Attach a Policy Reasoning Trace (PRT) to each statement; the trace flows through OSCAL emit and Sigstore signing. |
 
 You must supply either `--gaps` or `--gap-id`; with neither, the command exits
-with `Error: must provide either --gaps or --gap-id.`
+with code 2 and names both options.
 
 ### What you'll see without a key configured
 
 Running `risk generate` with no provider key set is a clean failure, not a crash.
 The context and gap report load, the model is invoked, the provider raises an
-authentication error, Evidentia catches it per gap (after a few Instructor
-retries), and the run finishes by reporting zero statements generated:
+authentication error, Evidentia catches it per gap without trying again, and
+the run finishes by reporting zero statements generated:
 
 ```
 Loading system context from context.yaml...
 Loaded: Meridian Fintech / Payments Platform
 Generating risk statements for 1 gaps using model gpt-4o...
 LiteLLM completion() model= gpt-4o; provider = openai
-[ERROR] evidentia.ai.risk_statements: Risk-statement generation failed for soc2-tsc:CC7.1 (validation_exhausted): ...
-    litellm.AuthenticationError: AuthenticationError: OpenAIException - The api_key client option must be set either by passing api_key to the client or by setting the OPENAI_API_KEY environment variable
+[ERROR] evidentia.ai.risk_statements: Risk-statement generation failed for soc2-tsc:CC7.1 (unexpected): AuthenticationError
+Failed for CC7.1: Unexpected risk-statement failure for soc2-tsc:CC7.1: AuthenticationError: litellm.AuthenticationError: AuthenticationError: OpenAIException - The api_key client option must be set either by passing api_key to the client or by setting the OPENAI_API_KEY environment variable
 ...
 Generated 0/1 risk statements
 Output: risks.json
@@ -424,6 +424,6 @@ written to `--output`.
 - **`risk generate` reports `Generated 0/N risk statements`** — almost always a
   missing or invalid LLM API key (see the auth-error transcript above). Export
   the provider key for your `--model` and re-run.
-- **`Error: must provide either --gaps or --gap-id.`** — `risk generate` needs a
+- **`Invalid value for '--gaps' / '--gap-id': Pass one of them.`**: `risk generate` needs a
   gap source. Pass `--gaps <report.json>`, or run a `gap analyze` first so the
   per-user gap store has a latest report to fall back on.

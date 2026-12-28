@@ -48,6 +48,12 @@ automatically; operators can re-save legacy artifacts via the
 v0.9.6 CLI verbs (``evidence save / history / show``) operate
 solely on the new lineage-directory layout.
 
+**Who can read it**: only the account that saved a version (mode
+0600 on POSIX). An operator whose store is used by several accounts
+sets :data:`EVIDENCE_STORE_MODE_ENV_VAR` to ``group``. New versions
+then have mode 0640, new folders 0750, and both have the group of the
+store folder. What is in the store already stays as it is.
+
 **Threat-model boundary**: WORM enforcement here is *application-
 layer*. A privileged operator can delete the JSON files via OS
 tools. For regulator-grade WORM (hardware enforcement), operators
@@ -60,9 +66,11 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
+import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,6 +88,10 @@ from evidentia_core.security.paths import (
 logger = logging.getLogger(__name__)
 
 EVIDENCE_STORE_ENV_VAR = "EVIDENTIA_EVIDENCE_STORE_DIR"
+EVIDENCE_STORE_MODE_ENV_VAR = "EVIDENTIA_EVIDENCE_STORE_MODE"
+"""Who can read new evidence: ``owner`` (the default) or ``group``.
+Windows ignores it, because a new file there has the access rules of its folder."""
+
 EVIDENCE_AUTO_MIRROR_WORM_ENV_VAR = "EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM"
 """v0.9.7 P1.1: closes F-V96-worm-app-layer. When set to a
 non-empty value, :func:`save_evidence` calls
@@ -116,6 +128,16 @@ class InvalidEvidenceIdError(ValueError):
     handlers continue to work. Mirrors :class:`evidentia_core.
     poam_store.InvalidPoamIdError`.
     """
+
+
+class EvidenceStoreModeError(RuntimeError):
+    """The access that :data:`EVIDENCE_STORE_MODE_ENV_VAR` asks for cannot be set, so nothing was saved.
+
+    The text can name the folder of the store. ``public`` is for an answer to
+    somebody who does not own the machine.
+    """
+
+    public = "The evidence store is not set up correctly. Nothing was saved. The log of the server has the reason."
 
 
 class EvidenceWORMViolation(RuntimeError):
@@ -256,6 +278,88 @@ def _version_path(
     return validate_within(candidate, store_root)
 
 
+def check_evidence_store_mode() -> None:
+    """Raise :class:`EvidenceStoreModeError` if the mode is unknown.
+
+    Every save checks it. A server also does so at its start, before somebody
+    sends evidence that it cannot save.
+    """
+    mode = os.environ.get(EVIDENCE_STORE_MODE_ENV_VAR, "")
+    if mode not in ("", "owner", "group"):
+        raise EvidenceStoreModeError(f'{EVIDENCE_STORE_MODE_ENV_VAR} must be "owner" or "group", not {mode!r}.')
+
+
+def _is_shared() -> bool:
+    """Whether new evidence opens to a group."""
+    try:
+        check_evidence_store_mode()
+    except EvidenceStoreModeError as error:
+        raise EvidenceStoreModeError(f"{error} Nothing was saved.") from None
+    return os.environ.get(EVIDENCE_STORE_MODE_ENV_VAR) == "group" and sys.platform != "win32"
+
+
+def _open_to_group(target: int | Path, mode: int, store: Path) -> None:
+    """Give a new file or folder to the group of the store folder, and to nobody else."""
+    if sys.platform == "win32":
+        return
+    try:
+        group = store.stat().st_gid
+        if os.stat(target).st_gid != group:
+            os.chown(target, -1, group)
+        # On Linux, a store folder that passes its group on (setgid) made this folder one that does so too.
+        # macOS always passes the group on, and gives a new folder no such bit.
+        passes_on = os.stat(target).st_mode & stat.S_ISGID
+        os.chmod(target, mode | passes_on)
+        if passes_on and not os.stat(target).st_mode & stat.S_ISGID:
+            # The system drops the bit without an error when the account is not a member of the group.
+            raise PermissionError("not a member of the group")
+    except OSError as error:
+        raise EvidenceStoreModeError(
+            f'{EVIDENCE_STORE_MODE_ENV_VAR} is "group", but new evidence cannot be opened to the group of {store} '
+            f"({type(error).__name__}). Nothing was saved. The account that saves evidence has to be a member of it."
+        ) from error
+
+
+def make_evidence_folder(folder: Path, store: Path) -> None:
+    """Create ``folder``, which is the folder of the store or lies in it, with the access that the operator chose.
+
+    Raises:
+        FileExistsError: The folder is there already.
+        EvidenceStoreModeError: The mode is unknown, or the group cannot be set.
+    """
+    if not _is_shared():
+        folder.mkdir()
+        return
+    folder.mkdir(mode=0o750)
+    try:
+        _open_to_group(folder, 0o750, store)
+    except EvidenceStoreModeError:
+        with suppress(OSError):
+            folder.rmdir()
+        raise
+
+
+def _make_lineage_dir(lineage_id: str, store: Path) -> Path:
+    """Create the directory of a lineage for a writer, with the access that the operator chose.
+
+    The store itself comes first. On Windows, a path can resolve to another spelling
+    while another writer is creating the directory above it. The check would then take
+    the lineage for one outside the store.
+    """
+    _is_shared()  # An unknown mode is refused before there is a folder.
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _make_if_missing(store, store)
+    lineage_dir = _lineage_dir(lineage_id, store)
+    _make_if_missing(lineage_dir, store)
+    return lineage_dir
+
+
+def _make_if_missing(folder: Path, store: Path) -> None:
+    if not folder.is_dir():
+        with suppress(FileExistsError):  # Another writer was faster.
+            make_evidence_folder(folder, store)
+
+
 def _resolve_auto_mirror_backend() -> tuple[object, object] | None:
     """Resolve the auto-mirror backend factory from env vars (v0.9.7 P1.1; v0.9.8 P2.2 delegates to factory_resolver).
 
@@ -313,6 +417,8 @@ def _atomic_evidence_publication(
     try:
         try:
             tmp_path = Path(temporary_name)
+            if _is_shared():
+                _open_to_group(descriptor, 0o640, lineage_dir.parent)
             stream = os.fdopen(descriptor, "w", encoding="utf-8")
         except BaseException as primary:
             try:
@@ -394,6 +500,9 @@ def save_evidence(
             json`` already exists on disk.
         InvalidEvidenceIdError: If ``effective_lineage_id`` is
             not a valid UUID string.
+        EvidenceStoreModeError: If the access that
+            :data:`EVIDENCE_STORE_MODE_ENV_VAR` asks for is unknown
+            or cannot be set.
     """
     lineage_id = artifact.effective_lineage_id
     canonical_lineage = _validate_id_shape(lineage_id)
@@ -404,8 +513,7 @@ def save_evidence(
         artifact.lineage_id = canonical_lineage
 
     store = get_evidence_store_dir(evidence_store_dir)
-    lineage_dir = _lineage_dir(canonical_lineage, store)
-    lineage_dir.mkdir(parents=True, exist_ok=True)
+    lineage_dir = _make_lineage_dir(canonical_lineage, store)
 
     out_path = _version_path(canonical_lineage, artifact.version, store)
     if out_path.exists():
@@ -503,8 +611,7 @@ def save_evidence_version_one(
         raise ValueError("Version-one storage requires a canonical root identity.")
     canonical_lineage = identifier
     store = get_evidence_store_dir(evidence_store_dir)
-    lineage_dir = _lineage_dir(canonical_lineage, store)
-    lineage_dir.mkdir(parents=True, exist_ok=True)
+    lineage_dir = _make_lineage_dir(canonical_lineage, store)
     out_path = _version_path(canonical_lineage, 1, store)
     if out_path.exists():
         return EvidenceVersionOneSaveResult("collided", out_path)
@@ -607,6 +714,11 @@ class EvidenceLineage:
     unreadable_versions: list[str] = field(default_factory=list)
     """``<lineage_id>/v<N>.json`` of every version that does not load, ascending."""
 
+    @property
+    def unreadable(self) -> list[str]:
+        """What a reader has to name as missing: the versions that do not load, or the folder if nobody can list it."""
+        return self.unreadable_versions or ([self.unreadable_head] if self.unreadable_head else [])
+
 
 def read_lineage(
     lineage_id: str,
@@ -631,11 +743,11 @@ def read_lineage(
     canonical_lineage = _validate_id_shape(lineage_id)
     store = get_evidence_store_dir(evidence_store_dir)
     lineage_dir = _lineage_dir(canonical_lineage, store)
-    if not lineage_dir.exists():
-        return EvidenceLineage(versions=[])
     try:
-        # Path.glob would hide the error and report an empty lineage.
+        # Path.glob and Path.exists would hide the error and report an empty lineage.
         paths = [path for path in lineage_dir.iterdir() if path.match("v*.json")]
+    except FileNotFoundError:
+        return EvidenceLineage(versions=[])
     except OSError as exc:
         logger.warning("Skipping evidence lineage %s, which cannot be listed: %s", lineage_dir, exc)
         return EvidenceLineage(versions=[], unreadable_head=f"{canonical_lineage}/")
@@ -714,15 +826,19 @@ def list_lineages(
 
 __all__ = [
     "EVIDENCE_STORE_ENV_VAR",
+    "EVIDENCE_STORE_MODE_ENV_VAR",
     "EvidenceLineage",
+    "EvidenceStoreModeError",
     "EvidenceVersionOneSaveResult",
     "EvidenceWORMViolation",
     "InvalidEvidenceIdError",
     "PathTraversalError",
+    "check_evidence_store_mode",
     "get_evidence_store_dir",
     "list_lineage",
     "list_lineages",
     "load_evidence_version",
+    "make_evidence_folder",
     "read_lineage",
     "save_evidence",
     "save_evidence_version_one",

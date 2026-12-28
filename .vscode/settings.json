@@ -21,16 +21,10 @@
   ],
   "python.testing.autoTestDiscoverOnSaveEnabled": true,
 
-  // Mypy — surface inline errors via the Python extension
-  "python.linting.mypyEnabled": true,
-  "python.linting.mypyArgs": [
-    "--strict",
-    "packages/evidentia-core",
-    "packages/evidentia-collectors",
-    "packages/evidentia-api",
-    "packages/evidentia-ai",
-    "packages/evidentia-integrations",
-    "packages/evidentia"
+  // Mypy: inline errors for the open files, from the extension
+  // ms-python.mypy-type-checker
+  "mypy-type-checker.args": [
+    "--strict"
   ],
 
   // Ruff — primary linter + formatter via charliermarsh.ruff extension

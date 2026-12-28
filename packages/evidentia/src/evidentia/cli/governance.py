@@ -1,29 +1,21 @@
-"""`evidentia governance` — Governance commands (v0.7.10 P1.5).
+"""`evidentia governance`: lines of defense, effective challenge, metrics and workflows.
 
-Foundation for the v0.7.10 P1.5 governance primitives. Currently
-ships:
-
-  - ``evidentia governance lines-report --classifications <yaml>``
-
-Future v0.7.10 sub-slices will extend this group with
-``effective-challenge`` (P1.5 G2), KRI / KPI / KGI dashboards
-(P1.5 G3+), Open FAIR risk quantification (P1.5 G4), and
-process-as-code workflows (P1.5 G5).
+Whoever starts a workflow, advances a step or raises a challenge goes into
+the record. :mod:`evidentia.cli._actor` decides under which name.
 """
 
 from __future__ import annotations
 
 import json
-import sys
-from datetime import date
 from pathlib import Path
 
 import typer
 import yaml
+from evidentia_core.audit import EventAction, Result, get_logger, note
 from evidentia_core.effective_challenge_store import (
     InvalidChallengeIdError,
-    list_challenges,
     load_challenge_by_id,
+    read_challenges,
     save_challenge,
 )
 from evidentia_core.governance import (
@@ -38,31 +30,41 @@ from evidentia_core.governance import (
     Workflow,
     WorkflowAdvanceError,
     WorkflowStepStatus,
+    actor_fields,
     advance_workflow_step,
     evaluate_metric,
-    evaluate_workflow,
     generate_lines_report,
     generate_metrics_report,
     generate_workflow_log,
+    start_workflow,
 )
 from evidentia_core.metric_store import (
     InvalidMetricIdError,
     delete_metric,
-    list_metrics,
+    get_metric_store_dir,
     load_metric_by_id,
+    read_metrics,
     save_metric,
 )
 from evidentia_core.models.common import enum_value
+from evidentia_core.record_files import locked_store
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
+    WorkflowExistsError,
     delete_workflow,
-    list_workflows,
+    get_workflow_store_dir,
     load_workflow_by_id,
+    read_workflows,
     save_workflow,
 )
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
+
+from evidentia.cli._actor import attribute_to_operator
+from evidentia.cli._arguments import iso_date, member, one_of, refused, wrong_argument
+from evidentia.cli._console_text import plain, printable, write_data, write_json
+from evidentia.cli._listing import records_of
 
 app = typer.Typer(help="Governance commands (3LOD + Effective Challenge + KRI/KPI/KGI + workflows).")
 challenge_app = typer.Typer(help="Effective Challenge log commands.")
@@ -72,7 +74,8 @@ app.add_typer(challenge_app, name="challenge")
 app.add_typer(metrics_app, name="metrics")
 app.add_typer(workflow_app, name="workflow")
 
-console = Console()
+console = Console(emoji=False)
+_log = get_logger("evidentia.cli.governance")
 
 
 def _load_classifications(path: Path) -> list[Owner]:
@@ -96,10 +99,10 @@ def _load_classifications(path: Path) -> list[Owner]:
         with path.open("r", encoding="utf-8") as fh:
             raw = yaml.safe_load(fh)
     except OSError as e:
-        console.print(f"[red]Error:[/red] could not read {path}: {e}")
+        console.print(f"[red]Error:[/red] could not read {printable(path)}: {printable(e)}")
         raise typer.Exit(code=1) from e
     except yaml.YAMLError as e:
-        console.print(f"[red]Error:[/red] {path} is not valid YAML: {e}")
+        console.print(f"[red]Error:[/red] {printable(path)} is not valid YAML: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     if raw is None:
@@ -107,18 +110,22 @@ def _load_classifications(path: Path) -> list[Owner]:
         # the empty-case narrative.
         return []
     if not isinstance(raw, list):
-        console.print(f"[red]Error:[/red] {path} must be a YAML list of owner records (got {type(raw).__name__}).")
+        console.print(
+            f"[red]Error:[/red] {printable(path)} must be a YAML list of owner records (got {type(raw).__name__})."
+        )
         raise typer.Exit(code=1)
 
     owners: list[Owner] = []
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
-            console.print(f"[red]Error:[/red] entry {i} in {path} is not a mapping; got {type(entry).__name__}.")
+            console.print(
+                f"[red]Error:[/red] entry {i} in {printable(path)} is not a mapping; got {type(entry).__name__}."
+            )
             raise typer.Exit(code=1)
         try:
             owners.append(Owner.model_validate(entry))
         except ValidationError as e:
-            console.print(f"[red]Error:[/red] entry {i} in {path} failed validation: {e}")
+            console.print(f"[red]Error:[/red] entry {i} in {printable(path)} failed validation: {printable(e)}")
             raise typer.Exit(code=1) from e
     return owners
 
@@ -167,13 +174,11 @@ def lines_report(
     rendered = generate_lines_report(owners)
 
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force to overwrite.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force to overwrite.")
         raise typer.Exit(code=1)
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -182,22 +187,12 @@ def lines_report(
     n_second = sum(1 for o in owners if o.line_of_defense == LineOfDefense.SECOND.value)
     n_third = sum(1 for o in owners if o.line_of_defense == LineOfDefense.THIRD.value)
     console.print(
-        f"[green]Wrote[/green] 3LOD report to [bold]{output}[/bold] "
+        f"[green]Wrote[/green] 3LOD report to [bold]{printable(output)}[/bold] "
         f"({len(owners)} owner(s); 1st={n_first} / 2nd={n_second} / 3rd={n_third})."
     )
 
 
 # ── effective challenge log (v0.7.10 P1.5 G2) ──────────────────────
-
-
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
-    if value is None:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {e}")
-        raise typer.Exit(code=1) from e
 
 
 @challenge_app.command("add")
@@ -207,10 +202,10 @@ def challenge_add(
         "--subject-model-id",
         help="ModelInventory.id being challenged.",
     ),
-    challenger_email: str = typer.Option(
-        ...,
+    challenger_email: str | None = typer.Option(
+        None,
         "--challenger-email",
-        help="Email of the independent challenger.",
+        help="Email of the independent challenger. Default: your --rbac-identity, and then it can name nobody else.",
     ),
     challenger_role: str = typer.Option(
         ...,
@@ -254,23 +249,16 @@ def challenge_add(
     ),
 ) -> None:
     """Add a new effective-challenge log record."""
-    challenge_date_val = _parse_date_or_exit(challenge_date_str, "--challenge-date")
-    resolved_at_val = _parse_date_or_exit(resolved_at_str, "--resolved-at")
-    if challenge_date_val is None:
-        # _parse_date_or_exit returns None only when value is None;
-        # since challenge_date_str is required, this branch is
-        # unreachable but typed for mypy.
-        raise typer.Exit(code=1)
-    try:
-        outcome_enum = ChallengeOutcome(outcome)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] Unknown outcome {outcome!r}; valid: {[o.value for o in ChallengeOutcome]}")
-        raise typer.Exit(code=1) from e
+    challenge_date_val = iso_date(challenge_date_str, "--challenge-date")
+    resolved_at_val = iso_date(resolved_at_str, "--resolved-at")
+    outcome_enum = member(ChallengeOutcome, outcome, "--outcome")
 
+    challenger, attribution = attribute_to_operator(challenger_email, source="--challenger-email")
     try:
         challenge = EffectiveChallenge(
             subject_model_id=subject_model_id,
-            challenger_email=challenger_email,
+            challenger_email=challenger,
+            attribution=attribution,
             challenger_role=challenger_role,
             challenge_date=challenge_date_val,
             challenge_topic=challenge_topic,
@@ -281,11 +269,23 @@ def challenge_add(
             resolved_at=resolved_at_val,
         )
     except ValidationError as e:
-        console.print(f"[red]Invalid challenge data:[/red] {e}")
-        raise typer.Exit(code=1) from e
+        raise refused(e) from e
 
     save_challenge(challenge)
-    console.print(f"[green]Logged[/green] challenge [bold]{challenge.challenge_topic}[/bold] (id: {challenge.id})")
+    _log.info(
+        action=EventAction.GOVERNANCE_CHALLENGE_CREATED,
+        message=f"Effective challenge logged: {challenge.challenge_topic}",
+        evidentia={
+            "challenge_id": challenge.id,
+            "subject_model_id": challenge.subject_model_id,
+            "outcome": enum_value(challenge.outcome),
+            **actor_fields(challenger, attribution),
+        },
+    )
+    console.print(
+        f"[green]Logged[/green] challenge [bold]{printable(challenge.challenge_topic)}[/bold] "
+        f"(id: {printable(challenge.id)})"
+    )
 
 
 @challenge_app.command("list")
@@ -307,25 +307,22 @@ def challenge_list(
     ),
 ) -> None:
     """List challenge records sorted newest-first by challenge_date."""
-    if outcome and outcome not in {o.value for o in ChallengeOutcome}:
-        console.print(
-            f"[red]Error:[/red] Unknown outcome {outcome!r}; valid: {sorted(o.value for o in ChallengeOutcome)}"
-        )
-        raise typer.Exit(code=1)
+    if outcome:
+        one_of(outcome, [o.value for o in ChallengeOutcome], "--outcome")
 
-    challenges = list_challenges()
+    challenges = records_of(read_challenges(), "challenge record")
+    total = len(challenges)
     if subject_model_id:
         challenges = [c for c in challenges if c.subject_model_id == subject_model_id]
     if outcome:
         challenges = [c for c in challenges if c.outcome == outcome]
 
     if json_out:
-        sys.stdout.write(json.dumps([c.model_dump(mode="json") for c in challenges], indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps([c.model_dump(mode="json") for c in challenges], indent=2))
         return
 
     if not challenges:
-        console.print(f"[dim]No challenges in the log ({len(list_challenges())} total without filter).[/dim]")
+        console.print(f"[dim]No challenges in the log ({total} total without filter).[/dim]")
         return
 
     table = Table(title=f"Effective Challenge log ({len(challenges)} matching)")
@@ -337,11 +334,11 @@ def challenge_list(
     table.add_column("Outcome", style="cyan")
     for c in challenges:
         table.add_row(
-            c.id[:8],
+            printable(c.id[:8]),
             str(c.challenge_date),
-            c.challenge_topic,
-            c.challenger_email,
-            c.challenger_role,
+            printable(c.challenge_topic),
+            printable(c.challenger_email),
+            printable(c.challenger_role),
             c.outcome,
         )
     console.print(table)
@@ -357,39 +354,47 @@ def challenge_show(
     ),
 ) -> None:
     """Show a single challenge record by ID."""
-    try:
+    with wrong_argument(InvalidChallengeIdError, "CHALLENGE_ID"):
         challenge = load_challenge_by_id(challenge_id)
-    except InvalidChallengeIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
     if challenge is None:
-        console.print(f"[red]Error:[/red] No challenge with ID {challenge_id!r} found.")
+        console.print(f"[red]Error:[/red] No challenge with ID {printable(repr(challenge_id))} found.")
         raise typer.Exit(code=1)
 
     if json_out:
-        sys.stdout.write(challenge.model_dump_json(indent=2))
-        sys.stdout.write("\n")
+        write_json(challenge.model_dump_json(indent=2))
         return
 
-    console.print(f"[bold]{challenge.challenge_topic}[/bold]  [dim]({challenge.id})[/dim]")
-    console.print(f"  Subject model:      {challenge.subject_model_id}")
-    console.print(f"  Challenger:         {challenge.challenger_email} ({challenge.challenger_role})")
+    role = challenge.challenger_role
+    if challenge.attribution:
+        role += f", {challenge.attribution.describe()}"
+    console.print(f"[bold]{printable(challenge.challenge_topic)}[/bold]  [dim]({printable(challenge.id)})[/dim]")
+    console.print(f"  Subject model:      {printable(challenge.subject_model_id)}")
+    console.print(f"  Challenger:         {printable(challenge.challenger_email)} ({printable(role)})")
     console.print(f"  Challenge date:     {challenge.challenge_date}")
     console.print(f"  Outcome:            [cyan]{challenge.outcome}[/cyan]")
     if challenge.resolved_at:
         console.print(f"  Resolved:           {challenge.resolved_at}")
-    console.print(f"  Substance:          {challenge.challenge_substance}")
+    console.print(f"  Substance:          {printable(challenge.challenge_substance)}")
     if challenge.response:
-        console.print(f"  Response:           {challenge.response}")
+        console.print(f"  Response:           {printable(challenge.response)}")
     if challenge.outcome_rationale:
-        console.print(f"  Outcome rationale:  {challenge.outcome_rationale}")
+        console.print(f"  Outcome rationale:  {printable(challenge.outcome_rationale)}")
     console.print(
         f"  [dim]Created: {challenge.created_at}  Updated: {challenge.updated_at}  "
-        f"evidentia: {challenge.evidentia_version}[/dim]"
+        f"evidentia: {printable(challenge.evidentia_version)}[/dim]"
     )
 
 
 # ── KRI / KPI / KGI metrics (v0.7.11 P1.5 G3) ─────────────────────
+
+
+def _load_metric_or_exit(metric_id: str) -> Metric:
+    with wrong_argument(InvalidMetricIdError, "METRIC_ID"):
+        metric = load_metric_by_id(metric_id)
+    if metric is None:
+        console.print(f"[red]Error:[/red] No metric with ID {printable(repr(metric_id))} found.")
+        raise typer.Exit(code=1)
+    return metric
 
 
 @metrics_app.command("add")
@@ -437,16 +442,8 @@ def metrics_add(
     ),
 ) -> None:
     """Add a new KRI / KPI / KGI metric."""
-    try:
-        kind_enum = MetricKind(kind)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] Unknown kind {kind!r}; valid: {[k.value for k in MetricKind]}")
-        raise typer.Exit(code=1) from e
-    try:
-        direction_enum = MetricDirection(direction)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] Unknown direction {direction!r}; valid: {[d.value for d in MetricDirection]}")
-        raise typer.Exit(code=1) from e
+    kind_enum = member(MetricKind, kind, "--kind")
+    direction_enum = member(MetricDirection, direction, "--direction")
 
     try:
         metric = Metric(
@@ -461,11 +458,15 @@ def metrics_add(
             notes=notes,
         )
     except ValidationError as e:
-        console.print(f"[red]Invalid metric data:[/red] {e}")
-        raise typer.Exit(code=1) from e
+        raise refused(e) from e
 
     save_metric(metric)
-    console.print(f"[green]Added[/green] metric [bold]{metric.name}[/bold] (id: {metric.id})")
+    _log.info(
+        action=EventAction.GOVERNANCE_METRIC_CREATED,
+        message=f"Metric defined: {metric.name}",
+        evidentia={"metric_id": metric.id, "kind": enum_value(metric.kind)},
+    )
+    console.print(f"[green]Added[/green] metric [bold]{printable(metric.name)}[/bold] (id: {printable(metric.id)})")
 
 
 @metrics_app.command("observe")
@@ -485,26 +486,26 @@ def metrics_observe(
 ) -> None:
     """Record a new observation against an existing metric."""
     try:
-        metric = load_metric_by_id(metric_id)
-    except InvalidMetricIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metric is None:
-        console.print(f"[red]Error:[/red] No metric with ID {metric_id!r} found.")
-        raise typer.Exit(code=1)
-    obs_date = _parse_date_or_exit(observed_at, "--observed-at")
-    if obs_date is None:
-        raise typer.Exit(code=1)
-    new_obs = MetricObservation(
-        observed_at=obs_date,
-        value=value,
-        note=note,
+        new_obs = MetricObservation(
+            observed_at=iso_date(observed_at, "--observed-at"),
+            value=value,
+            note=note,
+        )
+    except ValidationError as e:
+        raise refused(e) from e
+    _load_metric_or_exit(metric_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_metric_store_dir()):
+        metric = _load_metric_or_exit(metric_id)
+        metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
+        save_metric(metric)
+    _log.info(
+        action=EventAction.GOVERNANCE_METRIC_OBSERVED,
+        message=f"Observation {value} recorded for {metric.name}; status={evaluate_metric(metric).value}",
+        evidentia={"metric_id": metric.id, "value": value, "status": evaluate_metric(metric).value},
     )
-    metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
-    save_metric(metric)
     console.print(
-        f"[green]Recorded[/green] observation {value} {metric.unit} on "
-        f"{observed_at} for [bold]{metric.name}[/bold]; "
+        f"[green]Recorded[/green] observation {value} {printable(metric.unit)} on "
+        f"{printable(observed_at)} for [bold]{printable(metric.name)}[/bold]; "
         f"current status: [cyan]{evaluate_metric(metric).value}[/cyan]"
     )
 
@@ -515,16 +516,14 @@ def metrics_list(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON array."),
 ) -> None:
     """List metrics (filterable by kind)."""
-    if kind and kind not in {k.value for k in MetricKind}:
-        console.print(f"[red]Error:[/red] Unknown kind {kind!r}; valid: {sorted(k.value for k in MetricKind)}")
-        raise typer.Exit(code=1)
-    metrics = list_metrics()
+    if kind:
+        one_of(kind, [k.value for k in MetricKind], "--kind")
+    metrics = records_of(read_metrics(), "metric record")
     if kind:
         metrics = [m for m in metrics if m.kind == kind]
 
     if json_out:
-        sys.stdout.write(json.dumps([m.model_dump(mode="json") for m in metrics], indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps([m.model_dump(mode="json") for m in metrics], indent=2))
         return
 
     if not metrics:
@@ -542,11 +541,11 @@ def metrics_list(
     for m in metrics:
         latest = f"{max(m.observations, key=lambda o: o.observed_at).value}" if m.observations else "—"
         table.add_row(
-            m.id[:8],
-            m.name,
+            printable(m.id[:8]),
+            printable(m.name),
             m.kind,
             m.direction,
-            m.unit,
+            printable(m.unit),
             evaluate_metric(m).value,
             latest,
         )
@@ -559,36 +558,28 @@ def metrics_show(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
     """Show a single metric with full observation history."""
-    try:
-        metric = load_metric_by_id(metric_id)
-    except InvalidMetricIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metric is None:
-        console.print(f"[red]Error:[/red] No metric with ID {metric_id!r} found.")
-        raise typer.Exit(code=1)
+    metric = _load_metric_or_exit(metric_id)
 
     if json_out:
-        sys.stdout.write(metric.model_dump_json(indent=2))
-        sys.stdout.write("\n")
+        write_json(metric.model_dump_json(indent=2))
         return
 
-    console.print(f"[bold]{metric.name}[/bold]  [dim]({metric.id})[/dim]")
+    console.print(f"[bold]{printable(metric.name)}[/bold]  [dim]({printable(metric.id)})[/dim]")
     console.print(f"  Kind:               [cyan]{metric.kind}[/cyan]")
     console.print(f"  Direction:          {metric.direction}")
-    console.print(f"  Unit:               {metric.unit}")
-    console.print(f"  Owner:              {metric.owner_email or '(none)'}")
+    console.print(f"  Unit:               {printable(metric.unit)}")
+    console.print(f"  Owner:              {printable(metric.owner_email or '(none)')}")
     console.print(f"  Warning threshold:  {metric.warning_threshold or '(none)'}")
     console.print(f"  Critical threshold: {metric.critical_threshold or '(none)'}")
     console.print(f"  Status:             [cyan]{evaluate_metric(metric).value}[/cyan]")
-    console.print(f"  Description:        {metric.description}")
+    console.print(f"  Description:        {printable(metric.description)}")
     if metric.notes:
-        console.print(f"  Notes:              {metric.notes}")
+        console.print(f"  Notes:              {printable(metric.notes)}")
     if metric.observations:
         console.print(f"  Observations ({len(metric.observations)}):")
         for o in sorted(metric.observations, key=lambda x: x.observed_at):
             note = f" — {o.note}" if o.note else ""
-            console.print(f"    - {o.observed_at}: {o.value} {metric.unit}{note}")
+            console.print(f"    - {o.observed_at}: {o.value} {printable(metric.unit)}{printable(note)}")
     console.print(f"  [dim]Created: {metric.created_at}  Updated: {metric.updated_at}[/dim]")
 
 
@@ -598,25 +589,24 @@ def metrics_delete(
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompt."),
 ) -> None:
     """Delete a metric by ID."""
-    try:
-        metric = load_metric_by_id(metric_id)
-    except InvalidMetricIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metric is None:
-        console.print(f"[red]Error:[/red] No metric with ID {metric_id!r} found.")
-        raise typer.Exit(code=1)
+    metric = _load_metric_or_exit(metric_id)
     if not yes:
         confirmed = typer.confirm(
-            f"Delete metric '{metric.name}' (id: {metric.id})?",
+            f"Delete metric '{plain(metric.name)}' (id: {plain(metric.id)})?",
             default=False,
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     deleted = delete_metric(metric_id)
     if deleted:
-        console.print(f"[green]Deleted[/green] metric [bold]{metric.name}[/bold].")
+        _log.info(
+            action=EventAction.GOVERNANCE_METRIC_DELETED,
+            message=f"Metric deleted: {metric.name}",
+            evidentia={"metric_id": metric.id},
+        )
+        console.print(f"[green]Deleted[/green] metric [bold]{printable(metric.name)}[/bold].")
 
 
 @metrics_app.command("report")
@@ -634,25 +624,34 @@ def metrics_report(
     ),
 ) -> None:
     """Generate a Markdown dashboard report across all metrics."""
-    metrics = list_metrics()
+    metrics = records_of(read_metrics(), "metric record")
     rendered = generate_metrics_report(metrics)
 
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force.")
         raise typer.Exit(code=1)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
-    console.print(f"[green]Wrote[/green] metrics report to [bold]{output}[/bold] ({len(metrics)} metric(s)).")
+    console.print(
+        f"[green]Wrote[/green] metrics report to [bold]{printable(output)}[/bold] ({len(metrics)} metric(s))."
+    )
 
 
 # ── Process-as-code workflows (v0.7.11 P1.5 G5) ────────────────────
+
+
+def _load_workflow_or_exit(workflow_id: str) -> Workflow:
+    with wrong_argument(InvalidWorkflowIdError, "WORKFLOW_ID"):
+        wf = load_workflow_by_id(workflow_id)
+    if wf is None:
+        console.print(f"[red]Error:[/red] No workflow with ID {printable(repr(workflow_id))} found.")
+        raise typer.Exit(code=1)
+    return wf
 
 
 def _load_workflow_template(path: Path) -> Workflow:
@@ -677,37 +676,35 @@ def _load_workflow_template(path: Path) -> Workflow:
             required_role: CISO
             sla_days: 21
 
-    The first step is auto-promoted to IN_PROGRESS on instantiation.
+    ``initiator`` may be left out if there is a configured identity. The
+    first step is in progress and every other one pending, whatever the
+    template says about status and history.
     """
     try:
         with path.open("r", encoding="utf-8") as fh:
             raw = yaml.safe_load(fh)
     except OSError as e:
-        console.print(f"[red]Error:[/red] could not read {path}: {e}")
+        console.print(f"[red]Error:[/red] could not read {printable(path)}: {printable(e)}")
         raise typer.Exit(code=1) from e
     except yaml.YAMLError as e:
-        console.print(f"[red]Error:[/red] {path} is not valid YAML: {e}")
+        console.print(f"[red]Error:[/red] {printable(path)} is not valid YAML: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     if not isinstance(raw, dict):
-        console.print(f"[red]Error:[/red] {path} must be a YAML mapping; got {type(raw).__name__}.")
+        console.print(f"[red]Error:[/red] {printable(path)} must be a YAML mapping; got {type(raw).__name__}.")
         raise typer.Exit(code=1)
 
+    named = raw.get("initiator")
+    if named is None or isinstance(named, str):
+        initiator, attribution = attribute_to_operator(named, source="the initiator in the template")
+        raw = {**raw, "initiator": initiator}
     try:
-        wf = Workflow.model_validate(raw)
+        definition = Workflow.model_validate(raw)
     except ValidationError as e:
-        console.print(f"[red]Invalid workflow data:[/red] {e}")
+        console.print(f"[red]Invalid workflow data:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    # Auto-promote the first step from PENDING → IN_PROGRESS so the
-    # workflow is "active" immediately after run.
-    if wf.steps and wf.steps[0].status == WorkflowStepStatus.PENDING.value:
-        first = wf.steps[0].model_copy(update={"status": WorkflowStepStatus.IN_PROGRESS.value})
-        new_steps = [first, *wf.steps[1:]]
-        wf = wf.model_copy(update={"steps": new_steps})
-    # Re-evaluate workflow status from the (now in-progress) step list
-    wf = wf.model_copy(update={"status": evaluate_workflow(wf)})
-    return wf
+    return start_workflow(definition, initiator=initiator, attribution=attribution)
 
 
 @workflow_app.command("run")
@@ -721,10 +718,24 @@ def workflow_run(
 ) -> None:
     """Instantiate a workflow from a YAML template + persist it."""
     wf = _load_workflow_template(template)
-    save_workflow(wf)
+    try:
+        save_workflow(wf, new=True)
+    except (InvalidWorkflowIdError, WorkflowExistsError) as e:
+        console.print(f"[red]Error:[/red] {printable(e)}")
+        raise typer.Exit(code=1) from e
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_RUN,
+        message=f"Workflow started: {wf.name}; status={enum_value(wf.status)}",
+        evidentia={
+            "workflow_id": wf.id,
+            "status": enum_value(wf.status),
+            "step_count": len(wf.steps),
+            **actor_fields(wf.initiator, wf.attribution),
+        },
+    )
     console.print(
-        f"[green]Started[/green] workflow [bold]{wf.name}[/bold] "
-        f"(id: {wf.id}); status: [cyan]{enum_value(wf.status)}[/cyan]"
+        f"[green]Started[/green] workflow [bold]{printable(wf.name)}[/bold] "
+        f"(id: {printable(wf.id)}); status: [cyan]{enum_value(wf.status)}[/cyan]"
     )
 
 
@@ -741,10 +752,10 @@ def workflow_advance(
         "--new-status",
         help="approved / rejected / skipped / in_progress.",
     ),
-    actor: str = typer.Option(
-        ...,
+    actor: str | None = typer.Option(
+        None,
         "--actor",
-        help="Actor identity (typically email).",
+        help="Actor identity (typically email). Default: your --rbac-identity, and then it can name nobody else.",
     ),
     note: str | None = typer.Option(
         None,
@@ -753,36 +764,38 @@ def workflow_advance(
     ),
 ) -> None:
     """Transition a workflow step to a new status."""
-    try:
-        wf = load_workflow_by_id(workflow_id)
-    except InvalidWorkflowIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if wf is None:
-        console.print(f"[red]Error:[/red] No workflow with ID {workflow_id!r} found.")
-        raise typer.Exit(code=1)
-    try:
-        status_enum = WorkflowStepStatus(new_status)
-    except ValueError as e:
-        console.print(
-            f"[red]Error:[/red] Unknown new-status {new_status!r}; valid: {[s.value for s in WorkflowStepStatus]}"
-        )
-        raise typer.Exit(code=1) from e
-    try:
-        new_wf = advance_workflow_step(
-            wf,
-            step_index=step,
-            new_status=status_enum,
-            actor=actor,
-            note=note,
-        )
-    except WorkflowAdvanceError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    save_workflow(new_wf)
+    status_enum = member(WorkflowStepStatus, new_status, "--new-status")
+    name, attribution = attribute_to_operator(actor, source="--actor")
+    _load_workflow_or_exit(workflow_id)  # The lock would create a store, even for an unknown ID.
+    with locked_store(get_workflow_store_dir()):
+        wf = _load_workflow_or_exit(workflow_id)
+        try:
+            new_wf = advance_workflow_step(
+                wf,
+                step_index=step,
+                new_status=status_enum,
+                actor=name,
+                note=note,
+                attribution=attribution,
+            )
+        except WorkflowAdvanceError as e:
+            console.print(f"[red]Error:[/red] {printable(e)}")
+            raise typer.Exit(code=1) from e
+        save_workflow(new_wf)
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_ADVANCED,
+        message=f"Workflow {new_wf.id[:8]} step {step} advanced to {new_status}; status={enum_value(new_wf.status)}",
+        evidentia={
+            "workflow_id": new_wf.id,
+            "step_index": step,
+            "new_status": new_status,
+            "workflow_status": enum_value(new_wf.status),
+            **actor_fields(name, attribution),
+        },
+    )
     console.print(
-        f"[green]Advanced[/green] step {step} of [bold]{wf.name}[/bold] "
-        f"to [cyan]{new_status}[/cyan]; workflow status: "
+        f"[green]Advanced[/green] step {step} of [bold]{printable(wf.name)}[/bold] "
+        f"to [cyan]{printable(new_status)}[/cyan]; workflow status: "
         f"[cyan]{enum_value(new_wf.status)}[/cyan]"
     )
 
@@ -797,31 +810,24 @@ def workflow_status(
     ),
 ) -> None:
     """Show a single workflow's current state."""
-    try:
-        wf = load_workflow_by_id(workflow_id)
-    except InvalidWorkflowIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if wf is None:
-        console.print(f"[red]Error:[/red] No workflow with ID {workflow_id!r} found.")
-        raise typer.Exit(code=1)
+    wf = _load_workflow_or_exit(workflow_id)
 
     if json_out:
-        sys.stdout.write(wf.model_dump_json(indent=2))
-        sys.stdout.write("\n")
+        write_json(wf.model_dump_json(indent=2))
         return
 
-    console.print(f"[bold]{wf.name}[/bold]  [dim]({wf.id})[/dim]")
-    console.print(f"  Subject:     {wf.subject or '_(none)_'}")
-    console.print(f"  Initiator:   {wf.initiator}")
-    console.print(f"  Status:      [cyan]{wf.status}[/cyan]")
-    console.print(f"  Description: {wf.description}")
+    known = f" ({wf.attribution.describe()})" if wf.attribution else ""
+    console.print(f"[bold]{printable(wf.name)}[/bold]  [dim]({printable(wf.id)})[/dim]")
+    console.print(f"  Subject:     {printable(wf.subject or '_(none)_')}")
+    console.print(f"  Initiator:   {printable(wf.initiator)}{printable(known)}")
+    console.print(f"  Status:      [cyan]{printable(wf.status)}[/cyan]")
+    console.print(f"  Description: {printable(wf.description)}")
     console.print(f"  Steps ({len(wf.steps)}):")
     for i, step in enumerate(wf.steps):
         sla = f" SLA {step.sla_days}d" if step.sla_days else ""
         console.print(
-            f"    {i}. {step.name}  [dim]({step.required_role})[/dim]"
-            f"{sla} → [cyan]{step.status}[/cyan] "
+            f"    {i}. {printable(step.name)}  [dim]({printable(step.required_role)})[/dim]"
+            f"{sla} → [cyan]{printable(step.status)}[/cyan] "
             f"[dim]({len(step.history)} event(s))[/dim]"
         )
 
@@ -831,10 +837,9 @@ def workflow_list(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON array."),
 ) -> None:
     """List all workflows newest-first."""
-    workflows = list_workflows()
+    workflows = records_of(read_workflows(), "workflow record")
     if json_out:
-        sys.stdout.write(json.dumps([w.model_dump(mode="json") for w in workflows], indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps([w.model_dump(mode="json") for w in workflows], indent=2))
         return
 
     if not workflows:
@@ -850,11 +855,11 @@ def workflow_list(
     table.add_column("Steps")
     for w in workflows:
         table.add_row(
-            w.id[:8],
-            w.name,
-            w.subject or "—",
-            w.initiator,
-            w.status,
+            printable(w.id[:8]),
+            printable(w.name),
+            printable(w.subject or "—"),
+            printable(w.initiator),
+            printable(w.status),
             str(len(w.steps)),
         )
     console.print(table)
@@ -876,28 +881,19 @@ def workflow_log(
     ),
 ) -> None:
     """Emit a Markdown audit-log of the workflow's full lifecycle."""
-    try:
-        wf = load_workflow_by_id(workflow_id)
-    except InvalidWorkflowIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if wf is None:
-        console.print(f"[red]Error:[/red] No workflow with ID {workflow_id!r} found.")
-        raise typer.Exit(code=1)
+    wf = _load_workflow_or_exit(workflow_id)
     rendered = generate_workflow_log(wf)
 
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force.")
         raise typer.Exit(code=1)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
-    console.print(f"[green]Wrote[/green] workflow log to [bold]{output}[/bold].")
+    console.print(f"[green]Wrote[/green] workflow log to [bold]{printable(output)}[/bold].")
 
 
 @workflow_app.command("delete")
@@ -910,21 +906,20 @@ def workflow_delete(
     ),
 ) -> None:
     """Delete a workflow record by ID."""
-    try:
-        wf = load_workflow_by_id(workflow_id)
-    except InvalidWorkflowIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if wf is None:
-        console.print(f"[red]Error:[/red] No workflow with ID {workflow_id!r} found.")
-        raise typer.Exit(code=1)
+    wf = _load_workflow_or_exit(workflow_id)
     if not yes:
         confirmed = typer.confirm(
-            f"Delete workflow '{wf.name}' (id: {wf.id})?",
+            f"Delete workflow '{plain(wf.name)}' (id: {plain(wf.id)})?",
             default=False,
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     delete_workflow(workflow_id)
-    console.print(f"[green]Deleted[/green] workflow [bold]{wf.name}[/bold].")
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_DELETED,
+        message=f"Workflow deleted: {wf.name}",
+        evidentia={"workflow_id": wf.id},
+    )
+    console.print(f"[green]Deleted[/green] workflow [bold]{printable(wf.name)}[/bold].")

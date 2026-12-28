@@ -25,6 +25,7 @@ from evidentia_core.catalogs.manifest import (
 )
 from evidentia_core.catalogs.open_corpora import _CATALOG_IDS
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog, _normalize_control_id
+from evidentia_core.models.open_corpora import NativeSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,11 @@ logger = logging.getLogger(__name__)
 # that do this side by side slow each other down until all of them miss it. Whoever works on one holds this
 # lock, and takes it before native_operation() starts the clock.
 native_turn = threading.RLock()
+
+
+def is_native(framework_id: str) -> bool:
+    """Whether the id belongs to a native catalog, bundled or to be imported."""
+    return framework_id in _CATALOG_IDS.values()
 
 
 def _build_framework_metadata(
@@ -210,16 +216,21 @@ class FrameworkRegistry:
 
     def get_catalog(self, framework_id: str) -> ControlCatalog:
         """Check current native registration before using the legacy ID cache."""
-        from evidentia_core.catalogs.user_dir import _BSI_ID, load_registered_native_catalog
+        from evidentia_core.catalogs.user_dir import _BSI_ID, UnreadableManifestError, load_registered_native_catalog
 
         # The only catalog that can be registered is read anew for every request, so each one needs a turn.
         with native_turn if framework_id == _BSI_ID else nullcontext():
-            native = load_registered_native_catalog(framework_id)
+            try:
+                native = load_registered_native_catalog(framework_id)
+            except NativeSourceError as error:
+                if not isinstance(error.__cause__, UnreadableManifestError):
+                    raise
+                native = None  # load_catalog() uses the packaged catalog, or gives the reason.
         if native is not None:
             return native
         if framework_id not in self._catalogs:
             # Requests that need the catalog at the same time wait for one load instead of loading it each.
-            with native_turn if framework_id in _CATALOG_IDS.values() else self._load_lock:
+            with native_turn if is_native(framework_id) else self._load_lock:
                 if framework_id not in self._catalogs:
                     self._catalogs[framework_id] = load_catalog(framework_id)
         return self._catalogs[framework_id]

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -230,8 +231,8 @@ class TestUpdate:
                 "banana",
             ],
         )
-        assert result.exit_code == 1
-        assert "unknown deployment-status" in result.output.lower()
+        assert result.exit_code == 2
+        assert "Invalid value for --deployment-status" in words(result.stderr)
 
     def test_no_fields_provided_errors(
         self,
@@ -241,8 +242,21 @@ class TestUpdate:
     ) -> None:
         system_id = _register_and_get_id(runner, descriptor_yaml)
         result = runner.invoke(app, ["ai-gov", "update", system_id])
-        assert result.exit_code == 1
-        assert "No fields to update" in result.output
+        assert result.exit_code == 2
+        assert "at least one field" in words(result.stderr)
+
+    def test_a_blank_owner_is_a_wrong_argument(
+        self,
+        runner: CliRunner,
+        descriptor_yaml: Path,
+        isolated_registry: Path,
+    ) -> None:
+        system_id = _register_and_get_id(runner, descriptor_yaml)
+        before = [path.read_bytes() for path in isolated_registry.rglob("*.json")]
+        result = runner.invoke(app, ["ai-gov", "update", system_id, "--owner", " "])
+        assert result.exit_code == 2
+        assert "Invalid value for --owner" in words(result.stderr)
+        assert [path.read_bytes() for path in isolated_registry.rglob("*.json")] == before
 
     def test_update_missing_id(self, runner: CliRunner, isolated_registry: Path) -> None:
         result = runner.invoke(

@@ -26,7 +26,7 @@ evidentia version
 evidentia catalog list --tier=A
 ```
 
-You'll see ~48 Tier-A (production-grade, verbatim-licensed) frameworks. For this quickstart, we'll use NIST 800-53 Rev 5 Low baseline (~149 controls — small enough to inspect by hand).
+You'll see the Tier-A frameworks. They are public-domain or openly licensed, so Evidentia may redistribute them. The `Text` column says which ones carry the full control text and which only headings. For this quickstart, we'll use the NIST 800-53 Rev 5 Low baseline (149 controls with their enhancements, small enough to inspect by hand).
 
 ## Step 3 — Scaffold an inventory and run gap analysis (60 seconds)
 
@@ -104,12 +104,20 @@ evidentia gap analyze `
   --output=assessment-results.json
 ```
 
-This produces a NIST OSCAL Assessment Results 1.2.1 document. Validate with:
+This produces a NIST OSCAL Assessment Results 1.2.1 document. You can check it
+with [compliance-trestle](https://github.com/oscal-compass/compliance-trestle),
+which only validates documents that were imported into a workspace of its own.
+These commands are the same in Bash and PowerShell:
 
 ```bash
 pip install compliance-trestle
-trestle validate --type oscal-ar --file assessment-results.json
-# → PASS
+mkdir oscal-check
+cd oscal-check
+trestle init --local
+trestle import -f ../assessment-results.json -o my-ar
+trestle validate -t assessment-results -n my-ar
+# → VALID: Model ... passed the Validator to confirm the model passes all registered validation tests.
+cd ..
 ```
 
 ## Step 5 — Verify the artifact chain (60 seconds)

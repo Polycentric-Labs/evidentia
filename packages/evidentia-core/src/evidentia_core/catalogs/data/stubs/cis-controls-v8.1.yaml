@@ -3,7 +3,7 @@
 # Authoritative control text is copyrighted by the Center for Internet
 # Security; only the IDs + titles + license metadata are bundled here.
 # Operators with a CIS Controls license should run
-#   evidentia catalog import --framework cis-controls-v8.1 --file <their-licensed-copy>
+#   evidentia catalog import --framework-id cis-controls-v8.1 <their-licensed-copy>.json
 # to override this placeholder with the authoritative text.
 #
 # v0.10.4 C3 worked example: this file was converted from the v0.7.x

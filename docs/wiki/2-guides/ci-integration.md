@@ -227,6 +227,9 @@ analyze ...`). See [Air-gapped install](air-gapped-install.md).
 - **The regression gate never fails**: `gap diff` answers a regression with exit
   code 3 only when `--fail-on-regression` is set, and only when the *head* report
   has new/worse gaps than the *base*. Confirm that the two paths are not swapped.
+- **The regression gate exits 3 right after an upgrade of Evidentia**: a new release can judge the same
+  inventory in another way. v0.14.0, for example, counts the lowest status when several entries claim one
+  control. Make the base report again with the new release, then compare.
 - **The regression gate exits 4**: the *head* report leaves out a framework that
   the *base* report covers, so its gaps were not compared. Run both analyses with
   the same `--frameworks`. If you dropped the framework on purpose, make the base

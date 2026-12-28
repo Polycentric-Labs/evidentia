@@ -44,13 +44,14 @@ import signal
 import sys
 import threading
 import warnings
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import Hashable
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 from evidentia_core import network_guard
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, note
 from evidentia_core.conmon import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     DEFAULT_SUPPRESSION_HOURS,
@@ -61,7 +62,6 @@ from evidentia_core.conmon import (
     DaemonConfig,
     assert_series,
     compute_health,
-    default_window,
     derive_status,
     get_cadence,
     list_cadences,
@@ -73,12 +73,14 @@ from evidentia_core.conmon import (
     read_cadence_evidence,
     read_series_evidence,
     resolve_secret,
+    resolve_window,
     run_daemon,
     series_to_finding,
     series_verdicts,
 )
 from evidentia_core.conmon.series import (
     DEFAULT_LOOKBACK_DAYS,
+    MAX_LOOKBACK_DAYS,
     SeriesVerdict,
 )
 from evidentia_core.evidence_store import get_evidence_store_dir
@@ -87,13 +89,12 @@ from evidentia_core.network_guard import OfflineViolationError
 from evidentia_core.release_cadence._limits import _start_invocation
 from evidentia_core.schema_version import NewerFormatError, without_format_number
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
-from evidentia.cli._rbac import require_role_cli
+from evidentia.cli._console_text import plain, printable
 
 app = typer.Typer(help="Continuous Monitoring cycle calendar (v0.9.0 P3).")
-console = Console()
+console = Console(emoji=False)
 _log = get_logger("evidentia.cli.conmon")
 
 # The text output names this many unreadable records; --json always lists all.
@@ -103,18 +104,20 @@ _UNREADABLE_SHOWN = 20
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.ERROR) -> date | None:
+def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.USAGE) -> date | None:
     """Parse an ISO-8601 date or exit cleanly. Mirrors cli/poam.py.
 
-    The commands a CI job gates on pass ``ExitCode.USAGE``: there a mistyped
-    date must not look like a broken run.
+    A mistyped date must not look like a broken run.
     """
     if value is None:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
+        console.print(
+            f"[red]Error:[/red] {printable(flag)} must be ISO-8601 date (YYYY-MM-DD); "
+            f"got {printable(repr(value))}: {printable(exc)}"
+        )
         raise typer.Exit(code=exit_code) from exc
 
 
@@ -131,7 +134,7 @@ def _cycle_exit_code(*, checked: int, overdue: int, not_checked: bool) -> ExitCo
 
 def _quoted(names: list[str]) -> str:
     """List names that come from a file. Any markup or control character in them is printed as text."""
-    return ", ".join(escape(repr(name)) for name in names)
+    return ", ".join(printable(repr(name)) for name in names)
 
 
 def _warn_about_unused_evidence(*, left_out: list[str], unreadable: list[str]) -> None:
@@ -145,8 +148,9 @@ def _warn_about_unused_evidence(*, left_out: list[str], unreadable: list[str]) -
     if left_out:
         console.print(
             f"[yellow]Warning:[/yellow] {len(left_out)} cadence(s) not checked, because none of their stored "
-            f"evidence counts: {_quoted(left_out)}. Evidence counts when its record can be read, its run is "
-            "complete, and its date comes from the run itself and is not after the day of the check."
+            f"evidence counts: {_quoted(left_out)}. Evidence counts when its record can be read and its newest "
+            "version still names the cadence, its run is complete, and its date comes from the run itself and is "
+            "not after the day of the check."
         )
 
 
@@ -166,28 +170,32 @@ def _load_last_completed_map(
     haven't yet rolled out.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
+    from evidentia_core._yaml_loaders import DatesAsWritten
 
     try:
-        raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
-        console.print(f"[red]Error:[/red] could not parse {path}: {exc}")
+        raw = yaml_mod.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+    except (yaml_mod.YAMLError, ValueError) as exc:
+        console.print(f"[red]Error:[/red] could not parse {printable(path)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     if not isinstance(raw, dict):
         console.print(
-            f"[red]Error:[/red] {path} must be a YAML mapping of slug → ISO-8601 date; got {type(raw).__name__}"
+            f"[red]Error:[/red] {printable(path)} must be a YAML mapping of slug → ISO-8601 date; "
+            f"got {type(raw).__name__}"
         )
         raise typer.Exit(code=1)
     try:
         raw = without_format_number(raw, str(path))
     except NewerFormatError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
         raise typer.Exit(code=1) from exc
 
     out: dict[str, date] = {}
     for slug, value in raw.items():
         if not isinstance(slug, str):
-            console.print(f"[red]Error:[/red] cadence keys must be strings; got {slug!r}")
+            console.print(
+                f"[red]Error:[/red] {printable(path)}: cadence keys must be strings; got {printable(repr(slug))}"
+            )
             raise typer.Exit(code=1)
         if isinstance(value, datetime):
             # A YAML timestamp parses as datetime (a date subclass); the
@@ -200,12 +208,24 @@ def _load_last_completed_map(
             try:
                 out[slug] = date.fromisoformat(value)
             except ValueError as exc:
-                console.print(f"[red]Error:[/red] {slug!r} → {value!r}: expected ISO-8601 date ({exc})")
+                console.print(
+                    f"[red]Error:[/red] {printable(path)}: {printable(repr(slug))} → {printable(repr(value))}: "
+                    f"expected ISO-8601 date ({printable(exc)})"
+                )
                 raise typer.Exit(code=1) from exc
         else:
-            console.print(f"[red]Error:[/red] {slug!r} → {value!r}: expected ISO-8601 date string")
+            console.print(
+                f"[red]Error:[/red] {printable(path)}: {printable(repr(slug))} → {printable(repr(value))}: "
+                "expected ISO-8601 date string"
+            )
             raise typer.Exit(code=1)
     return migrate_deprecated_slugs(out)
+
+
+def _stop_on_date(source: Path | None, problem: ValueError) -> NoReturn:
+    """Exit 1 for a completion date that has no next cycle. ``problem`` names the entry."""
+    console.print(f"[red]Error:[/red] {printable(str(source))}: {printable(problem)}", soft_wrap=True)
+    raise typer.Exit(code=ExitCode.ERROR) from problem
 
 
 # ── list ───────────────────────────────────────────────────────────
@@ -245,8 +265,8 @@ def conmon_list(
     table.add_column("Citation")
     for cadence in cadences:
         table.add_row(
-            cadence.slug,
-            cadence.framework,
+            printable(cadence.slug),
+            printable(cadence.framework),
             cadence.activity,
             cadence.frequency,
             cadence.citation or "[dim]—[/dim]",
@@ -275,15 +295,19 @@ def conmon_next(
     cadence = get_cadence(slug)
     if cadence is None:
         console.print(
-            f"[red]Error:[/red] unknown cadence slug {escape(repr(slug))}. "
+            f"[red]Error:[/red] unknown cadence slug {printable(repr(slug))}. "
             "Run `evidentia conmon list` to see available."
         )
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=ExitCode.USAGE)
 
     anchor = _parse_date_or_exit(last_completed, "--last-completed")
     assert anchor is not None  # required by Typer (...)
 
-    due = next_due(slug, anchor)
+    try:
+        due = next_due(slug, anchor)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] --last-completed: {printable(exc)}", soft_wrap=True)
+        raise typer.Exit(code=ExitCode.USAGE) from exc
 
     if output_json:
         typer.echo(
@@ -301,8 +325,8 @@ def conmon_next(
         )
         return
 
-    console.print(f"[bold]{cadence.slug}[/bold] ({cadence.frequency})")
-    console.print(f"  Framework:       {cadence.framework}")
+    console.print(f"[bold]{printable(cadence.slug)}[/bold] ({cadence.frequency})")
+    console.print(f"  Framework:       {printable(cadence.framework)}")
     console.print(f"  Activity:        {cadence.activity}")
     console.print(f"  Last completed:  {anchor.isoformat()}")
     console.print(f"  Next due:        [cyan]{due.isoformat()}[/cyan]")
@@ -373,7 +397,7 @@ def conmon_check(
             "Evidence store root. When given, a cadence missing from the state "
             "file takes the date of its latest evidence artifact (matched by "
             "metadata.cadence_slug), and every row gains a series verdict over "
-            "the last 365 days. --state-file becomes optional."
+            "the default window of its cadence, see conmon series. --state-file becomes optional."
         ),
     ),
 ) -> None:
@@ -434,6 +458,12 @@ def conmon_check(
             for slug, verdict in series_verdicts(evidence.artifacts, last_completed_map, today=today_parsed).items()
         }
 
+    try:
+        # Before the loop, because the loop writes to the audit log for each cycle.
+        due_dates = {slug: next_due(slug, anchor) for slug, anchor in last_completed_map.items() if get_cadence(slug)}
+    except ValueError as exc:
+        _stop_on_date(resolved_state_file or evidence_store, exc)
+
     overdue: list[dict[str, str]] = []
     due_soon: list[dict[str, str]] = []
     unknown: list[str] = []
@@ -443,7 +473,7 @@ def conmon_check(
         if cadence is None:
             unknown.append(slug)
             continue
-        due = next_due(slug, anchor)
+        due = due_dates[slug]
         state = derive_status(due, today, window_days=window_days)
         days_until_due = (due - today).days
         row = {
@@ -521,12 +551,12 @@ def conmon_check(
         console.print("[yellow]Nothing was checked:[/yellow] no known cadence has a completion date to check.")
     elif not overdue and not due_soon:
         # The all-clear is only for a check that covered everything.
-        verdict = (
+        answer = (
             f"[green]No CONMON cycles overdue or due within {window_days} day(s)[/green]"
             if exit_code is ExitCode.OK
             else f"None of the {checked} cycle(s) that were checked is overdue or due within {window_days} day(s)"
         )
-        console.print(f"{verdict} as of {today.isoformat()}.")
+        console.print(f"{answer} as of {today.isoformat()}.")
 
     if overdue:
         table = Table(
@@ -542,8 +572,8 @@ def conmon_check(
             table.add_column("Series")
         for row in overdue:
             table.add_row(
-                row["slug"],
-                row["framework"],
+                printable(row["slug"]),
+                printable(row["framework"]),
                 row["activity"],
                 row["next_due"],
                 row["days_until_due"],
@@ -565,8 +595,8 @@ def conmon_check(
             table.add_column("Series")
         for row in due_soon:
             table.add_row(
-                row["slug"],
-                row["framework"],
+                printable(row["slug"]),
+                printable(row["framework"]),
                 row["activity"],
                 row["next_due"],
                 row["days_until_due"],
@@ -594,7 +624,7 @@ def _refuse_offline_egress(url: str, *, subsystem: str, flag: str) -> None:
             remediation="Point the channel at a loopback or private endpoint, or run without --offline.",
         )
     except OfflineViolationError as exc:
-        raise typer.BadParameter(str(exc), param_hint=flag) from exc
+        raise typer.BadParameter(plain(exc), param_hint=flag) from exc
 
 
 def _build_alert_channels(
@@ -717,7 +747,8 @@ def conmon_watch(
             "Path to alerting deduplication state file (JSON). "
             "Required when any --smtp-* or --webhook-* flag is set. "
             "Prevents the same (slug, state) from re-alerting on "
-            "every poll within the suppression window."
+            "the same channel on every poll within the suppression "
+            "window."
         ),
     ),
     alert_suppression_hours: float = typer.Option(
@@ -725,7 +756,7 @@ def conmon_watch(
         "--alert-suppression-hours",
         min=0.0,
         help=(
-            f"Suppression window per (slug, state). Default: "
+            f"Suppression window per (slug, state, channel). Default: "
             f"{DEFAULT_SUPPRESSION_HOURS}h. Set to 0 to alert on "
             f"every detection (useful for testing; never in prod)."
         ),
@@ -878,8 +909,9 @@ def conmon_watch(
 
     Optional alerting (v0.9.3 P1.2): set ``--smtp-host`` and/or
     ``--webhook-url`` to dispatch alerts on due-soon / overdue
-    transitions. Alerts are deduplicated per (slug, state) within
-    ``--alert-suppression-hours`` (default 24h).
+    transitions. Alerts are deduplicated per (slug, state, channel)
+    within ``--alert-suppression-hours`` (default 24h). A channel whose
+    delivery failed is tried again at the next poll.
 
     Graceful shutdown: SIGINT (Ctrl+C) and SIGTERM trigger the
     shutdown event. The daemon finishes the current poll cycle,
@@ -927,7 +959,7 @@ def conmon_watch(
             webhook_allow_private_network=webhook_allow_private_network,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     deduper: AlertDeduper | None = None
@@ -947,7 +979,7 @@ def conmon_watch(
 
     def _handle_signal(signum: int, _frame: object) -> None:
         sig_name = signal.Signals(signum).name
-        console.print(f"\n[yellow]Received {sig_name}; finishing current poll cycle...[/yellow]")
+        console.print(f"\n[yellow]Received {printable(sig_name)}; finishing current poll cycle...[/yellow]")
         shutdown.set()
 
     signal.signal(signal.SIGINT, _handle_signal)
@@ -961,7 +993,7 @@ def conmon_watch(
     console.print(
         f"[green]CONMON daemon starting[/green] (poll every "
         f"{poll_interval_seconds}s; window={window_days}d; "
-        f"state-file={state_file};{alerting_note})"
+        f"state-file={printable(state_file)};{alerting_note})"
     )
     console.print("[dim]Press Ctrl+C for graceful shutdown.[/dim]")
 
@@ -1029,21 +1061,23 @@ def conmon_mark_completed(
     try:
         previous = mark_completed(state_file, slug, parsed_when, use_lock=state_lock)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        console.print("[dim]Run `evidentia conmon list` to see available cadences.[/dim]")
-        raise typer.Exit(code=1) from exc
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
+        if get_cadence(slug) is None:
+            console.print("[dim]Run `evidentia conmon list` to see available cadences.[/dim]")
+            raise typer.Exit(code=ExitCode.USAGE) from exc
+        raise typer.Exit(code=ExitCode.ERROR) from exc
 
     cadence = get_cadence(slug)
     assert cadence is not None  # validated by mark_completed
 
     if previous is None:
         console.print(
-            f"[green]Marked[/green] [bold]{slug}[/bold] completed on "
+            f"[green]Marked[/green] [bold]{printable(slug)}[/bold] completed on "
             f"{parsed_when.isoformat()} (first recorded completion)"
         )
     else:
         console.print(
-            f"[green]Marked[/green] [bold]{slug}[/bold] completed on "
+            f"[green]Marked[/green] [bold]{printable(slug)}[/bold] completed on "
             f"{parsed_when.isoformat()} "
             f"(previous: {previous.isoformat()})"
         )
@@ -1112,6 +1146,7 @@ def conmon_ksi(
     its force for each class.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
+    from evidentia_core._yaml_loaders import PlacedSafeLoader
     from evidentia_core.fedramp import (
         build_sdr_document,
         frr_coverage,
@@ -1126,7 +1161,9 @@ def conmon_ksi(
     # listed twice) is last-wins-merged by the stock YAML loader, silently
     # dropping the earlier block from the emitted federal SDR. Reject it —
     # a submission artifact must not lose data to a copy-paste slip.
-    class _NoDupKeyLoader(yaml_mod.SafeLoader):
+    # PlacedSafeLoader refuses a date that does not exist. Kept as text, one
+    # could pass into a text field of that document.
+    class _NoDupKeyLoader(PlacedSafeLoader):
         pass
 
     def _construct_no_dup(loader: yaml_mod.SafeLoader, node: yaml_mod.MappingNode) -> dict[Any, Any]:
@@ -1140,6 +1177,8 @@ def conmon_ksi(
             if key_node.tag == "tag:yaml.org,2002:merge":
                 continue
             key = loader.construct_object(key_node, deep=True)
+            if not isinstance(key, Hashable):
+                continue  # The stock loader refuses it below and names the line.
             if key in seen:
                 raise yaml_mod.constructor.ConstructorError(
                     "while constructing a mapping",
@@ -1155,22 +1194,25 @@ def conmon_ksi(
 
     try:
         raw = yaml_mod.load(status_file.read_text(encoding="utf-8"), Loader=_NoDupKeyLoader)
-    except yaml_mod.YAMLError as exc:
-        console.print(f"[red]Error:[/red] could not parse {status_file}: {exc}")
+    except (yaml_mod.YAMLError, ValueError) as exc:
+        console.print(f"[red]Error:[/red] could not parse {printable(status_file)}: {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     try:
         status = KsiStatusDocument.model_validate(raw)
     except ValidationError as exc:
-        console.print(f"[red]Error:[/red] {status_file} is not a valid KSI status file:\n{exc}")
+        console.print(f"[red]Error:[/red] {printable(status_file)} is not a valid KSI status file:\n{printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     if last_updated is not None:
         try:
             last_updated_dt = datetime.fromisoformat(last_updated)
         except ValueError as exc:
-            console.print(f"[red]Error:[/red] --last-updated must be ISO-8601 datetime; got {last_updated!r}: {exc}")
-            raise typer.Exit(code=1) from exc
+            console.print(
+                f"[red]Error:[/red] --last-updated must be ISO-8601 datetime; "
+                f"got {printable(repr(last_updated))}: {printable(exc)}"
+            )
+            raise typer.Exit(code=ExitCode.USAGE) from exc
     else:
         last_updated_dt = datetime.now(tz=UTC)
 
@@ -1182,13 +1224,13 @@ def conmon_ksi(
     # emitted SDR. Warn — the emit still succeeds, but the operator sees
     # which anchors were ignored rather than shipping a quietly-incomplete
     # federal artifact.
-    if last_completed:
+    if state_file and last_completed:
         unknown = sorted(slug for slug in last_completed if get_cadence(slug) is None)
         if unknown:
             console.print(
-                f"[yellow]Warning:[/yellow] {state_file} has "
+                f"[yellow]Warning:[/yellow] {printable(state_file)} has "
                 f"{len(unknown)} anchor(s) for unknown cadence slug(s) "
-                f"{', '.join(repr(s) for s in unknown)}; their dates will "
+                f"{_quoted(unknown)}; their dates will "
                 f"NOT appear in the SDR. Run `evidentia conmon list` to "
                 f"see valid slugs."
             )
@@ -1200,13 +1242,13 @@ def conmon_ksi(
             last_completed=last_completed,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     if removed := removed_requirements(status):
         console.print(
             f"[yellow]Warning:[/yellow] FedRAMP has removed {len(removed)} "
-            f"rule(s) that {escape(str(status_file))} addresses: {', '.join(removed)}. "
+            f"rule(s) that {printable(status_file)} addresses: {printable(', '.join(removed))}. "
             f"The SDR still contains your statements, but they do not count "
             f"toward coverage. Delete the entries once you no longer need them."
         )
@@ -1219,7 +1261,7 @@ def conmon_ksi(
             "report it):"
         )
         for error in errors:
-            console.print(f"  {error}")
+            console.print(f"  {printable(error)}")
         raise typer.Exit(code=1)
 
     payload = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
@@ -1232,18 +1274,19 @@ def conmon_ksi(
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, output)
     except OSError as exc:
-        console.print(f"[red]Error:[/red] could not write {output}: {exc.strerror or exc}")
+        console.print(f"[red]Error:[/red] could not write {printable(output)}: {printable(exc.strerror or exc)}")
         raise typer.Exit(code=1) from exc
 
     coverage = ksi_coverage(status)
     requirements = frr_coverage(status)
     n_ksi = len(document["keySecurityIndicators"])
     n_frr = len(document["fedRampRequirements"])
+    note(indicators=n_ksi, requirements=n_frr)
     console.print(
         f"[green]Wrote[/green] SDR with "
         f"{n_ksi} KSI entr{'y' if n_ksi == 1 else 'ies'} and "
         f"{n_frr} FRR entr{'y' if n_frr == 1 else 'ies'} "
-        f"to [bold]{output}[/bold] (schema-valid)."
+        f"to [bold]{printable(output)}[/bold] (schema-valid)."
     )
     console.print(f"  KSI coverage: {coverage.addressed}/{coverage.total} indicators addressed.")
     if not coverage.complete:
@@ -1344,7 +1387,7 @@ def conmon_health(
     try:
         state = load_state_file(state_file) if state_file is not None else {}
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
     left_out: list[str] = []
     unreadable: list[str] = []
@@ -1352,14 +1395,17 @@ def conmon_health(
         # The override only: evidence is dated in UTC, and the local date can be a day behind.
         evidence = read_cadence_evidence(get_evidence_store_dir(evidence_store), state, as_of=today_parsed)
         state, left_out, unreadable = evidence.anchors, evidence.left_out_slugs, evidence.unreadable_files
-    report = compute_health(
-        state=state,
-        today=today,
-        window_days=window_days,
-        framework_filter=framework,
-        left_out_slugs=left_out,
-        unreadable_files=unreadable,
-    )
+    try:
+        report = compute_health(
+            state=state,
+            today=today,
+            window_days=window_days,
+            framework_filter=framework,
+            left_out_slugs=left_out,
+            unreadable_files=unreadable,
+        )
+    except ValueError as exc:
+        _stop_on_date(state_file or evidence_store, exc)
 
     _log.info(
         action=EventAction.CONMON_HEALTH_REPORT_GENERATED,
@@ -1415,7 +1461,7 @@ def conmon_health(
     for fh in report.frameworks:
         score_style = "green" if fh.health_score >= 0.95 else "yellow" if fh.health_score >= 0.80 else "red"
         table.add_row(
-            fh.framework,
+            printable(fh.framework),
             str(fh.total),
             str(fh.current),
             str(fh.due_soon),
@@ -1478,28 +1524,46 @@ def conmon_dedup_list(
 ) -> None:
     """Inspect the alert-dedup state file.
 
-    Lists (cadence_slug, state, last_dispatched_at,
+    Lists (cadence_slug, state, channel, last_dispatched_at,
     suppression_remaining_minutes) tuples sorted by
     ``last_dispatched_at`` descending. Useful for "why didn't I get
     an alert?" debugging — entries within the suppression window
-    are intentionally not re-alerted.
+    are intentionally not re-alerted on that channel. An entry
+    without a channel comes from an earlier version and stands for
+    every channel.
+
+    Only reads: a damaged file is reported on stderr and left as it is.
     """
     from datetime import UTC, datetime, timedelta
 
     deduper = AlertDeduper.from_hours(alert_dedup_file, suppression_hours)
-    entries = deduper.list_entries(slug_filter=slug)
+    listing = deduper.read_entries(slug_filter=slug)
+    entries = listing.entries
+    if listing.file_unreadable:
+        typer.echo(
+            f"Warning: {plain(alert_dedup_file)} cannot be read and was left as it is. The daemon sets a damaged "
+            "file aside at its next alert and starts a new one.",
+            err=True,
+        )
+    if listing.unreadable_records:
+        typer.echo(
+            f"Warning: {plain(listing.unreadable_records)} entry(s) could not be read and are left out: "
+            f"{plain(alert_dedup_file)}",
+            err=True,
+        )
     now = datetime.now(tz=UTC)
     window = timedelta(hours=suppression_hours)
 
     if output_json:
         rows = []
-        for s, st, ts in entries:
-            remaining_seconds = max(0.0, (ts + window - now).total_seconds())
+        for entry in entries:
+            remaining_seconds = max(0.0, (entry.last_dispatched + window - now).total_seconds())
             rows.append(
                 {
-                    "cadence_slug": s,
-                    "state": st,
-                    "last_dispatched_at": ts.isoformat(),
+                    "cadence_slug": entry.slug,
+                    "state": entry.state,
+                    "channel": entry.channel,
+                    "last_dispatched_at": entry.last_dispatched.isoformat(),
                     "suppression_remaining_minutes": round(remaining_seconds / 60.0, 1),
                 }
             )
@@ -1509,17 +1573,20 @@ def conmon_dedup_list(
     if not entries:
         console.print("[dim]No dedup entries found.[/dim]")
         if slug is not None:
-            console.print(f"[dim](filtered to slug={slug!r}; try without --slug to confirm)[/dim]")
+            console.print(f"[dim](filtered to slug={printable(repr(slug))}; try without --slug to confirm)[/dim]")
         return
 
-    table = Table(title=f"Alert dedup state — {alert_dedup_file}")
-    table.add_column("Slug", style="cyan")
-    table.add_column("State", style="yellow")
-    table.add_column("Last dispatched (UTC)")
-    table.add_column("Suppression remaining", justify="right")
+    table = Table(title=f"Alert dedup state — {printable(alert_dedup_file)}")
+    # In a narrow terminal every value stays complete, on two lines if necessary. A name that is cut off
+    # does not say which cadence it is.
+    table.add_column("Slug", style="cyan", no_wrap=True)
+    table.add_column("State", style="yellow", overflow="fold")
+    table.add_column("Channel", overflow="fold")
+    table.add_column("Sent (UTC)", overflow="fold", min_width=10)
+    table.add_column("Time left", justify="right", overflow="fold", max_width=7)
 
-    for s, st, ts in entries:
-        remaining_seconds = (ts + window - now).total_seconds()
+    for entry in entries:
+        remaining_seconds = (entry.last_dispatched + window - now).total_seconds()
         if remaining_seconds <= 0:
             remaining_label = "[dim]elapsed[/dim]"
         else:
@@ -1528,7 +1595,9 @@ def conmon_dedup_list(
                 remaining_label = f"{remaining_minutes / 60:.1f}h"
             else:
                 remaining_label = f"{remaining_minutes:.1f}m"
-        table.add_row(s, st, ts.isoformat(), remaining_label)
+        channel = "all" if entry.channel is None else printable(entry.channel)
+        dispatched = entry.last_dispatched.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        table.add_row(printable(entry.slug), printable(entry.state), channel, dispatched, remaining_label)
 
     console.print(table)
     console.print(f"\n[dim]{len(entries)} entry/entries.[/dim]")
@@ -1566,26 +1635,27 @@ def conmon_series(
         None,
         "--since",
         help=(
-            "ISO-8601 date; window start. When both --since and --until "
-            "are omitted, the window is the last --lookback-days days "
-            "ending today. When only one of the two is given, the other "
-            "is filled from that same default window (not derived from "
-            "the given bound)."
+            "ISO-8601 date; window start. Without it the window starts "
+            "--lookback-days before today. Without that option too, the "
+            "default length counts back from --until, or from today if "
+            "--until is omitted or later than today."
         ),
     ),
     until: str | None = typer.Option(
         None,
         "--until",
-        help="ISO-8601 date; window end. See --since for the fill rule.",
+        help="ISO-8601 date; window end. Omit for today.",
     ),
-    lookback_days: int = typer.Option(
-        DEFAULT_LOOKBACK_DAYS,
+    lookback_days: int | None = typer.Option(
+        None,
         "--lookback-days",
         min=1,
-        max=36_600,
+        max=MAX_LOOKBACK_DAYS,
         help=(
-            f"Look-back window in days, used to fill any bound --since "
-            f"/ --until don't supply. Default {DEFAULT_LOOKBACK_DAYS}."
+            "Start the window this many days before today, also when "
+            "--until is given. Not used with --since. Omit for the default "
+            f"length of the cadence: {DEFAULT_LOOKBACK_DAYS} days, or longer "
+            "if two intervals with tolerance need more."
         ),
     ),
     tolerance_days: int | None = typer.Option(
@@ -1628,6 +1698,10 @@ def conmon_series(
     reported counts are what the evidence store holds, not what was
     performed.
 
+    The default window depends on the cadence, because an annual one needs
+    about two years to hold two observations. The output says which window
+    was used and why.
+
     Exits 0 for ``continuous``, 3 for ``gapped`` and 4 for
     ``insufficient``. ``continuous`` exits 4 as well when a stored record
     that may belong to the cadence could not be read; the output names
@@ -1637,7 +1711,7 @@ def conmon_series(
     cadence = get_cadence(slug)
     if cadence is None:
         console.print(
-            f"[red]Error:[/red] unknown cadence slug {escape(repr(slug))}. "
+            f"[red]Error:[/red] unknown cadence slug {printable(repr(slug))}. "
             "Run `evidentia conmon list` to see available."
         )
         raise typer.Exit(code=2)
@@ -1645,28 +1719,30 @@ def conmon_series(
     since_parsed = _parse_date_or_exit(since, "--since", exit_code=ExitCode.USAGE)
     until_parsed = _parse_date_or_exit(until, "--until", exit_code=ExitCode.USAGE)
 
-    default_start, default_end = default_window(lookback_days=lookback_days)
-    start_date = since_parsed if since_parsed is not None else default_start.date()
-    end_date = until_parsed if until_parsed is not None else default_end.date()
-    if end_date < start_date:
+    window = resolve_window(
+        cadence, since=since_parsed, until=until_parsed, lookback_days=lookback_days, tolerance_days=tolerance_days
+    )
+    if window.end < window.start:
         console.print(
-            f"[red]Error:[/red] --until ({end_date.isoformat()}) is before --since ({start_date.isoformat()})."
+            f"[red]Error:[/red] --until ({window.end.date().isoformat()}) is before "
+            f"--since ({window.start.date().isoformat()})."
         )
         raise typer.Exit(code=2)
-    window_start = datetime.combine(start_date, time.min, tzinfo=UTC)
-    window_end = datetime.combine(end_date, time.max, tzinfo=UTC)
 
     evidence = read_series_evidence(
-        get_evidence_store_dir(evidence_store), slug, window_start=window_start, window_end=window_end
+        get_evidence_store_dir(evidence_store), slug, window_start=window.start, window_end=window.end
     )
     series = assert_series(
         slug,
         evidence.artifacts,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=window.start,
+        window_end=window.end,
         tolerance_days=tolerance_days,
         unreadable_files=evidence.unreadable_files,
+        window_basis=window.basis,
     )
+
+    note(slug=slug, verdict=series.verdict, unreadable_records=len(series.unreadable_files))
 
     if emit_findings is not None:
         finding = series_to_finding(series)
@@ -1699,7 +1775,7 @@ def conmon_series(
     # Green is for an all-clear, which a continuous series without all of its evidence is not.
     verdict_style = {ExitCode.OK: "green", ExitCode.GATE_FAILED: "red"}.get(exit_code, "yellow")
     console.print(
-        f"[bold]{series.slug}[/bold]  window "
+        f"[bold]{printable(series.slug)}[/bold]  window "
         f"{series.window_start.date().isoformat()} .. "
         f"{series.window_end.date().isoformat()}  verdict: "
         f"[{verdict_style}]{series.verdict}[/{verdict_style}]"
@@ -1714,9 +1790,9 @@ def conmon_series(
         for obs in series.observations:
             obs_table.add_row(
                 obs.collected_at.isoformat(),
-                obs.lineage_id,
+                printable(obs.lineage_id),
                 f"{obs.version}{'*' if obs.newer_version_unreadable else ''}",
-                obs.source_system,
+                printable(obs.source_system),
             )
         if any(obs.newer_version_unreadable for obs in series.observations):
             obs_table.caption = "* not the current version, which could not be read"
@@ -1741,15 +1817,14 @@ def conmon_series(
             )
         console.print(gaps_table)
 
-    console.print(series.describe())
+    console.print(printable(series.describe()))
     if emit_findings is not None:
-        console.print(f"[dim]Wrote finding array to {emit_findings}[/dim]")
+        console.print(f"[dim]Wrote finding array to {printable(emit_findings)}[/dim]")
 
     raise typer.Exit(code=exit_code)
 
 
 @app.command("release-series")
-@require_role_cli("read")
 def conmon_release_series(
     owner: str = typer.Option(..., "--owner", help="Recorded public GitHub repository owner."),
     repository: str = typer.Option(..., "--repository", help="Repository name, without the owner."),

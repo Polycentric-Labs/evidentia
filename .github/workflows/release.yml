@@ -240,12 +240,12 @@ jobs:
         run: uv run python scripts/gen_package_sboms.py --npm
 
       - name: Build all workspace packages
-        run: uv build --all-packages
+        run: uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes
 
       - name: Verify reproducible build (build twice + sha256 match)
         run: |
           mkdir -p dist-verify
-          uv build --all-packages -o dist-verify
+          uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes -o dist-verify
           mismatch=0
           for whl in dist/*.whl; do
             name=$(basename "$whl")
@@ -289,7 +289,7 @@ jobs:
       - name: Check distributions
         run: |
           ls -la dist/
-          uvx twine check dist/*
+          uvx --from twine==7.0.0 twine check dist/*
 
       - name: Verify SPA is bundled
         run: |
@@ -310,7 +310,7 @@ jobs:
       # can attach it to the Release.
       - name: Generate CycloneDX SBOM
         run: |
-          uvx --from cyclonedx-bom cyclonedx-py environment \
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py environment \
             -o evidentia-sbom.cdx.json \
             --of JSON \
             --sv 1.7 \
@@ -337,6 +337,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # Regenerate docker/requirements.txt against the JUST-BUILT LOCAL WHEELS.
       # pip-compile resolves evidentia[gui]==<version> from docker/wheels (the
@@ -366,11 +368,11 @@ jobs:
           # Keep the committed .in's deliberate urllib3 security floor (the
           # regen would otherwise silently drop it; the osv-scan below is the
           # backstop, the floor is the defense-in-depth minimum).
-          # filelock>=4.3.0 is a security floor for the same reason; see the
+          # filelock>=4.4.2 is a security floor for the same reason; see the
           # comment on container-build.yml's regeneration step. Review dates:
           # entries container-urllib3 and container-filelock in
           # scripts/version_limits.yaml.
-          printf 'evidentia[gui]==%s\nurllib3>=2.7.0\nfilelock>=4.3.0\n' "${VERSION}" > docker/requirements.in
+          printf 'evidentia[gui]==%s\nurllib3>=2.8.0\nfilelock>=4.4.2\n' "${VERSION}" > docker/requirements.in
           # A candidate names the packages behind evidentia[gui] as well. Their ranges
           # begin at this candidate and admit the next one, and not every resolver takes
           # a pre-release that is only named in the metadata of another package. The
@@ -383,7 +385,7 @@ jobs:
           fi
           attempts=0
           max_attempts=3
-          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+          until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
                   bash -c "pip install -q pip-tools==7.6.1 && \
                            pip-compile --generate-hashes \
                                        --find-links docker/wheels \
@@ -563,9 +565,17 @@ jobs:
           docker save evidentia:rc | gzip > evidentia-image.tar.gz
           echo "Saved image: $(du -h evidentia-image.tar.gz | cut -f1)"
 
+      # The file that an operator runs on the published release (docs/acceptance-kit.md),
+      # under a name that says where it comes from.
+      - name: Prepare the acceptance kit
+        run: |
+          cp scripts/acceptance_kit.py evidentia-acceptance-kit.py
+          sha256sum evidentia-acceptance-kit.py > evidentia-acceptance-kit.py.sha256
+
       # release-dist: wheels + sdists (dist/) at the same layout publish-pypi's
-      # provenance + publish steps expect, plus the SBOM and the image requirements
-      # at the root. download with path:. in the publish jobs restores all of it.
+      # provenance + publish steps expect, plus the SBOM, the image requirements and
+      # the acceptance kit at the root. download with path:. in the publish jobs
+      # restores all of it.
       - name: Upload release-dist (wheels + sdists + SBOM + image requirements)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -578,8 +588,11 @@ jobs:
             dist/
             evidentia-sbom.cdx.json
             evidentia-container-requirements.txt
+            evidentia-acceptance-kit.py
+            evidentia-acceptance-kit.py.sha256
           if-no-files-found: error
-          retention-days: 7
+          # The publish jobs wait for an approval, and a job that failed can run again for 30 days.
+          retention-days: 30
 
       - name: Upload release-image (validated container tarball)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -589,7 +602,7 @@ jobs:
           name: release-image${{ github.event_name == 'workflow_dispatch' && format('-preflight-{0}', github.run_id) || '' }}
           path: evidentia-image.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   # Publish the wheels to PyPI. needs: build, so this irreversible step runs ONLY
   # after the wheels AND the container have built + validated. Generates the SLSA
@@ -639,11 +652,11 @@ jobs:
       - name: Check distributions
         run: |
           ls -la dist/
-          uvx twine check dist/*
+          uvx --from twine==7.0.0 twine check dist/*
 
-      # SLSA build provenance over the wheels + sdists + SBOM. The subject
-      # files were downloaded above into the same layout the previous single-job
-      # design produced (dist/ subdir + root-level SBOM).
+      # SLSA build provenance over the wheels + sdists + SBOM + acceptance kit. The
+      # subject files were downloaded above into the same layout the previous
+      # single-job design produced (dist/ subdir + root-level SBOM).
       - name: Generate SLSA build provenance attestation
         id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
@@ -652,6 +665,7 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             evidentia-sbom.cdx.json
+            evidentia-acceptance-kit.py
 
       # Hand the provenance bundle to publish-container (which creates the
       # Release) under a stable, recognizable filename.
@@ -666,7 +680,7 @@ jobs:
           name: release-provenance
           path: evidentia.intoto.jsonl
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       # v1.14.2 (v0.11.2): bundles twine 7.0.0, which accepts core-metadata
       # 2.5. hatchling 1.32.0 (2026-08-11) bumped its default Metadata-Version
@@ -722,6 +736,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -755,19 +771,45 @@ jobs:
           test "$image_platform" = 'linux/amd64'
           docker image ls evidentia:rc
 
+      # The `:latest` image tag, the latest Release and the text of the Release page follow
+      # this one answer. A final release is not always the latest one: after 1.0 a patch of
+      # an older line can come out behind a newer release. The question is asked here and not
+      # in the tag guard, because the approval of this job can take days and another release
+      # can come out in the meantime. A new attempt asks again.
+      - name: Decide whether this is the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
+        run: |
+          # Without the answer of the tag guard neither step at the end would create a Release.
+          case "$PRERELEASE" in
+            true | false) ;;
+            *)
+              echo "::error::The tag guard did not say whether ${TAG} is a candidate (prerelease='${PRERELEASE}')"
+              exit 1
+              ;;
+          esac
+          now=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          latest=$(python scripts/is_latest_release.py "$TAG" "$now")
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "The latest release is ${now}. ${TAG} takes its place: ${latest}"
+
       # Tag + push the loaded image, then read the registry manifest digest back for
-      # cosign + attestation. `:latest` is what a pull without a tag gets, so only a
-      # final release moves it. A candidate has its own tag and nothing else.
+      # cosign + attestation. `:latest` is what a pull without a tag gets, so only the
+      # latest release moves it. A candidate and a patch of an older line have their own
+      # tag and nothing else.
       - name: Tag + push to ghcr.io
         id: push
         run: |
           REPO=ghcr.io/polycentric-labs/evidentia
           TAG="${STEPS_VERSION_OUTPUTS_TAG}"
-          case "${PRERELEASE}" in
-            false) refs=("${REPO}:${TAG}" "${REPO}:latest") ;;
-            true) refs=("${REPO}:${TAG}") ;;
+          case "${LATEST}" in
+            true) refs=("${REPO}:${TAG}" "${REPO}:latest") ;;
+            false) refs=("${REPO}:${TAG}") ;;
             *)
-              echo "::error::The tag guard did not say whether ${TAG} is a candidate (prerelease='${PRERELEASE}')"
+              echo "::error::Nothing says whether ${TAG} is the latest release (latest='${LATEST}')"
               exit 1
               ;;
           esac
@@ -778,7 +820,7 @@ jobs:
           echo "Pushed ${refs[*]} @ ${DIGEST}"
         env:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
+          LATEST: ${{ steps.latest.outputs.latest }}
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -850,7 +892,19 @@ jobs:
 
           See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
           for every recipe and what its output means.
+
+          ### Acceptance kit
+
+          `evidentia-acceptance-kit.py` installs this release in an environment of its own, runs it
+          and writes a report that you can hand back.
+          [docs/acceptance-kit.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/acceptance-kit.md)
+          says how to use it and how to read the report.
           STANZA
+          # Any other release got no :latest tag above, so its page does not list one.
+          if [ "${LATEST}" != "true" ]; then
+            grep -vxF -e '- `ghcr.io/polycentric-labs/evidentia:latest`' release-body.md > other-body.md
+            mv other-body.md release-body.md
+          fi
           if [ "${PRERELEASE}" = "true" ]; then
             sed "s|__VERSION__|${version}|g" > candidate-note.md <<'NOTE'
           **This is a release candidate, published for testing. It is not the current release.**
@@ -876,9 +930,8 @@ jobs:
           every other package.
 
           NOTE
-            # The push step gave a candidate no :latest tag, so its page does not list one.
-            grep -vxF -e '- `ghcr.io/polycentric-labs/evidentia:latest`' release-body.md > candidate-body.md
-            cat candidate-note.md candidate-body.md > release-body.md
+            cat candidate-note.md release-body.md > candidate-body.md
+            mv candidate-body.md release-body.md
           fi
           # __TAG__/__DIGEST__ are the only substitutions. The quoted heredoc
           # kept the backticks literal, and the YAML literal block already
@@ -890,35 +943,29 @@ jobs:
           STEPS_VERSION_OUTPUTS_SEMVER: ${{ steps.version.outputs.semver }}
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
+          LATEST: ${{ steps.latest.outputs.latest }}
           PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
 
+      # The same command for a candidate and for a final release, so a candidate also tries this step.
+      # gh uploads the files to a draft and publishes that: Immutable Releases refuses files after
+      # publication. It deletes the draft when an upload fails. Without --latest GitHub marks every
+      # new release as the latest one.
       - name: Create the GitHub Release (wheels + container, full body)
-        if: ${{ needs.tag-guard.outputs.prerelease == 'false' }}
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6 # zizmor: ignore[superfluous-actions]
-        with:
-          body_path: release-body.md
-          files: |
-            evidentia-sbom.cdx.json
-            evidentia.intoto.jsonl
-            evidentia-container-requirements.txt
-          fail_on_unmatched_files: false
-
-      # Not with the action above: it publishes a pre-release first and uploads the
-      # files afterwards, and Immutable Releases refuses files after publication. gh
-      # uploads them to a draft and publishes that.
-      - name: Create the GitHub pre-release (candidate)
-        if: ${{ needs.tag-guard.outputs.prerelease == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          LATEST: ${{ steps.latest.outputs.latest }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
         run: |
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --prerelease \
-            --latest=false \
+            --prerelease="$PRERELEASE" \
+            --latest="$LATEST" \
             --title "$TAG" \
             --notes-file release-body.md \
             evidentia-sbom.cdx.json \
             evidentia.intoto.jsonl \
-            evidentia-container-requirements.txt
+            evidentia-container-requirements.txt \
+            evidentia-acceptance-kit.py \
+            evidentia-acceptance-kit.py.sha256

@@ -28,11 +28,13 @@ import type { IncidentClockRequest } from "@/lib/incident-clock";
 import { registryDemoResponse } from "@/lib/demo/registry-fixtures";
 import type { RegistryRequest } from "@/lib/registry";
 import type {
+  CollectionManifest,
+  CollectResponse,
   EnterpriseRetentionCollectRequest,
   EnterpriseRetentionDemoScenario,
   EntraM365CollectRequest,
-  EntraM365CollectResult,
   EntraM365DemoScenario,
+  EntraM365Response,
   ConmonCadence,
   FrameworkListResponse,
   GapReportListResponse,
@@ -540,15 +542,30 @@ const DEMO_AI_CLASSIFICATION: AISystemClassification = {
     "This classification is an informational starting point produced by a rule-based classifier. It is NOT a legal compliance determination.",
 };
 
-// Baked OSCAL-verify verdict (free-form object; a real verify returns a richer
-// structured verdict). Demo always reports a clean PASS on the digest leg.
+// Baked OSCAL-verify verdict in the shape of the server's answer. The demo always
+// reports a pass on the digest leg.
 const DEMO_OSCAL_VERIFY: Record<string, unknown> = {
-  verified: true,
-  digest_check: "passed",
-  signature_check: "not checked",
-  sigstore_check: "skipped (offline)",
-  summary:
-    "Demo verdict — the live build runs the real chain-of-custody check.",
+  status: "verified",
+  overall_valid: true,
+  has_verification_surface: true,
+  digests_valid: true,
+  signature_valid: null,
+  offline: true,
+  sigstore_status: "skipped (offline)",
+  sigstore_signature_valid: null,
+  dsse_signature_valid: null,
+  dsse_status: "not checked (no DSSE envelope)",
+  errors: [],
+  warnings: ["Demo answer. The live build runs the real check."],
+  digest_checks: [
+    {
+      resource_uuid: "00000000-0000-0000-0000-000000000000",
+      title: "Demo finding",
+      expected_digest: "a".repeat(64),
+      actual_digest: "a".repeat(64),
+      valid: true,
+    },
+  ],
 };
 
 // Baked UNSIGNED OSCAL profile returned by the traceability emit verb.
@@ -596,6 +613,40 @@ const DEMO_FINDINGS: SecurityFinding[] = [
     resource_id: "Administrators",
   },
 ];
+
+// The AWS example stops at the default limit until the visitor raises it, so the
+// demo shows what an incomplete run looks like.
+const DEMO_CUT: Partial<CollectionManifest> = {
+  is_complete: false,
+  incomplete_reason:
+    "aws-security-hub: stopped at max_findings=1000, the source has more",
+  truncated: true,
+  truncated_by: ["max_findings"],
+  warnings: ["aws-config: us-west-2 answered slowly and was asked again"],
+};
+
+const demoRun = async (
+  collector_id: string,
+  changes: Partial<CollectionManifest> = {},
+): Promise<CollectResponse> => ({
+  findings: clone(DEMO_FINDINGS),
+  manifest: {
+    run_id: "01J0000000000000000000DEM3",
+    collector_id,
+    collector_version: "0.13.0",
+    collection_started_at: "2026-09-01T10:22:31Z",
+    collection_finished_at: "2026-09-01T10:22:35Z",
+    total_findings: DEMO_FINDINGS.length,
+    is_complete: true,
+    incomplete_reason: null,
+    truncated: false,
+    truncated_by: [],
+    warnings: [],
+    errors: [],
+    validation: { basis: "fixture" },
+    ...changes,
+  },
+});
 
 // Baked OCSF-convert output (loose object list; the demo never runs the mapper).
 const DEMO_CONVERT_OUTPUT: Record<string, unknown>[] = [
@@ -1537,6 +1588,7 @@ export const demoApi = {
     Promise.resolve({
       count: DEMO_ACQUISITIONS.length,
       acquisitions: clone(DEMO_ACQUISITIONS),
+      unreadable_records: 0,
     }),
   getAcquisition: (
     acquisitionId: string,
@@ -1596,37 +1648,37 @@ export const demoApi = {
     }),
 
   // ── Collectors (evidence collection) ──────────────────────────────────
-  // Every collect verb resolves the baked `DEMO_FINDINGS` array — zero network,
+  // Every collect verb resolves the baked `DEMO_FINDINGS` array. Zero network,
   // no credentials. Signatures mirror the real client one-for-one.
-  collectAws: (_body?: Record<string, unknown>): Promise<SecurityFinding[]> =>
-    Promise.resolve(clone(DEMO_FINDINGS)),
-  collectGithub: (_body: Record<string, unknown>): Promise<SecurityFinding[]> =>
-    Promise.resolve(clone(DEMO_FINDINGS)),
-  collectOkta: (_body?: Record<string, unknown>): Promise<SecurityFinding[]> =>
-    Promise.resolve(clone(DEMO_FINDINGS)),
+  collectAws: (body?: Record<string, unknown>): Promise<CollectResponse> =>
+    demoRun("aws-config", Number(body?.max_findings) > 1000 ? {} : DEMO_CUT),
+  collectGithub: (_body: Record<string, unknown>): Promise<CollectResponse> =>
+    demoRun("github-branch-protection"),
+  collectOkta: (_body?: Record<string, unknown>): Promise<CollectResponse> =>
+    demoRun("okta-users"),
   collectGoogleWorkspace: (
     _body?: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun("google-workspace"),
   collectSql: (
-    _dialect: string,
+    dialect: string,
     _body: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun(`sql-${dialect}`),
   collectDatabricks: (
     _body?: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun("databricks"),
   collectSnowflake: (
     _body?: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
-  collectVanta: (_body?: Record<string, unknown>): Promise<SecurityFinding[]> =>
-    Promise.resolve(clone(DEMO_FINDINGS)),
-  collectDrata: (_body?: Record<string, unknown>): Promise<SecurityFinding[]> =>
-    Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun("snowflake"),
+  collectVanta: (_body?: Record<string, unknown>): Promise<CollectResponse> =>
+    demoRun("vanta"),
+  collectDrata: (_body?: Record<string, unknown>): Promise<CollectResponse> =>
+    demoRun("drata"),
   collectBitsight: (
     _body?: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun("bitsight"),
   collectSecurityscorecard: (
     _body?: Record<string, unknown>,
-  ): Promise<SecurityFinding[]> => Promise.resolve(clone(DEMO_FINDINGS)),
+  ): Promise<CollectResponse> => demoRun("securityscorecard"),
   collectOcsf: (_body: OcsfCollectRequest): Promise<SecurityFinding[]> =>
     Promise.resolve(clone(DEMO_FINDINGS)),
   collectNessus: (
@@ -1640,14 +1692,14 @@ export const demoApi = {
   collectEntraM365: (
     _body: EntraM365CollectRequest,
     scenario: EntraM365DemoScenario = "partial",
-  ): Promise<EntraM365CollectResult> =>
-    Promise.resolve(
-      clone(
-        scenario === "unavailable"
-          ? DEMO_ENTRA_M365_UNAVAILABLE
-          : DEMO_ENTRA_M365_PARTIAL,
-      ),
-    ),
+  ): Promise<EntraM365Response> => {
+    const result = clone(
+      scenario === "unavailable"
+        ? DEMO_ENTRA_M365_UNAVAILABLE
+        : DEMO_ENTRA_M365_PARTIAL,
+    );
+    return Promise.resolve({ result, rawJson: JSON.stringify(result, null, 2) });
+  },
   collectScap: async (
     raw: ArrayBuffer,
     request: ScapRequest,

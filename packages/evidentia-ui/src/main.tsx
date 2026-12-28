@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { App } from "@/App";
 import { AppRouter } from "@/app-router";
+import { SessionGate } from "@/components/session/SessionGate";
 import "@/index.css";
 
 const queryClient = new QueryClient({
@@ -28,7 +29,9 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <AppRouter>
-        <App />
+        <SessionGate>
+          <App />
+        </SessionGate>
       </AppRouter>
     </QueryClientProvider>
   </StrictMode>,

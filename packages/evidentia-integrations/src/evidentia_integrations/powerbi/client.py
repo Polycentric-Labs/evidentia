@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from evidentia_integrations._session import same_origin_session
 from evidentia_integrations.powerbi.config import PowerBIConfig
 
 
@@ -102,6 +103,7 @@ class PowerBIClient:
                 client_id=self._config.client_id,
                 client_credential=client_secret,
                 authority=authority,
+                http_client=same_origin_session(),
             )
             result = app.acquire_token_for_client(scopes=[self._config.api_scope])
         except Exception as e:

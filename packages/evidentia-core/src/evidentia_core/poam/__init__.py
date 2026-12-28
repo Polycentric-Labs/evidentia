@@ -5,6 +5,8 @@ mirroring the v0.7.9 ``tprm/`` precedent. Sub-modules:
 
 - :mod:`evidentia_core.poam.state` — :class:`POAMState` lifecycle
   transition rules + ``derive_overdue`` predicate
+- :mod:`evidentia_core.poam.rules`: the rules that every change of an
+  item has to follow, for the API and the command line alike
 - :mod:`evidentia_core.poam.milestone` — cycle-diff helpers (sort,
   group-by-status, time-window slicing) for milestone collections
 
@@ -46,6 +48,7 @@ from evidentia_core.poam.milestone import (
     sort_milestones_by_target_date,
     upcoming_milestones,
 )
+from evidentia_core.poam.rules import PoamRuleError, check_poam_change, removed_milestones
 from evidentia_core.poam.state import (
     TERMINAL_STATES,
     derive_overdue,
@@ -57,10 +60,13 @@ __all__ = [
     "TERMINAL_STATES",
     "AmbiguousMilestoneIdError",
     "MilestoneNotFoundError",
+    "PoamRuleError",
+    "check_poam_change",
     "derive_attention_state",
     "derive_overdue",
     "group_milestones_by_state",
     "is_valid_transition",
+    "removed_milestones",
     "resolve_milestone_id",
     "sort_milestones_by_target_date",
     "upcoming_milestones",

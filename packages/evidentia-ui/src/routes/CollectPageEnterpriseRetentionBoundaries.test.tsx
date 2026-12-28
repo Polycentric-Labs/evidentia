@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async original => {
 const health = vi.mocked(api.health);
 const collect = vi.mocked(api.collectEnterpriseRetention);
 const clients: QueryClient[] = [];
-const verified = (auth = true) => ({ status: "ok", version: "synthetic", auth_configured: auth });
+const verified = (auth = true) => ({ status: "ok", version: "synthetic", auth_configured: auth, loopback_role: auth ? null : ("editor" as const) });
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;

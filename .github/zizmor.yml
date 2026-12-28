@@ -1,19 +1,14 @@
 # zizmor (Trail-of-Bits GitHub Actions static analysis) configuration.
 # https://docs.zizmor.sh/configuration/
 #
-# Every workflow finding must pass. The two justified, documented exceptions in
-# release.yml are now expressed as INLINE `# zizmor: ignore[<rule>]` comments on
-# the offending `uses:` lines (they travel with the step, so they can't drift
-# the way a line-number config ignore does — the previous `release.yml:148/598`
-# entries went stale whenever release.yml shifted):
+# Every workflow finding must pass. The one justified, documented exception in
+# release.yml is an INLINE `# zizmor: ignore[<rule>]` comment on the `uses:` line
+# (it travels with the step, so it cannot drift the way a line number in this
+# file does):
 #   - "Set up Node" → ignore[cache-poisoning]: the npm cache is explicitly
 #     DISABLED (no `cache:` key), so there is no cache-poisoning vector; zizmor's
 #     Low-confidence heuristic only flags setup-node's presence in a
 #     release-publishing workflow.
-#   - "Create the GitHub Release" → ignore[superfluous-actions]:
-#     softprops/action-gh-release (SHA-pinned) intentionally assembles the
-#     release body + attaches the SBOM/SLSA bundle; reimplementing via
-#     `gh release create` would duplicate that logic for no security gain.
 #
 # No rule-level config ignores remain — the inline comments are the single
 # source of truth. zizmor still flags a STALE inline ignore (one that no longer

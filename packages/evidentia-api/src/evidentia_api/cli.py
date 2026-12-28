@@ -21,10 +21,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from evidentia_core.evidence_store import check_evidence_store_mode
 from evidentia_core.rbac import Role, TenantRBACPolicy, load_rbac_policy_auto
 
+from evidentia_api._egress import check_settings
 from evidentia_api.caller import is_loopback_address
+from evidentia_api.config_file import CONFIG_FILE_ENV
+from evidentia_api.proxies import trusted_proxies
 from evidentia_api.roles import LOOPBACK_ROLE_ENV, resolve_loopback_role, role_without_identity
+from evidentia_api.server_log import JSON_LOGS_ENV, LOG_LEVEL_ENV, resolve_log_settings
 
 logger = logging.getLogger(__name__)
 
@@ -93,18 +98,26 @@ def serve(
     security_headers: bool | None = None,
     auth_token_file: str | None = None,
     loopback_role: str | None = None,
+    config_file: str | None = None,
+    json_logs: bool = False,
+    log_level: str | None = None,
 ) -> int:
     """Spawn uvicorn serving the Evidentia API + web UI.
 
     Returns the child process exit code. Errors raised before spawn (a
-    missing uvicorn install is an ``ImportError``, an unknown loopback role a
-    ``ValueError``) are for the caller to translate into a friendly message.
+    missing uvicorn install is an ``ImportError``, an unknown loopback role,
+    an unknown log level or another setting that cannot be right a ``ValueError``, an unknown mode of the
+    evidence store an ``EvidenceStoreModeError``) are for the caller to
+    translate into a friendly message.
 
-    The ``security_headers`` argument controls whether the FastAPI
-    application attaches :class:`SecurityHeadersMiddleware` (v0.7.9
-    F-V08-DAST-2 carry-over). ``None`` (default) auto-detects from
-    the bind host: enabled when binding to non-loopback, disabled
-    when binding to loopback. Pass ``True`` / ``False`` to override.
+    ``security_headers`` is True for the full set of response headers and
+    False for none. ``None`` (default) asks for the full set on a non-loopback
+    bind and otherwise leaves the choice to the server, which sends all but
+    HSTS (see :mod:`evidentia_api.security_headers`).
+
+    ``json_logs`` and ``log_level`` are for the log of the server process.
+    Without them it follows the variables in
+    :mod:`evidentia_api.server_log`, or writes text from ``info`` on.
     """
     # Verify uvicorn is importable before spawning — otherwise the
     # subprocess error message is opaque on Windows.
@@ -120,34 +133,40 @@ def serve(
     # Here as well as in create_app: a refusal in the child process is a
     # traceback, and with --reload the parent would outlive it.
     role = resolve_loopback_role(loopback_role)
+    check_settings()
+    trusted_proxies()
+    check_evidence_store_mode()
+    resolve_log_settings(log_level)
 
-    # Auto-detect security_headers when not explicitly set: on for
-    # non-loopback binds, off for loopback. Operator can override with
-    # `--security-headers` / `--no-security-headers`.
-    if security_headers is None:
-        from evidentia_api.security_headers import should_enable_for_host
+    from evidentia_api.security_headers import SECURITY_HEADERS_ENV, should_enable_for_host
 
-        security_headers = should_enable_for_host(host)
-        if security_headers:
-            logger.info(
-                "SECURITY: non-loopback bind detected; "
-                "auto-enabling defense-in-depth security headers "
-                "(--no-security-headers to suppress)."
-            )
+    if security_headers is None and should_enable_for_host(host):
+        security_headers = True
+        logger.info(
+            "SECURITY: non-loopback bind detected; "
+            "auto-enabling defense-in-depth security headers "
+            "(--no-security-headers to suppress)."
+        )
 
     # Environment plumbing: offline flag + dev mode + security-headers
-    # flag + auth-token-file + loopback role are read by evidentia_api.app
-    # from env vars so they survive the subprocess boundary.
+    # flag + auth-token-file + loopback role + configuration file + log are
+    # read by the server from env vars so they survive the subprocess boundary.
     env = os.environ.copy()
     if offline:
         env["EVIDENTIA_API_OFFLINE"] = "1"
     if dev:
         env["EVIDENTIA_API_DEV"] = "1"
-    if security_headers:
-        env["EVIDENTIA_API_SECURITY_HEADERS"] = "1"
+    if security_headers is not None:
+        env[SECURITY_HEADERS_ENV] = "1" if security_headers else "0"
     if auth_token_file:
         env["EVIDENTIA_API_AUTH_TOKEN_FILE"] = auth_token_file
+    if config_file:
+        env[CONFIG_FILE_ENV] = config_file
     env[LOOPBACK_ROLE_ENV] = role.value
+    if json_logs:
+        env[JSON_LOGS_ENV] = "1"
+    if log_level is not None:
+        env[LOG_LEVEL_ENV] = log_level
 
     # Read back from the child's environment, because both files can come from an inherited variable.
     _log_who_gets_in(

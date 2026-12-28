@@ -122,11 +122,12 @@ def test_collector_id_constant() -> None:
 
 
 def test_blind_spots_documented() -> None:
-    assert len(BLIND_SPOTS) == 4
+    assert len(BLIND_SPOTS) == 5
     ids = [bs["id"] for bs in BLIND_SPOTS]
     assert "EVIDENTIA-ORACLE-LICENSE-FEATURE" in ids
     assert "EVIDENTIA-ORACLE-AUDIT-MIXED-MODE" in ids
     assert "EVIDENTIA-ORACLE-CDB-PDB-CONTEXT" in ids
+    assert "EVIDENTIA-ORACLE-WRITE-ACCESS-SCOPE" in ids
     assert "EVIDENTIA-ORACLE-NETWORK-ENCRYPTION-CLIENT" in ids
 
 

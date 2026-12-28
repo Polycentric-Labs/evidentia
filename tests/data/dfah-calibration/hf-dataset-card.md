@@ -59,8 +59,8 @@ guarantee and no measurable faithfulness signal.
 As of the dataset's first publication, the Hugging Face Hub returned
 **zero results** for "OSCAL", "NIST 800-53", or "SOC 2" evaluation
 datasets. This is the first canonical GRC-faithfulness eval suite on the
-Hub. It is the seed corpus behind Evidentia's Determinism + Faithfulness
-AI Harness (DFAH).
+Hub. It is the seed corpus behind Evidentia's Determinism-Faithfulness
+Assurance Harness (DFAH).
 
 ## Dataset structure
 
@@ -130,18 +130,41 @@ single-rater. A rule-based-rater probe (Jaccard token overlap as a
 deliberately weak proxy second rater) yields a best Cohen's Kappa of
 0.4848 (moderate) — see `inter-rater-agreement.md` in the source repo.
 That moderate-to-poor agreement is itself the empirical motivation for a
-semantic faithfulness scorer over a token-overlap baseline. A second
-human rater to reach the κ ≥ 0.80 substantial-agreement target is
-tracked work in the Evidentia v0.9.x → v1.0 line.
+semantic faithfulness scorer over a token-overlap baseline. No second
+person has rated the corpus yet. That rating, with κ ≥ 0.80 as the
+target, is planned for a 1.x release of Evidentia.
 
 ## Intended use
 
-1. Download a subset matching the framework you evaluate against.
-2. Score your model's outputs with the Apache-2.0
-   [`evidentia-ai`](https://pypi.org/project/evidentia-ai/) package:
-   `evidentia eval risk-determinism --check-faithfulness --source-clauses-file ...`.
-3. Compare framework-aware faithfulness + determinism scores across
-   models and papers on a common corpus.
+The corpus tests a faithfulness *scorer*: the part of an evaluation that
+decides whether a claim follows from its sources. The entries are claims
+with labels, not prompts. They cannot score a model directly, and they
+say nothing about determinism.
+
+1. Load the subset for the framework you evaluate against.
+2. Score every `claim` against its `source_clauses`, and compare the
+   result with the label `faithful`.
+3. Repeat this with another scorer or another threshold, and compare the
+   results.
+
+With the token-overlap scorer of the Apache-2.0
+[`evidentia-eval`](https://pypi.org/project/evidentia-eval/) package:
+
+```python
+# pip install datasets evidentia-eval
+from datasets import load_dataset
+from evidentia_eval import faithfulness_score
+
+rows = load_dataset("Polycentric-Labs/evidentia-grc-eval", "nist-800-53", split="train")
+matches = 0
+for row in rows:
+    result = faithfulness_score(row["claim"], row["source_clauses"], threshold=0.6)
+    matches += result.passed == row["faithful"]
+print(f"{matches} of {len(rows)} labels matched")  # 17 of 24 labels matched
+```
+
+`scripts/tune_faithfulness_threshold.py` in the source repository finds
+the threshold that separates the two labels best.
 
 The dataset is **not** a leaderboard and **not** a substitute for human
 audit review. It is a calibration instrument: it tells you where a

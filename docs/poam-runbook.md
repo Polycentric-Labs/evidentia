@@ -20,7 +20,8 @@ OSCAL POA&M 1.2.1 for auditor handoff.
 | `evidentia poam milestone add <id> --target-date <d> --description <d>` | CLI | Add a remediation milestone |
 | `evidentia poam milestone update <id> <ms-id> --status <s>` | CLI | Advance a milestone's state |
 | `evidentia poam calendar` | CLI | Show overdue + due-soon milestones across all POA&Ms |
-| `POST /api/poam/items` | REST | Create a POA&M item programmatically |
+| `POST /api/poam/items` | REST | Create a POA&M item programmatically (409 if it exists and differs) |
+| `PUT /api/poam/items/{id}` | REST | Change an item, by the same rules as every other change |
 | `PATCH /api/poam/items/{id}/milestones/{ms_id}` | REST | Update a milestone via HTTP |
 
 ## Conceptual model
@@ -50,6 +51,12 @@ PLANNED ──► IN_PROGRESS ──► COMPLETED ──► VERIFIED  (terminal)
 auditor-defensible monotonic progress. To re-open work, file a NEW
 milestone with a fresh target date.
 
+The same holds for the status of the item (open, in_progress, accepted,
+then remediated or not_applicable) and for every way to change an item,
+in the CLI and over REST. The
+[POA&M guide](wiki/2-guides/manage-poam.md#the-rules-for-every-change)
+has all the rules.
+
 `OVERDUE` is dual-purpose:
 - An operator-set persisted state ("we know we'll miss this date")
 - A derived attention signal at query time (`target_date < today`
@@ -77,12 +84,18 @@ To materialize everything:
 $ evidentia poam create --from-gap-report report.json --all
 ```
 
-To re-materialize after fixing gap-analyzer output (replaces
-existing records — milestone history is lost):
+To update the existing items after fixing gap-analyzer output:
 
 ```
 $ evidentia poam create --from-gap-report report.json --overwrite
 ```
+
+The items keep their date of creation. An item with a completed or
+verified milestone that the report does not have is refused and stays as
+it is, and so is one whose status would go back. An item whose file cannot
+be read stays as it is too. The command names each of them and exits 1.
+Milestones that are not finished yet and not in the report are dropped, and
+the audit event names them.
 
 ## Workflow 2 — Track milestones
 
@@ -235,7 +248,7 @@ audit-log sink.
 
 POA&M records live in:
 
-- Windows: `%APPDATA%\Evidentia\poam_store\`
+- Windows: `%LOCALAPPDATA%\Evidentia\evidentia\poam_store\`
 - macOS:   `~/Library/Application Support/evidentia/poam_store/`
 - Linux:   `~/.local/share/evidentia/poam_store/`
 
@@ -244,4 +257,10 @@ environment isolation.
 
 Each POA&M is one JSON file named `<gap.id>.json`. Operators can
 edit by hand (and reload via `load_poam_by_id`) but mutations
-bypass the audit trail — prefer the CLI/REST surfaces.
+bypass the audit trail, the rules and the lock, so prefer the CLI/REST
+surfaces.
+
+Two programs can change the store at the same time: each change holds a
+lock from the read to the write. The empty file `.evidentia.lock` belongs
+to it. Leave it out of a backup if you like. The folder has to be on a
+file system that supports locks.

@@ -454,8 +454,8 @@ class AccessAnalyzerCollector:
 
         Returns ``(findings, manifest)`` with per-resource-type coverage
         counts, empty-set attestation, and blind-spot disclosures
-        captured in the manifest warnings (also surfaced as AR
-        back-matter resources by the exporter).
+        captured in the manifest warnings. An OSCAL AR that is given the
+        manifest embeds it, and these warnings with it.
         """
         run_id = new_run_id()
         started_at = utc_now()

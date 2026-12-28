@@ -15,11 +15,12 @@ import errno
 import logging
 import multiprocessing
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -34,6 +35,7 @@ from evidentia_core.evidence_store import (
     load_evidence_version,
     read_lineage,
     save_evidence,
+    save_evidence_version_one,
 )
 from evidentia_core.evidence_store_worm import (
     fetch_from_worm,
@@ -177,6 +179,51 @@ class TestSavePath:
         artifact = _make_artifact()
         path = save_evidence(artifact, evidence_store_dir=store_dir)
         assert path.is_absolute()
+
+
+@pytest.mark.parametrize("save", [save_evidence, save_evidence_version_one])
+class TestFirstRecordOfAStore:
+    """Several writers can find a store that does not exist yet, and all of their records are kept.
+
+    On Windows, a path can resolve to another spelling while the folders above it are being
+    created. The store then took it for a path outside, and the record was lost.
+    """
+
+    @staticmethod
+    def _artifact() -> EvidenceArtifact:
+        lineage = str(uuid4())
+        return _make_artifact(id=lineage, lineage_id=lineage)
+
+    def test_the_store_exists_before_a_path_in_it_is_checked(
+        self, store_dir: Path, monkeypatch: pytest.MonkeyPatch, save: Callable[..., Any]
+    ) -> None:
+        from evidentia_core import evidence_store as store_module
+
+        check = store_module.validate_within
+        found: list[bool] = []
+
+        def watch(candidate: Path, safe_root: Path) -> Path:
+            found.append(store_dir.is_dir())
+            return check(candidate, safe_root)
+
+        monkeypatch.setattr(store_module, "validate_within", watch)
+        save(self._artifact(), store_dir)
+        assert found
+        assert all(found)
+
+    def test_writers_that_arrive_together(self, tmp_path: Path, save: Callable[..., Any]) -> None:
+        def write(store: Path, together: Barrier) -> None:
+            artifact = self._artifact()
+            together.wait(timeout=10)
+            save(artifact, store)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for number in range(25):
+                store = tmp_path / str(number) / "evidence"
+                together = Barrier(6)
+                writers = [pool.submit(write, store, together) for _ in range(6)]
+                assert [writer.exception(timeout=15) for writer in writers] == [None] * 6
+                assert len(list_lineages(store)) == 6
 
 
 # ── WORM enforcement ───────────────────────────────────────────────

@@ -4,8 +4,8 @@ export type Theme = "light" | "dark";
 
 const STORAGE_KEY = "evidentia-theme";
 
-/** Read the initial theme from the <html> class (set by the no-FOUC inline
- *  script in index.html), falling back to localStorage / prefers-color-scheme. */
+/** Read the initial theme from the <html> class (set by public/theme-init.js
+ *  before the first paint), falling back to localStorage / prefers-color-scheme. */
 function getInitialTheme(): Theme {
   if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
     return "dark";

@@ -633,10 +633,6 @@ def _isolated_air_gap_report(
             raise discovery_error
         return object() if available else None
 
-    def config() -> SimpleNamespace:
-        events.append("config")
-        return SimpleNamespace(llm=None)
-
     def import_stub(
         name: str,
         globals: object = None,
@@ -650,8 +646,6 @@ def _isolated_air_gap_report(
         if name == "importlib.util":
             assert fromlist == ("find_spec",)
             return SimpleNamespace(find_spec=discover)
-        if name == "evidentia_core.config":
-            return SimpleNamespace(load_config=config)
         if name == "evidentia_core.network_guard":
             return SimpleNamespace(inspect_llm_endpoint=inspect)
         if name == "evidentia_api":
@@ -686,7 +680,7 @@ def _isolated_air_gap_report(
 def test_air_gap_optional_api_preserves_normal_table(available: bool) -> None:
     report, events, emitted = _isolated_air_gap_report(available=available)
     report()
-    assert events == ["config", "discover"] + (["import"] if available else [])
+    assert events == ["discover", *(["import"] if available else [])]
     assert len(emitted) == 2
     table = emitted[0]
     assert isinstance(table, _AirGapTable)
@@ -734,7 +728,7 @@ def test_air_gap_installed_api_failure_propagates(failure: Exception) -> None:
     with pytest.raises(type(failure)) as caught:
         report()
     assert caught.value is failure
-    assert events == ["config", "discover", "import"]
+    assert events == ["discover", "import"]
     assert emitted == []
 
 
@@ -753,7 +747,7 @@ def test_air_gap_api_discovery_failure_propagates(failure: Exception) -> None:
     with pytest.raises(type(failure)) as caught:
         report()
     assert caught.value is failure
-    assert events == ["config", "discover"]
+    assert events == ["discover"]
     assert emitted == []
 
 
@@ -768,7 +762,7 @@ def test_air_gap_api_cancellation_identity(stage: str, failure_type: type[BaseEx
     with pytest.raises(failure_type) as caught:
         report()
     assert caught.value is failure
-    assert events == ["config", "discover"] + (["import"] if stage == "import" else [])
+    assert events == ["discover", *(["import"] if stage == "import" else [])]
     assert emitted == []
 
 
@@ -914,8 +908,16 @@ def test_authorized_native_conflicts_precede_source_io(options, runner, monkeypa
 
     monkeypatch.setattr(os, "stat", guarded_stat)
     result = runner.invoke(app, ["catalog", "import", *options])
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 2, result.output
     assert "Native import requires" in result.output
+
+
+def test_an_import_without_a_source_is_a_wrong_argument(runner, tmp_path):
+    result = runner.invoke(app, ["catalog", "import", "--catalog-dir", str(tmp_path / "catalogs")])
+
+    assert result.exit_code == 2, result.output
+    assert "Provide a source path" in result.output
+    assert not (tmp_path / "catalogs").exists()
 
 
 @pytest.mark.parametrize("mode", ["direct", "profile"])
@@ -1040,22 +1042,19 @@ def test_native_show_unavailable_is_a_fixed_failure(runner):
     assert result.output.strip() == "native_source_unavailable"
 
 
-def test_native_source_output_preserves_complete_bundle_and_control_context(runner, monkeypatch):
+def test_native_source_output_preserves_complete_bundle_and_control_context(runner):
     catalog = FrameworkRegistry.get_instance().get_catalog("cisa-scuba")
     bundle = catalog.native_source
     assert bundle is not None
-    captured = []
-    monkeypatch.setattr(catalog_cli.console, "print_json", lambda *, json, highlight: captured.append(json))
     result = runner.invoke(app, ["catalog", "show", "cisa-scuba", "--native-source"])
     assert result.exit_code == 0, result.output
-    assert len(captured) == 1
-    full = json.loads(captured.pop())
+    full = json.loads(result.stdout)
     assert full == bundle.model_dump(mode="json")
     assert any(occurrence["parent_index"] is None for occurrence in full["data"]["occurrences"])
     control = next(item for item in catalog.controls if item.native_source_ref is not None)
     result = runner.invoke(app, ["catalog", "show", "cisa-scuba", "--control", control.id, "--native-source"])
     assert result.exit_code == 0, result.output
-    selected = json.loads(captured.pop())
+    selected = json.loads(result.stdout)
     assert selected["native_source_ref"] == control.native_source_ref.model_dump(mode="json")
     assert selected["occurrence"] == full["data"]["occurrences"][control.native_source_ref.occurrence_index]
     assert selected["declared_context"] == [

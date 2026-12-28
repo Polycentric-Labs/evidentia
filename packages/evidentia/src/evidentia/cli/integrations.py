@@ -16,10 +16,12 @@ scripting workflows.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import typer
-from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.audit import note
+from evidentia_core.models.gap import GapAnalysisReport, GapSeverity
 from evidentia_integrations.jira import (
     JiraApiError,
     JiraClient,
@@ -28,8 +30,12 @@ from evidentia_integrations.jira import (
     push_open_gaps,
     sync_report,
 )
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
+
+from evidentia.cli._arguments import one_of, refused, web_address
+from evidentia.cli._console_text import printable, write_json
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -66,13 +72,15 @@ powerbi_app = typer.Typer(
 )
 app.add_typer(powerbi_app, name="powerbi")
 
-console = Console()
+console = Console(emoji=False)
 
 
 def _load_report(gaps_path: Path) -> GapAnalysisReport:
     """Load a GapAnalysisReport from JSON on disk."""
     if not gaps_path.is_file():
-        console.print(f"[red]Error:[/red] report not found: {gaps_path}. Run [cyan]evidentia gap analyze[/cyan] first.")
+        console.print(
+            f"[red]Error:[/red] report not found: {printable(gaps_path)}. Run [cyan]evidentia gap analyze[/cyan] first."
+        )
         raise typer.Exit(code=1)
     return GapAnalysisReport.model_validate_json(gaps_path.read_text(encoding="utf-8"))
 
@@ -89,7 +97,7 @@ def _build_client() -> JiraClient:
     try:
         cfg = JiraConfig.from_env()
     except ValueError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
     return JiraClient(cfg)
 
@@ -104,14 +112,14 @@ def jira_test() -> None:
     try:
         info = client.test_connection()
     except JiraApiError as e:
-        console.print(f"[red]Jira connection failed:[/red] {e}")
+        console.print(f"[red]Jira connection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     table = Table(title="Jira connection OK", show_lines=False)
     table.add_column("Field", style="cyan")
     table.add_column("Value")
     for k in ("base_url", "user", "project_key", "project_name"):
-        table.add_row(k, info.get(k, ""))
+        table.add_row(k, printable(info.get(k, "")))
     console.print(table)
 
 
@@ -147,11 +155,14 @@ def jira_push(
     filter restricts to only the severities listed. Exits 0 when all
     pushes succeed, 1 when any errored.
     """
-    report = _load_report(gaps)
-
     severity_filter: set[str] | None = None
     if severity:
-        severity_filter = {s.strip().lower() for s in severity.split(",") if s.strip()}
+        known = [s.value for s in GapSeverity]
+        severity_filter = {one_of(s.strip().lower(), known, "--severity") for s in severity.split(",") if s.strip()}
+        if not severity_filter:
+            raise typer.BadParameter("Name at least one severity.", param_hint="--severity")
+
+    report = _load_report(gaps)
 
     with _build_client() as client:
         result = push_open_gaps(
@@ -161,6 +172,7 @@ def jira_push(
             max_issues=max_issues,
         )
 
+    note(created=result.created, updated=result.updated, skipped=result.skipped, errored=result.errored)
     _render_result(result, title="Jira push")
 
     if output is None:
@@ -193,6 +205,7 @@ def jira_sync(
     with _build_client() as client:
         result = sync_report(report, client)
 
+    note(updated=result.updated, skipped=result.skipped, errored=result.errored)
     _render_result(result, title="Jira sync")
 
     if output is None:
@@ -206,7 +219,7 @@ def jira_sync(
 
 def _render_result(result: JiraSyncResult, *, title: str) -> None:
     """Pretty-print a :class:`JiraSyncResult` as a Rich table."""
-    table = Table(title=title, show_lines=False)
+    table = Table(title=printable(title), show_lines=False)
     table.add_column("Gap", style="cyan")
     table.add_column("Action")
     table.add_column("Issue")
@@ -220,16 +233,16 @@ def _render_result(result: JiraSyncResult, *, title: str) -> None:
             "errored": "red",
         }.get(o.action.value, "white")
         table.add_row(
-            f"{o.framework}:{o.control_id}",
+            f"{printable(o.framework)}:{printable(o.control_id)}",
             f"[{action_color}]{o.action.value}[/{action_color}]",
-            o.issue_key or "-",
-            o.detail,
+            printable(o.issue_key or "-"),
+            printable(o.detail),
         )
 
     console.print(table)
     console.print(
         f"[bold]Summary:[/bold] created={result.created} "
-        f"updated={result.updated} skipped={result.skipped} errored={result.errored}"
+        f"updated={result.updated} skipped={result.skipped:d} errored={result.errored}"
     )
 
 
@@ -243,27 +256,27 @@ def servicenow_test() -> None:
             ServiceNowConfig,
         )
     except ImportError as e:
-        console.print("[red]Error:[/red] ServiceNow integration failed to import: " + str(e))
+        console.print(f"[red]Error:[/red] ServiceNow integration failed to import: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     try:
         cfg = ServiceNowConfig.from_env()
     except ValueError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     with ServiceNowClient(cfg) as client:
         try:
             info = client.test_connection()
         except ServiceNowApiError as e:
-            console.print(f"[red]ServiceNow connection failed:[/red] {e}")
+            console.print(f"[red]ServiceNow connection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
     table = Table(title="ServiceNow connection OK", show_lines=False)
     table.add_column("Field", style="cyan")
     table.add_column("Value")
     for k in ("instance_url", "user", "table_name", "result_count"):
-        table.add_row(k, info.get(k, ""))
+        table.add_row(k, printable(info.get(k, "")))
     console.print(table)
 
 
@@ -298,19 +311,20 @@ def servicenow_push(
             push_open_gaps as sn_push_open_gaps,
         )
     except ImportError as e:
-        console.print("[red]Error:[/red] ServiceNow integration failed to import: " + str(e))
+        console.print(f"[red]Error:[/red] ServiceNow integration failed to import: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     try:
         cfg = ServiceNowConfig.from_env()
     except ValueError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     report = _load_report(gaps)
 
     with ServiceNowClient(cfg) as client:
         result = sn_push_open_gaps(report, client, force=force)
+    note(created=result.created, existing=result.existing, skipped=result.skipped, errored=result.errored)
 
     table = Table(title="ServiceNow push", show_lines=False)
     table.add_column("Gap", style="cyan")
@@ -325,15 +339,15 @@ def servicenow_push(
             "errored": "red",
         }.get(o.action.value, "white")
         table.add_row(
-            f"{o.framework}:{o.control_id}",
+            f"{printable(o.framework)}:{printable(o.control_id)}",
             f"[{action_color}]{o.action.value}[/{action_color}]",
-            o.record_number or "-",
-            o.detail,
+            printable(o.record_number or "-"),
+            printable(o.detail),
         )
     console.print(table)
     console.print(
         f"[bold]Summary:[/bold] created={result.created} "
-        f"existing={result.existing} skipped={result.skipped} "
+        f"existing={result.existing} skipped={result.skipped:d} "
         f"errored={result.errored}"
     )
 
@@ -346,17 +360,22 @@ def jira_status_map(
     output_format: str = typer.Option("table", "--format", "-f", help="Output format: 'table' or 'json'."),
 ) -> None:
     """Print the Jira-status <-> GapStatus mapping currently in use."""
+    one_of(output_format, ("table", "json"), "--format")
+
     from evidentia_integrations.jira import (
         GAP_STATUS_TO_JIRA_STATUS,
         JIRA_STATUS_TO_GAP_STATUS,
     )
 
     if output_format == "json":
-        console.print_json(
-            data={
-                "gap_status_to_jira": {k.value: v for k, v in GAP_STATUS_TO_JIRA_STATUS.items()},
-                "jira_status_to_gap": {k: v.value for k, v in JIRA_STATUS_TO_GAP_STATUS.items()},
-            }
+        write_json(
+            json.dumps(
+                {
+                    "gap_status_to_jira": {k.value: v for k, v in GAP_STATUS_TO_JIRA_STATUS.items()},
+                    "jira_status_to_gap": {k: v.value for k, v in JIRA_STATUS_TO_GAP_STATUS.items()},
+                },
+                indent=2,
+            )
         )
         return
 
@@ -388,13 +407,11 @@ def _load_risks_optional(risks_path: Path | None) -> object | None:
     if risks_path is None:
         return None
     if not risks_path.is_file():
-        console.print(f"[red]Error:[/red] risks file not found: {risks_path}.")
+        console.print(f"[red]Error:[/red] risks file not found: {printable(risks_path)}.")
         raise typer.Exit(code=1)
-    import json as _json
-
     from evidentia_core.models.risk import RiskStatement
 
-    payload = _json.loads(risks_path.read_text(encoding="utf-8"))
+    payload = json.loads(risks_path.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
         console.print("[red]Error:[/red] risks file must contain a JSON list.")
         raise typer.Exit(code=1)
@@ -461,6 +478,8 @@ def tableau_publish(
     ),
 ) -> None:
     """Publish gap inventory + risk register to Tableau as data sources."""
+    web_address(server_url, "--server-url")
+
     try:
         from evidentia_integrations.tableau import (
             TableauApiError,
@@ -471,19 +490,22 @@ def tableau_publish(
         console.print(
             "[red]Error:[/red] Tableau integration is not "
             "installed. Run "
-            "[cyan]pip install 'evidentia-integrations[tableau]'[/cyan]."
+            "[cyan]pip install 'evidentia-integrations\\[tableau]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
+    try:
+        cfg = TableauConfig(
+            server_url=server_url,
+            site_id=site_id,
+            project_name=project_name,
+            pat_name_env=pat_name_env,
+            pat_secret_env=pat_secret_env,
+        )
+    except ValidationError as e:
+        raise refused(e) from e
     report = _load_report(gaps)
     risk_list = _load_risks_optional(risks)
-    cfg = TableauConfig(
-        server_url=server_url,
-        site_id=site_id,
-        project_name=project_name,
-        pat_name_env=pat_name_env,
-        pat_secret_env=pat_secret_env,
-    )
     try:
         result = publish_report(
             config=cfg,
@@ -492,18 +514,23 @@ def tableau_publish(
             overwrite=not no_overwrite,
         )
     except TableauApiError as e:
-        console.print(f"[red]Tableau publish failed:[/red] {e}")
+        console.print(f"[red]Tableau publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    table = Table(title=f"Tableau publish result ({server_url})")
+    note(
+        project_name=project_name,
+        datasets=[dataset.name for dataset in result.datasets],
+        skipped=len(result.skipped),
+    )
+    table = Table(title=f"Tableau publish result ({printable(server_url)})")
     table.add_column("Dataset", style="cyan")
     table.add_column("Datasource ID")
     table.add_column("Rows")
     for ds in result.datasets:
-        table.add_row(ds.name, ds.datasource_id, str(ds.rows))
+        table.add_row(printable(ds.name), printable(ds.datasource_id), str(ds.rows))
     console.print(table)
     if result.skipped:
-        console.print("[yellow]Skipped:[/yellow] " + "; ".join(result.skipped))
+        console.print(f"[yellow]Skipped:[/yellow] {printable('; '.join(result.skipped))}")
 
 
 # ── Power BI commands (v0.7.8 P1.2) ───────────────────────────────
@@ -570,7 +597,7 @@ def powerbi_publish(
         console.print(
             "[red]Error:[/red] Power BI integration is not "
             "installed. Run "
-            "[cyan]pip install 'evidentia-integrations[powerbi]'[/cyan]."
+            "[cyan]pip install 'evidentia-integrations\\[powerbi]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -590,16 +617,17 @@ def powerbi_publish(
             clear_before_push=not no_clear,
         )
     except PowerBIApiError as e:
-        console.print(f"[red]Power BI publish failed:[/red] {e}")
+        console.print(f"[red]Power BI publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    table = Table(title=f"Power BI publish result (workspace {workspace_id})")
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
+    table = Table(title=f"Power BI publish result (workspace {printable(workspace_id)})")
     table.add_column("Dataset", style="cyan")
     table.add_column("Dataset ID")
     table.add_column("Table")
     table.add_column("Rows")
     for ds in result.datasets:
-        table.add_row(ds.name, ds.dataset_id, ds.table_name, str(ds.rows))
+        table.add_row(printable(ds.name), printable(ds.dataset_id), printable(ds.table_name), str(ds.rows))
     console.print(table)
     if result.skipped:
-        console.print("[yellow]Skipped:[/yellow] " + "; ".join(result.skipped))
+        console.print(f"[yellow]Skipped:[/yellow] {printable('; '.join(result.skipped))}")

@@ -26,6 +26,7 @@ Enable the process-wide offline setting with the CLI root flag, for example `evi
 | LLM client | Dedicated sync and async local-server transport | Ollama or OpenAI-compatible protocols at a validated local/private HTTP(S) endpoint; redirects are refused and environment proxies are ignored |
 | Catalog loader | `check_url(url)` on any URL-based fetch | Loopback / RFC-1918 only (v0.4.0 loads only from bundled + user-dir catalogs; URL-based `catalog import` is a future feature that will already be guarded) |
 | LLM extensions | Offline request validation | Per-call routing and callback extensions are refused; LiteLLM provider dispatch, model discovery and shared client caches are bypassed |
+| ConMon alerts | `check_url(url)` before each webhook or mail | The hosts listed below |
 | Gap store | n/a | On-disk under `platformdirs.user_data_dir` — local filesystem only |
 | Web UI bind | CLI warning, then a 401 per request | `evidentia serve` binds to `127.0.0.1` by default. `--host 0.0.0.0` is permitted with a warning, and an API request from another machine needs the token |
 
@@ -63,7 +64,7 @@ evidentia --offline risk generate --gap-id GAP-0001 \
   --context system-context.yaml
 ```
 
-Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. The model comes from `EVIDENTIA_LLM_MODEL`, else from the file that `--config` names. Without `--config` that is the first `evidentia.yaml` in the working directory or above it. The commands that call a model look in the same places, after their own `--model`, and so does the [web server](#web-ui-in-air-gapped-deployments). `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
 
 The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. The row also asks for a review when a later version of Evidentia wrote `evidentia.yaml` and `EVIDENTIA_LLM_MODEL` is not set, because the model in that file is not known. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
 
@@ -109,13 +110,18 @@ evidentia --offline serve
 
 Started like this, the server answers programs on its own machine and nobody else.
 
+The Settings page judges the model that explanations and risk statements would use: the one in `EVIDENTIA_LLM_MODEL`, else the one in the configuration file. The server does not replace a `${VARIABLE}` in that file, so a call with such a model fails. Set `EVIDENTIA_LLM_MODEL` instead.
+
 ### Several people behind nginx
 
-For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token.
+For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token, and the console does not ask for it.
+
+Without such a proxy the console asks for the token itself. That is enough for one operator, or for a small team that shares the token. [The threat model](threat-model.md#the-token-in-a-browser) names the risk. For several people, use the proxy.
 
 ```bash
 # As the account that runs Evidentia
 (umask 077 && openssl rand -base64 32 > ~/evidentia-token)
+export EVIDENTIA_TRUSTED_PROXIES=127.0.0.1
 evidentia --offline serve --no-browser --security-headers --auth-token-file ~/evidentia-token
 ```
 
@@ -151,6 +157,10 @@ server {
 ```
 
 Let only root read `evidentia-token.conf`. nginx reads it when it starts or reloads. The configuration was tested with nginx 1.28.3 and 1.31.11.
+
+`EVIDENTIA_TRUSTED_PROXIES` names the address from which nginx connects, here this machine. The rate limit then counts each person's address, which nginx sends in `X-Forwarded-For`, and not that of nginx. List a proxy on another machine by its IP address or network, never by a network from which people connect directly: whoever is on the list can claim any address.
+
+The server also refuses a request that changes something and comes from another site, so the rule in the `/api/` block is a second line of defense there and the only one for reads. If you use plain HTTP or another port than 443, write `proxy_set_header Host $http_host;`, because the server compares that header with the origin of the page.
 
 To Evidentia, everybody who comes through the proxy is one caller, `local-operator`, and that caller is an admin until you write a [policy file](wiki/3-concepts/rbac-and-multi-tenancy.md). A policy can give it a smaller role, but it cannot tell the people apart. With the login above, the access log of nginx names the user of each request.
 

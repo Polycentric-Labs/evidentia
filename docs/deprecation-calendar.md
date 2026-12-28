@@ -44,15 +44,20 @@ to that release:
   stays in use for both ids. Import it again with `--framework-id occ-sr-26-2`.
   `gap diff` treats reports with either id as reports on one framework. If the
   base report of your comparison has the old id, make a new one with
-  `gap analyze` and the new id.
+  `gap analyze`. The next analysis of the same inventory also replaces the
+  report in the gap store that has the old id.
 - **Cadence slug `occ-2026-13a-model-risk`.** Write `occ-2026-13-model-risk` in
   the ConMon state file and in the status files for `conmon ksi`. All commands
   and the MCP tool `conmon_check_state` still accept the old slug in them. The
   next `conmon mark-completed` also changes the state file, and the alert dedup
   file changes with the next alert.
 
-To find them, search your files for both names. Python hides a
-`DeprecationWarning` by default, so a command shows it only if you set
+To find them, search your files for both names. A command that looks up a
+framework or a cadence by a former name prints one line on standard error with
+the current name and the release that removes the former one. A new gap report,
+the files of `evidentia init` and the answer of `explain control` carry the
+current framework id, also when you name the former one. The library warns with
+a `DeprecationWarning`. Python hides it by default and shows it with
 `PYTHONWARNINGS=default`.
 
 ---
@@ -95,9 +100,11 @@ version's release candidates, so that the people who test a candidate see
 the surface that will ship. The removals for v1.0.0 land in its first
 candidate.
 
-One case has no window: a default that exposes data or control to an
-unauthenticated caller is fixed in the release that announces it. See
-the security exception in the [policy](api-stability.md#deprecation-policy).
+Two cases have no window: a default that exposes data or control to an
+unauthenticated caller, and an operation that replaces or removes a stored
+record without telling the caller. Both are fixed in the release that
+announces them. See the exceptions in the
+[policy](api-stability.md#deprecation-policy).
 
 ---
 

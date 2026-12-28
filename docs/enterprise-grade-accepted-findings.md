@@ -63,8 +63,8 @@ can't be reduced without losing functionality.
 
 | Alert | Workflow | Permission | Status | Why it's needed |
 |---|---|---|---|---|
-| **#75** | `.github/workflows/release.yml:211` | `contents: write` on `publish-container` job | open / accepted | The job's final step uses `softprops/action-gh-release` to **append** the container-image section (digest + cosign verify one-liner + SLSA verify one-liner) to the GitHub Release notes that `publish-pypi` created. Append requires write access to the Release. Same pattern as #29 below. |
-| **#29** | `.github/workflows/release.yml:32` | `contents: write` on `publish-pypi` job | open / accepted | Attaches the CycloneDX SBOM + appends container section to the GitHub Release. Same `softprops/action-gh-release` flow. v0.7.8 P0.5 deferred the split-into-separate-job refactor — accepted-finding path taken instead since the existing scoping is bounded (only fires on tag pushes; only Allen has tag-push capability) and a multi-job refactor would add operational complexity (4 jobs vs 2) without changing the actual blast radius. |
+| **#75** | `.github/workflows/release.yml:211` | `contents: write` on `publish-container` job | open / accepted | The job's final step creates the GitHub Release with `gh release create` (until v0.13.3 with `softprops/action-gh-release`). That requires write access. |
+| **#29** | `.github/workflows/release.yml:32` | `contents: write` on `publish-pypi` job | **CLOSED 2026-06-24** (commit `18ea82d1`) | The job no longer has the permission. It only uploads the packages to PyPI; the SBOM and the section on the container reach the Release in `publish-container`, the row above. |
 | **#30** | `.github/workflows/release.yml` (workflow-level) | top-level permissions block missing | **CLOSED v0.7.8 P0.5 S4** (commit `1c3bba5`) | Workflow-level `permissions: contents: read` default added; job-level `contents: write` retained at `publish-pypi` + `publish-container` jobs as documented above. |
 
 **Mitigations in place** (so the permission isn't a security
@@ -75,8 +75,8 @@ weakening):
 - The repo has only one writer (Allen). Branch ruleset enforcement
   + admin-bypass review is tracked in v0.7.6 P0.8 GE3.
 - Trusted Publisher OIDC handles PyPI publish; no long-lived tokens.
-- The `softprops/action-gh-release` SHA is pinned; v0.7.5 ship
-  validated via cosign + SLSA provenance verification end-to-end.
+- No third-party action holds that permission to create the Release:
+  since v0.14.0 the job uses the `gh` program of the runner.
 
 **Action**: dismiss as `won't_fix` with the above mitigations
 listed in the dismissal comment.
@@ -89,6 +89,7 @@ listed in the dismissal comment.
 |---|---|---|---|---|
 | **#74** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.5`) | Exact-version pin (`==X.Y.Z`) | Scorecard wants `--hash=sha256:<digest>` style cryptographic pin | The `evidentia==X.Y.Z` wheel on PyPI is signed with PEP 740 attestations + SLSA build provenance; verification runs in the docker build's pre-PyPI propagation wait step (`pip index versions`) and again post-image via `pypi-attestations verify pypi`. The end-to-end chain is more rigorous than `--hash=sha256:` alone. |
 | **#84** | `Dockerfile:62` (`pip install evidentia[gui]==0.7.7.1`) | Exact-version pin (`==X.Y.Z`) | Same as #74 (Scorecard re-flags on each Dockerfile pin update) | Same rationale as #74. v0.7.8 P0.5 S5 considered switching to `pip install --require-hashes -r Dockerfile.requirements.txt` but deferred it: generating + maintaining a hash-pinned requirements.txt for evidentia[gui]'s ~80-element transitive dep graph adds CI complexity (regenerate-on-each-release-bump) without changing the security posture in a meaningful way given the PEP 740 + SLSA provenance chain already enforced. |
+| **#206** (v0.14, opened 2026-12-26; earlier #157 and #159) | `.clusterfuzzlite/build.sh:24` (`pip3 install --no-deps` of two folders of the checkout) | Local source folders, no version | Scorecard wants a hash for every `pip install` | There is nothing to hash: the command installs our own packages from the commit that is being fuzzed. Their dependencies come from `install_requirements.py` in the next command. The result stays in the fuzzing container. |
 
 Other `apt-get install` floating-version pins in the Dockerfile are
 intentional and already documented in-line per the v0.7.5 S5

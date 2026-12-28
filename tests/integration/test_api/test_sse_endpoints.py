@@ -3,13 +3,20 @@
 These endpoints call the LLM, so full happy-path tests require a live API
 key. Here we cover the validation + 404 paths + structural response shape
 so regressions in the router wiring are caught in CI without making
-actual LLM calls.
+actual LLM calls. For a failed generation only LiteLLM is replaced.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
+from typing import Any
 
+import litellm
+import pytest
+from evidentia_core.gap_store import save_report
+from evidentia_core.models.gap import ControlGap, GapAnalysisReport, GapSeverity, ImplementationEffort
 from fastapi.testclient import TestClient
 
 
@@ -90,6 +97,26 @@ class TestExplainValidation:
         assert detail["error"] == "not_found"
         assert detail["resource"] == "control"
 
+    def test_a_former_framework_id_counts_as_the_current_one(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[str] = []
+
+        class Generator:
+            def __init__(self, **_: object) -> None: ...
+
+            def generate(self, *, framework_id: str, **_: object) -> None:
+                asked.append(framework_id)
+                raise RuntimeError("The test ends here.")
+
+        monkeypatch.setattr("evidentia_ai.explain.ExplanationGenerator", Generator)
+        with pytest.warns(DeprecationWarning, match="occ-sr-26-02"):
+            r = api_client.post("/api/explain/occ-sr-26-02/I.1")
+
+        # The cache and the answer go by the ID that the generator gets.
+        assert asked == ["occ-sr-26-2"]
+        assert '"framework": "occ-sr-26-2"' in r.text and "occ-sr-26-02" not in r.text
+
     def test_explain_error_statuses_documented_in_openapi(self, api_client: TestClient) -> None:
         """2026-07-06 error-shape convergence: the deliberate 404s +
         the deliberate 500 (evidentia-ai import failure) are documented
@@ -106,6 +133,108 @@ class TestExplainValidation:
             responses = schema["paths"][path][method]["responses"]
             for status in statuses:
                 assert status in responses, f"{method.upper()} {path} missing {status}"
+
+
+WRITTEN = "The model wrote this about the payroll system."
+GAP = ControlGap(
+    framework="nist-800-53-rev5-moderate",
+    control_id="AC-2",
+    control_title="Account Management",
+    control_description="Manage system accounts.",
+    gap_severity=GapSeverity.HIGH,
+    implementation_status="missing",
+    gap_description="No automated lifecycle.",
+    remediation_guidance="Automate it.",
+    implementation_effort=ImplementationEffort.MEDIUM,
+)
+CONTEXT = {
+    "organization": "Acme",
+    "system_name": "Payroll",
+    "system_description": "Pays people.",
+    "hosting": "On premises.",
+}
+
+
+@pytest.mark.parametrize("what", ["risk", "explain"])
+class TestFailedGeneration:
+    """The caller gets an ID, and the server log has the error under that ID."""
+
+    @staticmethod
+    def _generate(what: str, client: TestClient, folder: Path) -> tuple[str, str]:
+        """Return the answer and the ID in it."""
+        if what == "explain":
+            answer = client.post("/api/explain/nist-csf-2.0/GV.OC-01?refresh=true&model=gpt-4o").text
+            [last] = [line for line in answer.splitlines() if "request_id" in line]
+            return answer, json.loads(last.removeprefix("data: "))["request_id"]
+        report = GapAnalysisReport(
+            organization="Acme",
+            frameworks_analyzed=[GAP.framework],
+            total_controls_required=1,
+            total_controls_in_inventory=0,
+            total_gaps=1,
+            critical_gaps=0,
+            high_gaps=1,
+            medium_gaps=0,
+            low_gaps=0,
+            informational_gaps=0,
+            coverage_percentage=0.0,
+            gaps=[GAP],
+        )
+        context = folder / "system-context.yaml"
+        context.write_text(json.dumps(CONTEXT), encoding="utf-8")
+        body = {"report_key": save_report(report).stem, "context_path": str(context), "model": "gpt-4o"}
+        return client.post("/api/risk/generate", json=body).text, GAP.id
+
+    @staticmethod
+    def _provider(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+        def completion(**request: Any) -> Any:
+            if isinstance(answer, Exception):
+                raise answer
+            function = {"name": request["tools"][0]["function"]["name"], "arguments": json.dumps(answer)}
+            call = {"id": "1", "type": "function", "function": function}
+            message = {"role": "assistant", "content": None, "tool_calls": [call]}
+            return litellm.ModelResponse(choices=[{"finish_reason": "tool_calls", "message": message}])
+
+        async def acompletion(**request: Any) -> Any:
+            return completion(**request)
+
+        monkeypatch.setattr(litellm, "completion", completion)
+        monkeypatch.setattr(litellm, "acompletion", acompletion)
+
+    def test_the_answers_of_the_model_stay_out_of_the_log(
+        self,
+        what: str,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level(logging.INFO)
+        self._provider(monkeypatch, {"asset": WRITTEN})
+        answer, identifier = self._generate(what, api_client, tmp_path)
+        assert "LLMValidationError" in answer
+        [line] = [record for record in caplog.records if record.name.startswith("evidentia_api.routers")]
+        assert line.levelno == logging.ERROR
+        assert identifier in line.getMessage()
+        assert "LLMValidationError" in line.getMessage()
+        assert WRITTEN not in answer + caplog.text
+
+    def test_the_log_has_the_whole_error_of_the_provider(
+        self,
+        what: str,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        refused = litellm.AuthenticationError(message="No such key.", llm_provider="openai", model="gpt-4o")
+        self._provider(monkeypatch, refused)
+        answer, identifier = self._generate(what, api_client, tmp_path)
+        assert "No such key." not in answer
+        [line] = [record for record in caplog.records if record.name.startswith("evidentia_api.routers")]
+        assert identifier in line.getMessage()
+        assert line.exc_info is not None
+        assert "AuthenticationError: No such key." in caplog.text
 
 
 class TestOpenApi:

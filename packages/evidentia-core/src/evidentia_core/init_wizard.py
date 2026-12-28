@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+import yaml
+
 __all__ = [
     "Preset",
     "generate_evidentia_yaml",
@@ -39,6 +41,20 @@ Preset = Literal[
 """Preset identifiers understood by :func:`generate_my_controls_yaml`."""
 
 
+def _quoted(text: str) -> str:
+    """Return ``text`` as a YAML value on one line, in double quotes."""
+    return str(yaml.safe_dump(text, default_style='"', allow_unicode=True, width=float("inf"))).strip()
+
+
+def _items(texts: list[str]) -> str:
+    """Return the lines of a YAML list, with quotes only where YAML would read a text as something else."""
+    lines = []
+    for text in texts:
+        line = str(yaml.safe_dump([text], allow_unicode=True, width=float("inf"))).strip()
+        lines.append(f"  - {_quoted(text)}" if "\n" in line else f"  {line}")
+    return "\n".join(lines)
+
+
 # ── evidentia.yaml ────────────────────────────────────────────────────
 
 _EVIDENTIA_YAML_TEMPLATE = """\
@@ -53,7 +69,7 @@ _EVIDENTIA_YAML_TEMPLATE = """\
 
 # Organization and system identity \u2014 overrides inventory-file values.
 # Pairs with `gap analyze --organization` / `--system-name`.
-organization: "{organization}"
+organization: {organization}
 {system_name_line}
 
 # Default framework set for `gap analyze` when --frameworks is omitted.
@@ -66,7 +82,7 @@ frameworks:
 # LLM defaults for `risk generate`. Flag and
 # EVIDENTIA_LLM_MODEL / EVIDENTIA_LLM_TEMPERATURE env vars win.
 llm:
-  model: "{llm_model}"
+  model: {llm_model}
   temperature: {llm_temperature}
 
 # ${{ENV_VAR}} interpolation is supported in any string value, e.g.:
@@ -91,17 +107,17 @@ def generate_evidentia_yaml(
     wizard call this with the same arguments and produce identical files.
     """
     framework_list = [f for f in (fw.strip() for fw in frameworks) if f]
-    frameworks_block = "\n".join(f"  - {fw}" for fw in framework_list)
+    frameworks_block = _items(framework_list)
     if not frameworks_block:
         frameworks_block = "  # Add at least one framework ID here."
 
-    system_name_line = f'system_name: "{system_name}"' if system_name else '# system_name: "Your System Name"'
+    system_name_line = f"system_name: {_quoted(system_name)}" if system_name else '# system_name: "Your System Name"'
 
     return _EVIDENTIA_YAML_TEMPLATE.format(
-        organization=organization,
+        organization=_quoted(organization),
         system_name_line=system_name_line,
         frameworks_block=frameworks_block,
-        llm_model=llm_model,
+        llm_model=_quoted(llm_model),
         llm_temperature=llm_temperature,
     )
 
@@ -114,7 +130,7 @@ _MY_CONTROLS_HEADER = """\
 # you listed in evidentia.yaml (NIST 800-53, SOC 2, HIPAA, etc.).
 #
 # Status values: implemented | partially_implemented | planned | not_implemented | not_applicable
-organization: "{organization}"
+organization: {organization}
 controls:
 """
 
@@ -257,7 +273,7 @@ def generate_my_controls_yaml(
     if preset not in _PRESET_CONTROLS:
         raise ValueError(f"Unknown preset {preset!r}. Choose one of: {sorted(_PRESET_CONTROLS)}")
     body = _PRESET_CONTROLS[preset]
-    return _MY_CONTROLS_HEADER.format(organization=organization) + body
+    return _MY_CONTROLS_HEADER.format(organization=_quoted(organization)) + body
 
 
 # ── system-context.yaml ───────────────────────────────────────────────────
@@ -266,13 +282,13 @@ _SYSTEM_CONTEXT_TEMPLATE = """\
 # System context for AI risk statement generation.
 # This file describes the system the inventory applies to; the LLM uses
 # it to frame risk statements (threat sources, impact analysis).
-organization: "{organization}"
-system_name: "{system_name}"
+organization: {organization}
+system_name: {system_name}
 system_description: |
 {system_description_block}
 data_classification:
 {data_classification_block}
-hosting: "{hosting}"
+hosting: {hosting}
 risk_tolerance: "{risk_tolerance}"
 regulatory_requirements:
 {regulatory_block}
@@ -317,26 +333,27 @@ def generate_system_context_yaml(
     All defaults produce a sensible generic template; pass specific values
     to bias the output toward a given industry (fintech / healthtech / etc.).
     """
-    desc_lines = (
-        system_description or f"SaaS platform operated by {organization}.\nScope: authoritative business system."
-    ).splitlines() or ["(Add a system description.)"]
+    default = f"SaaS platform operated by {organization}.\nScope: authoritative business system."
+    # YAML takes the indentation of the block from its first line, and refuses control characters.
+    description = yaml.reader.Reader.NON_PRINTABLE.sub(" ", system_description or default).strip()
+    desc_lines = description.splitlines() or ["(Add a system description.)"]
     system_description_block = "\n".join(f"  {line}" for line in desc_lines)
 
     dc = data_classification or ["PII"]
-    data_classification_block = "\n".join(f"  - {item}" for item in dc)
+    data_classification_block = _items(dc)
 
     rr = regulatory_requirements or []
-    regulatory_block = "\n".join(f"  - {item}" for item in rr) if rr else "  # - SOC 2\n  # - GDPR"
+    regulatory_block = _items(rr) if rr else "  # - SOC 2\n  # - GDPR"
 
     ta = threat_actors or _DEFAULT_THREAT_ACTORS
-    threat_actors_block = "\n".join(f'  - "{item}"' for item in ta)
+    threat_actors_block = "\n".join(f"  - {_quoted(item)}" for item in ta)
 
     return _SYSTEM_CONTEXT_TEMPLATE.format(
-        organization=organization,
-        system_name=system_name,
+        organization=_quoted(organization),
+        system_name=_quoted(system_name),
         system_description_block=system_description_block,
         data_classification_block=data_classification_block,
-        hosting=hosting,
+        hosting=_quoted(hosting),
         risk_tolerance=risk_tolerance,
         regulatory_block=regulatory_block,
         employee_count=employee_count,

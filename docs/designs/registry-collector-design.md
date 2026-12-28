@@ -22,7 +22,7 @@ Requests contain only registry, its typed target and an optional scope_label. Th
 | ssl-labs | hostname and endpoint_ip | Disabled live access; zero upstream attempts |
 | security-txt | hostname | The selected well-known file and permitted same-origin redirects |
 
-The wire format separates lookup_outcome, collection_status and freshness. Complete traversal with no matching observations can produce not_found only within the selected source scope. Stale snapshots cannot establish current absence. Partial traversal with evidence remains partial; an unavailable lookup has no admitted observation. More than one distinct candidate identity remains ambiguous.
+The wire format separates lookup_outcome, collection_status and freshness. Complete traversal with no matching observations can produce not_found only within the selected source scope. Stale snapshots cannot establish current absence. Partial traversal with evidence remains partial; an unavailable lookup has no admitted observation. More than one distinct candidate identity remains ambiguous. The exception is a SAM lookup by UEI: the UEI belongs to one firm, so several records that all carry it are found. A lookup by name stays ambiguous when more than one record matches, even if they share a UEI.
 
 Every observation includes exact selected fields, source identity, match basis, field coverage, literal source times, transport verification and signature state. Missing, null, empty and unknown values remain distinct. Integers, finite floats, quoted numbers and timestamp precision are preserved. The result embeds complete observation copies in findings, with no automatic control mappings or inferred compliance decisions.
 

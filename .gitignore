@@ -16,7 +16,7 @@ secrets/
 credentials.json
 
 # Private per-developer Claude working-memory (instructions/conventions; not shared).
-# Collaborator-facing docs live in docs/; see the global CLAUDE.md doc pattern.
+# Collaborator-facing docs live in docs/.
 /CLAUDE.md
 
 # v0.4.0 — frontend build output lands in the Python package's static
@@ -69,6 +69,10 @@ env/
 
 # Testing
 .pytest_cache/
+# A mutation run writes this folder, and it needs links in /src/ (docs/mutation-testing.md).
+# Do not list /src/ here: hatchling applies these patterns inside each package as well,
+# and would build wheels without the code in packages/*/src/.
+/mutants/
 .coverage
 .coverage.*
 htmlcov/

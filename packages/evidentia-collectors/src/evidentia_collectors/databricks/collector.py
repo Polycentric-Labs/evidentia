@@ -27,6 +27,7 @@ names those three in a warning.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import os
 import re
 from datetime import date
@@ -53,6 +54,7 @@ from evidentia_core.models.finding import (
     FindingStatus,
     SecurityFinding,
 )
+from evidentia_core.security.egress import refuse_foreign_redirect
 
 from evidentia_collectors._run_record import RunRecord, listed
 from evidentia_collectors.databricks.mapping import (
@@ -315,6 +317,23 @@ def _is_supported(runtime: str, today: date) -> bool | None:
 # ── Main collector class ────────────────────────────────────────────
 
 
+def _same_origin_transport(workspace_client: Any) -> dict[str, Any]:
+    """Return the option that makes the SDK refuse a redirect to another origin.
+
+    The SDK follows redirects. ``requests`` drops the Authorization header on the way to another host, but not
+    the headers that carry the token of a cloud provider. An SDK without the option has only that much.
+    """
+    if "http_adapter" not in inspect.signature(workspace_client).parameters:
+        return {}
+    from requests.adapters import HTTPAdapter
+
+    class SameOriginAdapter(HTTPAdapter):
+        def send(self, *args: Any, **kwargs: Any) -> Any:
+            return refuse_foreign_redirect(super().send(*args, **kwargs))
+
+    return {"http_adapter": SameOriginAdapter()}
+
+
 class DatabricksCollector:
     """Read-only Databricks workspace evidence collector.
 
@@ -417,7 +436,7 @@ class DatabricksCollector:
             ) from e
 
         try:
-            self._client = WorkspaceClient(host=self._host)
+            self._client = WorkspaceClient(host=self._host, **_same_origin_transport(WorkspaceClient))
         except Exception as e:
             raise DatabricksAuthError(f"Failed to construct Databricks WorkspaceClient: {e}") from e
         return self._client

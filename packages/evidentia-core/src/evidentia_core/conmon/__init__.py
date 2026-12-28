@@ -13,7 +13,7 @@ the major federal-compliance frameworks. Operators consume this via:
 - :func:`evidentia_core.conmon.daemon.run_daemon` (v0.9.3 P1.1) —
   long-running poll loop with operator-supplied callbacks for
   due-soon / overdue cycles. Wired into the CLI via
-  ``evidentia conmon watch --poll``.
+  ``evidentia conmon watch``.
 
 The `evidentia conmon` CLI (v0.9.0 P2-adjacent; ships in the same
 release cycle) wires these primitives into the operator workflow.
@@ -106,12 +106,14 @@ from evidentia_core.conmon.series import (
     SeriesGap,
     SeriesObservation,
     SeriesVerdict,
+    SeriesWindow,
     allowed_gap_days,
     assert_series,
     default_tolerance_days,
     default_window,
     latest_observations,
     merge_evidence_anchors,
+    resolve_window,
     series_to_finding,
     series_verdicts,
 )
@@ -143,6 +145,7 @@ __all__ = [
     "SeriesGap",
     "SeriesObservation",
     "SeriesVerdict",
+    "SeriesWindow",
     "allowed_gap_days",
     "assert_series",
     "compute_health",
@@ -166,6 +169,7 @@ __all__ = [
     "register_cadence",
     "resolve_secret",
     "resolve_slug_alias",
+    "resolve_window",
     "run_daemon",
     "save_state_file",
     "series_to_finding",

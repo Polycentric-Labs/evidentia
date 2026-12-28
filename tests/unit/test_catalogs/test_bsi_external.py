@@ -341,6 +341,97 @@ def test_native_terminal_result_uses_original_publication_clock(tmp_path, synthe
     assert user_dir.load_user_manifest(tmp_path).get("bsi-grundschutz-plus-plus") is not None
 
 
+def _import_request(sources):
+    """The request for ``POST /api/catalog/import-native`` that carries these documents."""
+    from starlette.requests import Request
+
+    names = ("bsi-catalog", "bsi-license", "bsi-readme")
+    body = json.dumps(
+        {
+            "profile": "bsi-grundschutz-plus-plus-367d7750",
+            "documents": [
+                {"source_key": key, "raw_utf8": raw.decode()} for key, raw in zip(names, sources.values(), strict=True)
+            ],
+        }
+    ).encode()
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request({"type": "http", "headers": [(b"content-type", b"application/json")]}, receive)
+
+
+def test_a_native_import_leaves_the_event_loop_free(tmp_path, synthetic_sources, monkeypatch):
+    """The route reads the body on the loop. What follows takes seconds, so it runs in a thread."""
+    import asyncio
+    import threading
+
+    from evidentia_api.routers import catalog as api
+    from evidentia_core.catalogs import loader
+
+    monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path))
+    steps = {
+        "read": (loader, "_load_catalog_data"),
+        "check": (open_corpora, "_source_snapshot"),
+        "store": (user_dir.CatalogManifestTransaction, "commit"),
+    }
+    others_are_served = dict.fromkeys(steps, False)
+
+    async def import_catalog():
+        loop = asyncio.get_running_loop()
+
+        def after_another_request(step, function):
+            def work(*args, **kwargs):
+                served = threading.Event()
+                loop.call_soon_threadsafe(served.set)
+                others_are_served[step] = served.wait(timeout=1)
+                return function(*args, **kwargs)
+
+            return work
+
+        for step, (owner, name) in steps.items():
+            monkeypatch.setattr(owner, name, after_another_request(step, getattr(owner, name)))
+        return await api.import_native_catalog(_import_request(synthetic_sources))
+
+    assert asyncio.run(import_catalog()).status_code == 201
+    assert others_are_served == {"read": True, "check": True, "store": True}
+
+
+def test_two_native_imports_at_the_same_time_both_succeed(tmp_path, synthetic_sources, monkeypatch):
+    """The storage refuses a change while another one is under way. The requests take turns instead."""
+    import asyncio
+    import contextlib
+    import threading
+
+    from evidentia_api.routers import catalog as api
+
+    monkeypatch.setenv("EVIDENTIA_CATALOG_DIR", str(tmp_path))
+    read, commit = api._read_native_sources, user_dir.CatalogManifestTransaction.commit
+    both_are_read, side_by_side = threading.Barrier(2), threading.Barrier(2)
+
+    def read_and_wait_for_the_other(*args):
+        sources = read(*args)
+        both_are_read.wait(timeout=60)
+        return sources
+
+    def commit_beside_the_other(transaction, intent):
+        with contextlib.suppress(threading.BrokenBarrierError):
+            side_by_side.wait(timeout=1)
+        return commit(transaction, intent)
+
+    monkeypatch.setattr(api, "_read_native_sources", read_and_wait_for_the_other)
+    monkeypatch.setattr(user_dir.CatalogManifestTransaction, "commit", commit_beside_the_other)
+
+    async def import_twice():
+        requests = (_import_request(synthetic_sources), _import_request(synthetic_sources))
+        return await asyncio.gather(*(api.import_native_catalog(request) for request in requests))
+
+    answers = asyncio.run(import_twice())
+    assert side_by_side.broken
+    assert [answer.status_code for answer in answers] == [201, 201]
+    assert sorted(json.loads(answer.body)["status"] for answer in answers) == ["already_present", "imported"]
+
+
 @pytest.mark.parametrize("surface", ["api", "cli"])
 @pytest.mark.parametrize("remaining", [5.0, -1.0])
 def test_native_consumers_preserve_committed_state_at_clock_boundary(
@@ -367,24 +458,8 @@ def test_native_consumers_preserve_committed_state_at_clock_boundary(
     monkeypatch.setattr(user_dir.os, "replace", replace)
     if surface == "api":
         from evidentia_api.routers import catalog as api
-        from starlette.requests import Request
 
-        names = ("bsi-catalog", "bsi-license", "bsi-readme")
-        body = json.dumps(
-            {
-                "profile": "bsi-grundschutz-plus-plus-367d7750",
-                "documents": [
-                    {"source_key": key, "raw_utf8": raw.decode()}
-                    for key, raw in zip(names, synthetic_sources.values(), strict=True)
-                ],
-            }
-        ).encode()
-
-        async def receive():
-            return {"type": "http.request", "body": body, "more_body": False}
-
-        request = Request({"type": "http", "headers": [(b"content-type", b"application/json")]}, receive)
-        response = asyncio.run(api.import_native_catalog(request))
+        response = asyncio.run(api.import_native_catalog(_import_request(synthetic_sources)))
         assert response.status_code == (201 if remaining > 0 else 503)
         data = json.loads(response.body)
         if remaining > 0:

@@ -472,6 +472,7 @@ def test_hostile_string_subclasses_do_not_run_callbacks() -> None:
             calls.append("eq")
             raise AssertionError("unexpected_comparison")
 
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
         __hash__ = str.__hash__
 
     key = ReadKey(kind="vault-holds", source_id="matter")

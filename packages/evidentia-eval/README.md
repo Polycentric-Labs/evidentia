@@ -2,7 +2,7 @@
 
 Dev-time AI-output quality eval harness for Evidentia.
 
-Hosts the **DFAH (Decision-Faithfulness Assessment Harness)** —
+Hosts the **DFAH (Determinism-Faithfulness Assurance Harness)**,
 the auditor-defensible numerical proof layer that validates
 LLM-driven artifact production is deterministic, replay-
 equivalent, and faithful to its source policy clauses.
@@ -43,8 +43,8 @@ CLI verbs:
 evidentia eval stub-smoke
 
 # Real-LLM determinism gate against the risk-statement generator
-evidentia eval risk-determinism --gap-report gaps.json \
-    --system-context ctx.yaml \
+evidentia eval risk-determinism --gaps gaps.json \
+    --context ctx.yaml \
     --fail-on-determinism-rate-below 0.95
 
 # Verify a previously-signed eval bundle

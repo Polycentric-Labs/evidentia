@@ -1,6 +1,6 @@
 [project]
 name = "evidentia-workspace"
-version = "0.13.3"
+version = "0.14.0rc1"
 # Upper bound: the newest Python that the tightest transitive cap allows. That cap is
 # litellm's, a hard dependency of evidentia-ai. It declares requires_python
 # "<3.16,>=3.10" since 1.109.0; before that it was <3.15 (from 1.98.x) and <3.14.
@@ -107,7 +107,7 @@ dev = [
     # extras for end-users; in dev-deps so the dev/CI venv runs the
     # backend tests without needing the extra activated).
     "azure-storage-blob>=12.30.0",
-    "azure-identity>=1.16.0",
+    "azure-identity>=1.16.1",
     "google-cloud-storage>=3.12.1",
     # v0.7.0: BLOCKER B7 (docs/enterprise-grade.md). Validates that our
     # OSCAL Assessment Results output round-trips through the NIST
@@ -299,9 +299,10 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Lets every suite import the shared helpers in tests/ (tests/loopback.py),
-# whichever way pytest is started and whichever files it collects first.
-pythonpath = ["tests"]
+# Lets every suite import the shared helpers in tests/ (tests/loopback.py)
+# and those of another suite (tests.unit...), whichever files are collected
+# first. `python -m pytest` finds the second kind by itself, `pytest` does not.
+pythonpath = [".", "tests"]
 asyncio_mode = "auto"
 # v0.9.5 P1.2: tests/dast/ is opt-in. Default pytest runs skip
 # the DAST suite (Schemathesis + Playwright); operators invoke
@@ -322,32 +323,37 @@ markers = [
     "ai: marks tests that call LLM APIs (expensive)",
 ]
 
-# v0.8.2 G1: mutmut mutation-testing config.
+# v0.8.2 G1: settings of the weekly mutation run (.github/workflows/mutmut.yml).
 #
-# Paths-to-mutate covers the two highest-leverage modules:
-#  - evidentia_core.gap_analyzer: the canonical control-mapping
-#    engine; bugs here surface as silent gap mis-classifications.
-#  - evidentia_ai.risk_statements: the canonical AI risk-statement
-#    generator; bugs here ship hallucinated content into auditor-
-#    facing artifacts.
+# It covers two modules:
+#  - evidentia_core.gap_analyzer matches controls. A bug here gives an operator a
+#    wrong gap without a word.
+#  - evidentia_ai.risk_statements writes risk statements that reach auditors.
 #
-# Runner config: ``pytest -x -q --no-header tests/`` matches the
-# CI suite minus -v noise; --max-fail=1 bails fast on test
-# regressions so the mutation runner doesn't waste time on a
-# broken baseline.
+# These are the names that mutmut 3.10 reads (mutmut/configuration.py). It ignores
+# a name that it does not know. Until 2026-12-28 this table held names of older
+# versions, and mutmut stopped while it loaded them, so no run tested anything.
 #
-# The first ``mutmut run`` establishes the v0.8.2 baseline — the
-# CI gate fails on regression FROM that baseline (not against an
-# absolute threshold). See docs/mutation-testing.md for the full
-# operator workflow.
+# mutmut takes the module name from the path of a file and strips only `src/`.
+# With `packages/evidentia-core/src/...` here, the tests load the editable package
+# and no mutant. So the workflow links each package into `src/` first, and the
+# commands are in docs/mutation-testing.md as well. mutmut copies the whole package
+# and mutates only the files in `only_mutate`.
 [tool.mutmut]
-paths_to_mutate = [
-    "packages/evidentia-core/src/evidentia_core/gap_analyzer/",
-    "packages/evidentia-ai/src/evidentia_ai/risk_statements/",
+source_paths = [
+    "src/evidentia_core",
+    "src/evidentia_ai",
 ]
-runner = "uv run pytest -x -q --no-header tests/unit/test_gap_analyzer/ tests/unit/test_ai/"
-also_copy = []
-tests_dir = "tests/"
+only_mutate = [
+    "src/evidentia_core/gap_analyzer/*",
+    "src/evidentia_ai/risk_statements/*",
+]
+# A test reads the bundled catalogs under this path.
+also_copy = ["packages/evidentia-core/src/evidentia_core/catalogs/data/"]
+pytest_add_cli_args_test_selection = [
+    "tests/unit/test_gap_analyzer/",
+    "tests/unit/test_ai/",
+]
 
 # v0.7.10 P2: coverage configuration for Codecov + OpenSSF Silver
 # `test_statement_coverage80` MUST. Aim is sustained ≥ 80% statement

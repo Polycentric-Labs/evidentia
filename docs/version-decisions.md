@@ -79,10 +79,15 @@ doesn't "helpfully" correct them:
   `security-review-vX.md` references, and the per-version `vX.Y.Z-plan.md` /
   `-implementation-plan.md` documents — each records the release at which a fact
   was true.
-- **`pyproject.toml`** third-party + historical-floor pins (`py-ocsf-models`,
-  `worm-*`, the `evidentia-eval[...]>=` floor) — deliberately pinned to a past
-  floor; protected by the F-V100-M1 `[tool.uv.sources]` workspace allowlist so
-  the bumper only touches workspace members.
+- **`pyproject.toml`** lower limits of third-party packages (`py-ocsf-models`, the
+  SDKs behind the `worm-*` extras): they name a release of that project, not of ours.
+  The bump leaves them alone, because it rewrites only the packages that
+  `[tool.uv.sources]` lists as workspace members. A limit between two of our own
+  packages is never in this register, in an extra either: it moves with every release,
+  and `check_version_consistency.py` fails when one stays behind. This entry
+  used to call two such limits deliberately old. In truth they kept pip from installing
+  `evidentia-ai[eval-faithfulness]` (repaired in v0.11.1) and the `evidentia[worm-*]`
+  extras (repaired in v0.12.0).
 - **`.pre-commit-config.yaml`** third-party hook `rev:` tags that coincidentally
   fall in the `0.7`+ family — they are upstream hook-repo versions, not
   Evidentia's.

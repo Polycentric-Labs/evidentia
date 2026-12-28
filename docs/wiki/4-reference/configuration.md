@@ -7,7 +7,7 @@ Evidentia is configured through three layers, in precedence order: **CLI flag > 
 
 ## `evidentia.yaml`
 
-An optional project config file discovered by walking the current directory up to the filesystem root for the first `evidentia.yaml`. String values support `${ENV_VAR}` interpolation. Honored keys (schema: `evidentia_core.config.EvidentiaConfig`):
+An optional project config file discovered by walking the current directory up to the filesystem root for the first `evidentia.yaml`. String values support `${ENV_VAR}` interpolation, except in the web server. Honored keys (schema: `evidentia_core.config.EvidentiaConfig`):
 
 | Key | Type | Description |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ An optional project config file discovered by walking the current directory up t
 
 ## Environment variables
 
-Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
+Evidentia reads the following **62** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
 
 | Environment variable |
 | --- |
@@ -27,13 +27,19 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_AI_OPERATOR` |
 | `EVIDENTIA_AI_REGISTRY_DIR` |
 | `EVIDENTIA_API_AUTH_TOKEN_FILE` |
+| `EVIDENTIA_API_CONFIG_FILE` |
 | `EVIDENTIA_API_DEV` |
+| `EVIDENTIA_API_JSON_LOGS` |
+| `EVIDENTIA_API_LOG_LEVEL` |
 | `EVIDENTIA_API_LOOPBACK_ROLE` |
 | `EVIDENTIA_API_OFFLINE` |
 | `EVIDENTIA_API_SECURITY_HEADERS` |
 | `EVIDENTIA_AUDIT_RO` |
 | `EVIDENTIA_CATALOG_DIR` |
 | `EVIDENTIA_CHALLENGE_STORE_DIR` |
+| `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES` |
+| `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` |
+| `EVIDENTIA_COLLECTOR_KEY_DIR` |
 | `EVIDENTIA_CONMON_ALERT_DEDUP_FILE` |
 | `EVIDENTIA_CONMON_DAEMON_HISTORY_FILE` |
 | `EVIDENTIA_CONMON_DAEMON_STATUS_FILE` |
@@ -42,6 +48,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_ENTERPRISE_RETENTION_PROFILES_FILE` |
 | `EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM` |
 | `EVIDENTIA_EVIDENCE_STORE_DIR` |
+| `EVIDENTIA_EVIDENCE_STORE_MODE` |
 | `EVIDENTIA_EVIDENCE_WORM_BACKEND_FACTORY` |
 | `EVIDENTIA_EXPLAIN_CACHE_DIR` |
 | `EVIDENTIA_GAP_STORE_DIR` |
@@ -73,6 +80,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_SMTP_PASSWORD` |
 | `EVIDENTIA_SQLITE_SAFE_ROOT` |
 | `EVIDENTIA_TEST_MODE` |
+| `EVIDENTIA_TRUSTED_PROXIES` |
 | `EVIDENTIA_TRUST_PROXY_HEADERS` |
 | `EVIDENTIA_VENDOR_STORE_DIR` |
 | `EVIDENTIA_WEBHOOK_SECRET` |

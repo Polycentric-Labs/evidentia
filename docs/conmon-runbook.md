@@ -303,12 +303,21 @@ dated after `--today`. Those two commands
 [name a cadence](#evidence-that-the-checks-cannot-use) that has no other
 evidence.
 
-**Annual and longer cadences.** The default look-back window is 365 days,
-so an annual cadence rarely holds two observations inside it and a
-biennial or triennial one never does; those report `insufficient` by
-construction, which is exit code 4. Pass `--lookback-days` (for example `--lookback-days 800`
-for an annual control, `--lookback-days 1200` for a triennial one) so the
-window spans at least two intervals.
+**The default window.** It is 365 days, or longer if two intervals of the
+cadence, tolerance included, need more: 379 days for a semiannual cadence, 743
+for an annual one and 2,203 for a triennial one. A shorter window could hold
+fewer than two observations of a cadence that was kept. To judge a past period,
+give its last day as `--until`: the default length then counts back from that day.
+`--since` sets another start, and `--lookback-days` starts the window that many days
+before today, also with `--until`. The output says which of these
+decided, in the text and as `window_basis` in the JSON: `cadence`,
+`twelve_months`, `lookback_days` or `dates`. If a window that you chose is
+shorter than two intervals and the verdict is `insufficient`, the text says that
+too, and `two_intervals_days` has the number of days.
+
+An annual cadence whose first evidence is recent can now read `gapped`, because
+the window also covers the time before that evidence. That is the same rule as for a
+weekly cadence. Give the date on which the cadence started as `--since`.
 
 **Example.** A weekly PCI DSS 11.6.1 series with one missed week:
 
@@ -332,9 +341,9 @@ pci-dss-11-6-1-weekly  window 2026-06-01 .. 2026-07-20  verdict: gapped
 │ 2026-07-06T09:00:00+00:00 │ 2026-07-20T23:59:59.999999+00:00 │   14 │       9 │ yes      │
 └───────────────────────────┴──────────────────────────────────┴──────┴─────────┴──────────┘
 Cadence evidence for pci-dss-11-6-1-weekly: 5 observations between 2026-06-01 and 2026-07-20.
-2 gaps; the widest is 14 days after 2026-06-15 against an allowed 9. Verdict: gapped. A gap-free
-dated series is evidence of cadence and nothing more; the counts are what the evidence store
-holds, not what was performed.
+The start of the window was given. 2 gaps; the widest is 14 days after 2026-06-15 against an
+allowed 9. Verdict: gapped. A gap-free dated series is evidence of cadence and nothing more; the
+counts are what the evidence store holds, not what was performed.
 ```
 
 `--json` emits the same series alongside its rendered description:
@@ -356,19 +365,22 @@ holds, not what was performed.
     ],
     "verdict": "gapped",
     "excluded_observations": 0,
-    "unreadable_files": []
+    "unreadable_files": [],
+    "window_basis": "dates",
+    "two_intervals_days": 19
   },
-  "description": "Cadence evidence for pci-dss-11-6-1-weekly: 5 observations between 2026-06-01 and 2026-07-20. 2 gaps; the widest is 14 days after 2026-06-15 against an allowed 9. Verdict: gapped. A gap-free dated series is evidence of cadence and nothing more; the counts are what the evidence store holds, not what was performed.",
+  "description": "Cadence evidence for pci-dss-11-6-1-weekly: 5 observations between 2026-06-01 and 2026-07-20. The start of the window was given. 2 gaps; the widest is 14 days after 2026-06-15 against an allowed 9. Verdict: gapped. A gap-free dated series is evidence of cadence and nothing more; the counts are what the evidence store holds, not what was performed.",
   "unreadable_records": 0,
   "unreadable_files": []
 }
 ```
 
 `--evidence-store` defaults to `EVIDENTIA_EVIDENCE_STORE_DIR`, else the
-platform user-data directory. `--since`/`--until` default to a
-`--lookback-days`-wide window ending today (default 365 days, the
-twelve months HITECH §13412 asks for); when only one bound is given,
-the other is filled from that same default window. The exit code follows
+platform user-data directory. `--until` defaults to today and `--since` to
+`--lookback-days` before today. Without that option the length depends on the
+cadence, counts back from `--until`, and is never below 365 days, the twelve
+months HITECH §13412 asks for. An `--until` in the future does not move the
+start. The exit code follows
 the verdict: 0 for `continuous`, 3 for `gapped`, 4 for `insufficient`.
 `continuous` exits 4 as well when a record that may belong to the series
 [could not be read](#evidence-that-the-checks-cannot-use). An
@@ -400,8 +412,8 @@ mapping tables, blind spots, and security notes.
 `evidentia conmon check` and `evidentia conmon health` accept `--evidence-store`.
 A cadence missing from the state file takes the date of its latest evidence
 artifact (matched by `metadata.cadence_slug`), the state file always wins where
-it has a date, and `check` rows gain a `series` verdict over the last 365 days
-(a `Series` column in the tables, a `series` key in `--json`). That verdict is
+it has a date, and `check` rows gain a `series` verdict over the default window
+of the cadence (a `Series` column in the tables, a `series` key in `--json`). That verdict is
 information only: `check` exits 3 for an overdue cycle, `conmon series` for a
 gap. With the store, `--state-file` becomes optional; without either the command
 exits 2. The API
@@ -422,8 +434,12 @@ both API endpoints:
 
 - `left_out_slugs` lists every cadence that has no date in the state file and no
   evidence that counts. Each of its records is incomplete, was dated by the
-  importer's own clock, carries a date after the day of the check, or cannot be
-  read. Import a completed scan, or record the date with `conmon mark-completed`.
+  importer's own clock, carries a date after the day of the check, cannot be
+  read, or names no cadence any more in its newest version. Import a completed
+  scan, or record the date with `conmon mark-completed`. A record whose newest
+  version names another cadence counts for that one only. The cadence that it
+  named before is not listed, so check a cadence yourself after you move its only
+  record.
 - `unreadable_files` lists the records that could not be read, as
   `<lineage>/v<N>.json` inside the store, and `unreadable_records` is their
   number. The file is damaged, this account is not allowed to open it, or a later
@@ -434,6 +450,12 @@ both API endpoints:
 
 Evidence is dated in UTC, so without `--today` everything up to the current day
 in UTC counts.
+
+The MCP tool `conmon_check_state` reads a state file and no evidence. It checks the
+other entries when it cannot use one: `unknown_slugs` lists the names that are not
+a cadence, and `left_out_slugs` the cadences whose date cannot be used: it is
+missing, it does not exist, or it is so late that the next cycle is after the
+year 9999.
 
 `conmon series`, its API endpoint and its MCP tool have `unreadable_files` and
 `unreadable_records` as well. The verdict stays what the readable records show. A

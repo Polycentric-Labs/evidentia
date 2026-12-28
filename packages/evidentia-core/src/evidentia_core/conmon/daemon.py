@@ -3,8 +3,8 @@
 Long-running poll loop that reads a state file (slug -> last_completed
 mapping), polls :func:`evidentia_core.conmon.calendar.derive_status`
 at a configurable interval, and invokes operator-supplied callbacks
-for due-soon and overdue cycles. The CLI surface ``evidentia conmon
-watch --poll`` wires this loop into the operator workflow.
+for due-soon and overdue cycles. The CLI command
+``evidentia conmon watch`` wires this loop into the operator workflow.
 
 Design constraints (per v0.9.3 plan P1.1):
 
@@ -54,7 +54,7 @@ from evidentia_core.conmon.calendar import (
 from evidentia_core.schema_version import NewerFormatError, without_format_number
 from evidentia_core.security.atomic_write import atomic_write_text
 
-_log = get_logger("evidentia_core.conmon.daemon")
+_log = get_logger("evidentia.conmon.daemon")
 # For a refused file, which no audit event action describes.
 _file_log = logging.getLogger(__name__)
 
@@ -318,6 +318,17 @@ class PollResult:
 DEFAULT_STATE_FILE_MAX_BYTES = 1 * 1024 * 1024  # 1 MiB
 
 
+class StateFileError(ValueError):
+    """A state file that cannot be used. The text names the file with its folder.
+
+    ``public`` names it without, for an answer to somebody who does not own the machine.
+    """
+
+    def __init__(self, path: Path, problem: str, before: str = "") -> None:
+        super().__init__(f"{before}{path}{problem}")
+        self.public = f"{before}{path.name}{problem}"
+
+
 def load_state_file(
     path: Path,
     *,
@@ -327,43 +338,47 @@ def load_state_file(
 
     Schema matches :func:`evidentia.cli.conmon._load_last_completed_map`;
     duplicated here so the daemon library has no CLI-layer dependency.
-    Raises :class:`ValueError` (not ``typer.Exit``) on parse failure
-    so callers can decide their own error-handling posture.
+    Raises :class:`StateFileError`, a :class:`ValueError` (not
+    ``typer.Exit``), on parse failure so callers can decide their own
+    error-handling posture.
 
     v0.9.5 F-V93-S7 closure: enforces a configurable size cap
     BEFORE invoking yaml.safe_load. Files exceeding
-    ``state_file_max_bytes`` raise :class:`ValueError` without
+    ``state_file_max_bytes`` raise :class:`StateFileError` without
     being parsed. Defends against a DoS where an attacker (or
     operator misconfiguration) replaces the state file with a
     multi-GB blob the daemon then tries to load into memory.
     """
     import yaml as yaml_mod
 
+    from evidentia_core._yaml_loaders import DatesAsWritten
+
     try:
         size = path.stat().st_size
     except OSError as exc:
-        raise ValueError(f"could not stat {path}: {exc}") from exc
+        raise StateFileError(path, f": {exc.strerror or type(exc).__name__}", "could not stat ") from exc
     if size > state_file_max_bytes:
-        raise ValueError(
-            f"{path} size {size} bytes exceeds the "
+        raise StateFileError(
+            path,
+            f" size {size} bytes exceeds the "
             f"{state_file_max_bytes} byte cap; refusing to load. "
             f"Override with state_file_max_bytes= if the legitimate "
             f"state file is genuinely larger (an operator with "
-            f"hundreds of cadences may need to raise this)."
+            f"hundreds of cadences may need to raise this).",
         )
 
     try:
-        raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
-        raise ValueError(f"could not parse {path}: {exc}") from exc
+        raw = yaml_mod.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+    except (yaml_mod.YAMLError, ValueError) as exc:
+        raise StateFileError(path, f": {exc}", "could not parse ") from exc
 
     if not isinstance(raw, dict):
-        raise ValueError(f"{path} must be a YAML mapping of slug -> ISO-8601 date; got {type(raw).__name__}")
+        raise StateFileError(path, f" must be a YAML mapping of slug -> ISO-8601 date; got {type(raw).__name__}")
 
     out: dict[str, date] = {}
     for slug, value in without_format_number(raw, str(path)).items():
         if not isinstance(slug, str):
-            raise ValueError(f"cadence keys must be strings; got {slug!r}")
+            raise StateFileError(path, f": cadence keys must be strings; got {slug!r}")
         if isinstance(value, datetime):
             value = value.date()
         if isinstance(value, date):
@@ -372,9 +387,9 @@ def load_state_file(
             try:
                 out[slug] = date.fromisoformat(value)
             except ValueError as exc:
-                raise ValueError(f"{slug!r} -> {value!r}: expected ISO-8601 date ({exc})") from exc
+                raise StateFileError(path, f": {slug!r} -> {value!r}: expected ISO-8601 date ({exc})") from exc
         else:
-            raise ValueError(f"{slug!r} -> {value!r}: expected ISO-8601 date string")
+            raise StateFileError(path, f": {slug!r} -> {value!r}: expected ISO-8601 date string")
     return migrate_deprecated_slugs(out)
 
 
@@ -445,6 +460,7 @@ def mark_completed(
 
     Raises:
         ValueError: unknown cadence slug.
+        StateFileError: the state file cannot be used.
         FileLockTimeout: ``use_lock=True`` and lock unavailable.
     """
     cadence = get_cadence(slug)
@@ -524,11 +540,14 @@ def poll_once(
     callbacks via :func:`run_daemon`.
     """
     state = load_state_file(config.state_file)
-    return _classify_state(
-        state,
-        today if today is not None else date.today(),
-        config.window_days,
-    )
+    try:
+        return _classify_state(
+            state,
+            today if today is not None else date.today(),
+            config.window_days,
+        )
+    except ValueError as exc:
+        raise ValueError(f"{config.state_file}: {exc}") from exc
 
 
 def _emit_and_dispatch(

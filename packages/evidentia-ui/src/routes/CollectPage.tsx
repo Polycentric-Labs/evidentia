@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
+import { CollectionRun } from "@/components/collect/CollectionRun";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,10 +19,12 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   api,
   ApiError,
+  extractApiErrorMessage,
+  type CollectResponse,
   type EnterpriseRetentionCollectRequest,
   type EnterpriseRetentionDemoScenario,
   type EntraM365CollectRequest,
-  type EntraM365CollectResult,
+  type EntraM365Response,
   type EntraM365DemoScenario,
   type GreenboneCollectRequest,
   type NessusCollectRequest,
@@ -93,7 +96,10 @@ const SEVERITY_BADGE_VARIANT: Record<
 /** Surface an ApiError payload (or any error) as readable, escaped text. */
 function apiErrorText(error: unknown): string {
   if (error instanceof ApiError && error.payload != null) {
-    return JSON.stringify(error.payload);
+    // A refusal says in a sentence what the operator has to set.
+    const refusal =
+      error.status === 403 ? extractApiErrorMessage(error.payload) : undefined;
+    return refusal ?? JSON.stringify(error.payload);
   }
   return String(error);
 }
@@ -257,7 +263,13 @@ function CredentialsNote({ authed }: { authed: boolean }) {
 // ════════════════════════════════════════════════════════════════════════
 
 /** Render the returned `SecurityFinding[]` as a count + per-finding cards. */
-function FindingsResult({ findings }: { findings: SecurityFinding[] }) {
+function FindingsResult({
+  findings,
+  complete = true,
+}: {
+  findings: SecurityFinding[];
+  complete?: boolean;
+}) {
   return (
     <div className="stack-3" aria-label="Collector findings">
       <p className="text-sm font-medium">
@@ -265,7 +277,9 @@ function FindingsResult({ findings }: { findings: SecurityFinding[] }) {
       </p>
       {findings.length === 0 ? (
         <div className="empty-state">
-          The collector ran but returned no findings.
+          {complete
+            ? "The collector ran but returned no findings."
+            : "The collector returned no findings, but it did not read everything. This says nothing about the part that it did not read."}
         </div>
       ) : (
         <ul className="reset stack-2">
@@ -315,6 +329,8 @@ type CollectorField = {
   label: string;
   placeholder?: string;
   required?: boolean;
+  /** A number from 1 to 100000 that stops a run early. */
+  limit?: boolean;
 };
 
 /** A credentialed collector entry: its label, fields, and the api call. */
@@ -323,7 +339,7 @@ type CollectorSpec = {
   label: string;
   description: string;
   fields: CollectorField[];
-  run: (body: Record<string, unknown>) => Promise<SecurityFinding[]>;
+  run: (body: Record<string, unknown>) => Promise<CollectResponse>;
 };
 
 const COLLECTORS: CollectorSpec[] = [
@@ -334,6 +350,12 @@ const COLLECTORS: CollectorSpec[] = [
     fields: [
       { key: "region", label: "Region", placeholder: "us-east-1" },
       { key: "profile", label: "Profile", placeholder: "default" },
+      {
+        key: "max_findings",
+        label: "Findings limit (max_findings)",
+        placeholder: "1000",
+        limit: true,
+      },
     ],
     run: (body) => api.collectAws(body),
   },
@@ -362,6 +384,18 @@ const COLLECTORS: CollectorSpec[] = [
         placeholder: "https://your-org.okta.com",
         required: true,
       },
+      {
+        key: "max_users",
+        label: "Users limit (max_users)",
+        placeholder: "10000",
+        limit: true,
+      },
+      {
+        key: "max_mfa_users",
+        label: "Limit on users whose MFA factors are checked (max_mfa_users)",
+        placeholder: "all active users",
+        limit: true,
+      },
     ],
     run: (body) => api.collectOkta(body),
   },
@@ -375,6 +409,18 @@ const COLLECTORS: CollectorSpec[] = [
         key: "customer",
         label: "Customer",
         placeholder: "my_customer",
+      },
+      {
+        key: "max_users",
+        label: "Users limit (max_users)",
+        placeholder: "10000",
+        limit: true,
+      },
+      {
+        key: "max_login_events",
+        label: "Login events limit (max_login_events)",
+        placeholder: "10000",
+        limit: true,
       },
     ],
     run: (body) => api.collectGoogleWorkspace(body),
@@ -420,6 +466,12 @@ const COLLECTORS: CollectorSpec[] = [
         required: true,
       },
       { key: "user", label: "User", placeholder: "AUDIT_USER", required: true },
+      {
+        key: "login_history_max_rows",
+        label: "Login history limit (login_history_max_rows)",
+        placeholder: "10000",
+        limit: true,
+      },
     ],
     run: (body) => api.collectSnowflake(body),
   },
@@ -432,6 +484,12 @@ const COLLECTORS: CollectorSpec[] = [
         key: "base_url",
         label: "Base URL",
         placeholder: "https://api.vanta.com",
+      },
+      {
+        key: "max_vendors",
+        label: "Vendors limit (max_vendors)",
+        placeholder: "2000",
+        limit: true,
       },
     ],
     run: (body) => api.collectVanta(body),
@@ -446,6 +504,12 @@ const COLLECTORS: CollectorSpec[] = [
         label: "Base URL",
         placeholder: "https://public-api.drata.com",
       },
+      {
+        key: "max_vendors",
+        label: "Vendors limit (max_vendors)",
+        placeholder: "2000",
+        limit: true,
+      },
     ],
     run: (body) => api.collectDrata(body),
   },
@@ -458,6 +522,12 @@ const COLLECTORS: CollectorSpec[] = [
         key: "base_url",
         label: "Base URL",
         placeholder: "https://api.bitsighttech.com",
+      },
+      {
+        key: "max_companies",
+        label: "Companies limit (max_companies)",
+        placeholder: "2000",
+        limit: true,
       },
     ],
     run: (body) => api.collectBitsight(body),
@@ -472,6 +542,12 @@ const COLLECTORS: CollectorSpec[] = [
         key: "portfolio_id",
         label: "Portfolio id (optional)",
         placeholder: "first available if blank",
+      },
+      {
+        key: "max_companies",
+        label: "Companies limit (max_companies)",
+        placeholder: "2000",
+        limit: true,
       },
     ],
     run: (body) => api.collectSecurityscorecard(body),
@@ -527,7 +603,8 @@ function CollectorForm({
       const body: Record<string, unknown> = {};
       for (const field of spec.fields) {
         const value = (form[field.key] ?? "").trim();
-        if (value.length > 0) body[field.key] = value;
+        if (value.length > 0)
+          body[field.key] = field.limit ? Number(value) : value;
       }
       return spec.run(body);
     },
@@ -538,6 +615,7 @@ function CollectorForm({
     (f) => f.required && (form[f.key] ?? "").trim().length === 0,
   );
   const canRun = authed && !missingRequired && !mutation.isPending;
+  const inputId = (key: string) => `collect-${spec.id}-${key}`;
 
   return (
     <Card>
@@ -554,23 +632,21 @@ function CollectorForm({
             if (canRun) setConfirming(true);
           }}
         >
-          {spec.fields.map((field) => {
-            const inputId = `collect-${spec.id}-${field.key}`;
-            return (
-              <div className="stack-2" key={field.key}>
-                <Label htmlFor={inputId}>{field.label}</Label>
-                <Input
-                  id={inputId}
-                  value={form[field.key] ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, [field.key]: e.target.value })
-                  }
-                  placeholder={field.placeholder}
-                  required={field.required}
-                />
-              </div>
-            );
-          })}
+          {spec.fields.map((field) => (
+            <div className="stack-2" key={field.key}>
+              <Label htmlFor={inputId(field.key)}>{field.label}</Label>
+              <Input
+                id={inputId(field.key)}
+                value={form[field.key] ?? ""}
+                onChange={(e) =>
+                  setForm({ ...form, [field.key]: e.target.value })
+                }
+                placeholder={field.placeholder}
+                required={field.required}
+                {...(field.limit && { type: "number", min: 1, max: 100_000 })}
+              />
+            </div>
+          ))}
 
           <div className="row-between border-t pt-4">
             <p className="text-xs muted">
@@ -613,7 +689,21 @@ function CollectorForm({
           </Alert>
         )}
 
-        {mutation.isSuccess && <FindingsResult findings={mutation.data} />}
+        {mutation.isSuccess && (
+          <>
+            <CollectionRun
+              manifest={mutation.data.manifest}
+              limits={spec.fields.filter((f) => f.limit).map((f) => f.key)}
+              onRaise={(limit) =>
+                document.getElementById(inputId(limit))?.focus()
+              }
+            />
+            <FindingsResult
+              findings={mutation.data.findings}
+              complete={mutation.data.manifest.is_complete}
+            />
+          </>
+        )}
       </CardContent>
     </Card>
   );
@@ -890,15 +980,16 @@ function NessusTab() {
 
           {mutation.isSuccess && (
             <div className="stack-3">
+              <CollectionRun manifest={mutation.data.manifest} />
               <p className="text-sm font-medium">
-                Scan{" "}
-                {mutation.data.manifest.is_complete ? "complete" : "incomplete"}
-                ;{" "}
                 {mutation.data.evidence.saved
-                  ? `evidence saved (lineage ${mutation.data.evidence.lineage_id})`
-                  : "evidence not saved"}
+                  ? `Evidence saved (lineage ${mutation.data.evidence.lineage_id})`
+                  : "Evidence not saved"}
               </p>
-              <FindingsResult findings={mutation.data.findings} />
+              <FindingsResult
+                findings={mutation.data.findings}
+                complete={mutation.data.manifest.is_complete}
+              />
             </div>
           )}
         </CardContent>
@@ -1006,15 +1097,16 @@ function GreenboneTab() {
 
           {mutation.isSuccess && (
             <div className="stack-3">
+              <CollectionRun manifest={mutation.data.manifest} />
               <p className="text-sm font-medium">
-                Scan{" "}
-                {mutation.data.manifest.is_complete ? "complete" : "incomplete"}
-                {". "}
                 {mutation.data.evidence.saved
                   ? `Evidence saved (lineage ${mutation.data.evidence.lineage_id})`
                   : "Evidence not saved"}
               </p>
-              <FindingsResult findings={mutation.data.findings} />
+              <FindingsResult
+                findings={mutation.data.findings}
+                complete={mutation.data.manifest.is_complete}
+              />
             </div>
           )}
         </CardContent>
@@ -1528,21 +1620,19 @@ function EntraM365Tab({
           )}
         </CardContent>
       </Card>
-      {mutation.data && <EntraM365Result result={mutation.data} />}
+      {mutation.data && <EntraM365Result {...mutation.data} />}
     </section>
   );
 }
 
-function EntraM365Result({ result }: { result: EntraM365CollectResult }) {
+function EntraM365Result({ result, rawJson }: EntraM365Response) {
   const [downloadError, setDownloadError] = useState(false);
   const download = () => {
     let url: string | undefined;
     let link: HTMLAnchorElement | undefined;
     try {
       url = URL.createObjectURL(
-        new Blob([JSON.stringify(result, null, 2) + "\n"], {
-          type: "application/json",
-        }),
+        new Blob([rawJson], { type: "application/json" }),
       );
       link = document.createElement("a");
       link.href = url;

@@ -9,7 +9,7 @@ modification time and filters to the requested gap ID.
 Location follows the same ``platformdirs``-backed convention as the user
 catalog directory (``evidentia_core.catalogs.user_dir``):
 
-- Windows:  ``%APPDATA%\\Evidentia\\gap_store\\``
+- Windows:  ``%LOCALAPPDATA%\\Evidentia\\evidentia\\gap_store\\``
 - macOS:    ``~/Library/Application Support/evidentia/gap_store/``
 - Linux:    ``~/.local/share/evidentia/gap_store/``
 
@@ -23,11 +23,16 @@ the SHA-256 of its text.
 This lets multiple concurrent projects coexist (different inventories +
 frameworks produce different hashes) while still letting `risk generate`
 pick the newest matching report.
+
+A framework counts by its current ID. A report that an earlier release stored
+under a former one has another file name, so the next report on the same
+inventory removes that file.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -38,9 +43,11 @@ from pathlib import Path
 
 from platformdirs import user_data_dir
 
+from evidentia_core.catalogs.user_dir import _former_ids
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.atomic_write import atomic_write_text
+from evidentia_core.security.atomic_write import atomic_write_text, read_shared_text
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
@@ -54,7 +61,8 @@ REPORT_KEY_HEX_CHARS = frozenset("0123456789abcdef")
 REPORT_KEY_LENGTH = 16
 
 # The server reads and saves reports in several threads, and Windows does not replace a file
-# that is open. Whoever opens a file of the store holds this lock until it is closed.
+# that is open. Whoever opens a file of the store holds this lock until it is closed. The lock
+# of the store itself (locked_store) keeps other programs out, and whoever needs both takes it first.
 store_lock = threading.RLock()
 
 
@@ -177,6 +185,12 @@ def _compute_key(
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
 
 
+def _former_frameworks(frameworks: list[str]) -> list[list[str]]:
+    """The same frameworks with each former ID that an earlier release may have written for one."""
+    names = [(framework, *_former_ids(framework)) for framework in frameworks]
+    return [list(choice) for choice in itertools.product(*names)][1:]
+
+
 def save_report(
     report: GapAnalysisReport,
     gap_store_dir: Path | None = None,
@@ -187,21 +201,34 @@ def save_report(
     ``model_dump_json(indent=2)`` of the report — no special framing, so
     the same file can be used directly with ``evidentia risk generate
     --gaps <path>``.
+
+    It replaces the last report on the same inventory and frameworks, also one
+    that an earlier release stored under a former ID of a framework.
     """
     store = get_gap_store_dir(gap_store_dir)
     store.mkdir(parents=True, exist_ok=True)
 
-    key = _compute_key(
-        report.inventory_source,
-        report.organization,
-        report.frameworks_analyzed,
-        report.system_name,
-        report.inventory_sha256,
-    )
-    out_path = store / f"{key}.json"
-    with store_lock:
-        refuse_to_replace_newer(out_path)
+    def path_for(frameworks: list[str]) -> Path:
+        key = _compute_key(
+            report.inventory_source,
+            report.organization,
+            frameworks,
+            report.system_name,
+            report.inventory_sha256,
+        )
+        return store / f"{key}.json"
+
+    out_path = path_for(report.frameworks_analyzed)
+    former_paths = [path_for(frameworks) for frameworks in _former_frameworks(report.frameworks_analyzed)]
+    with locked_store(store), store_lock:
+        for path in (out_path, *former_paths):
+            refuse_to_replace_newer(path)
         atomic_write_text(out_path, report.model_dump_json(indent=2))
+        for path in former_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("The former gap report %s could not be removed: %s", path.name, exc.strerror)
     logger.debug("Saved gap report: %s", out_path)
     return out_path
 
@@ -225,7 +252,7 @@ def load_latest_report(
 
         latest = reports[-1]
         logger.debug("Loading latest gap report: %s", latest)
-        return GapAnalysisReport.model_validate_json(latest.read_text(encoding="utf-8"))
+        return GapAnalysisReport.model_validate_json(read_shared_text(latest))
 
 
 def list_reports(
@@ -263,7 +290,7 @@ def load_report_by_key(
     with store_lock:
         if not path.is_file():
             return None
-        return GapAnalysisReport.model_validate_json(path.read_text(encoding="utf-8"))
+        return GapAnalysisReport.model_validate_json(read_shared_text(path))
 
 
 __all__ = [

@@ -219,7 +219,7 @@ class ReservedOutput:
             raise OutputFailure("invalid_output")
         try:
             if self.output is None:
-                typer.echo(content.decode("utf-8"), nl=False)
+                typer.echo(content, nl=False)
                 self._published = True
                 return
             if self.stream is None or self.temporary is None:

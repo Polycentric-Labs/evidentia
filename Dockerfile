@@ -14,7 +14,7 @@
 ARG INSTALL_SOURCE=pypi
 
 # ---- base-builder: slim + venv + install toolchain (has a shell) ------------
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base-builder
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS base-builder
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 RUN python -m venv /opt/venv
@@ -48,6 +48,9 @@ RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes --find-links /tmp/
 # reference /opt/venv/bin/python (the venv symlink), so repointing that
 # symlink + pyvenv.cfg is sufficient.
 FROM deps-${INSTALL_SOURCE} AS venv-fix
+# Evidentia never runs pip. Left in, it brings its own copies of urllib3, msgpack and
+# others, which get no update until the builder has a newer pip.
+RUN /opt/venv/bin/pip uninstall --yes pip
 RUN set -eux; \
     rm -f /opt/venv/bin/python /opt/venv/bin/python3 /opt/venv/bin/python3.13; \
     ln -s /usr/bin/python /opt/venv/bin/python; \
@@ -86,7 +89,10 @@ RUN set -eux; \
 # sentinel reported the runtime pin had drifted (issue 411) and the builder
 # had moved too. The SBOM predicate verifies strictly; the provenance
 # predicate verifies by public key only (docs/dockerfile-pinning.md).
-FROM dhi.io/python:3.13@sha256:0a2adb09556ce899dd34c7294b312381163ab72ba9fabc848e7236854f0a7954 AS final
+# Digest bumped 2026-12-27 (v0.14.0): the base-freshness sentinel reported the
+# drift on 2026-12-22 (issue 507), and the builder had moved too. The SBOM and
+# the provenance predicates verify strictly (docs/dockerfile-pinning.md).
+FROM dhi.io/python:3.13@sha256:b64a5ab167339b90dbf354078c3cb6dd597816537cd7969fd436f65b851bd982 AS final
 COPY --from=venv-fix --chown=65532:65532 /opt/venv /opt/venv
 COPY --from=venv-fix --chown=65532:65532 /build/home/ /home/nonroot/
 ENV PATH="/opt/venv/bin:${PATH}" \
@@ -114,7 +120,7 @@ ENTRYPOINT ["/opt/venv/bin/evidentia"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
 
 LABEL org.opencontainers.image.title="Evidentia"
-LABEL org.opencontainers.image.description="Open-source GRC infrastructure: OSCAL-native gap analysis, AI risk-statement generation, Sigstore-signed evidence. 82 frameworks bundled."
+LABEL org.opencontainers.image.description="Open-source GRC infrastructure: OSCAL-native gap analysis, AI risk-statement generation, Sigstore-signed evidence. 107 bundled framework catalogs."
 LABEL org.opencontainers.image.source="https://github.com/polycentric-labs/evidentia"
 LABEL org.opencontainers.image.url="https://github.com/polycentric-labs/evidentia"
 LABEL org.opencontainers.image.documentation="https://github.com/polycentric-labs/evidentia/blob/main/README.md"

@@ -14,7 +14,7 @@ into ``src/evidentia_api/static/``). When the directory is empty at
 runtime (e.g. fresh dev install without a build), a placeholder JSON
 response is returned instead of 404 so the error is self-explanatory.
 
-Offline mode: the ``evidentia serve --offline`` CLI entry point sets
+Offline mode: the ``evidentia --offline serve`` CLI entry point sets
 ``EVIDENTIA_API_OFFLINE=1`` in the subprocess env. This module reads
 that at import time to flip the process-wide air-gap guard before any
 router handler runs.
@@ -31,6 +31,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
+from evidentia_core.evidence_store import EvidenceStoreModeError, check_evidence_store_mode
+from evidentia_core.record_files import StoreLockError
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.security.paths import (
     PathTraversalError,
@@ -46,7 +49,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evidentia_api import __version__
 from evidentia_api._collect_response import COMPLETE_HEADER, REASON_HEADER
-from evidentia_api.errors import body_parse_error_handler, newer_format_handler, request_validation_error_handler
+from evidentia_api._listing import UNREADABLE_HEADER
+from evidentia_api.errors import (
+    body_parse_error_handler,
+    damaged_manifest_handler,
+    evidence_store_mode_handler,
+    newer_format_handler,
+    request_validation_error_handler,
+    store_lock_handler,
+)
 
 if TYPE_CHECKING:
     from evidentia_collectors.enterprise_retention._profiles import ProfileRegistry
@@ -135,7 +146,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 # Operations with these tags read no stored data, or their answers have a closed list of codes. A route that is an
 # exception describes the 409 itself.
 _TAGS_WITHOUT_NEWER_FORMAT_409 = frozenset(
-    {"collectors", "init", "llm", "metrics", "oscal", "release-cadence", "traceability"}
+    {"collectors", "init", "metrics", "oscal", "release-cadence", "traceability"}
 )
 
 
@@ -200,7 +211,9 @@ def _declare_bearer_security(app: FastAPI) -> None:
             "description": (
                 "Required on every /api route once the server is started with "
                 "--auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, "
-                "version and schema paths stay open. "
+                "version and schema paths stay open. A request that carries a credential, "
+                "changes something and comes from a page of another site gets a 403 "
+                "(error: cross_origin_refused). "
                 + (
                     "Enforced on this server."
                     if configured
@@ -249,15 +262,16 @@ def create_app(
         (http://127.0.0.1:5173) without a proxy.
     cors_origins
         Explicit allow-list override. Default: restrictive localhost-only.
+        A page on one of these origins may also change something with a
+        credential that a proxy or a login adds to its requests.
     security_headers
-        When True, attach :class:`SecurityHeadersMiddleware` so every
-        response carries CSP / X-Frame-Options / X-Content-Type-Options
-        / Referrer-Policy / Strict-Transport-Security / Permissions-
-        Policy headers. When None (default), reads the
-        ``EVIDENTIA_API_SECURITY_HEADERS`` env var (``"1"`` → on; any
-        other value → off). The CLI ``evidentia serve`` flag wires the
-        env var on the operator's behalf with auto-detection per
-        bind-host. Closes v0.7.8 F-V08-DAST-2 LOW finding (CWE-693).
+        True sends Content-Security-Policy, X-Frame-Options,
+        X-Content-Type-Options, Referrer-Policy, Permissions-Policy and
+        Strict-Transport-Security with every response except the bare 500
+        for an unhandled error, False sends none. None (default) reads
+        ``EVIDENTIA_API_SECURITY_HEADERS``: ``"1"`` means all, any other
+        value none, and without a value the server sends all but
+        Strict-Transport-Security. See :mod:`evidentia_api.security_headers`.
     auth_provider
         Optional :class:`AuthProvider` from ``evidentia_core.plugins.auth``.
         With one, every ``/api/*`` route needs a credential it accepts.
@@ -277,30 +291,25 @@ def create_app(
         after authentication, read permission and bounded request validation.
         When omitted, the route reads EVIDENTIA_INCIDENT_CLOCK_PROFILES_FILE.
     trust_proxy_headers
-        v0.9.5 P1.6: when True, auto-wires uvicorn's
-        :class:`ProxyHeadersMiddleware` so ``X-Forwarded-For`` is
-        honored when determining the client IP. Use when Evidentia
-        sits behind a reverse proxy / ingress controller that
-        terminates TLS and forwards the client IP via the standard
-        ``X-Forwarded-*`` headers (NGINX, Traefik, Envoy, AWS ALB,
-        GCP HTTPS LB, Cloudflare). When None (default), reads the
-        ``EVIDENTIA_TRUST_PROXY_HEADERS`` env var (``"1"`` → on; any
-        other value → off). Default off MUST be honored when there
-        is no proxy in front, because honoring ``X-Forwarded-For``
-        in that scenario lets clients spoof their IP for rate-limit
-        bypass + audit-log evasion. Closes the v0.9.4 docstring
-        deferral noted in ``rate_limit.py``.
-
-        ``forwarded_allow_ips``: trusted as ``"*"`` when enabled;
-        operators wanting tighter control should configure their
-        proxy to strip + re-add ``X-Forwarded-For`` so the Evidentia
-        process only sees trusted values.
+        When True, a proxy in front of the server may name the address of
+        the caller with ``X-Forwarded-For``, for the rate limit and the
+        access log. Which proxies count is up to
+        ``EVIDENTIA_TRUSTED_PROXIES``, a list of addresses and networks;
+        without that list only a proxy on the same machine does. When None
+        (default), reads ``EVIDENTIA_TRUST_PROXY_HEADERS`` (``"1"`` is on,
+        any other value is off), and without that variable the list alone
+        turns it on. See :mod:`evidentia_api.proxies`.
     loopback_role
         What a caller on the same machine may do while there is neither an
         AuthProvider nor a policy file: ``"deny"``, ``"reader"``,
         ``"editor"`` or ``"admin"``. When None (default), reads the
         ``EVIDENTIA_API_LOOPBACK_ROLE`` env var, and without one uses
         ``"editor"``. Any other value raises ValueError.
+
+    Raises
+    ------
+    EvidenceStoreModeError
+        ``EVIDENTIA_EVIDENCE_STORE_MODE`` has a value that it does not know.
     """
     _give_threads_enough_stack()
 
@@ -309,15 +318,26 @@ def create_app(
 
         set_offline(True)
 
-    if security_headers is None:
-        security_headers = os.environ.get("EVIDENTIA_API_SECURITY_HEADERS") == "1"
+    from evidentia_api.security_headers import SecurityHeadersMiddleware, select_headers
 
-    if trust_proxy_headers is None:
-        trust_proxy_headers = os.environ.get("EVIDENTIA_TRUST_PROXY_HEADERS") == "1"
+    response_headers = select_headers(security_headers)
+
+    from evidentia_api.proxies import TrustedProxyMiddleware, resolve_proxies
+
+    proxies = resolve_proxies(trust_proxy_headers)
 
     from evidentia_api.roles import resolve_loopback_role
 
     resolved_loopback_role = resolve_loopback_role(loopback_role)
+    check_evidence_store_mode()
+
+    from evidentia_api._egress import check_settings
+
+    check_settings()
+
+    from evidentia_api.server_log import resolve_log_settings
+
+    log_settings = resolve_log_settings()
 
     # The policy is read once, here. Without one the caller's kind decides what it may do (see
     # evidentia_api.rbac_dependency); the permissive DEFAULT_POLICY of the CLI is never used.
@@ -384,6 +404,9 @@ def create_app(
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
     app.add_exception_handler(NewerFormatError, newer_format_handler)
     app.add_exception_handler(ValidationError, newer_format_handler)
+    app.add_exception_handler(UnreadableManifestError, damaged_manifest_handler)
+    app.add_exception_handler(StoreLockError, store_lock_handler)
+    app.add_exception_handler(EvidenceStoreModeError, evidence_store_mode_handler)
 
     # Pre-populate app.state.auth_provider with the explicit-injection
     # value (if any). The token file is only used while this is None.
@@ -406,32 +429,21 @@ def create_app(
             if dev_mode
             else ["http://127.0.0.1:8000", "http://localhost:8000"]
         )
+    app.state.cors_origins = tuple(cors_origins)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
-        expose_headers=[COMPLETE_HEADER, REASON_HEADER],
+        expose_headers=[COMPLETE_HEADER, REASON_HEADER, UNREADABLE_HEADER],
     )
-
-    # Defense-in-depth security headers (v0.7.9 F-V08-DAST-2 carry-over).
-    # Off by default; on when host is non-loopback or when explicitly
-    # enabled via --security-headers / EVIDENTIA_API_SECURITY_HEADERS=1.
-    if security_headers:
-        from evidentia_api.security_headers import SecurityHeadersMiddleware
-
-        app.add_middleware(SecurityHeadersMiddleware)
 
     # Always attached: it also decides who may come in while no
     # AuthProvider is configured. It looks the provider up on every
     # guarded request, which decouples attachment (must happen at app
     # build time per Starlette) from reading the token file (which
-    # waits for startup or for the first such request). Attaches BEFORE the
-    # security-headers middleware in the FastAPI middleware
-    # stack (Starlette runs middleware in reverse-add order, so
-    # this becomes the OUTER ring - auth check fires before
-    # any security-header logic).
+    # waits for startup or for the first such request).
     from evidentia_api.auth_middleware import (
         AuthProviderMiddleware,
     )
@@ -450,41 +462,29 @@ def create_app(
 
     app.add_middleware(RateLimitMiddleware)
 
-    # v0.9.5 P1.6: auto-wire uvicorn's ProxyHeadersMiddleware so
-    # rate-limit + audit-log identification use the real client IP
-    # when behind a reverse proxy. MUST be added AFTER the rate-
-    # limit middleware (Starlette runs middleware in reverse-add
-    # order, so this becomes the OUTER ring and runs FIRST on the
-    # request path - replacing scope["client"] with the forwarded
-    # IP before any downstream middleware reads it).
-    #
-    # Default off because honoring X-Forwarded-For without a proxy
-    # in front lets clients spoof their IP. Operators opt in via
-    # ``trust_proxy_headers=True`` (programmatic) or
-    # ``EVIDENTIA_TRUST_PROXY_HEADERS=1`` (env-var).
-    #
-    # Closes the v0.9.4 docstring deferral noted in
-    # ``rate_limit.py`` module docstring. Reference: uvicorn
-    # implementation honors X-Forwarded-For + X-Forwarded-Proto +
-    # X-Forwarded-Host. `forwarded_allow_ips="*"` trusts ANY
-    # upstream - operators wanting tighter control should
-    # configure their proxy to strip + re-add the headers so the
-    # Evidentia process only sees trusted values, or set the env
-    # var only in proxy-fronted deployments.
-    if trust_proxy_headers:
-        from uvicorn.middleware.proxy_headers import (
-            ProxyHeadersMiddleware,
-        )
+    # After the two layers above, so that it is outside them (Starlette runs the
+    # last one added first) and their refusals carry the headers too.
+    if response_headers:
+        app.add_middleware(SecurityHeadersMiddleware, headers=response_headers)
 
-        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+    # Added after the rate limiter, because Starlette runs middleware in
+    # reverse-add order: this one is the outermost ring, so everything
+    # behind it sees the address that a trusted proxy named.
+    if proxies:
+        app.add_middleware(TrustedProxyMiddleware, networks=proxies)
+
+    # Last, so it is the outermost: a refusal by any of the others is an outcome too.
+    from evidentia_api.audit_middleware import AuditMiddleware
+
+    app.add_middleware(AuditMiddleware, log_settings=log_settings)
 
     # Attach flags to app state so every router dep can consult them.
     # NOTE: app.state.auth_provider was set above (pre-FastAPI-init
     # path) so the dispatch path is consistent during cold start.
     app.state.offline = offline
     app.state.dev_mode = dev_mode
-    app.state.security_headers = security_headers
-    app.state.trust_proxy_headers = trust_proxy_headers
+    app.state.security_headers = bool(response_headers)
+    app.state.trust_proxy_headers = bool(proxies)
     app.state.rbac_policy = rbac_policy
     app.state.loopback_role = resolved_loopback_role
     from evidentia_api._release_cadence_authority import _record_policy
@@ -590,7 +590,7 @@ def create_app(
     app.include_router(ai_gov_router.router, prefix="/api", tags=["ai-gov"])
     # v0.10.12 Wave 1 - local-store CRUD areas (governance / retention /
     # evidence). Evidence is the first router to adopt per-route RBAC
-    # (require_role), mirroring its CLI @require_role_cli gates; governance +
+    # (require_role), with the roles of its CLI commands; governance +
     # retention gate mutations write/admin per the v0.10.12 threat-model.
     app.include_router(governance_router.router, prefix="/api", tags=["governance"])
     app.include_router(retention_router.router, prefix="/api", tags=["retention"])
@@ -640,12 +640,16 @@ def _mount_spa(app: FastAPI) -> None:
                     status_code=404,
                     content={"detail": {"error": "not_found", "message": f"No API route at /{full_path}."}},
                 )
-            # full_path is user-controlled (URL path component). Validate
-            # the resolved candidate sits inside STATIC_DIR before
-            # serving - a request for ``../../etc/passwd`` resolves
-            # outside the static root and falls through to index.html.
+            # full_path is user-controlled (URL path component), and every file of the
+            # console lies below STATIC_DIR. An address that leaves it by its text gets
+            # index.html before the system hears of it. That is ``../../etc/passwd``, but also
+            # ``//host/share/x``: Windows signs in to the host of a share as soon as somebody
+            # asks about a path there. validate_within then looks at the links.
+            address = os.path.abspath(os.path.join(STATIC_DIR, full_path))
+            if not address.startswith(os.path.join(os.path.abspath(STATIC_DIR), "")):
+                return FileResponse(STATIC_DIR / "index.html")
             try:
-                target = validate_within(STATIC_DIR / full_path, STATIC_DIR)
+                target = validate_within(Path(address), STATIC_DIR)
             except PathTraversalError:
                 return FileResponse(STATIC_DIR / "index.html")
             if target.is_file():
@@ -687,6 +691,9 @@ def _mount_spa(app: FastAPI) -> None:
 #     import. See ``_auth_lifespan`` above.
 # EVIDENTIA_API_LOOPBACK_ROLE -> role of a local caller. create_app
 #     reads it (see evidentia_api.roles).
+# EVIDENTIA_API_JSON_LOGS=1   -> the log as JSON
+# EVIDENTIA_API_LOG_LEVEL     -> its level. create_app reads both
+#     (see evidentia_api.server_log).
 _env_offline = os.environ.get("EVIDENTIA_API_OFFLINE", "").strip().lower() in {
     "1",
     "true",

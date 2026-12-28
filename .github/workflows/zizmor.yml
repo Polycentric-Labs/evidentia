@@ -48,10 +48,11 @@ jobs:
       # config carries the two justified ignores. advanced-security:false prints
       # findings to the log and fails the job on any unjustified finding (no
       # SARIF upload, so the contents:read permission above stays sufficient).
+      # The second folder has the action that other repositories run.
       - name: Audit workflows with zizmor (online, SHA-pinned action)
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1  # v0.9.2
         with:
-          inputs: .github/workflows/
+          inputs: .github/workflows/ .github/actions/
           version: "1.26.1"
           persona: regular
           config: .github/zizmor.yml

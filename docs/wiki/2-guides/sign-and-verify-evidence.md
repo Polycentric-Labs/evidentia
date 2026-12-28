@@ -78,7 +78,10 @@ export EVIDENTIA_SIGNING_KEY_PASSPHRASE=<passphrase>
 evidentia gap analyze --sign-with-key signing.key.enc ...
 
 # Sign a traceability profile
-evidentia traceability emit --sign-with-key signing.key --output traceability.json
+evidentia traceability emit \
+  --input matrix.yaml \
+  --output traceability.json \
+  --sign-with-key signing.key
 
 # Verify (pinned key, fail-closed)
 evidentia oscal verify audit.oscal-ar.json \
@@ -291,10 +294,19 @@ evidentia mcp serve --transport stdio
 - Production wires the Sigstore-keyless factory above; dev/CI can wire an HMAC
   signer for determinism; air-gap wires a GPG-based signer.
 - A signing **failure surfaces as a structured error, not a crash**: the
-  envelope is emitted with `signature=None` + `signing_error` populated.
-  Consumers requiring signed-only output check `signature is not None`.
-- Configuration errors surface at **server startup**, not at first tool
-  dispatch, so a misconfigured factory fails fast.
+  envelope is emitted with `signature=None` + `signing_error` populated, the
+  result metadata has `evidentia/signature-status: failed`, and the server writes
+  the audit event `evidentia.sign.signing_failed`. Consumers requiring signed-only
+  output check `signature is not None` and verify it.
+- The signature covers the **structured content** of a result (the `payload` of the
+  envelope). It does not cover the text form of the same result.
+- An expired Sigstore identity token is replaced by a new one from the environment.
+- The server calls the factory for the **first answer that it has to sign**, not
+  at startup. If the factory fails, the answer is withheld: the client gets an
+  error with the status `failed`, and the server writes the same audit event. Call
+  one tool after the start to see that signing works.
+- The error of a tool that refused or crashed is never signed. Its status is
+  `not_covered`.
 
 The payload is canonicalized to deterministic JSON before signing, so the same
 payload yields byte-identical signing input across hosts. Tool-output signatures
@@ -426,7 +438,12 @@ To hand an auditor a fully verifiable package:
   pipeline.
 - **MCP server starts but outputs are unsigned** — confirm
   `EVIDENTIA_MCP_SIGN_OUTPUTS` is set *and* `EVIDENTIA_MCP_SIGNER_FACTORY`
-  resolves to an importable callable; a factory error surfaces at startup.
+  resolves to an importable callable; a factory error surfaces at the first tool
+  call.
+- **MCP answers have `evidentia/signature-status: failed`**: read `signing_error`
+  in the envelope. "The identity token has expired" means that the environment gave
+  no new credential. Restore it, and the next answer is signed again. If the factory
+  passes a fixed token, restart the server with a new one.
 - **`SigningKeyError: encrypted signing key requires EVIDENTIA_SIGNING_KEY_PASSPHRASE`**
   — your key was generated with AES encryption (`-aes-256-cbc`). Set the env
   var `EVIDENTIA_SIGNING_KEY_PASSPHRASE=<passphrase>` before running the sign

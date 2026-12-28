@@ -1,6 +1,6 @@
 [project]
 name = "evidentia-core"
-version = "0.13.3"
+version = "0.14.0rc1"
 description = "Core data models, catalog loading, and gap analysis engine for Evidentia GRC tool"
 readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
@@ -37,8 +37,9 @@ dependencies = [
     # v0.11: cryptography-native (Ed25519/RSA-PSS) + DSSE/in-toto air-gap
     # signing. Promoted from a transitive [ocsf]-extra dep to a direct,
     # unconditional dep so the signing path works in the slim (and future
-    # gpg-free distroless/DHI) install. Resolved 46.0.7; floor pinned low.
-    "cryptography>=44.0",
+    # gpg-free distroless/DHI) install. The floor is the first version without a
+    # published hole (GHSA-537c-gmf6-5ccf, GHSA-jwv3-5hgf-82ww, GHSA-g6cj-pr64-35w5).
+    "cryptography>=50.0.0",
     # v0.11 Wave 2: offline Draft 2020-12 validation of emitted FedRAMP
     # CR26 SDR documents against the vendored schemas (fedramp/schemas/).
     # Both were already in the resolved graph transitively; promoted to
@@ -77,7 +78,7 @@ worm-s3 = [
 ]
 worm-azure = [
     "azure-storage-blob>=12.19.0",
-    "azure-identity>=1.16.0",
+    "azure-identity>=1.16.1",  # CVE-2024-35255 in older ones
 ]
 worm-gcs = [
     "google-cloud-storage>=2.18.0",

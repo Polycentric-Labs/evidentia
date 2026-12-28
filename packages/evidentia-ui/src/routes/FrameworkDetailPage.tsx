@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 
+import { DigestNotice } from "@/components/common/DigestNotice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +13,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { useAuthGeneration } from "@/hooks/use-auth-generation";
 import { IS_DEMO } from "@/lib/demo";
+import { DigestUnavailableError } from "@/lib/digest";
 import {
   bindNativeControl,
   createNativeSelection,
@@ -656,8 +659,7 @@ export function FrameworkDetailPage() {
     queryFn: () => api.health(),
     enabled: !IS_DEMO,
   });
-  const authGeneration =
-    health.status + ":" + health.dataUpdatedAt + ":" + health.errorUpdatedAt;
+  const authGeneration = useAuthGeneration(health.data);
 
   if (!id) {
     return (
@@ -678,14 +680,18 @@ export function FrameworkDetailPage() {
   if (query.isError) {
     return (
       <div className="stack-4">
-        <Card className="border-dest">
-          <CardHeader>
-            <CardTitle className="base">Framework not found</CardTitle>
-            <CardDescription>
-              Could not load framework <code className="kbd">{id}</code>.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+        {query.error instanceof DigestUnavailableError ? (
+          <DigestNotice subject={id} />
+        ) : (
+          <Card className="border-dest">
+            <CardHeader>
+              <CardTitle className="base">Framework not found</CardTitle>
+              <CardDescription>
+                Could not load framework <code className="kbd">{id}</code>.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
         <Button asChild variant="outline">
           <Link to="/frameworks">Back to frameworks</Link>
         </Button>

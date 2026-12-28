@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 from evidentia_core._python_support import missing_release
+from evidentia_core.audit import note
 from evidentia_core.catalogs.registry import native_turn
 from evidentia_core.gap_analyzer import export_report
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
@@ -40,13 +41,15 @@ from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.gap_diff import GapDiff
 from evidentia_core.ocsf.finding_mapping import OCSFMappingError
 from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
+from evidentia_core.security.atomic_write import read_shared_text
 from evidentia_core.security.paths import (
     PathTraversalError,
     validate_within,
 )
 from fastapi import APIRouter, Response
 
-from evidentia_api.errors import api_error, error_responses, newer_request_data
+from evidentia_api._turns import catalog_turn, report_turn
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses, newer_request_data
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import (
     GAP_EXPORT_FORMATS,
@@ -129,6 +132,7 @@ def create_stored_report_read_router(
         responses=_stored_report_read_responses(),
     )
     # Not async: FastAPI then runs it in a thread, and a large report does not hold up other requests.
+    @report_turn
     def get_report(key: str) -> GapAnalysisReport:
         """Load a saved gap report by its storage key."""
         return _load_stored_report(key, repository.load_by_key)
@@ -181,10 +185,12 @@ def _materialize_inventory_content(content: str, inventory_format: str) -> Path:
                 "Missing/invalid inventory input or a failed inventory parse (``error: invalid_body``), or a "
                 "framework that is unknown or has no controls to compare (``error: invalid_field``)."
             ),
+            503: STORE_LOCKED_503,
         }
     ),
 )
 # Not async: FastAPI then runs it in a thread, and a large inventory does not hold up other requests.
+@catalog_turn
 def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
     """Run gap analysis and persist the result to the gap store.
 
@@ -236,7 +242,7 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             raise newer_request_data(
                 "The inventory", field="inventory_content" if payload.inventory_content else "inventory_path"
             ) from e
-        except (FileNotFoundError, ValueError, yaml.YAMLError, csv.Error, KeyError, TypeError, AttributeError) as e:
+        except (FileNotFoundError, ValueError, yaml.YAMLError, csv.Error) as e:
             # Use 400 (not 422) for runtime body-content validation
             # errors — the F-V08-DAST-3 status normalization. 422 stays
             # reserved for Pydantic auto-validation responses (array-
@@ -260,15 +266,20 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             inventory.system_name = payload.system_name
 
         try:
-            # Several analyses at once would take so much processor time from a native catalog that it misses its
-            # clock. They are not faster side by side either.
+            # An analysis would take so much processor time from a native catalog that another thread reads that
+            # the catalog misses its clock.
             with native_turn:
                 report = GapAnalyzer().analyze(inventory, payload.frameworks)
         except UnusableFrameworkError as e:
             # Only this: any other ValueError is a bug, not a wrong request.
             raise api_error(400, "invalid_field", str(e), field="frameworks") from e
         report.inventory_sha256 = uploaded_sha256
-        save_report(report)
+        note(
+            report_key=save_report(report).stem,
+            organization=report.organization,
+            frameworks=report.frameworks_analyzed,
+            total_gaps=report.total_gaps,
+        )
         return report
     finally:
         if tmp_path is not None:
@@ -423,6 +434,7 @@ def export(payload: GapExportRequest) -> Response:
         data = tmp_path.read_bytes()
     finally:
         tmp_path.unlink(missing_ok=True)
+    note(report_key=payload.report_key, organization=report.organization, total_gaps=report.total_gaps, format=fmt)
 
     return Response(
         content=data,
@@ -435,22 +447,25 @@ def export(payload: GapExportRequest) -> Response:
 
 @router.get("/gap/reports")
 # Not async, for the same reason as `export`: it reads every report.
+@report_turn
 def get_reports() -> dict[str, object]:
     """List saved gap reports, newest first.
 
     Each entry includes the storage key, mtime, byte size, and a short
     summary (organization, system name and framework list) so the UI can
     render a listing without loading every report body. ``system_name`` is
-    null for a report that has none.
+    null for a report that has none. ``unreadable_records`` is the number
+    of reports that could not be read and are left out.
     """
     import json
     from datetime import datetime
 
     entries: list[dict[str, object]] = []
+    unreadable = 0
     for path in list_reports():
         try:
             with store_lock:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_shared_text(path))
                 status = path.stat()
             refuse_newer_format(data, "The report")
             entries.append(
@@ -466,10 +481,18 @@ def get_reports() -> dict[str, object]:
                     "coverage_percentage": data.get("coverage_percentage"),
                 }
             )
+        except FileNotFoundError:  # Deleted since the folder was read.
+            continue
         except Exception as e:
             logger.warning("Skipping malformed report %s: %s", path, e)
+            unreadable += 1
 
-    return {"total": len(entries), "reports": entries, "store_dir": str(get_gap_store_dir())}
+    return {
+        "total": len(entries),
+        "reports": entries,
+        "store_dir": str(get_gap_store_dir()),
+        "unreadable_records": unreadable,
+    }
 
 
 @router.get(
@@ -478,6 +501,7 @@ def get_reports() -> dict[str, object]:
     responses=_stored_report_read_responses(),
 )
 # Not async, for the same reason as `export`.
+@report_turn
 def get_report(key: str) -> GapAnalysisReport:
     """Load a saved gap report by its storage key."""
     return _load_stored_report(key, load_report_by_key)
@@ -496,6 +520,7 @@ def get_report(key: str) -> GapAnalysisReport:
     ),
 )
 # Not async, for the same reason as `export`.
+@report_turn
 def diff(payload: GapDiffRequest) -> GapDiff:
     """Compute a diff between two saved gap reports.
 

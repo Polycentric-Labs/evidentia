@@ -202,7 +202,10 @@ class RiskGenerateRequest(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="LLM model override; falls back to EVIDENTIA_LLM_MODEL / config.",
+        description=(
+            "LLM model override, a plain name without an address, such as ``gpt-4o`` or "
+            "``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL / config."
+        ),
     )
     context_path: Path | None = Field(
         default=None,
@@ -280,8 +283,7 @@ class InitWizardCommitResponse(BaseModel):
 class LlmStatusResponse(BaseModel):
     """Response from `GET /api/llm-status`.
 
-    Never includes key values — only booleans and source identifiers.
-    Honors the CLAUDE.md secrets-through-context rule strictly.
+    Never includes key values, only booleans and source identifiers.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -298,7 +300,7 @@ class LlmProviderState(BaseModel):
     configured: bool
     source: str | None = Field(
         default=None,
-        description="Where the key is sourced: 'env:OPENAI_API_KEY', '.env file', or None.",
+        description="Where the setting comes from: 'env:OPENAI_API_KEY', 'model:ollama/llama3' or None.",
     )
 
 

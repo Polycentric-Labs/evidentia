@@ -90,6 +90,7 @@ PROJECT_VERSION_RE = release_version.LITERAL_RE
 _COVERAGE_REQUIRED_KINDS = {
     "python_version",
     "json_version",
+    "npm_lock_version",
     "cff_version",
     "cff_date",
     "readme_container_tag",

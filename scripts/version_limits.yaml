@@ -44,22 +44,6 @@ entries:
     checked_by: Maintainer
     review_by: 2027-02-15
 
-  - id: gap-analysis-default
-    limits:
-      evidentia-core: "<0.8"
-    where: [.github/actions/gap-analysis/action.yml]
-    why: >-
-      The composite action installs evidentia-core in the range that its input
-      evidentia-version names. The default, >=0.7,<0.8, has not changed since
-      2026-04-24, so a workflow that does not set the input gets 0.7.16.
-    ends: >-
-      The default follows the current release, here and in the README of the
-      action. The same change has to install the package evidentia, because the
-      action calls the evidentia command and evidentia-core does not contain it.
-      It does not have to wait for the date.
-    checked_by: Maintainer
-    review_by: 2027-02-17
-
   - id: uv
     limits:
       uv: "0.13.17"
@@ -143,50 +127,47 @@ entries:
 
   - id: container-filelock
     limits:
-      filelock: ">=4.3.0"
+      filelock: ">=4.4.2"
     where:
       - docker/requirements.in
       - .github/workflows/container-build.yml
       - .github/workflows/release.yml
     why: >-
       A security floor for a package that the container gets through litellm and
-      huggingface-hub. 4.3.0 is the first release with the fixes for
-      GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh and GHSA-gvhc-qmqx-22pq;
-      GHSA-386w-3w6q-9c53 is fixed in 4.2.12. The GitHub advisory database has had
-      all four since 2026-12-04, so osv-scanner reports any older filelock. The
-      floor keeps pip-compile from selecting one when another package holds
+      huggingface-hub. osv-scanner reports every filelock before 4.3.0, for example
+      with GHSA-jcf5-mpj4-xfg8, GHSA-69rv-9gxw-r2jh and GHSA-gvhc-qmqx-22pq. Three
+      advisories of low severity from 2026-12-10 stand only in filelock's own
+      repository, so osv-scanner does not report them: GHSA-fc9f-wpf7-548x is fixed
+      in 4.3.3, GHSA-wr33-425q-xc9r and GHSA-57mj-2m8m-5rrq in 4.4.2. The floor
+      keeps pip-compile from selecting an older release when another package holds
       filelock back, as some litellm releases up to 1.108.2 did (filelock<4.0).
       Both workflows write docker/requirements.in before they compile it, so the
       floor stands in three files.
     ends: >-
-      litellm or huggingface-hub asks for 4.3.0 or later in every release that the
+      litellm or huggingface-hub asks for 4.4.2 or later in every release that the
       container can get; then the line leaves all three files. Until then raise the
-      floor at the review. Three advisories of low severity from 2026-12-10 stand
-      only in filelock's own repository, so osv-scanner does not report them:
-      GHSA-fc9f-wpf7-548x is fixed in 4.3.3, GHSA-wr33-425q-xc9r and
-      GHSA-57mj-2m8m-5rrq in 4.4.2.
+      floor at the review.
     checked_by: Release Engineer
     review_by: 2027-03-11
 
   - id: container-urllib3
     limits:
-      urllib3: ">=2.7.0"
+      urllib3: ">=2.8.0"
     where:
       - docker/requirements.in
       - .github/workflows/container-build.yml
       - .github/workflows/release.yml
     why: >-
       A security floor for a package that the container gets through botocore,
-      instructor and requests. 2.7.0 fixes GHSA-mf9v-mfxr-j63j and
-      GHSA-qccp-gfcp-xxvc. Both workflows write docker/requirements.in before they
-      compile it, so the floor stands in three files.
+      instructor and requests. 2.8.0 fixes GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g
+      and GHSA-vxq7-64xx-v4gw, which osv-scanner reports. Both workflows write
+      docker/requirements.in before they compile it, so the floor stands in three
+      files.
     ends: >-
       One of the three asks for a fixed urllib3 in every release that the
       container can get; then the line leaves all three files. instructor 1.18.0
       asks for 2.8.0, but evidentia-ai still allows older releases of it. Until
-      then raise the floor at the review: 2.8.0 fixes three more advisories from
-      2026-09-30 (GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g and
-      GHSA-vxq7-64xx-v4gw), which osv-scanner reports.
+      then raise the floor at the review.
     checked_by: Release Engineer
     review_by: 2027-03-11
 
@@ -269,6 +250,23 @@ entries:
     checked_by: Maintainer
     review_by: 2027-03-30
 
+  - id: buildkit
+    limits:
+      moby/buildkit: v0.35.2
+    where:
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+    why: >-
+      BuildKit builds the container of the release. When a step names no image, the
+      Buildx action starts moby/buildkit:buildx-stable-1, a tag that moves with
+      every BuildKit release. So v0.13.2 was built with BuildKit v0.33.1 and
+      v0.13.3 with v0.35.1, although no commit here changed it.
+    ends: >-
+      Nothing. At each review move the tag and its digest to a current release in
+      all three steps. The container build of that pull request tries it.
+    checked_by: Release Engineer
+    review_by: 2027-04-01
+
   - id: openai
     limits:
       openai: "<3.0"
@@ -325,6 +323,24 @@ entries:
       evidentia_core/_python_support.py and the notes in the documentation.
     checked_by: Maintainer
     review_by: 2027-04-13
+
+  - id: cyclonedx-bom
+    limits:
+      cyclonedx-bom: "==9.0.2"
+    where:
+      - .github/workflows/post-publish-rescan.yml
+      - .github/workflows/release.yml
+    why: >-
+      It writes the SBOM that the release publishes and that the vulnerability scan
+      reads, and a new release can change what the SBOM lists. Two major releases,
+      8.0.0 and 9.0.0, came out in November 2026 alone. scripts/run_osv_scan.py
+      uses the same version (CYCLONEDX_BOM_VERSION), and a test compares the three
+      commands.
+    ends: >-
+      Nothing. At each review move the two workflows and the script to a current
+      release together, and compare the components of the new SBOM with the old one.
+    checked_by: Release Engineer
+    review_by: 2027-04-15
 
   - id: atheris-python-3.15
     limits:
@@ -424,6 +440,41 @@ entries:
     checked_by: Maintainer
     review_by: 2027-05-11
 
+  - id: twine
+    limits:
+      twine: "==7.0.0"
+    where: [.github/workflows/release.yml]
+    why: >-
+      The release checks its distributions with twine twice before it uploads them,
+      and a new twine can refuse what the last one accepted. The publish action
+      brings a twine of its own, which is 7.0.0 as well.
+    ends: >-
+      Nothing. At each review take the twine of the publish action, which its
+      requirements/runtime.txt names. Move both steps and the commands in
+      docs/release-checklist.md and .vscode/tasks.json together; a test compares them.
+    checked_by: Release Engineer
+    review_by: 2027-05-13
+
+  - id: release-build
+    limits:
+      hatchling: "==1.33.0"
+      packaging: "==26.4"
+      pathspec: "==1.1.1"
+      pluggy: "==1.7.0"
+      tomlkit: "==0.15.3"
+      trove-classifiers: "==2026.9.21.13"
+    where: [.github/workflows/requirements/release-build.txt]
+    why: >-
+      The release builds its packages with these versions and their hashes. The
+      packages ask for hatchling with a floor only, so before that each release took
+      the newest one: 1.32.0 wrote a metadata version that the upload of v0.11.1
+      refused, and that version never reached PyPI. Dependabot does not read the file.
+    ends: >-
+      Nothing. At each review move to the current releases with the command in the
+      head of the file, and to a twine that accepts what they write (entry twine).
+    checked_by: Release Engineer
+    review_by: 2027-05-13
+
   - id: pip-tools
     limits:
       pip-tools: "==7.6.1"
@@ -440,6 +491,20 @@ entries:
       current release together.
     checked_by: Release Engineer
     review_by: 2027-05-18
+
+  - id: codecov
+    limits:
+      codecov: v11.4.0
+    where: [.github/workflows/test.yml]
+    why: >-
+      The Codecov action downloads this command-line tool and hands it the upload
+      token. The commit that pins the action does not pin the tool: a step that
+      names no version gets the newest one in every run.
+    ends: >-
+      Nothing. At each review move to a current release. The version keeps its v,
+      because the download address has it.
+    checked_by: Release Engineer
+    review_by: 2027-05-20
 
   - id: gitleaks
     limits:

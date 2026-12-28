@@ -12,6 +12,7 @@ from evidentia.cli.main import app
 from evidentia_core.effective_challenge_store import (
     CHALLENGE_STORE_ENV_VAR,
 )
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -123,7 +124,7 @@ class TestLinesReport:
             ],
         )
         assert result.exit_code == 1
-        assert "not valid YAML" in result.output
+        assert "not valid YAML" in words(result.output)
 
     def test_invalid_line_of_defense_errors(self, runner: CliRunner, tmp_path: Path) -> None:
         cls = tmp_path / "bad.yaml"
@@ -159,7 +160,7 @@ class TestLinesReport:
             ],
         )
         assert result.exit_code == 1
-        assert "must be a YAML list" in result.output
+        assert "must be a YAML list" in words(result.output)
 
     def test_empty_yaml_renders_empty_report(self, runner: CliRunner, tmp_path: Path) -> None:
         cls = tmp_path / "empty.yaml"
@@ -276,8 +277,8 @@ class TestChallengeAdd:
                 "definitely-not-an-outcome",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown outcome" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --outcome: 'definitely-not-an-outcome'" in words(result.stderr)
 
     def test_invalid_date_errors(self, runner: CliRunner, isolated_challenge_store: Path) -> None:
         result = runner.invoke(
@@ -300,8 +301,8 @@ class TestChallengeAdd:
                 "y",
             ],
         )
-        assert result.exit_code == 1
-        assert "ISO-8601" in result.output
+        assert result.exit_code == 2
+        assert "ISO-8601" in words(result.stderr)
 
 
 class TestChallengeList:
@@ -388,5 +389,5 @@ class TestChallengeShow:
 
     def test_show_invalid_id_errors(self, runner: CliRunner, isolated_challenge_store: Path) -> None:
         result = runner.invoke(app, ["governance", "challenge", "show", "not-a-uuid"])
-        assert result.exit_code == 1
-        assert "Invalid challenge ID" in result.output
+        assert result.exit_code == 2
+        assert "Invalid challenge ID" in words(result.stderr)

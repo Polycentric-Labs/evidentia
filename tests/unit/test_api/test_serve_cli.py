@@ -12,9 +12,12 @@ from typing import Any
 
 import pytest
 from evidentia.cli.main import app as cli
+from evidentia_api.app import create_app
 from evidentia_api.cli import serve
+from evidentia_core.security.atomic_write import atomic_write_text
 from typer.testing import CliRunner
 
+CONFIG_VARIABLE = "EVIDENTIA_API_CONFIG_FILE"
 ROLE_VARIABLE = "EVIDENTIA_API_LOOPBACK_ROLE"
 LOOPBACK_BINDS = ["127.0.0.1", "127.0.0.2", "localhost", "::1"]
 NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
@@ -22,7 +25,10 @@ NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"):
+    for name in (
+        *(CONFIG_VARIABLE, ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"),
+        *("EVIDENTIA_API_JSON_LOGS", "EVIDENTIA_API_LOG_LEVEL"),
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -82,6 +88,37 @@ def test_an_unknown_role_in_the_variable_starts_nothing(
     assert spawned == []
 
 
+# -- the lists of the operator --
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "vantaa=api.example.com"),
+        ("EVIDENTIA_COLLECTOR_KEY_DIR", "keys"),
+        ("EVIDENTIA_TRUSTED_PROXIES", "proxy.example.com"),
+    ],
+)
+def test_a_list_that_cannot_be_right_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    monkeypatch.setenv(variable, value)
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    assert variable in result.output
+
+
+def test_an_unknown_mode_of_the_evidence_store_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_MODE", "everyone")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    assert 'EVIDENTIA_EVIDENCE_STORE_MODE must be "owner" or "group"' in " ".join(result.output.split())
+    assert "Nothing was saved" not in result.output
+    assert spawned == []
+
+
 # -- the token file --
 
 
@@ -91,6 +128,83 @@ def test_the_token_file_reaches_the_server(spawned: list[dict[str, str]], tmp_pa
     result = CliRunner().invoke(cli, ["serve", "--no-browser", "--auth-token-file", str(token_file)])
     assert result.exit_code == 0, result.output
     assert [env["EVIDENTIA_API_AUTH_TOKEN_FILE"] for env in spawned] == [str(token_file)]
+
+
+# -- the configuration file --
+
+
+def test_the_named_configuration_reaches_the_server(
+    spawned: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("of-this-server.yaml").write_text("organization: Synthetic Co\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["--config", "of-this-server.yaml", "serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [env.get(CONFIG_VARIABLE) for env in spawned] == [str(tmp_path / "of-this-server.yaml")]
+
+
+def test_the_server_can_save_the_named_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Windows does not replace a file that the launcher still has open."""
+    named = tmp_path / "named.yaml"
+    named.write_text("organization: Named Co\n", encoding="utf-8")
+
+    class Server:
+        def __init__(self, command: list[str], *, env: dict[str, str], **_: Any) -> None:
+            atomic_write_text(Path(env[CONFIG_VARIABLE]), "organization: Saved Co\n")
+
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", Server)
+    result = CliRunner().invoke(cli, ["--config", str(named), "serve", "--no-browser"])
+    assert result.exit_code == 0, (result.exception, result.output)
+    assert named.read_text(encoding="utf-8") == "organization: Saved Co\n"
+
+
+def test_without_a_named_configuration_the_server_looks_for_it(
+    spawned: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So a file that is written after the start counts too."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "evidentia.yaml").write_text("organization: Synthetic Co\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [CONFIG_VARIABLE in env for env in spawned] == [False]
+
+
+# -- the response headers --
+
+HEADERS_VARIABLE = "EVIDENTIA_API_SECURITY_HEADERS"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "inherited", "expected"),
+    [
+        ([], None, None),
+        ([], "1", "1"),
+        ([], "0", "0"),
+        (["--host", "0.0.0.0"], None, "1"),
+        (["--security-headers"], "0", "1"),
+        (["--no-security-headers"], None, "0"),
+        (["--no-security-headers"], "1", "0"),
+        (["--host", "0.0.0.0", "--no-security-headers"], None, "0"),
+    ],
+)
+def test_the_header_choice_reaches_the_server(
+    spawned: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    inherited: str | None,
+    expected: str | None,
+) -> None:
+    """Unset means the default of the server: everything but HSTS."""
+    if inherited is None:
+        monkeypatch.delenv(HEADERS_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(HEADERS_VARIABLE, inherited)
+    result = CliRunner().invoke(cli, ["serve", "--no-browser", *arguments])
+    assert result.exit_code == 0, result.output
+    assert [env.get(HEADERS_VARIABLE) for env in spawned] == [expected]
 
 
 # -- what the operator reads at startup --
@@ -226,3 +340,50 @@ def test_the_browser_opens_an_address_that_works(monkeypatch: pytest.MonkeyPatch
     for thread in set(threading.enumerate()) - before:
         thread.join(timeout=10)
     assert opened == [address]
+
+
+# -- the log --
+
+JSON_VARIABLE = "EVIDENTIA_API_JSON_LOGS"
+LEVEL_VARIABLE = "EVIDENTIA_API_LOG_LEVEL"
+
+
+@pytest.mark.parametrize(
+    ("options", "json_logs", "level"),
+    [
+        ([], None, None),
+        (["--json-logs"], "1", None),
+        (["--verbose"], None, "debug"),
+        (["--quiet"], None, "error"),
+        (["--json-logs", "--verbose"], "1", "debug"),
+    ],
+)
+def test_the_options_for_the_log_reach_the_server(
+    spawned: list[dict[str, str]], options: list[str], json_logs: str | None, level: str | None
+) -> None:
+    result = CliRunner().invoke(cli, [*options, "serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [(env.get(JSON_VARIABLE), env.get(LEVEL_VARIABLE)) for env in spawned] == [(json_logs, level)]
+
+
+def test_the_variables_for_the_log_are_passed_on_unless_an_option_says_otherwise(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(JSON_VARIABLE, "1")
+    monkeypatch.setenv(LEVEL_VARIABLE, "warning")
+    for options in ([], ["--verbose"]):
+        assert CliRunner().invoke(cli, [*options, "serve", "--no-browser"]).exit_code == 0
+    assert [(env[JSON_VARIABLE], env[LEVEL_VARIABLE]) for env in spawned] == [("1", "warning"), ("1", "debug")]
+
+
+def test_a_level_that_does_not_exist_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(LEVEL_VARIABLE, "loud")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert f"{LEVEL_VARIABLE} is 'loud', which is not one of: debug, info, warning, error, critical." in output
+    assert spawned == []
+    with pytest.raises(ValueError, match=LEVEL_VARIABLE):
+        create_app()

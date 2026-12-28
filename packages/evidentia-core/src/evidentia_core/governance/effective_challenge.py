@@ -27,6 +27,7 @@ from enum import Enum
 
 from pydantic import Field
 
+from evidentia_core.governance.attribution import ACTOR_NAME_SCHEMA, Attribution
 from evidentia_core.models.common import (
     EvidentiaModel,
     current_version,
@@ -80,13 +81,20 @@ class EffectiveChallenge(EvidentiaModel):
             "MUST be a UUID matching an entry in the model_risk store."
         )
     )
-    challenger_email: str = Field(description="Email identity of the challenger (independent of model dev).")
+    challenger_email: str = Field(
+        description="Email identity of the challenger (independent of model dev).",
+        json_schema_extra=ACTOR_NAME_SCHEMA,
+    )
     challenger_role: str = Field(
         description=(
             "Role label of the challenger (e.g., 'MRM Director', "
             "'Internal Audit Senior'). Used to substantiate "
             "independence + materiality of the challenge."
         )
+    )
+    attribution: Attribution | None = Field(
+        default=None,
+        description="How Evidentia knows the challenger. None in a record from before v0.14.0.",
     )
     challenge_date: date = Field(description="Date the challenge event occurred.")
     challenge_topic: str = Field(

@@ -833,6 +833,39 @@
         "title": "AssessmentUnit",
         "type": "object"
       },
+      "Attribution": {
+        "additionalProperties": false,
+        "description": "How Evidentia knows the name in a record.",
+        "properties": {
+          "caller": {
+            "$ref": "#/components/schemas/CallerType",
+            "description": "What kind of caller wrote the record."
+          },
+          "claimed": {
+            "description": "True if the name in the record is only what the caller wrote, and no identity stands behind it.",
+            "title": "Claimed",
+            "type": "boolean"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The identity of the caller: who signed in, the principal of the shared token, or the identity that is configured on the command line. None if there is none.",
+            "title": "Identity"
+          }
+        },
+        "required": [
+          "caller",
+          "claimed"
+        ],
+        "title": "Attribution",
+        "type": "object"
+      },
       "AuthMode": {
         "enum": [
           "application",
@@ -1111,6 +1144,18 @@
             "title": "Tolerance Days",
             "type": "integer"
           },
+          "two_intervals_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days that two intervals of the cadence can take, tolerance included. In a shorter window a cadence that was kept can hold fewer than two observations.",
+            "title": "Two Intervals Days"
+          },
           "unreadable_files": {
             "description": "Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.",
             "items": {
@@ -1121,6 +1166,24 @@
           },
           "verdict": {
             "$ref": "#/components/schemas/SeriesVerdict"
+          },
+          "window_basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dates",
+                  "lookback_days",
+                  "cadence",
+                  "twelve_months"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What decided where the window starts: 'dates' (a given date), 'lookback_days' (a given number of days), 'cadence' (its interval) or 'twelve_months' (the default). Null when not recorded.",
+            "title": "Window Basis"
           },
           "window_end": {
             "format": "date-time",
@@ -1142,6 +1205,17 @@
         ],
         "title": "CadenceSeries",
         "type": "object"
+      },
+      "CallerType": {
+        "description": "What Evidentia knows about whoever sent the request or ran the command.",
+        "enum": [
+          "authenticated",
+          "shared_token",
+          "local",
+          "command_line"
+        ],
+        "title": "CallerType",
+        "type": "string"
       },
       "CapabilityState": {
         "enum": [
@@ -2864,7 +2938,7 @@
           },
           "use_evidence_store": {
             "default": false,
-            "description": "Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the last 365 days.",
+            "description": "Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the default window of its cadence.",
             "title": "Use Evidence Store",
             "type": "boolean"
           },
@@ -3462,6 +3536,13 @@
             "description": "Total vendor count this report was computed against.",
             "minimum": 0.0,
             "title": "Total Vendors",
+            "type": "integer"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored vendor records could not be read, so that the percentages leave them out.",
+            "minimum": 0.0,
+            "title": "Unreadable Records",
             "type": "integer"
           }
         },
@@ -4963,6 +5044,17 @@
         "additionalProperties": false,
         "description": "One documented effective-challenge event.\n\nEach record captures:\n\n  - Subject model — cross-link via ``subject_model_id`` to a\n    :class:`ModelInventory.id`\n  - Challenger identity + role\n  - Challenge date + topic + substance\n  - Model-owner response\n  - Outcome + rationale\n  - Optional resolved_at timestamp\n\nRecords are persisted via\n:mod:`evidentia_core.effective_challenge_store` (JSON-file\nmirroring the vendor + model-risk store patterns).",
         "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the challenger. None in a record from before v0.14.0."
+          },
           "challenge_date": {
             "description": "Date the challenge event occurred.",
             "format": "date",
@@ -4981,6 +5073,8 @@
           },
           "challenger_email": {
             "description": "Email identity of the challenger (independent of model dev).",
+            "maxLength": 320,
+            "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
             "title": "Challenger Email",
             "type": "string"
           },
@@ -9652,7 +9746,7 @@
       },
       "LLMConfig": {
         "additionalProperties": true,
-        "description": "LLM defaults honored by ``evidentia risk generate``.",
+        "description": "LLM defaults of every command and REST route that calls a model.",
         "properties": {
           "model": {
             "anyOf": [
@@ -9765,6 +9859,12 @@
             "description": "Number of tracked acquisitions.",
             "title": "Count",
             "type": "integer"
+          },
+          "unreadable_records": {
+            "default": 0,
+            "description": "How many stored records could not be read and are left out of the answer.",
+            "title": "Unreadable Records",
+            "type": "integer"
           }
         },
         "required": [
@@ -9791,7 +9891,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the key is sourced: 'env:OPENAI_API_KEY', '.env file', or None.",
+            "description": "Where the setting comes from: 'env:OPENAI_API_KEY', 'model:ollama/llama3' or None.",
             "title": "Source"
           }
         },
@@ -9803,7 +9903,7 @@
       },
       "LlmStatusResponse": {
         "additionalProperties": false,
-        "description": "Response from `GET /api/llm-status`.\n\nNever includes key values — only booleans and source identifiers.\nHonors the CLAUDE.md secrets-through-context rule strictly.",
+        "description": "Response from `GET /api/llm-status`.\n\nNever includes key values, only booleans and source identifiers.",
         "properties": {
           "configured_model": {
             "description": "Default model from env/yaml/fallback.",
@@ -13153,7 +13253,7 @@
         "type": "object"
       },
       "QuestionnaireFormat": {
-        "description": "Supported questionnaire framework formats.\n\nThe free-text values map to packaged data files under\n`evidentia_core.tprm.data.questionnaires.<value>.json`. Three\nof the five values are SHIPPED (``evidentia-generic``,\n``caiq-lite``); two are stubs (``sig``, ``sig-lite``) that\ndocument the future BYO-template path but error today.",
+        "description": "Supported questionnaire framework formats.\n\nThree of the five have packaged questions, in the folder\n``evidentia_core/tprm/data/questionnaires``: ``evidentia-generic``,\n``caiq-lite`` and ``caiq-full``. For ``sig`` and ``sig-lite`` the\noperator supplies the licensed template.",
         "enum": [
           "evidentia-generic",
           "caiq-lite",
@@ -14691,7 +14791,7 @@
                 "type": "null"
               }
             ],
-            "description": "LLM model override; falls back to EVIDENTIA_LLM_MODEL / config.",
+            "description": "LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL / config.",
             "title": "Model"
           },
           "report_key": {
@@ -16550,12 +16650,18 @@
       "SeriesRequest": {
         "properties": {
           "lookback_days": {
-            "default": 365,
-            "description": "Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365.",
-            "maximum": 3660.0,
-            "minimum": 1.0,
-            "title": "Lookback Days",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 3660.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start the window this many days before today, also when 'until' is given. Not used with 'since'. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more.",
+            "title": "Lookback Days"
           },
           "since": {
             "anyOf": [
@@ -16567,7 +16673,7 @@
                 "type": "null"
               }
             ],
-            "description": "Window start. When both 'since' and 'until' are omitted, the window is the last 'lookback_days' days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound).",
+            "description": "Window start. Without it the window starts 'lookback_days' before today. Without that field too, the default length counts back from 'until', or from today if 'until' is omitted or later than today.",
             "title": "Since"
           },
           "slug": {
@@ -16601,7 +16707,7 @@
                 "type": "null"
               }
             ],
-            "description": "Window end. See 'since' for the fill rule.",
+            "description": "Window end. Omit for today.",
             "title": "Until"
           }
         },
@@ -18508,7 +18614,7 @@
       },
       "ValidationFinding": {
         "additionalProperties": false,
-        "description": "One finding from independent model validation.\n\nPer SR 11-7 §III.D, validation must be independent of model\ndevelopment. Findings document where the model fell short of\nexpectations + what remediation is planned. Maps to OSCAL\nAssessmentResults `finding` shape for the\n`evidentia oscal export --model-risk` path (planned for\nv0.7.10 P0.6.5+).",
+        "description": "One finding from independent model validation.\n\nPer SR 11-7 §III.D, validation must be independent of model\ndevelopment. Findings document where the model fell short of\nexpectations + what remediation is planned.\n`evidentia model-risk validation-report generate` prints them as\nMarkdown. No command writes them as OSCAL.",
         "properties": {
           "description": {
             "description": "Full finding description with reproduction steps.",
@@ -19214,8 +19320,19 @@
       },
       "Workflow": {
         "additionalProperties": false,
-        "description": "A governance workflow definition + execution state.\n\nStepwise execution: callers transition steps in order via\n:func:`advance_workflow_step`. The first step is auto-promoted\nfrom PENDING → IN_PROGRESS when the workflow is created (if\noperators want a strictly draft-then-start flow, they can\nexplicitly mark the workflow DRAFT until the first transition).",
+        "description": "A governance workflow definition + execution state.\n\n:func:`start_workflow` turns a definition into a running workflow.\nFrom then on callers transition the steps in order via\n:func:`advance_workflow_step`.",
         "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the initiator. None in a record from before v0.14.0."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -19236,6 +19353,8 @@
           },
           "initiator": {
             "description": "Identity (typically email) that initiated the workflow.",
+            "maxLength": 320,
+            "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
             "title": "Initiator",
             "type": "string"
           },
@@ -19299,11 +19418,19 @@
         "description": "Body shape for POST /governance/workflows/{id}/advance.",
         "properties": {
           "actor": {
-            "description": "Actor identity (typically email).",
-            "minLength": 1,
-            "pattern": "[^\\s\\x1c-\\x1f\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]",
-            "title": "Actor",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 1,
+                "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Actor identity (typically email). Somebody who signed in under a name of their own can leave it out, and can name nobody else. Every other caller has to give it, and it is recorded as a claim.",
+            "title": "Actor"
           },
           "new_status": {
             "$ref": "#/components/schemas/WorkflowStepStatus",
@@ -19330,8 +19457,7 @@
         },
         "required": [
           "step_index",
-          "new_status",
-          "actor"
+          "new_status"
         ],
         "title": "WorkflowAdvancePayload",
         "type": "object"
@@ -19416,6 +19542,17 @@
             "description": "Identity who performed the transition (typically email).",
             "title": "Actor",
             "type": "string"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the actor. None in a record from before v0.14.0."
           },
           "from_status": {
             "$ref": "#/components/schemas/WorkflowStepStatus"
@@ -21363,7 +21500,7 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "Required on every /api route once the server is started with --auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, version and schema paths stay open. Not enforced on this server: without a token file it answers only callers on the same machine.",
+        "description": "Required on every /api route once the server is started with --auth-token-file (EVIDENTIA_API_AUTH_TOKEN_FILE); the liveness, version and schema paths stay open. A request that carries a credential, changes something and comes from a page of another site gets a 403 (error: cross_origin_refused). Not enforced on this server: without a token file it answers only callers on the same machine.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -21372,7 +21509,7 @@
   "info": {
     "description": "REST API for the Evidentia GRC tool. All endpoints mirror CLI capabilities. Binds to 127.0.0.1 by default for localhost web-UI use.",
     "title": "Evidentia API",
-    "version": "0.13.3"
+    "version": "0.14.0rc1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -21500,6 +21637,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Register Acquisition",
@@ -21686,6 +21833,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Acquisition Phase",
@@ -21903,6 +22060,16 @@
               }
             },
             "description": "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Register",
@@ -21949,7 +22116,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -22088,6 +22263,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Delete System",
@@ -22290,6 +22475,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Update System",
@@ -22395,6 +22590,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Categorize Fips",
@@ -22480,6 +22685,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Retire System",
@@ -22585,6 +22800,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set High Impact",
@@ -22681,6 +22906,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Omb Impact",
@@ -22785,6 +23020,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Ai Gov Set Practice",
@@ -23227,6 +23472,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "License Info",
@@ -23324,6 +23579,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Where Framework",
@@ -23572,7 +23837,7 @@
     },
     "/api/collectors/aws/collect": {
       "post": {
-        "description": "Run the AWS collector (Config + Security Hub).\n\nRequest body (optional):\n\n- ``region``: override region\n- ``profile``: optional AWS profile name\n- ``include_config``: bool (default True)\n- ``include_security_hub``: bool (default True)\n- ``max_findings``: read at most this many Security Hub findings\n  (default 1000). If there are more, the run is incomplete.",
+        "description": "Run the AWS collector (Config + Security Hub).\n\nRequest body (optional):\n\n- ``region``: override region\n- ``profile``: optional AWS profile name. The operator lists the\n  names that a request can choose in\n  ``EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES``. Without this field\n  the server uses its own credentials.\n- ``include_config``: bool (default True)\n- ``include_security_hub``: bool (default True)\n- ``max_findings``: read at most this many Security Hub findings\n  (default 1000). If there are more, the run is incomplete.",
         "operationId": "aws_collect_api_collectors_aws_collect_post",
         "parameters": [
           {
@@ -23677,7 +23942,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not listed this ``profile`` (``error: not_allowed_by_operator``)."
           },
           "422": {
             "content": {
@@ -23718,7 +23983,7 @@
     },
     "/api/collectors/bitsight/collect": {
       "post": {
-        "description": "Run the BitSight portfolio collector (v0.7.9 P0.4 third slice).\n\nRequest body (optional):\n\n- ``base_url``: override the BitSight API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``rating_threshold``: integer 250-900; ratings below this\n  emit a MEDIUM-severity finding (default 700).\n- ``token_env``: env var name (default ``BITSIGHT_API_TOKEN``).\n\nAuth: BitSight Personal API token. The collector wraps the\ntoken in HTTP Basic auth (token:empty-password) internally.\nPer CLAUDE.md secret-handling protocol, the token MUST come\nfrom a server-side env var.\n\nResponse: list of SecurityFinding objects covering BitSight\nportfolio inventory + per-company low-rating flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7 (low\nrating); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing §II.",
+        "description": "Run the BitSight portfolio collector (v0.7.9 P0.4 third slice).\n\nRequest body (optional):\n\n- ``base_url``: override the BitSight API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``rating_threshold``: integer 250-900; ratings below this\n  emit a MEDIUM-severity finding (default 700).\n- ``token_env``: env var name (default ``BITSIGHT_API_TOKEN``).\n\nAuth: BitSight Personal API token. The collector wraps the\ntoken in HTTP Basic auth (token:empty-password) internally.\nThe token MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering BitSight\nportfolio inventory + per-company low-rating flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7 (low\nrating); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing §II.",
         "operationId": "bitsight_collect_api_collectors_bitsight_collect_post",
         "parameters": [
           {
@@ -23823,7 +24088,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -23953,7 +24218,7 @@
     },
     "/api/collectors/databricks/collect": {
       "post": {
-        "description": "Run the Databricks collector (v0.7.8 P0.1).\n\nRequest body (required):\n\n- ``workspace_url``: Databricks workspace URL\n  (e.g., ``https://my-workspace.cloud.databricks.com``).\n\nAuth is delegated to the Databricks SDK's unified-auth\nresolver — credentials come from server-side environment\nvariables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +\n``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or\n``.databrickscfg``). Per CLAUDE.md secret-handling protocol,\nthe request body NEVER carries a token.\n\nResponse: list of SecurityFinding objects covering 4 evidence\nsources (PAT inventory, cluster compliance, service principal\ninventory, secret scope inventory).\n\nDeferred to subsequent v0.7.8 commits:\n\n- Workspace audit logs + table/column lineage (need SQL\n  Warehouse plumbing)\n- Workspace network policies (need Account API auth path)",
+        "description": "Run the Databricks collector (v0.7.8 P0.1).\n\nRequest body (required):\n\n- ``workspace_url``: Databricks workspace URL\n  (e.g., ``https://my-workspace.cloud.databricks.com``). A host\n  outside the domains of Databricks needs an entry of the operator\n  in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.\n\nAuth is delegated to the Databricks SDK's unified-auth\nresolver — credentials come from server-side environment\nvariables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +\n``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or\n``.databrickscfg``). The request body NEVER carries a token.\n\nResponse: list of SecurityFinding objects covering 4 evidence\nsources (PAT inventory, cluster compliance, service principal\ninventory, secret scope inventory).\n\nDeferred to subsequent v0.7.8 commits:\n\n- Workspace audit logs + table/column lineage (need SQL\n  Warehouse plumbing)\n- Workspace network policies (need Account API auth path)",
         "operationId": "databricks_collect_api_collectors_databricks_collect_post",
         "parameters": [
           {
@@ -24032,7 +24297,7 @@
                 }
               }
             },
-            "description": "Missing ``workspace_url`` body field (``error: missing_field``)."
+            "description": "Missing ``workspace_url`` (``error: missing_field``), or one that is not a plain URL (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -24052,7 +24317,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -24093,7 +24358,7 @@
     },
     "/api/collectors/drata/collect": {
       "post": {
-        "description": "Run the Drata vendor-inventory collector (v0.7.9 P0.4 second slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Drata API base URL (default\n  ``https://public-api.drata.com``).\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Drata API\n  token (default ``DRATA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Drata Personal API token with read-only access to\nthe vendor inventory. Per CLAUDE.md secret-handling protocol,\nthe token MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering the\nDrata-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
+        "description": "Run the Drata vendor-inventory collector (v0.7.9 P0.4 second slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Drata API base URL (default\n  ``https://public-api.drata.com``).\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Drata API\n  token (default ``DRATA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Drata Personal API token with read-only access to\nthe vendor inventory. The token MUST come from a server-side\nenv var.\n\nResponse: list of SecurityFinding objects covering the\nDrata-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
         "operationId": "drata_collect_api_collectors_drata_collect_post",
         "parameters": [
           {
@@ -24198,7 +24463,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -24726,7 +24991,7 @@
     },
     "/api/collectors/github/collect": {
       "post": {
-        "description": "Run the GitHub collector.\n\nRequest body (required):\n\n- ``repo``: repository in 'owner/repo' format\n\nCredentials are sourced from the server's ``$GITHUB_TOKEN`` env var.",
+        "description": "Run the GitHub collector.\n\nRequest body (required):\n\n- ``repo``: repository in 'owner/repo' format\n\nOptional:\n\n- ``base_url``: API address of a GitHub Enterprise instance that the\n  operator lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`` (default\n  ``https://api.github.com``).\n\nCredentials are sourced from the server's ``$GITHUB_TOKEN`` env var.",
         "operationId": "github_collect_api_collectors_github_collect_post",
         "parameters": [
           {
@@ -24805,7 +25070,7 @@
                 }
               }
             },
-            "description": "Missing or malformed ``repo`` body field (``error: missing_field``)."
+            "description": "Missing or malformed ``repo`` body field (``error: missing_field``), or a ``base_url`` that is not a plain URL (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -24825,7 +25090,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "404": {
             "content": {
@@ -24876,7 +25141,7 @@
     },
     "/api/collectors/google-workspace/collect": {
       "post": {
-        "description": "Run the Google Workspace collector (v0.13 batch 7).\n\nRequest body (optional):\n\n- ``customer``: Directory API customer id (default ``my_customer``).\n- ``base_url``: override the Admin SDK base URL (default\n  ``https://admin.googleapis.com``).\n- ``inactive_threshold_days``: int from 1 to 100000, default 90.\n- ``max_users``: int from 1 to 100000, default 10000.\n- ``login_window_days``: int from 0 to 180, default 30; 0 skips the\n  Reports API entirely (no login-activity finding).\n- ``max_login_events``: int from 1 to 100000, default 10000.\n- ``token_env``: name of the env var holding a pre-minted Google\n  Workspace OAuth 2.0 access token (default\n  ``GOOGLE_WORKSPACE_ACCESS_TOKEN``). The API server reads this env\n  var server-side; the token NEVER flows through the request body.\n\nAuth: a pre-minted OAuth 2.0 access token carrying\nadmin.directory.user.readonly, and admin.reports.audit.readonly\nwhen login_window_days is greater than 0. Per CLAUDE.md\nsecret-handling protocol, the token MUST come from a server-side\nenv var.\n\nResponse: list of SecurityFinding objects covering six evidence\nsources: user inventory, inactive accounts, admin accounts, super\nadmin 2-Step Verification enrollment, tenant-wide 2-Step\nVerification enrollment, and login activity.\n\nMappings: NIST 800-53 AC-2, AC-6, IA-2, AU-6, AC-7, SI-4.",
+        "description": "Run the Google Workspace collector (v0.13 batch 7).\n\nRequest body (optional):\n\n- ``customer``: Directory API customer id (default ``my_customer``).\n- ``base_url``: override the Admin SDK base URL (default\n  ``https://admin.googleapis.com``) with a host that the operator\n  lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.\n- ``inactive_threshold_days``: int from 1 to 100000, default 90.\n- ``max_users``: int from 1 to 100000, default 10000.\n- ``login_window_days``: int from 0 to 180, default 30; 0 skips the\n  Reports API entirely (no login-activity finding).\n- ``max_login_events``: int from 1 to 100000, default 10000.\n- ``token_env``: name of the env var holding a pre-minted Google\n  Workspace OAuth 2.0 access token (default\n  ``GOOGLE_WORKSPACE_ACCESS_TOKEN``). The API server reads this env\n  var server-side; the token NEVER flows through the request body.\n\nAuth: a pre-minted OAuth 2.0 access token carrying\nadmin.directory.user.readonly, and admin.reports.audit.readonly\nwhen login_window_days is greater than 0. The token MUST come\nfrom a server-side env var.\n\nResponse: list of SecurityFinding objects covering six evidence\nsources: user inventory, inactive accounts, admin accounts, super\nadmin 2-Step Verification enrollment, tenant-wide 2-Step\nVerification enrollment, and login activity.\n\nMappings: NIST 800-53 AC-2, AC-6, IA-2, AU-6, AC-7, SI-4.",
         "operationId": "google_workspace_collect_api_collectors_google_workspace_collect_post",
         "parameters": [
           {
@@ -24961,7 +25226,7 @@
                 }
               }
             },
-            "description": "Invalid ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``)."
+            "description": "Invalid ``base_url`` / ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -24981,7 +25246,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -25095,7 +25360,7 @@
                 }
               }
             },
-            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``)."
+            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Greenbone Collect",
@@ -25575,7 +25840,7 @@
                 }
               }
             },
-            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``)."
+            "description": "Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Nessus Collect",
@@ -25586,7 +25851,7 @@
     },
     "/api/collectors/ocsf/collect": {
       "post": {
-        "description": "Ingest OCSF Compliance / Detection Finding JSON (v0.10.12).\n\nMirrors the ``evidentia collect ocsf`` CLI verb. Two mutually-\nexclusive input modes:\n\n- ``content``: inline OCSF JSON — either a single OCSF finding\n  object or a JSON list of them. Local-only, no network.\n- ``url``: an ``https://`` URL the OCSF JSON is fetched from.\n\nOptional:\n\n- ``block_private_ips``: bool (default True). URL mode only.\n  SECURE-BY-DEFAULT (threat-model T2) — the URL's host is\n  pre-resolved through the shared SSRF chokepoint\n  (:func:`evidentia_core.network_guard.enforce_public_host`, via\n  :func:`evidentia_collectors.ocsf.collect_ocsf_url`) and refused\n  if it resolves to a private / loopback / link-local / metadata /\n  multicast / reserved address BEFORE any socket opens. Callers\n  ingesting from a trusted internal endpoint must explicitly send\n  ``{\"block_private_ips\": false}`` — the deliberate opt-out\n  mirroring the CLI's ``--allow-private-ips`` flag.\n\nNO credentials: OCSF ingest is file/URL only — the request body\nNEVER carries a secret. Third-party OCSF input is trust-boundary\naware (``trust_unmapped=False``) so a forged ``unmapped`` block\ncannot control Evidentia-native fields.\n\nReturns the ingested ``list[SecurityFinding]``. 400 on bad content\n/ URL (malformed JSON, unsupported class_uid, non-HTTPS URL, SSRF\nrefusal, fetch failure); 503 if the optional ``ocsf`` extra isn't\ninstalled (mirrors the aws/github import-guard pattern).",
+        "description": "Ingest OCSF Compliance / Detection Finding JSON (v0.10.12).\n\nMirrors the ``evidentia collect ocsf`` CLI verb. Two mutually-\nexclusive input modes:\n\n- ``content``: inline OCSF JSON — either a single OCSF finding\n  object or a JSON list of them. Local-only, no network.\n- ``url``: an ``https://`` URL the OCSF JSON is fetched from.\n\nOptional:\n\n- ``block_private_ips``: bool (default True). URL mode only.\n  SECURE-BY-DEFAULT (threat-model T2) — the URL's host is\n  pre-resolved through the shared SSRF chokepoint\n  (:func:`evidentia_core.network_guard.enforce_public_host`, via\n  :func:`evidentia_collectors.ocsf.collect_ocsf_url`) and refused\n  if it resolves to a private / loopback / link-local / metadata /\n  multicast / reserved address BEFORE any socket opens. Callers\n  ingesting from a trusted internal endpoint must explicitly send\n  ``{\"block_private_ips\": false}``, and the operator must have listed\n  that host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.\n\nNO credentials: OCSF ingest is file/URL only — the request body\nNEVER carries a secret. Third-party OCSF input is trust-boundary\naware (``trust_unmapped=False``) so a forged ``unmapped`` block\ncannot control Evidentia-native fields.\n\nReturns the ingested ``list[SecurityFinding]``. 400 on bad content\n/ URL (malformed JSON, unsupported class_uid, non-HTTPS URL, SSRF\nrefusal, fetch failure); 503 if the optional ``ocsf`` extra isn't\ninstalled (mirrors the aws/github import-guard pattern).",
         "operationId": "ocsf_collect_api_collectors_ocsf_collect_post",
         "requestBody": {
           "content": {
@@ -25643,7 +25908,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -25674,7 +25939,7 @@
     },
     "/api/collectors/okta/collect": {
       "post": {
-        "description": "Run the Okta collector (v0.7.7 C1).\n\nRequest body (required):\n\n- ``org_url``: ``https://your-org.okta.com``\n\nOptional:\n\n- ``inactive_threshold_days``: int, default 90\n- ``max_users``: int, default 10000\n- ``max_mfa_users``: check the MFA factors of at most this many\n  active users, which takes one request each (default: all of\n  them). If there are more, the run is incomplete.\n\nCredentials are sourced from the server's ``$OKTA_API_TOKEN``\nenv var. The token MUST be read-only; the request body never\naccepts a token value.",
+        "description": "Run the Okta collector (v0.7.7 C1).\n\nRequest body (required):\n\n- ``org_url``: ``https://your-org.okta.com``, without a path. A custom\n  domain needs an entry of the operator in\n  ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.\n\nOptional:\n\n- ``inactive_threshold_days``: int, default 90\n- ``max_users``: int, default 10000\n- ``max_mfa_users``: check the MFA factors of at most this many\n  active users, which takes one request each (default: all of\n  them). If there are more, the run is incomplete.\n\nCredentials are sourced from the server's ``$OKTA_API_TOKEN``\nenv var. The token MUST be read-only; the request body never\naccepts a token value.",
         "operationId": "okta_collect_api_collectors_okta_collect_post",
         "parameters": [
           {
@@ -25753,7 +26018,7 @@
                 }
               }
             },
-            "description": "Missing ``org_url`` or invalid ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``)."
+            "description": "Missing ``org_url`` or invalid ``org_url`` / ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -25773,7 +26038,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -26995,7 +27260,7 @@
     },
     "/api/collectors/securityscorecard/collect": {
       "post": {
-        "description": "Run the SecurityScorecard portfolio collector\n(v0.7.9 P0.4 fourth slice).\n\nRequest body (optional):\n\n- ``portfolio_id``: SSC portfolio identifier. If omitted,\n  the collector lists portfolios + uses the first available.\n- ``base_url``: override the SSC API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``score_threshold``: integer 0-100; scores below this\n  emit a MEDIUM-severity finding (default 70).\n- ``token_env``: env var name (default\n  ``SECURITYSCORECARD_API_TOKEN``).\n\nAuth: SSC API token passed as\n``Authorization: Token <value>`` (NOT Bearer or Basic).\nThe collector handles header construction internally. Per\nCLAUDE.md secret-handling protocol, the token MUST come\nfrom a server-side env var.\n\nResponse: list of SecurityFinding objects covering SSC\nportfolio inventory + per-company low-score flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7\n(low score); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB\nSR 13-19 §II + §II.D; FFIEC IT Examination Handbook\nOutsourcing §II.",
+        "description": "Run the SecurityScorecard portfolio collector\n(v0.7.9 P0.4 fourth slice).\n\nRequest body (optional):\n\n- ``portfolio_id``: SSC portfolio identifier. If omitted,\n  the collector lists portfolios + uses the first available.\n- ``base_url``: override the SSC API base URL.\n- ``max_companies``: pagination ceiling (default 2000).\n- ``score_threshold``: integer 0-100; scores below this\n  emit a MEDIUM-severity finding (default 70).\n- ``token_env``: env var name (default\n  ``SECURITYSCORECARD_API_TOKEN``).\n\nAuth: SSC API token passed as\n``Authorization: Token <value>`` (NOT Bearer or Basic).\nThe collector handles header construction internally. The\ntoken MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering SSC\nportfolio inventory + per-company low-score flag.\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 / CA-7\n(low score); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB\nSR 13-19 §II + §II.D; FFIEC IT Examination Handbook\nOutsourcing §II.",
         "operationId": "securityscorecard_collect_api_collectors_securityscorecard_collect_post",
         "parameters": [
           {
@@ -27100,7 +27365,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27141,7 +27406,7 @@
     },
     "/api/collectors/snowflake/collect": {
       "post": {
-        "description": "Run the Snowflake collector (v0.7.8 P0.2).\n\nRequest body (required):\n\n- ``account``: Snowflake account locator (e.g. ``acme-prod``).\n- ``user``: Snowflake username for the audit principal.\n\nRequest body (optional):\n\n- ``password_env``: name of the env var holding the password\n  (default ``SNOWFLAKE_PASSWORD``). The API server reads this\n  env var server-side; the password NEVER flows through the\n  request body.\n- ``private_key_path``: path to a PEM-encoded RSA private key\n  for key-pair authentication. When set, password_env is\n  ignored.\n- ``warehouse``: optional warehouse name.\n- ``role``: optional role name.\n- ``login_history_window_days``: how many days back to scan in\n  LOGIN_HISTORY (default 90).\n- ``login_history_max_rows``: read at most this many LOGIN_HISTORY\n  rows, newest first (default 10000). If there are more, the run\n  is incomplete.\n\nAuth modes (per the snowflake-connector-python driver):\n\n- Password (env-sourced via ``password_env``)\n- Key-pair (preferred for production; Snowflake is deprecating\n  password auth)\n\nPer CLAUDE.md secret-handling protocol, the request body NEVER\ncarries a plaintext password. Operators set the password env\nvar server-side and reference it by name.\n\nResponse: list of SecurityFinding objects covering 6 evidence\nsources (login history, user inventory, grant inventory,\nnetwork policies, masking + row-access policy inventory,\noperator-attested key-rotation).",
+        "description": "Run the Snowflake collector (v0.7.8 P0.2).\n\nRequest body (required):\n\n- ``account``: Snowflake account locator (e.g. ``acme-prod``).\n- ``user``: Snowflake username for the audit principal.\n\nRequest body (optional):\n\n- ``password_env``: name of the env var holding the password\n  (default ``SNOWFLAKE_PASSWORD``). The API server reads this\n  env var server-side; the password NEVER flows through the\n  request body.\n- ``private_key_path``: path to a PEM-encoded RSA private key\n  for key-pair authentication. When set, password_env is\n  ignored. The file must be in the folder that the operator names\n  with ``EVIDENTIA_COLLECTOR_KEY_DIR``, and a relative path starts\n  there. Without that setting the field is refused.\n- ``warehouse``: optional warehouse name.\n- ``role``: optional role name.\n- ``login_history_window_days``: how many days back to scan in\n  LOGIN_HISTORY (default 90).\n- ``login_history_max_rows``: read at most this many LOGIN_HISTORY\n  rows, newest first (default 10000). If there are more, the run\n  is incomplete.\n\nAuth modes (per the snowflake-connector-python driver):\n\n- Password (env-sourced via ``password_env``)\n- Key-pair (preferred for production; Snowflake is deprecating\n  password auth)\n\nThe request body NEVER carries a plaintext password. Operators\nset the password env var server-side and reference it by name.\n\nResponse: list of SecurityFinding objects covering 6 evidence\nsources (login history, user inventory, grant inventory,\nnetwork policies, masking + row-access policy inventory,\noperator-attested key-rotation).",
         "operationId": "snowflake_collect_api_collectors_snowflake_collect_post",
         "parameters": [
           {
@@ -27240,7 +27505,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27281,7 +27546,7 @@
     },
     "/api/collectors/sql/mssql/collect": {
       "post": {
-        "description": "Run the MS SQL Server collector (v0.7.7 P0.4).\n\nRequest body (required):\n\n- ``connection_uri``: ``mssql://user@host:1433/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MSSQL_PASSWORD``.\n\nRead-only by design — sysadmin / db_owner / db_datawriter\nmembership detection fires EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
+        "description": "Run the MS SQL Server collector (v0.7.7 P0.4).\n\nRequest body (required):\n\n- ``connection_uri``: ``mssql://user@host:1433/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MSSQL_PASSWORD``.\n\nThe operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;\nthere is no default.\n\nRead-only by design — sysadmin / db_owner / db_datawriter\nmembership detection fires EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
         "operationId": "mssql_collect_api_collectors_sql_mssql_collect_post",
         "parameters": [
           {
@@ -27360,7 +27625,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27380,7 +27645,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27421,7 +27686,7 @@
     },
     "/api/collectors/sql/mysql/collect": {
       "post": {
-        "description": "Run the MySQL / MariaDB collector (v0.7.7 P0.2).\n\nRequest body (required):\n\n- ``connection_uri``: ``mysql://user@host:3306/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MYSQL_PASSWORD``.\n\nRead-only by design — write privilege fires\nEVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
+        "description": "Run the MySQL / MariaDB collector (v0.7.7 P0.2).\n\nRequest body (required):\n\n- ``connection_uri``: ``mysql://user@host:3306/dbname`` WITHOUT\n  embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_MYSQL_PASSWORD``.\n- ``active_write_test``: optional, default ``false``. ``true`` also\n  creates a temporary table on the server to test for write rights,\n  and drops it again.\n\nThe operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;\nthere is no default.\n\nThe run reads the grants of the login and changes nothing unless\n``active_write_test`` asks for it. If the login holds rights to\nwrite, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names\nthem and says how they were found.",
         "operationId": "mysql_collect_api_collectors_sql_mysql_collect_post",
         "parameters": [
           {
@@ -27500,7 +27765,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27520,7 +27785,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27561,7 +27826,7 @@
     },
     "/api/collectors/sql/oracle/collect": {
       "post": {
-        "description": "Run the Oracle Database collector (v0.7.7 P0.5).\n\nRequest body (required):\n\n- ``connection_uri``: ``oracle://user@host:1521/service_name``\n  WITHOUT embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_ORACLE_PASSWORD``.\n\nRead-only by design — DBA / SYSDBA / ANY-table grant detection\nfires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
+        "description": "Run the Oracle Database collector (v0.7.7 P0.5).\n\nRequest body (required):\n\n- ``connection_uri``: ``oracle://user@host:1521/service_name``\n  WITHOUT embedded password.\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_ORACLE_PASSWORD``.\n\nThe operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;\nthere is no default.\n\nRead-only by design — DBA / SYSDBA / ANY-table grant detection\nfires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.",
         "operationId": "oracle_collect_api_collectors_sql_oracle_collect_post",
         "parameters": [
           {
@@ -27640,7 +27905,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27660,7 +27925,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27701,7 +27966,7 @@
     },
     "/api/collectors/sql/postgres/collect": {
       "post": {
-        "description": "Run the PostgreSQL collector (v0.7.7 P0.1).\n\nRequest body (required):\n\n- ``connection_uri``: Database URI WITHOUT embedded password\n  (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_POSTGRES_PASSWORD``. Per CLAUDE.md\n  secret-handling protocol, the password value MUST NOT come\n  through the request body.\n\nResponse: list of SecurityFinding objects. Read-only by design —\ndetected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED\nfinding mapped to NIST AC-6.",
+        "description": "Run the PostgreSQL collector (v0.7.7 P0.1).\n\nRequest body (required):\n\n- ``connection_uri``: Database URI WITHOUT embedded password\n  (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).\n- ``password_env``: env-var name to read the password from.\n  Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value\n  MUST NOT come through the request body.\n- ``active_write_test``: optional, default ``false``. ``true`` also\n  creates a temporary table on the server to test for write rights,\n  and rolls it back.\n\nThe operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;\nthere is no default.\nA certificate or key that the URI names must be in the\nfolder of ``EVIDENTIA_COLLECTOR_KEY_DIR``.\n\nResponse: list of SecurityFinding objects. The run reads the catalog\nand changes nothing unless ``active_write_test`` asks for it. If the\nlogin holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding\n(NIST AC-6) names them and says how they were found.",
         "operationId": "postgres_collect_api_collectors_sql_postgres_collect_post",
         "parameters": [
           {
@@ -27780,7 +28045,7 @@
                 }
               }
             },
-            "description": "Missing ``connection_uri`` body field (``error: missing_field``)."
+            "description": "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -27800,7 +28065,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -27841,7 +28106,7 @@
     },
     "/api/collectors/sql/sqlite/collect": {
       "post": {
-        "description": "Run the SQLite collector (v0.7.7 P0.3).\n\nRequest body (required):\n\n- ``database_path``: Absolute path to the SQLite database file\n  on the SERVER's filesystem. Must already exist + be readable\n  by the API process. SQLite has no built-in user system, so\n  no password is required or accepted.\n\nRead-only by design — the collector opens the file via\n``file:?mode=ro`` URI. If the underlying filesystem still\npermits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).\n\nPath containment: when the ``EVIDENTIA_SQLITE_SAFE_ROOT`` env\nvar is set, the collector refuses any ``database_path`` that\nresolves outside it (path-traversal mitigation; CWE-22). For\nmulti-tenant deployments this MUST be set; for single-tenant\ntrusted-perimeter deployments it can be left unset.",
+        "description": "Run the SQLite collector (v0.7.7 P0.3).\n\nRequest body (required):\n\n- ``database_path``: Absolute path to the SQLite database file\n  on the SERVER's filesystem. Must already exist + be readable\n  by the API process. SQLite has no built-in user system, so\n  no password is required or accepted.\n\nRead-only by design — the collector opens the file via\n``file:?mode=ro`` URI. If the underlying filesystem still\npermits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).\n\nPath containment: the collector refuses any ``database_path``\nthat resolves outside the folder of the\n``EVIDENTIA_SQLITE_SAFE_ROOT`` env var (path-traversal mitigation;\nCWE-22). Without that variable the folder is the one the server\nwas started in, so set it to the folder that holds your databases.",
         "operationId": "sqlite_collect_api_collectors_sql_sqlite_collect_post",
         "parameters": [
           {
@@ -27920,7 +28185,7 @@
                 }
               }
             },
-            "description": "Missing ``database_path`` body field (``error: missing_field``)."
+            "description": "Missing ``database_path`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``)."
           },
           "401": {
             "content": {
@@ -28025,7 +28290,7 @@
     },
     "/api/collectors/vanta/collect": {
       "post": {
-        "description": "Run the Vanta vendor-inventory collector (v0.7.9 P0.4 first slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Vanta API base URL (default\n  ``https://api.vanta.com``); mostly useful for staging /\n  enterprise-tenant URLs.\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Vanta API\n  token (default ``VANTA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Vanta Personal Access Token (developer / scripting\nuse) OR an OAuth 2.0 client-credentials access token, scoped\nto ``vendors:read``. Per CLAUDE.md secret-handling protocol,\nthe token MUST come from a server-side env var.\n\nResponse: list of SecurityFinding objects covering the\nVanta-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
+        "description": "Run the Vanta vendor-inventory collector (v0.7.9 P0.4 first slice).\n\nRequest body (optional):\n\n- ``base_url``: override the Vanta API base URL (default\n  ``https://api.vanta.com``); mostly useful for staging /\n  enterprise-tenant URLs.\n- ``max_vendors``: pagination ceiling (default 2000).\n- ``token_env``: name of the env var holding the Vanta API\n  token (default ``VANTA_API_TOKEN``). The API server reads\n  this env var server-side; the token NEVER flows through\n  the request body.\n\nAuth: a Vanta Personal Access Token (developer / scripting\nuse) OR an OAuth 2.0 client-credentials access token, scoped\nto ``vendors:read``. The token MUST come from a server-side\nenv var.\n\nResponse: list of SecurityFinding objects covering the\nVanta-managed vendor inventory + per-vendor high-risk flag\n(when the underlying vendor record carries a HIGH or\nCRITICAL risk classification).\n\nMappings: NIST 800-53 SR-2 / SR-3 / SR-6 + RA-3 (high-risk\nflag); OCC Bulletin 2013-29 §III.A + §III.A.4; FRB SR 13-19\n§II + §II.D; FFIEC IT Examination Handbook Outsourcing\nbooklet §II.\n\nFirst-slice scope: vendor inventory only. Subsequent slices\nwill add control-test pulls + ongoing-monitoring posture.",
         "operationId": "vanta_collect_api_collectors_vanta_collect_post",
         "parameters": [
           {
@@ -28130,7 +28395,7 @@
                 }
               }
             },
-            "description": "Read permission denied (``error: rbac_denied``)."
+            "description": "Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``."
           },
           "422": {
             "content": {
@@ -28222,7 +28487,7 @@
                 }
               }
             },
-            "description": "Config file is not a YAML mapping (``error: internal_error``)."
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Get Config",
@@ -28749,7 +29014,7 @@
     },
     "/api/conmon/dedup-list": {
       "get": {
-        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N}``. Each entry is\n    ``{cadence_slug, state, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: needs the ``read`` action.",
+        "description": "List the daemon's alert-dedup entries (read-only).\n\nREST parity with the ``evidentia conmon dedup-list`` CLI verb.\nReads the alert-dedup JSON state file the ``conmon watch`` daemon\nwrites; the server resolves its path from the\n``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` env var. A missing file\nyields an empty result (CLI parity — the verb tolerates a\nnot-yet-created file).\n\nOnly reads: a damaged file stays as it is, and the daemon sets\nit aside when it next needs it.\n\nReturns:\n    200 with ``{\"entries\": [...], \"count\": N,\n    \"unreadable_records\": N, \"file_unreadable\": bool}``. Each entry\n    is ``{cadence_slug, state, channel, last_dispatched_at,\n    suppression_remaining_minutes}``, newest-dispatched first.\n    ``channel`` is null in an entry of an earlier version, which\n    stands for every channel. ``unreadable_records`` counts the\n    entries that were left out. ``file_unreadable`` is true when the\n    whole file is damaged or cannot be opened.\n    400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.\n\nAuth posture: needs the ``read`` action.",
         "operationId": "list_conmon_dedup_api_conmon_dedup_list_get",
         "parameters": [
           {
@@ -28930,7 +29195,7 @@
     },
     "/api/conmon/mark-completed": {
       "post": {
-        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n\nRBAC: ``require_role(\"write\")``.",
+        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n    503 when the state file cannot be read. The answer names it\n    without its folder, the server log with it.\n\nRBAC: ``require_role(\"write\")``.",
         "operationId": "mark_conmon_completed_api_conmon_mark_completed_post",
         "requestBody": {
           "content": {
@@ -29002,6 +29267,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The state file cannot be used (``error: feature_unavailable``). Nothing was recorded."
           }
         },
         "summary": "Mark Conmon Completed",
@@ -29269,7 +29544,7 @@
     },
     "/api/conmon/series": {
       "post": {
-        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). A\ngap-free series is evidence of cadence and nothing more, and\n``continuous`` is an all-clear only when ``unreadable_files`` is\nempty as well.",
+        "description": "Assert the cadence evidence series for a slug over a window.\n\nReads the server's own configured evidence store\n(:func:`evidentia_core.evidence_store.get_evidence_store_dir`,\nhonoring ``EVIDENTIA_EVIDENCE_STORE_DIR``; the request never carries\na filesystem path, for the same reason no other router here accepts\na client-supplied path) for artifacts whose ``metadata.cadence_slug``\nmatches ``slug`` inside the resolved window, then asserts the dated\nseries (:func:`evidentia_core.conmon.series.assert_series`). The\ndefault window depends on the cadence; ``series.window_basis`` and\n``description`` say which window was used and why. A\ngap-free series is evidence of cadence and nothing more, and\n``continuous`` is an all-clear only when ``unreadable_files`` is\nempty as well.",
         "operationId": "assert_conmon_series_api_conmon_series_post",
         "requestBody": {
           "content": {
@@ -29457,6 +29732,16 @@
               }
             },
             "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Check Air Gap",
@@ -29541,6 +29826,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved."
           }
         },
         "summary": "Save Evidence Artifact",
@@ -29551,7 +29846,7 @@
     },
     "/api/evidence/{lineage_id}/history": {
       "get": {
-        "description": "Walk a lineage chain — every persisted version, sorted ascending.\n\nA well-formed but unknown lineage id returns an empty envelope\n(``total=0``). A malformed lineage id → 404 (shape-violation\nnormalized per the poam/TPRM precedent).",
+        "description": "Walk a lineage chain — every persisted version, sorted ascending.\n\nA well-formed but unknown lineage id returns an empty envelope\n(``total=0``). A malformed lineage id → 404 (shape-violation\nnormalized per the poam/TPRM precedent).\n\n``unreadable_records`` is the number of versions that could not be\nread and are left out. If it is not 0, the last version in the answer\nmay not be the current one.",
         "operationId": "get_evidence_history_api_evidence__lineage_id__history_get",
         "parameters": [
           {
@@ -29765,7 +30060,7 @@
             }
           },
           {
-            "description": "LLM model override; falls back to EVIDENTIA_LLM_MODEL/config.",
+            "description": "LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config.",
             "in": "query",
             "name": "model",
             "required": false,
@@ -29778,7 +30073,7 @@
                   "type": "null"
                 }
               ],
-              "description": "LLM model override; falls back to EVIDENTIA_LLM_MODEL/config.",
+              "description": "LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config.",
               "title": "Model"
             }
           }
@@ -29810,7 +30105,7 @@
                 }
               }
             },
-            "description": "Write permission denied (``error: rbac_denied``)."
+            "description": "Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``)."
           },
           "404": {
             "content": {
@@ -29850,7 +30145,17 @@
                 }
               }
             },
-            "description": "evidentia-ai import failure (``error: feature_unavailable``)."
+            "description": "evidentia-ai import failure (``error: feature_unavailable``). The configuration file cannot be read (``error: internal_error``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Explain",
@@ -30036,6 +30341,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Get Framework",
@@ -30128,6 +30443,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Get Control",
@@ -30312,6 +30637,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Analyze",
@@ -30504,7 +30839,7 @@
     },
     "/api/gap/reports": {
       "get": {
-        "description": "List saved gap reports, newest first.\n\nEach entry includes the storage key, mtime, byte size, and a short\nsummary (organization, system name and framework list) so the UI can\nrender a listing without loading every report body. ``system_name`` is\nnull for a report that has none.",
+        "description": "List saved gap reports, newest first.\n\nEach entry includes the storage key, mtime, byte size, and a short\nsummary (organization, system name and framework list) so the UI can\nrender a listing without loading every report body. ``system_name`` is\nnull for a report that has none. ``unreadable_records`` is the number\nof reports that could not be read and are left out.",
         "operationId": "get_reports_api_gap_reports_get",
         "responses": {
           "200": {
@@ -30788,7 +31123,7 @@
         ]
       },
       "post": {
-        "description": "Log a new effective-challenge record.\n\nBody shape is the full :class:`EffectiveChallenge` model. Server\nfills ``id`` / ``created_at`` / ``updated_at`` / ``evidentia_version``\nvia Pydantic ``default_factory`` when the client omits them.",
+        "description": "Log a new effective-challenge record.\n\nBody shape is the full :class:`EffectiveChallenge` model. The server\nsets ``created_at``, ``updated_at``, ``evidentia_version`` and\n``attribution``, whatever the client sends, and an ``id`` if there\nis none.",
         "operationId": "create_challenge_api_governance_challenges_post",
         "requestBody": {
           "content": {
@@ -30811,6 +31146,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -30829,7 +31174,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "409": {
             "content": {
@@ -30839,7 +31184,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "There is already a challenge with this ``id`` (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -30857,6 +31202,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Challenge",
@@ -31216,6 +31571,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Metric",
@@ -31237,7 +31602,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -31344,6 +31717,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Metric Record",
@@ -31522,6 +31905,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Observe Metric",
@@ -31623,7 +32016,7 @@
         ]
       },
       "post": {
-        "description": "Instantiate + persist a workflow run.\n\nUnlike the CLI (which takes a YAML *file path*), this endpoint takes\nthe already-parsed :class:`Workflow` model as the JSON body. The\npost-parse lifecycle steps replicate the CLI's\n``_load_workflow_template`` (cli/governance.py): auto-promote step 0\nfrom PENDING → IN_PROGRESS, then set ``status =\nevaluate_workflow(wf)``.\n\nNOTE: this auto-promote + evaluate block is duplicated inline from\nthe CLI. Lifting it into a shared core helper\n(e.g. ``evidentia_core.governance.workflows.instantiate_workflow``)\nis a future CLI/API-parity refactor.",
+        "description": "Instantiate + persist a workflow run.\n\nUnlike the CLI (which takes a YAML *file path*), this endpoint takes\nthe already-parsed :class:`Workflow` model as the JSON body. It is\nonly a definition: the server sets the status, the history and the\ntimes, whatever the client sends. The first step is in progress and\nevery other one pending.",
         "operationId": "run_workflow_api_governance_workflows_post",
         "requestBody": {
           "content": {
@@ -31646,6 +32039,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -31664,7 +32067,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "409": {
             "content": {
@@ -31674,7 +32077,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "There is already a workflow with this ``id`` (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -31692,6 +32095,16 @@
               }
             },
             "description": "Client-supplied empty/malformed ``id`` (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Run Workflow",
@@ -31768,6 +32181,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Workflow Record",
@@ -31901,7 +32324,7 @@
                 }
               }
             },
-            "description": "Workflow-rule violation on the step transition (``error: invalid_body``)."
+            "description": "Workflow-rule violation on the step transition (``error: invalid_body``). Or ``actor``: The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
           },
           "401": {
             "content": {
@@ -31921,7 +32344,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "404": {
             "content": {
@@ -31952,6 +32375,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Advance Workflow",
@@ -32323,7 +32756,7 @@
                 }
               }
             },
-            "description": "Jira env configuration incomplete (``error: credentials_missing``)."
+            "description": "Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Jira Push",
@@ -32541,7 +32974,7 @@
                 }
               }
             },
-            "description": "Jira env configuration incomplete (``error: credentials_missing``)."
+            "description": "Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Jira Sync",
@@ -32552,7 +32985,7 @@
     },
     "/api/integrations/powerbi/publish/{report_key}": {
       "post": {
-        "description": "Push a stored gap report to Power BI as Push Datasets.\n\nPath:\n  - ``report_key``: the gap-store key for a previously saved\n    :class:`GapAnalysisReport`.\n\nRequired body:\n  - ``workspace_id``: Power BI workspace ID (UUID).\n  - ``tenant_id``: Azure AD tenant ID (UUID).\n  - ``client_id``: Azure AD service-principal application ID.\n\nOptional body:\n  - ``client_secret_env``: env-var name for the client secret\n    (default ``POWERBI_CLIENT_SECRET``).\n  - ``risks``: optional list of pre-computed RiskStatement\n    dicts.\n  - ``clear_before_push``: bool (default true) — full-refresh\n    semantics; clear datasets before pushing new rows.\n\nPer CLAUDE.md secret-handling protocol, the client secret value\nNEVER flows through the request body — only the env-var name.",
+        "description": "Push a stored gap report to Power BI as Push Datasets.\n\nPath:\n  - ``report_key``: the gap-store key for a previously saved\n    :class:`GapAnalysisReport`.\n\nRequired body:\n  - ``workspace_id``: Power BI workspace ID (UUID).\n  - ``tenant_id``: Azure AD tenant ID (UUID).\n  - ``client_id``: Azure AD service-principal application ID.\n\nOptional body:\n  - ``client_secret_env``: env-var name for the client secret\n    (default ``POWERBI_CLIENT_SECRET``).\n  - ``risks``: optional list of pre-computed RiskStatement\n    dicts.\n  - ``clear_before_push``: bool (default true) — full-refresh\n    semantics; clear datasets before pushing new rows.\n\nThe client secret value NEVER flows through the request body,\nonly the env-var name does.",
         "operationId": "powerbi_publish_api_integrations_powerbi_publish__report_key__post",
         "parameters": [
           {
@@ -32856,7 +33289,7 @@
     },
     "/api/integrations/tableau/publish/{report_key}": {
       "post": {
-        "description": "Publish a stored gap report to Tableau as data sources.\n\nPath:\n  - ``report_key``: the gap-store key for a previously saved\n    :class:`GapAnalysisReport`.\n\nRequired body:\n  - ``server_url``: Tableau Server / Cloud base URL.\n\nOptional body:\n  - ``site_id``: Tableau site slug (default empty for default\n    site).\n  - ``project_name``: project on the site to publish into\n    (default ``\"default\"``).\n  - ``pat_name_env`` / ``pat_secret_env``: env-var names for\n    the PAT (defaults ``TABLEAU_PAT_NAME`` /\n    ``TABLEAU_PAT_SECRET``).\n  - ``risks``: optional list of pre-computed RiskStatement\n    dicts to publish alongside the gaps.\n  - ``overwrite``: bool (default true) — overwrite existing\n    datasets vs. fail on conflict.\n\nPer ``~/.claude/CLAUDE.md`` secret-handling protocol, the PAT\nname + secret values NEVER flow through the request body —\nonly the env-var names do.",
+        "description": "Publish a stored gap report to Tableau as data sources.\n\nPath:\n  - ``report_key``: the gap-store key for a previously saved\n    :class:`GapAnalysisReport`.\n\nRequired body:\n  - ``server_url``: Tableau Server / Cloud base URL. A Tableau\n    Server needs an entry of the operator in\n    ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``; the hosts of Tableau\n    Cloud do not.\n\nOptional body:\n  - ``site_id``: Tableau site slug (default empty for default\n    site).\n  - ``project_name``: project on the site to publish into\n    (default ``\"default\"``).\n  - ``pat_name_env`` / ``pat_secret_env``: env-var names for\n    the PAT (defaults ``TABLEAU_PAT_NAME`` /\n    ``TABLEAU_PAT_SECRET``).\n  - ``risks``: optional list of pre-computed RiskStatement\n    dicts to publish alongside the gaps.\n  - ``overwrite``: bool (default true) — overwrite existing\n    datasets vs. fail on conflict.\n\nThe PAT name + secret values NEVER flow through the request\nbody, only the env-var names do.",
         "operationId": "tableau_publish_api_integrations_tableau_publish__report_key__post",
         "parameters": [
           {
@@ -32922,7 +33355,7 @@
                 }
               }
             },
-            "description": "Write permission denied (``error: rbac_denied``)."
+            "description": "Write permission denied (``error: rbac_denied``), or the operator of the server has not allowed the host of ``server_url`` (``error: not_allowed_by_operator``)."
           },
           "404": {
             "content": {
@@ -33015,6 +33448,26 @@
               }
             },
             "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Llm Status",
@@ -33291,6 +33744,16 @@
               }
             },
             "description": "Body-content semantic failure (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Model",
@@ -33367,6 +33830,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Model Endpoint",
@@ -33539,6 +34012,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Model",
@@ -34150,7 +34633,7 @@
         ]
       },
       "post": {
-        "description": "Create a POA&M item.\n\nBody shape is the full ControlGap model. Server fills id /\ncreated_at / evidentia_version via Pydantic default_factory\nwhen the client omits them. Idempotent: re-POSTing a body with\nthe same id overwrites (use PUT for explicit replace semantics).",
+        "description": "Create a POA&M item.\n\nBody shape is the full ControlGap model. Server fills id /\ncreated_at / evidentia_version via Pydantic default_factory\nwhen the client omits them.\n\nAn item that exists is not replaced. Sending the same item again\nis a retry: the answer is 201 with the stored item and nothing is\nwritten. A body that differs from the stored item gets a 409; PUT\nchanges an item. A milestone that is already ``completed`` or\n``verified`` must name its evidence in ``evidence_ref``, and each\nmilestone has an ID of its own.",
         "operationId": "create_poam_item_api_poam_items_post",
         "requestBody": {
           "content": {
@@ -34201,7 +34684,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "An item with this ``id`` exists and differs from the body, or its file cannot be read (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -34218,7 +34701,17 @@
                 }
               }
             },
-            "description": "Body-content semantic failure (``error: invalid_body``)."
+            "description": "Malformed ``id``, a milestone that is finished without an ``evidence_ref``, or two milestones with one ID (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Poam Item",
@@ -34295,6 +34788,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Poam Item",
@@ -34384,7 +34887,7 @@
         ]
       },
       "put": {
-        "description": "Full-replace a POA&M item.\n\nPreserves the original ``id`` + ``created_at`` even if the\nclient supplies different values (path param is authoritative\nfor identity; created_at is immutable once the record exists).\nMilestone timestamps refresh via poam_store.save_poam's\nstate-change-detection path.",
+        "description": "Full-replace a POA&M item.\n\nPreserves the original ``id`` + ``created_at`` even if the\nclient supplies different values (path param is authoritative\nfor identity; created_at is immutable once the record exists).\nThe same holds for the ``created_at`` of a milestone.\n\nThe change follows the rules of the milestone PATCH: no status\ngoes back, neither that of the item nor that of a milestone, and a\nmilestone that is ``completed`` or ``verified`` cannot be left\nout or lose its ``evidence_ref``. A new milestone with one of these\nstates names its evidence there, and no two milestones have the same\nID.",
         "operationId": "replace_poam_item_api_poam_items__poam_id__put",
         "parameters": [
           {
@@ -34418,6 +34921,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The change breaks a rule for POA&M items (``error: invalid_body``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -34467,6 +34980,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Poam Item",
@@ -34477,7 +35000,7 @@
     },
     "/api/poam/items/{poam_id}/milestones": {
       "post": {
-        "description": "Append a new milestone to an existing POA&M.",
+        "description": "Append a new milestone to an existing POA&M.\n\nOne that is already ``completed`` or ``verified`` names its evidence\nin ``evidence_ref``.",
         "operationId": "add_milestone_api_poam_items__poam_id__milestones_post",
         "parameters": [
           {
@@ -34511,6 +35034,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A milestone that is finished from the start without an ``evidence_ref`` (``error: invalid_body``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -34560,6 +35093,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Add Milestone",
@@ -34570,7 +35113,7 @@
     },
     "/api/poam/items/{poam_id}/milestones/{milestone_id}": {
       "patch": {
-        "description": "Update an existing milestone. Backward state transitions blocked.",
+        "description": "Update an existing milestone.\n\nThe status follows the state machine and never goes back. The\n``evidence_ref`` of a milestone that is ``completed`` or ``verified``\ncan be replaced but not cleared.",
         "operationId": "update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch",
         "parameters": [
           {
@@ -34621,7 +35164,7 @@
                 }
               }
             },
-            "description": "Backward/invalid state transition (``error: invalid_body``)."
+            "description": "The change breaks a rule for POA&M items (``error: invalid_body``)."
           },
           "401": {
             "content": {
@@ -34672,6 +35215,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Update Milestone",
@@ -34881,6 +35434,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Set Retention",
@@ -34902,7 +35465,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Evidentia-Unreadable-Records": {
+                "description": "How many stored records could not be read and are left out of the answer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -35009,6 +35580,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Retention Record",
@@ -35193,6 +35774,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Extend Retention",
@@ -35296,6 +35887,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Transition Retention",
@@ -35306,7 +35907,7 @@
     },
     "/api/risk/generate": {
       "post": {
-        "description": "Generate risk statements for selected gaps, streaming progress via SSE.\n\nThe 400 / 404 documented above are raised by the ``context_path``\ncontainment check and the ``_load_report`` lookup BEFORE the stream\nstarts; mid-stream failures ride inside the event stream as\n``phase: error`` messages instead.",
+        "description": "Generate risk statements for selected gaps, streaming progress via SSE.\n\nThe 400 / 403 / 404 / 500 documented above are raised by the checks of\n``model`` and ``context_path``, the ``_load_report`` lookup and the\nreading of the configuration file BEFORE the stream starts; mid-stream\nfailures ride inside the event stream as ``phase: error`` messages\ninstead.",
         "operationId": "generate_api_risk_generate_post",
         "requestBody": {
           "content": {
@@ -35355,7 +35956,7 @@
                 }
               }
             },
-            "description": "Write permission denied (``error: rbac_denied``)."
+            "description": "Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``)."
           },
           "404": {
             "content": {
@@ -35386,6 +35987,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``). Raised before the SSE stream starts."
           }
         },
         "summary": "Generate",
@@ -35798,6 +36409,16 @@
               }
             },
             "description": "Body-content semantic failure (``error: invalid_body``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Create Vendor",
@@ -35874,6 +36495,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Delete Vendor Endpoint",
@@ -36046,6 +36677,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed."
           }
         },
         "summary": "Replace Vendor",

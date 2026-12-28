@@ -59,9 +59,8 @@ Modes
     gate; wired into ``sync-wiki.yml`` so a push always refreshes the
     reference pages before the wiki push.)
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only reads code/data + writes the
-in-tree wiki reference files.
+This script NEVER pushes, tags, or publishes. It only reads code/data +
+writes the in-tree wiki reference files.
 """
 
 from __future__ import annotations
@@ -526,7 +525,7 @@ def render_configuration(
     out.append(
         "An optional project config file discovered by walking the current "
         "directory up to the filesystem root for the first `evidentia.yaml`. "
-        "String values support `${ENV_VAR}` interpolation. Honored keys "
+        "String values support `${ENV_VAR}` interpolation, except in the web server. Honored keys "
         "(schema: `evidentia_core.config.EvidentiaConfig`):\n\n"
     )
     out.append("| Key | Type | Description |\n| --- | --- | --- |\n")

@@ -517,6 +517,7 @@ export const DEMO_GAP_DIFF: GapDiff = {
   head_organization: "Meridian Financial",
   head_inventory_source: "my-controls.yaml",
   frameworks_analyzed: ["nist-800-53-rev5-moderate", "soc2-tsc"],
+  frameworks_missing_from_head: [],
   summary: {
     closed: 2,
     opened: 0,
@@ -718,6 +719,7 @@ export const DEMO_HEALTH: HealthResponse = {
   status: "ok",
   version: EVIDENTIA_VERSION,
   auth_configured: true,
+  loopback_role: null,
 };
 
 export const DEMO_VERSION: VersionResponse = {

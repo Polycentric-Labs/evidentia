@@ -496,7 +496,10 @@ export interface paths {
          *     Request body (optional):
          *
          *     - ``region``: override region
-         *     - ``profile``: optional AWS profile name
+         *     - ``profile``: optional AWS profile name. The operator lists the
+         *       names that a request can choose in
+         *       ``EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES``. Without this field
+         *       the server uses its own credentials.
          *     - ``include_config``: bool (default True)
          *     - ``include_security_hub``: bool (default True)
          *     - ``max_findings``: read at most this many Security Hub findings
@@ -532,8 +535,7 @@ export interface paths {
          *
          *     Auth: BitSight Personal API token. The collector wraps the
          *     token in HTTP Basic auth (token:empty-password) internally.
-         *     Per CLAUDE.md secret-handling protocol, the token MUST come
-         *     from a server-side env var.
+         *     The token MUST come from a server-side env var.
          *
          *     Response: list of SecurityFinding objects covering BitSight
          *     portfolio inventory + per-company low-rating flag.
@@ -600,14 +602,15 @@ export interface paths {
          *     Request body (required):
          *
          *     - ``workspace_url``: Databricks workspace URL
-         *       (e.g., ``https://my-workspace.cloud.databricks.com``).
+         *       (e.g., ``https://my-workspace.cloud.databricks.com``). A host
+         *       outside the domains of Databricks needs an entry of the operator
+         *       in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     Auth is delegated to the Databricks SDK's unified-auth
          *     resolver — credentials come from server-side environment
          *     variables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +
          *     ``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or
-         *     ``.databrickscfg``). Per CLAUDE.md secret-handling protocol,
-         *     the request body NEVER carries a token.
+         *     ``.databrickscfg``). The request body NEVER carries a token.
          *
          *     Response: list of SecurityFinding objects covering 4 evidence
          *     sources (PAT inventory, cluster compliance, service principal
@@ -650,8 +653,8 @@ export interface paths {
          *       the request body.
          *
          *     Auth: a Drata Personal API token with read-only access to
-         *     the vendor inventory. Per CLAUDE.md secret-handling protocol,
-         *     the token MUST come from a server-side env var.
+         *     the vendor inventory. The token MUST come from a server-side
+         *     env var.
          *
          *     Response: list of SecurityFinding objects covering the
          *     Drata-managed vendor inventory + per-vendor high-risk flag
@@ -730,6 +733,12 @@ export interface paths {
          *
          *     - ``repo``: repository in 'owner/repo' format
          *
+         *     Optional:
+         *
+         *     - ``base_url``: API address of a GitHub Enterprise instance that the
+         *       operator lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`` (default
+         *       ``https://api.github.com``).
+         *
          *     Credentials are sourced from the server's ``$GITHUB_TOKEN`` env var.
          */
         post: operations["github_collect_api_collectors_github_collect_post"];
@@ -756,7 +765,8 @@ export interface paths {
          *
          *     - ``customer``: Directory API customer id (default ``my_customer``).
          *     - ``base_url``: override the Admin SDK base URL (default
-         *       ``https://admin.googleapis.com``).
+         *       ``https://admin.googleapis.com``) with a host that the operator
+         *       lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *     - ``inactive_threshold_days``: int from 1 to 100000, default 90.
          *     - ``max_users``: int from 1 to 100000, default 10000.
          *     - ``login_window_days``: int from 0 to 180, default 30; 0 skips the
@@ -769,9 +779,8 @@ export interface paths {
          *
          *     Auth: a pre-minted OAuth 2.0 access token carrying
          *     admin.directory.user.readonly, and admin.reports.audit.readonly
-         *     when login_window_days is greater than 0. Per CLAUDE.md
-         *     secret-handling protocol, the token MUST come from a server-side
-         *     env var.
+         *     when login_window_days is greater than 0. The token MUST come
+         *     from a server-side env var.
          *
          *     Response: list of SecurityFinding objects covering six evidence
          *     sources: user inventory, inactive accounts, admin accounts, super
@@ -914,8 +923,8 @@ export interface paths {
          *       if it resolves to a private / loopback / link-local / metadata /
          *       multicast / reserved address BEFORE any socket opens. Callers
          *       ingesting from a trusted internal endpoint must explicitly send
-         *       ``{"block_private_ips": false}`` — the deliberate opt-out
-         *       mirroring the CLI's ``--allow-private-ips`` flag.
+         *       ``{"block_private_ips": false}``, and the operator must have listed
+         *       that host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     NO credentials: OCSF ingest is file/URL only — the request body
          *     NEVER carries a secret. Third-party OCSF input is trust-boundary
@@ -949,7 +958,9 @@ export interface paths {
          *
          *     Request body (required):
          *
-         *     - ``org_url``: ``https://your-org.okta.com``
+         *     - ``org_url``: ``https://your-org.okta.com``, without a path. A custom
+         *       domain needs an entry of the operator in
+         *       ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
          *
          *     Optional:
          *
@@ -1057,9 +1068,8 @@ export interface paths {
          *
          *     Auth: SSC API token passed as
          *     ``Authorization: Token <value>`` (NOT Bearer or Basic).
-         *     The collector handles header construction internally. Per
-         *     CLAUDE.md secret-handling protocol, the token MUST come
-         *     from a server-side env var.
+         *     The collector handles header construction internally. The
+         *     token MUST come from a server-side env var.
          *
          *     Response: list of SecurityFinding objects covering SSC
          *     portfolio inventory + per-company low-score flag.
@@ -1102,7 +1112,9 @@ export interface paths {
          *       request body.
          *     - ``private_key_path``: path to a PEM-encoded RSA private key
          *       for key-pair authentication. When set, password_env is
-         *       ignored.
+         *       ignored. The file must be in the folder that the operator names
+         *       with ``EVIDENTIA_COLLECTOR_KEY_DIR``, and a relative path starts
+         *       there. Without that setting the field is refused.
          *     - ``warehouse``: optional warehouse name.
          *     - ``role``: optional role name.
          *     - ``login_history_window_days``: how many days back to scan in
@@ -1117,9 +1129,8 @@ export interface paths {
          *     - Key-pair (preferred for production; Snowflake is deprecating
          *       password auth)
          *
-         *     Per CLAUDE.md secret-handling protocol, the request body NEVER
-         *     carries a plaintext password. Operators set the password env
-         *     var server-side and reference it by name.
+         *     The request body NEVER carries a plaintext password. Operators
+         *     set the password env var server-side and reference it by name.
          *
          *     Response: list of SecurityFinding objects covering 6 evidence
          *     sources (login history, user inventory, grant inventory,
@@ -1153,6 +1164,9 @@ export interface paths {
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_MSSQL_PASSWORD``.
          *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *
          *     Read-only by design — sysadmin / db_owner / db_datawriter
          *     membership detection fires EVIDENTIA-WRITE-PRIV-DETECTED
          *     finding mapped to NIST AC-6.
@@ -1183,9 +1197,17 @@ export interface paths {
          *       embedded password.
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_MYSQL_PASSWORD``.
+         *     - ``active_write_test``: optional, default ``false``. ``true`` also
+         *       creates a temporary table on the server to test for write rights,
+         *       and drops it again.
          *
-         *     Read-only by design — write privilege fires
-         *     EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *
+         *     The run reads the grants of the login and changes nothing unless
+         *     ``active_write_test`` asks for it. If the login holds rights to
+         *     write, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names
+         *     them and says how they were found.
          */
         post: operations["mysql_collect_api_collectors_sql_mysql_collect_post"];
         delete?: never;
@@ -1213,6 +1235,9 @@ export interface paths {
          *       WITHOUT embedded password.
          *     - ``password_env``: env-var name to read the password from.
          *       Default: ``EVIDENTIA_ORACLE_PASSWORD``.
+         *
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
          *
          *     Read-only by design — DBA / SYSDBA / ANY-table grant detection
          *     fires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
@@ -1242,13 +1267,21 @@ export interface paths {
          *     - ``connection_uri``: Database URI WITHOUT embedded password
          *       (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).
          *     - ``password_env``: env-var name to read the password from.
-         *       Default: ``EVIDENTIA_POSTGRES_PASSWORD``. Per CLAUDE.md
-         *       secret-handling protocol, the password value MUST NOT come
-         *       through the request body.
+         *       Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value
+         *       MUST NOT come through the request body.
+         *     - ``active_write_test``: optional, default ``false``. ``true`` also
+         *       creates a temporary table on the server to test for write rights,
+         *       and rolls it back.
          *
-         *     Response: list of SecurityFinding objects. Read-only by design —
-         *     detected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED
-         *     finding mapped to NIST AC-6.
+         *     The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+         *     there is no default.
+         *     A certificate or key that the URI names must be in the
+         *     folder of ``EVIDENTIA_COLLECTOR_KEY_DIR``.
+         *
+         *     Response: list of SecurityFinding objects. The run reads the catalog
+         *     and changes nothing unless ``active_write_test`` asks for it. If the
+         *     login holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding
+         *     (NIST AC-6) names them and says how they were found.
          */
         post: operations["postgres_collect_api_collectors_sql_postgres_collect_post"];
         delete?: never;
@@ -1281,11 +1314,11 @@ export interface paths {
          *     ``file:?mode=ro`` URI. If the underlying filesystem still
          *     permits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).
          *
-         *     Path containment: when the ``EVIDENTIA_SQLITE_SAFE_ROOT`` env
-         *     var is set, the collector refuses any ``database_path`` that
-         *     resolves outside it (path-traversal mitigation; CWE-22). For
-         *     multi-tenant deployments this MUST be set; for single-tenant
-         *     trusted-perimeter deployments it can be left unset.
+         *     Path containment: the collector refuses any ``database_path``
+         *     that resolves outside the folder of the
+         *     ``EVIDENTIA_SQLITE_SAFE_ROOT`` env var (path-traversal mitigation;
+         *     CWE-22). Without that variable the folder is the one the server
+         *     was started in, so set it to the folder that holds your databases.
          */
         post: operations["sqlite_collect_api_collectors_sql_sqlite_collect_post"];
         delete?: never;
@@ -1343,8 +1376,8 @@ export interface paths {
          *
          *     Auth: a Vanta Personal Access Token (developer / scripting
          *     use) OR an OAuth 2.0 client-credentials access token, scoped
-         *     to ``vendors:read``. Per CLAUDE.md secret-handling protocol,
-         *     the token MUST come from a server-side env var.
+         *     to ``vendors:read``. The token MUST come from a server-side
+         *     env var.
          *
          *     Response: list of SecurityFinding objects covering the
          *     Vanta-managed vendor inventory + per-vendor high-risk flag
@@ -1565,10 +1598,18 @@ export interface paths {
          *     yields an empty result (CLI parity — the verb tolerates a
          *     not-yet-created file).
          *
+         *     Only reads: a damaged file stays as it is, and the daemon sets
+         *     it aside when it next needs it.
+         *
          *     Returns:
-         *         200 with ``{"entries": [...], "count": N}``. Each entry is
-         *         ``{cadence_slug, state, last_dispatched_at,
+         *         200 with ``{"entries": [...], "count": N,
+         *         "unreadable_records": N, "file_unreadable": bool}``. Each entry
+         *         is ``{cadence_slug, state, channel, last_dispatched_at,
          *         suppression_remaining_minutes}``, newest-dispatched first.
+         *         ``channel`` is null in an entry of an earlier version, which
+         *         stands for every channel. ``unreadable_records`` counts the
+         *         entries that were left out. ``file_unreadable`` is true when the
+         *         whole file is damaged or cannot be opened.
          *         400 when ``EVIDENTIA_CONMON_ALERT_DEDUP_FILE`` is unset.
          *
          *     Auth posture: needs the ``read`` action.
@@ -1640,6 +1681,8 @@ export interface paths {
          *         operator has not configured a state file) OR the slug is not a
          *         registered cadence.
          *         422 (FastAPI body validation) on a missing/malformed ``when``.
+         *         503 when the state file cannot be read. The answer names it
+         *         without its folder, the server log with it.
          *
          *     RBAC: ``require_role("write")``.
          */
@@ -1706,7 +1749,9 @@ export interface paths {
          *     a filesystem path, for the same reason no other router here accepts
          *     a client-supplied path) for artifacts whose ``metadata.cadence_slug``
          *     matches ``slug`` inside the resolved window, then asserts the dated
-         *     series (:func:`evidentia_core.conmon.series.assert_series`). A
+         *     series (:func:`evidentia_core.conmon.series.assert_series`). The
+         *     default window depends on the cadence; ``series.window_basis`` and
+         *     ``description`` say which window was used and why. A
          *     gap-free series is evidence of cadence and nothing more, and
          *     ``continuous`` is an all-clear only when ``unreadable_files`` is
          *     empty as well.
@@ -1812,6 +1857,10 @@ export interface paths {
          *     A well-formed but unknown lineage id returns an empty envelope
          *     (``total=0``). A malformed lineage id → 404 (shape-violation
          *     normalized per the poam/TPRM precedent).
+         *
+         *     ``unreadable_records`` is the number of versions that could not be
+         *     read and are left out. If it is not 0, the last version in the answer
+         *     may not be the current one.
          */
         get: operations["get_evidence_history_api_evidence__lineage_id__history_get"];
         put?: never;
@@ -2059,7 +2108,8 @@ export interface paths {
          *     Each entry includes the storage key, mtime, byte size, and a short
          *     summary (organization, system name and framework list) so the UI can
          *     render a listing without loading every report body. ``system_name`` is
-         *     null for a report that has none.
+         *     null for a report that has none. ``unreadable_records`` is the number
+         *     of reports that could not be read and are left out.
          */
         get: operations["get_reports_api_gap_reports_get"];
         put?: never;
@@ -2111,9 +2161,10 @@ export interface paths {
          * Create Challenge
          * @description Log a new effective-challenge record.
          *
-         *     Body shape is the full :class:`EffectiveChallenge` model. Server
-         *     fills ``id`` / ``created_at`` / ``updated_at`` / ``evidentia_version``
-         *     via Pydantic ``default_factory`` when the client omits them.
+         *     Body shape is the full :class:`EffectiveChallenge` model. The server
+         *     sets ``created_at``, ``updated_at``, ``evidentia_version`` and
+         *     ``attribution``, whatever the client sends, and an ``id`` if there
+         *     is none.
          */
         post: operations["create_challenge_api_governance_challenges_post"];
         delete?: never;
@@ -2298,16 +2349,10 @@ export interface paths {
          * @description Instantiate + persist a workflow run.
          *
          *     Unlike the CLI (which takes a YAML *file path*), this endpoint takes
-         *     the already-parsed :class:`Workflow` model as the JSON body. The
-         *     post-parse lifecycle steps replicate the CLI's
-         *     ``_load_workflow_template`` (cli/governance.py): auto-promote step 0
-         *     from PENDING → IN_PROGRESS, then set ``status =
-         *     evaluate_workflow(wf)``.
-         *
-         *     NOTE: this auto-promote + evaluate block is duplicated inline from
-         *     the CLI. Lifting it into a shared core helper
-         *     (e.g. ``evidentia_core.governance.workflows.instantiate_workflow``)
-         *     is a future CLI/API-parity refactor.
+         *     the already-parsed :class:`Workflow` model as the JSON body. It is
+         *     only a definition: the server sets the status, the history and the
+         *     times, whatever the client sends. The first step is in progress and
+         *     every other one pending.
          */
         post: operations["run_workflow_api_governance_workflows_post"];
         delete?: never;
@@ -2591,8 +2636,8 @@ export interface paths {
          *       - ``clear_before_push``: bool (default true) — full-refresh
          *         semantics; clear datasets before pushing new rows.
          *
-         *     Per CLAUDE.md secret-handling protocol, the client secret value
-         *     NEVER flows through the request body — only the env-var name.
+         *     The client secret value NEVER flows through the request body,
+         *     only the env-var name does.
          */
         post: operations["powerbi_publish_api_integrations_powerbi_publish__report_key__post"];
         delete?: never;
@@ -2694,7 +2739,10 @@ export interface paths {
          *         :class:`GapAnalysisReport`.
          *
          *     Required body:
-         *       - ``server_url``: Tableau Server / Cloud base URL.
+         *       - ``server_url``: Tableau Server / Cloud base URL. A Tableau
+         *         Server needs an entry of the operator in
+         *         ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``; the hosts of Tableau
+         *         Cloud do not.
          *
          *     Optional body:
          *       - ``site_id``: Tableau site slug (default empty for default
@@ -2709,9 +2757,8 @@ export interface paths {
          *       - ``overwrite``: bool (default true) — overwrite existing
          *         datasets vs. fail on conflict.
          *
-         *     Per ``~/.claude/CLAUDE.md`` secret-handling protocol, the PAT
-         *     name + secret values NEVER flow through the request body —
-         *     only the env-var names do.
+         *     The PAT name + secret values NEVER flow through the request
+         *     body, only the env-var names do.
          */
         post: operations["tableau_publish_api_integrations_tableau_publish__report_key__post"];
         delete?: never;
@@ -3026,8 +3073,14 @@ export interface paths {
          *
          *     Body shape is the full ControlGap model. Server fills id /
          *     created_at / evidentia_version via Pydantic default_factory
-         *     when the client omits them. Idempotent: re-POSTing a body with
-         *     the same id overwrites (use PUT for explicit replace semantics).
+         *     when the client omits them.
+         *
+         *     An item that exists is not replaced. Sending the same item again
+         *     is a retry: the answer is 201 with the stored item and nothing is
+         *     written. A body that differs from the stored item gets a 409; PUT
+         *     changes an item. A milestone that is already ``completed`` or
+         *     ``verified`` must name its evidence in ``evidence_ref``, and each
+         *     milestone has an ID of its own.
          */
         post: operations["create_poam_item_api_poam_items_post"];
         delete?: never;
@@ -3055,8 +3108,14 @@ export interface paths {
          *     Preserves the original ``id`` + ``created_at`` even if the
          *     client supplies different values (path param is authoritative
          *     for identity; created_at is immutable once the record exists).
-         *     Milestone timestamps refresh via poam_store.save_poam's
-         *     state-change-detection path.
+         *     The same holds for the ``created_at`` of a milestone.
+         *
+         *     The change follows the rules of the milestone PATCH: no status
+         *     goes back, neither that of the item nor that of a milestone, and a
+         *     milestone that is ``completed`` or ``verified`` cannot be left
+         *     out or lose its ``evidence_ref``. A new milestone with one of these
+         *     states names its evidence there, and no two milestones have the same
+         *     ID.
          */
         put: operations["replace_poam_item_api_poam_items__poam_id__put"];
         post?: never;
@@ -3082,6 +3141,9 @@ export interface paths {
         /**
          * Add Milestone
          * @description Append a new milestone to an existing POA&M.
+         *
+         *     One that is already ``completed`` or ``verified`` names its evidence
+         *     in ``evidence_ref``.
          */
         post: operations["add_milestone_api_poam_items__poam_id__milestones_post"];
         delete?: never;
@@ -3105,7 +3167,11 @@ export interface paths {
         head?: never;
         /**
          * Update Milestone
-         * @description Update an existing milestone. Backward state transitions blocked.
+         * @description Update an existing milestone.
+         *
+         *     The status follows the state machine and never goes back. The
+         *     ``evidence_ref`` of a milestone that is ``completed`` or ``verified``
+         *     can be replaced but not cleared.
          */
         patch: operations["update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch"];
         trace?: never;
@@ -3252,10 +3318,11 @@ export interface paths {
          * Generate
          * @description Generate risk statements for selected gaps, streaming progress via SSE.
          *
-         *     The 400 / 404 documented above are raised by the ``context_path``
-         *     containment check and the ``_load_report`` lookup BEFORE the stream
-         *     starts; mid-stream failures ride inside the event stream as
-         *     ``phase: error`` messages instead.
+         *     The 400 / 403 / 404 / 500 documented above are raised by the checks of
+         *     ``model`` and ``context_path``, the ``_load_report`` lookup and the
+         *     reading of the configuration file BEFORE the stream starts; mid-stream
+         *     failures ride inside the event stream as ``phase: error`` messages
+         *     instead.
          */
         post: operations["generate_api_risk_generate_post"];
         delete?: never;
@@ -4007,6 +4074,24 @@ export interface components {
              */
             unit_kind: "xccdf_test_result" | "oval_system";
         };
+        /**
+         * Attribution
+         * @description How Evidentia knows the name in a record.
+         */
+        Attribution: {
+            /** @description What kind of caller wrote the record. */
+            caller: components["schemas"]["CallerType"];
+            /**
+             * Claimed
+             * @description True if the name in the record is only what the caller wrote, and no identity stands behind it.
+             */
+            claimed: boolean;
+            /**
+             * Identity
+             * @description The identity of the caller: who signed in, the principal of the shared token, or the identity that is configured on the command line. None if there is none.
+             */
+            identity?: string | null;
+        };
         /** @enum {string} */
         AuthMode: "application" | "delegated";
         /**
@@ -4089,11 +4174,21 @@ export interface components {
             /** Tolerance Days */
             tolerance_days: number;
             /**
+             * Two Intervals Days
+             * @description Days that two intervals of the cadence can take, tolerance included. In a shorter window a cadence that was kept can hold fewer than two observations.
+             */
+            two_intervals_days?: number | null;
+            /**
              * Unreadable Files
              * @description Stored records that may belong to the cadence and could not be read, as '<lineage_id>/v<N>.json' inside the evidence store. The verdict does not count them.
              */
             unreadable_files?: string[];
             verdict: components["schemas"]["SeriesVerdict"];
+            /**
+             * Window Basis
+             * @description What decided where the window starts: 'dates' (a given date), 'lookback_days' (a given number of days), 'cadence' (its interval) or 'twelve_months' (the default). Null when not recorded.
+             */
+            window_basis?: ("dates" | "lookback_days" | "cadence" | "twelve_months") | null;
             /**
              * Window End
              * Format: date-time
@@ -4105,6 +4200,12 @@ export interface components {
              */
             window_start: string;
         };
+        /**
+         * CallerType
+         * @description What Evidentia knows about whoever sent the request or ran the command.
+         * @enum {string}
+         */
+        CallerType: "authenticated" | "shared_token" | "local" | "command_line";
         /** @enum {string} */
         CapabilityState: "complete" | "partial" | "unavailable" | "not_requested";
         /**
@@ -4870,7 +4971,7 @@ export interface components {
             today?: string | null;
             /**
              * Use Evidence Store
-             * @description Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the last 365 days.
+             * @description Read the server's configured evidence store: a cadence absent from entries takes the date of its latest artifact (metadata.cadence_slug) and every row gains a series verdict over the default window of its cadence.
              * @default false
              */
             use_evidence_store: boolean;
@@ -5217,6 +5318,12 @@ export interface components {
              * @description Total vendor count this report was computed against.
              */
             total_vendors: number;
+            /**
+             * Unreadable Records
+             * @description How many stored vendor records could not be read, so that the percentages leave them out.
+             * @default 0
+             */
+            unreadable_records: number;
         };
         /**
          * ControlCatalog
@@ -5896,6 +6003,8 @@ export interface components {
          *     mirroring the vendor + model-risk store patterns).
          */
         EffectiveChallenge: {
+            /** @description How Evidentia knows the challenger. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             /**
              * Challenge Date
              * Format: date
@@ -7777,7 +7886,7 @@ export interface components {
         };
         /**
          * LLMConfig
-         * @description LLM defaults honored by ``evidentia risk generate``.
+         * @description LLM defaults of every command and REST route that calls a model.
          */
         LLMConfig: {
             /**
@@ -7838,6 +7947,12 @@ export interface components {
              * @description Number of tracked acquisitions.
              */
             count: number;
+            /**
+             * Unreadable Records
+             * @description How many stored records could not be read and are left out of the answer.
+             * @default 0
+             */
+            unreadable_records: number;
         };
         /**
          * LlmProviderState
@@ -7848,7 +7963,7 @@ export interface components {
             configured: boolean;
             /**
              * Source
-             * @description Where the key is sourced: 'env:OPENAI_API_KEY', '.env file', or None.
+             * @description Where the setting comes from: 'env:OPENAI_API_KEY', 'model:ollama/llama3' or None.
              */
             source?: string | null;
         };
@@ -7856,8 +7971,7 @@ export interface components {
          * LlmStatusResponse
          * @description Response from `GET /api/llm-status`.
          *
-         *     Never includes key values — only booleans and source identifiers.
-         *     Honors the CLAUDE.md secrets-through-context rule strictly.
+         *     Never includes key values, only booleans and source identifiers.
          */
         LlmStatusResponse: {
             /**
@@ -9359,11 +9473,10 @@ export interface components {
          * QuestionnaireFormat
          * @description Supported questionnaire framework formats.
          *
-         *     The free-text values map to packaged data files under
-         *     `evidentia_core.tprm.data.questionnaires.<value>.json`. Three
-         *     of the five values are SHIPPED (``evidentia-generic``,
-         *     ``caiq-lite``); two are stubs (``sig``, ``sig-lite``) that
-         *     document the future BYO-template path but error today.
+         *     Three of the five have packaged questions, in the folder
+         *     ``evidentia_core/tprm/data/questionnaires``: ``evidentia-generic``,
+         *     ``caiq-lite`` and ``caiq-full``. For ``sig`` and ``sig-lite`` the
+         *     operator supplies the licensed template.
          * @enum {string}
          */
         QuestionnaireFormat: "evidentia-generic" | "caiq-lite" | "caiq-full" | "sig" | "sig-lite";
@@ -9947,7 +10060,7 @@ export interface components {
             gap_ids?: string[] | null;
             /**
              * Model
-             * @description LLM model override; falls back to EVIDENTIA_LLM_MODEL / config.
+             * @description LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL / config.
              */
             model?: string | null;
             /**
@@ -10644,13 +10757,12 @@ export interface components {
         SeriesRequest: {
             /**
              * Lookback Days
-             * @description Look-back window in days, used to fill any bound 'since' / 'until' don't supply. Default 365.
-             * @default 365
+             * @description Start the window this many days before today, also when 'until' is given. Not used with 'since'. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more.
              */
-            lookback_days: number;
+            lookback_days?: number | null;
             /**
              * Since
-             * @description Window start. When both 'since' and 'until' are omitted, the window is the last 'lookback_days' days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound).
+             * @description Window start. Without it the window starts 'lookback_days' before today. Without that field too, the default length counts back from 'until', or from today if 'until' is omitted or later than today.
              */
             since?: string | null;
             /**
@@ -10665,7 +10777,7 @@ export interface components {
             tolerance_days?: number | null;
             /**
              * Until
-             * @description Window end. See 'since' for the fill rule.
+             * @description Window end. Omit for today.
              */
             until?: string | null;
         };
@@ -11401,10 +11513,9 @@ export interface components {
          *
          *     Per SR 11-7 §III.D, validation must be independent of model
          *     development. Findings document where the model fell short of
-         *     expectations + what remediation is planned. Maps to OSCAL
-         *     AssessmentResults `finding` shape for the
-         *     `evidentia oscal export --model-risk` path (planned for
-         *     v0.7.10 P0.6.5+).
+         *     expectations + what remediation is planned.
+         *     `evidentia model-risk validation-report generate` prints them as
+         *     Markdown. No command writes them as OSCAL.
          */
         ValidationFinding: {
             /**
@@ -11774,13 +11885,13 @@ export interface components {
          * Workflow
          * @description A governance workflow definition + execution state.
          *
-         *     Stepwise execution: callers transition steps in order via
-         *     :func:`advance_workflow_step`. The first step is auto-promoted
-         *     from PENDING → IN_PROGRESS when the workflow is created (if
-         *     operators want a strictly draft-then-start flow, they can
-         *     explicitly mark the workflow DRAFT until the first transition).
+         *     :func:`start_workflow` turns a definition into a running workflow.
+         *     From then on callers transition the steps in order via
+         *     :func:`advance_workflow_step`.
          */
         Workflow: {
+            /** @description How Evidentia knows the initiator. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             /**
              * Created At
              * Format: date-time
@@ -11838,9 +11949,9 @@ export interface components {
         WorkflowAdvancePayload: {
             /**
              * Actor
-             * @description Actor identity (typically email).
+             * @description Actor identity (typically email). Somebody who signed in under a name of their own can leave it out, and can name nobody else. Every other caller has to give it, and it is recorded as a claim.
              */
-            actor: string;
+            actor?: string | null;
             /** @description approved / rejected / skipped / in_progress. */
             new_status: components["schemas"]["WorkflowStepStatus"];
             /**
@@ -11918,6 +12029,8 @@ export interface components {
              * @description Identity who performed the transition (typically email).
              */
             actor: string;
+            /** @description How Evidentia knows the actor. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             from_status: components["schemas"]["WorkflowStepStatus"];
             /**
              * Note
@@ -12720,6 +12833,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_get_acquisition_api_ai_gov_acquisitions__acquisition_id__get: {
@@ -12865,6 +12987,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13019,6 +13150,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_list_systems_api_ai_gov_systems_get: {
@@ -13036,6 +13176,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -13251,6 +13393,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_delete_system_api_ai_gov_systems__system_id__delete: {
@@ -13319,6 +13470,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13403,6 +13563,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_retire_system_api_ai_gov_systems__system_id__retire_post: {
@@ -13470,6 +13639,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13554,6 +13732,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     ai_gov_set_omb_impact_api_ai_gov_systems__system_id__set_omb_impact_post: {
@@ -13625,6 +13812,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -13705,6 +13901,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -14024,6 +14229,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     where_framework_api_catalog_where_get: {
@@ -14101,6 +14315,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -14344,7 +14567,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not listed this ``profile`` (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14431,7 +14654,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14573,7 +14796,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``workspace_url`` body field (``error: missing_field``). */
+            /** @description Missing ``workspace_url`` (``error: missing_field``), or one that is not a plain URL (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14591,7 +14814,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14678,7 +14901,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14985,7 +15208,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing or malformed ``repo`` body field (``error: missing_field``). */
+            /** @description Missing or malformed ``repo`` body field (``error: missing_field``), or a ``base_url`` that is not a plain URL (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15003,7 +15226,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15081,7 +15304,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Invalid ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``). */
+            /** @description Invalid ``base_url`` / ``customer`` / ``inactive_threshold_days`` / ``max_users`` / ``login_window_days`` / ``max_login_events`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15099,7 +15322,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15197,7 +15420,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``). */
+            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15424,7 +15647,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``). */
+            /** @description Optional ``scan`` extra not installed (``error: feature_unavailable``), or: The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15477,7 +15700,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15537,7 +15760,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``org_url`` or invalid ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
+            /** @description Missing ``org_url`` or invalid ``org_url`` / ``inactive_threshold_days`` / ``max_users`` / ``max_mfa_users`` body field (``error: missing_field`` / ``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15555,7 +15778,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16107,7 +16330,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16194,7 +16417,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16263,7 +16486,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16281,7 +16504,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16350,7 +16573,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16368,7 +16591,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16437,7 +16660,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16455,7 +16678,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16524,7 +16747,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``connection_uri`` body field (``error: missing_field``). */
+            /** @description Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16542,7 +16765,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16611,7 +16834,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityFinding"][] | components["schemas"]["CollectResponse"];
                 };
             };
-            /** @description Missing ``database_path`` body field (``error: missing_field``). */
+            /** @description Missing ``database_path`` body field (``error: missing_field``) or invalid ``active_write_test`` body field (``error: invalid_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16756,7 +16979,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Read permission denied (``error: rbac_denied``). */
+            /** @description Read permission denied (``error: rbac_denied``), or the operator of the server has not allowed this host (``error: not_allowed_by_operator``). ``detail`` then carries ``field``, ``setting`` and ``example``. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16839,7 +17062,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Config file is not a YAML mapping (``error: internal_error``). */
+            /** @description The configuration file cannot be read (``error: internal_error``). */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -17456,6 +17679,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The state file cannot be used (``error: feature_unavailable``). Nothing was recorded. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     compute_next_due_api_conmon_next_post: {
@@ -17812,6 +18044,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The configuration file cannot be read (``error: internal_error``). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     save_evidence_artifact_api_evidence_post: {
@@ -17881,6 +18122,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for (``error: feature_unavailable``). Nothing was saved. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18028,7 +18278,7 @@ export interface operations {
             query?: {
                 /** @description Bypass the on-disk cache and re-generate. */
                 refresh?: boolean;
-                /** @description LLM model override; falls back to EVIDENTIA_LLM_MODEL/config. */
+                /** @description LLM model override, a plain name without an address, such as ``gpt-4o`` or ``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config. */
                 model?: string | null;
             };
             header?: never;
@@ -18058,7 +18308,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18094,8 +18344,17 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description evidentia-ai import failure (``error: feature_unavailable``). */
+            /** @description evidentia-ai import failure (``error: feature_unavailable``). The configuration file cannot be read (``error: internal_error``). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18233,6 +18492,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_control_api_frameworks__framework_id__controls__control_id__get: {
@@ -18299,6 +18567,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18446,6 +18723,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18829,6 +19115,15 @@ export interface operations {
                     "application/json": components["schemas"]["EffectiveChallenge"];
                 };
             };
+            /** @description The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -18838,7 +19133,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18847,7 +19142,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description There is already a challenge with this ``id`` (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18863,6 +19158,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -19128,6 +19432,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     metrics_report_api_governance_metrics_report_get: {
@@ -19142,6 +19455,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -19309,6 +19624,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     observe_metric_api_governance_metrics__metric_id__observations_post: {
@@ -19380,6 +19704,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -19469,6 +19802,15 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
+            /** @description The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -19478,7 +19820,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19487,7 +19829,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description There is already a workflow with this ``id`` (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19503,6 +19845,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -19637,6 +19988,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     advance_workflow_api_governance_workflows__workflow_id__advance_post: {
@@ -19663,7 +20023,7 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
-            /** @description Workflow-rule violation on the step transition (``error: invalid_body``). */
+            /** @description Workflow-rule violation on the step transition (``error: invalid_body``). Or ``actor``: The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19681,7 +20041,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19715,6 +20075,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -20008,7 +20377,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Jira env configuration incomplete (``error: credentials_missing``). */
+            /** @description Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20195,7 +20564,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Jira env configuration incomplete (``error: credentials_missing``). */
+            /** @description Jira env configuration incomplete (``error: credentials_missing``), or: Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20496,7 +20865,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or the operator of the server has not allowed the host of ``server_url`` (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20581,6 +20950,24 @@ export interface operations {
             };
             /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The configuration file cannot be read (``error: internal_error``). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20764,6 +21151,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_model_api_model_risk_models__model_id__get: {
@@ -20902,6 +21298,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     delete_model_endpoint_api_model_risk_models__model_id__delete: {
@@ -20965,6 +21370,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21424,7 +21838,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description An item with this ``id`` exists and differs from the body, or its file cannot be read (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21433,13 +21847,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Body-content semantic failure (``error: invalid_body``). */
+            /** @description Malformed ``id``, a milestone that is finished without an ``evidence_ref``, or two milestones with one ID (``error: invalid_body``). */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21535,6 +21958,15 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
+            /** @description The change breaks a rule for POA&M items (``error: invalid_body``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -21578,6 +22010,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21645,6 +22086,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     add_milestone_api_poam_items__poam_id__milestones_post: {
@@ -21669,6 +22119,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlGap"];
+                };
+            };
+            /** @description A milestone that is finished from the start without an ``evidence_ref`` (``error: invalid_body``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
@@ -21716,6 +22175,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     update_milestone_api_poam_items__poam_id__milestones__milestone_id__patch: {
@@ -21743,7 +22211,7 @@ export interface operations {
                     "application/json": components["schemas"]["ControlGap"];
                 };
             };
-            /** @description Backward/invalid state transition (``error: invalid_body``). */
+            /** @description The change breaks a rule for POA&M items (``error: invalid_body``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21795,6 +22263,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -21933,6 +22410,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     retention_report_api_retention_report_get: {
@@ -21947,6 +22433,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description How many stored records could not be read and are left out of the answer. */
+                    "X-Evidentia-Unreadable-Records"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -22112,6 +22600,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     extend_retention_api_retention__retention_id__extend_post: {
@@ -22190,6 +22687,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -22272,6 +22778,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     generate_api_risk_generate_post: {
@@ -22314,7 +22829,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description Write permission denied (``error: rbac_denied``). */
+            /** @description Write permission denied (``error: rbac_denied``), or ``model`` could hold an address and is not the model that the operator of the server set (``error: not_allowed_by_operator``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -22348,6 +22863,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The configuration file cannot be read (``error: internal_error``). Raised before the SSE stream starts. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -22625,6 +23149,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"] | components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_vendor_api_tprm_vendors__vendor_id__get: {
@@ -22763,6 +23296,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     delete_vendor_endpoint_api_tprm_vendors__vendor_id__delete: {
@@ -22826,6 +23368,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Another program holds the lock of the store, or the lock cannot be taken (``error: store_locked``). Nothing in the store was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

@@ -6,9 +6,11 @@ Reuses the project-wide ``api_client`` fixture from conftest.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -123,6 +125,24 @@ class TestNextDue:
         )
         assert resp.status_code == 200
         assert resp.json()["next_due"] == "2026-02-28"
+
+
+class TestDatesWithoutANextCycle:
+    """`next` and `health` refuse the dates that `check` refuses, and do not answer 500."""
+
+    @pytest.mark.parametrize("value", ["1969-12-31", "9001-01-01", "9999-12-31"])
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [
+            ("next", lambda value: {"slug": "nist-800-53-rev5-ca7", "last_completed": value}),
+            ("health", lambda value: {"state": {"nist-800-53-rev5-ca7": value}}),
+        ],
+        ids=["next", "health"],
+    )
+    def test_a_date_out_of_range_returns_422(self, api_client: TestClient, route: str, body: Any, value: str) -> None:
+        resp = api_client.post(f"/api/conmon/{route}", json=body(value))
+        assert resp.status_code == 422, resp.text
+        assert "date must fall between 1970-01-01 and 9000-12-31" in resp.json()["detail"][0]["msg"]
 
 
 class TestCheck:
@@ -516,6 +536,39 @@ class TestSeriesEndpoint:
         outdated = [o["lineage_id"] for o in after["series"]["observations"] if o["newer_version_unreadable"]]
         assert outdated == [lineage.name]
         assert "could not be read" in after["description"]
+
+    def test_the_window_follows_the_cadence_unless_one_is_given(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, timedelta
+
+        store = tmp_path / "evidence"
+        monkeypatch.setenv("EVIDENTIA_EVIDENCE_STORE_DIR", str(store))
+        now = datetime.now(tz=UTC)
+        for days in (30, 390, 1000, 1360):
+            _save_evidence_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+
+        def ask(**fields: Any) -> dict[str, Any]:
+            resp = api_client.post("/api/conmon/series", json={"slug": "fedramp-conmon-annual", **fields})
+            assert resp.status_code == 200, resp.text
+            body: dict[str, Any] = resp.json()
+            return body
+
+        for body in (ask(), ask(lookback_days=None)):
+            assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("continuous", "cadence")
+            assert "derived from the cadence" in body["description"]
+        body = ask(lookback_days=365)
+        assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("insufficient", "lookback_days")
+        assert "take up to 743" in body["description"]
+
+        # An end date alone asks about the time before it.
+        until = now.date() - timedelta(days=980)
+        series = ask(until=until.isoformat())["series"]
+        assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+        assert series["window_start"][:10] == (until - timedelta(days=743)).isoformat()
 
     def test_lookback_days_out_of_range_returns_422(
         self,
@@ -948,6 +1001,44 @@ class TestMarkCompleted:
         # State file must not be created for a rejected mark.
         assert not state_file.exists()
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"pci-dss-11-6-1-weekly: 2025-02-30",
+            b"pci-dss-11-6-1-weekly:",
+            b"- a list",
+            b"2026: 2026-04-01",
+            b"not: valid: yaml",
+            b"\xff",
+            b"#" * (1024 * 1024 + 1),
+        ],
+        ids=["no-such-date", "no-date", "no-mapping", "no-text-key", "no-yaml", "no-utf-8", "too-large"],
+    )
+    def test_a_damaged_state_file_is_named_without_its_folder(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        content: bytes,
+    ) -> None:
+        state_file = tmp_path / "conmon-state.yaml"
+        state_file.write_bytes(content)
+        monkeypatch.setenv("EVIDENTIA_CONMON_STATE_FILE", str(state_file))
+
+        resp = api_client.post(
+            "/api/conmon/mark-completed",
+            json={"slug": "nist-800-53-rev5-ca7", "when": "2026-05-15"},
+        )
+        assert resp.status_code == 503, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "feature_unavailable" and "field" not in detail
+        assert "conmon-state.yaml" in detail["message"]
+        # With its separators: JSON doubles a backslash, so the message is searched and not the body.
+        assert str(tmp_path) not in detail["message"] and tmp_path.as_posix() not in detail["message"]
+        assert str(state_file) in caplog.text
+        assert state_file.read_bytes() == content
+
     def test_missing_when_returns_422(
         self,
         api_client: TestClient,
@@ -1068,6 +1159,42 @@ class TestDedupList:
         body = resp.json()
         assert body["count"] == 0
         assert body["entries"] == []
+
+    def test_each_entry_names_its_channel(
+        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text(
+            json.dumps(
+                {
+                    "nist-800-53-rev5-ca7|overdue": "2026-05-16T02:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|smtp": "2026-05-16T03:00:00+00:00",
+                    "nist-800-53-rev5-ca7|due_soon": "yesterday",
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
+
+        body = api_client.get("/api/conmon/dedup-list").json()
+
+        assert [entry["channel"] for entry in body["entries"]] == ["smtp", None]
+        assert (body["count"], body["unreadable_records"], body["file_unreadable"]) == (2, 1, False)
+
+    def test_a_damaged_file_is_left_alone(
+        self, api_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text('{"cut off', encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_CONMON_ALERT_DEDUP_FILE", str(dedup_file))
+
+        response = api_client.get("/api/conmon/dedup-list")
+
+        assert response.status_code == 200
+        assert response.json() == {"entries": [], "count": 0, "unreadable_records": 0, "file_unreadable": True}
+        assert [(path.name, path.read_text(encoding="utf-8")) for path in tmp_path.iterdir()] == [
+            ("dedup.json", '{"cut off')
+        ]
 
     def test_returns_400_when_dedup_file_env_unset(
         self,

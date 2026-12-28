@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import stat
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evidentia_core.gap_store import (
@@ -17,6 +20,8 @@ from evidentia_core.gap_store import (
     save_report,
 )
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.record_files import LOCK_FILE_NAME, StoreLockError, locked_store
+from evidentia_core.schema_version import NewerFormatError
 
 
 def _empty_report(
@@ -68,6 +73,34 @@ def test_explicit_override_wins_over_env(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("EVIDENTIA_GAP_STORE_DIR", str(tmp_path / "env"))
     explicit = tmp_path / "explicit"
     assert get_gap_store_dir(explicit) == explicit.resolve()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no mode bits for the group")
+def test_a_save_keeps_the_mode_of_the_file(tmp_path: Path) -> None:
+    path = save_report(_empty_report(), gap_store_dir=tmp_path)
+    path.chmod(0o600)
+    assert save_report(_empty_report(), gap_store_dir=tmp_path) == path
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to open a file that is being replaced")
+def test_a_read_waits_for_a_file_that_is_being_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = _empty_report()
+    path = save_report(report, gap_store_dir=tmp_path)
+    original = Path.read_text
+    refused: list[Path] = []
+
+    def refuse_once(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == path and not refused:
+            refused.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse_once)
+    for read in (lambda: load_latest_report(tmp_path), lambda: load_report_by_key(path.stem, tmp_path)):
+        refused.clear()
+        assert read() == report
+        assert refused == [path]
 
 
 # -----------------------------------------------------------------------------
@@ -152,6 +185,19 @@ def test_save_report_roundtrip_preserves_data(tmp_path: Path) -> None:
     assert loaded.organization == "Round Trip Org"
 
 
+def test_a_save_waits_for_another_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = save_report(_empty_report(), gap_store_dir=tmp_path)
+    before = path.read_bytes()
+    monkeypatch.setattr("evidentia_core.record_files.LOCK_TIMEOUT_SECONDS", 0.1)
+
+    with locked_store(tmp_path), ThreadPoolExecutor(1) as other:
+        save = other.submit(save_report, _empty_report(), gap_store_dir=tmp_path)
+        assert isinstance(save.exception(), StoreLockError)
+
+    assert path.read_bytes() == before
+    assert list_reports(gap_store_dir=tmp_path) == [path]
+
+
 def test_load_latest_returns_none_when_empty(tmp_path: Path) -> None:
     assert load_latest_report(gap_store_dir=tmp_path) is None
 
@@ -199,6 +245,67 @@ def test_a_report_without_a_file_is_saved_again_under_its_key(tmp_path: Path) ->
         assert save_report(report, tmp_path) == path
 
 
+OLD_FRAMEWORK, NEW_FRAMEWORK = "occ-sr-26-02", "occ-sr-26-2"
+
+
+@pytest.mark.parametrize("others", [[], ["soc2-tsc"]])
+@pytest.mark.parametrize("source", ["inv.yaml", None])
+def test_a_report_replaces_the_one_under_a_former_framework_id(
+    tmp_path: Path, others: list[str], source: str | None
+) -> None:
+    """An earlier release stored the same analysis under the former ID, and so in another file."""
+    former = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK], source=source), tmp_path)
+    other_inventory = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK], source="b.yaml"), tmp_path)
+    other_scope = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK, "cis"], source=source), tmp_path)
+
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK, *others], source=source), tmp_path)
+
+    assert current != former
+    assert set(list_reports(tmp_path)) == {current, other_inventory, other_scope}
+
+
+def test_an_old_report_that_is_saved_again_replaces_only_itself(tmp_path: Path) -> None:
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+    assert save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path) == former
+    assert set(list_reports(tmp_path)) == {current, former}
+
+
+def test_the_report_under_a_former_id_stays_until_the_new_one_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+
+    def disk_is_full(*_: object) -> None:
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("evidentia_core.gap_store.atomic_write_text", disk_is_full)
+        with pytest.raises(OSError, match="No space left"):
+            save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    assert list_reports(tmp_path) == [former]
+
+    # A report of a later release is not touched, under whichever ID it is stored.
+    former.write_text('{"schema_version": 99}', encoding="utf-8")
+    with pytest.raises(NewerFormatError):
+        save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    assert list_reports(tmp_path) == [former]
+
+
+def test_a_former_report_that_cannot_be_removed_does_not_stop_the_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+
+    def in_use(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", in_use)
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+
+    assert current.is_file() and former.name in caplog.text
+
+
 def test_a_save_that_fails_keeps_the_last_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = save_report(_empty_report(organization="First"), tmp_path)
     write_text = Path.write_text
@@ -213,7 +320,7 @@ def test_a_save_that_fails_keeps_the_last_report(tmp_path: Path, monkeypatch: py
 
     kept = load_report_by_key(path.stem, tmp_path)
     assert kept is not None and kept.organization == "First"
-    assert list(tmp_path.iterdir()) == [path]
+    assert {file.name for file in tmp_path.iterdir()} == {path.name, LOCK_FILE_NAME}
 
 
 def test_a_report_is_saved_while_somebody_reads_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

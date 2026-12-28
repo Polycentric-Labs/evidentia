@@ -2,7 +2,7 @@
 
 Evidentia ships a **Model Context Protocol (MCP) server** that exposes its gap
 analysis, control lookup, CONMON, TPRM, POA&M, and signed-artifact verification
-surface as **15 tools** an AI agent can call directly. This guide gets that
+surface as **15 MCP tools** an AI agent can call directly. This guide gets that
 server running and wires it into the MCP hosts you actually use (Claude Desktop
 and Claude Code) so an agent can drive Evidentia on your behalf. It
 covers the `evidentia mcp` command group (`serve`, `doctor`, `cimd-migrate`), the
@@ -265,17 +265,34 @@ Drop `--dry-run` to write the change. Restrict it to one client with
 ## Optional output signatures
 
 When `EVIDENTIA_MCP_SIGN_OUTPUTS` is enabled, configure
-`EVIDENTIA_MCP_SIGNER_FACTORY` with a callable signer factory. An invalid
-factory, including one returning `None`, causes a tool error. An exception
-inside the signer retains the existing envelope with `signature=null` and a
-`signing_error`; clients requiring signed evidence must reject that result.
+`EVIDENTIA_MCP_SIGNER_FACTORY` with a callable signer factory. The server calls it
+for the first answer that has to be signed. An invalid factory, including one
+returning `None` or one that finds no credential, causes a tool error, and the
+answer is withheld. An exception inside the signer retains the existing envelope
+with `signature=null` and a `signing_error`; clients requiring signed evidence must
+reject that result. In both cases the server also writes the audit event
+`evidentia.sign.signing_failed`.
+
+While signing is on, every result says in its metadata, under
+`evidentia/signature-status`, whether it was signed: `signed`, `failed` or
+`not_covered`. The last one marks the error of a tool that refused or crashed, and
+such an error is never signed. The status is not signed itself. It tells a reader
+that a signature is missing, and only `verify_tool_output` tells that a signature is
+good.
+
+An identity token for Sigstore lives for minutes. When it has expired, the bundled
+signer gets a new one from the environment, in the same way as the first. If that
+fails, the answer has the status `failed`, and the next answer tries again. A token
+that a factory passes as `identity_token=` cannot be renewed. Do not use one for a
+server that runs longer than the token lives.
 
 The envelope is carried in result metadata under `evidentia/signed-tool-output`.
 Its signature authenticates the `payload` only: the delivered structured JSON
 object, or the established content-only `result` list. It does not authenticate
 the envelope tool name or timestamp, outer error flag, unrelated metadata, or
-display content when the structured object is signed. Verify a present signature
-with `verify_tool_output` and consume its authenticated payload. The signing wrapper leaves future custom non-object structured results and
+display content when the structured object is signed. The text that most clients show
+to the model is such display content: **the signature does not cover it**. Verify a
+present signature with `verify_tool_output` and consume its authenticated payload. The signing wrapper leaves future custom non-object structured results and
 SDK input-request control flow unsigned. The modern SDK path can carry these
 shapes; legacy schema validation rejects them. The fifteen registered tools
 declare object outputs. See the

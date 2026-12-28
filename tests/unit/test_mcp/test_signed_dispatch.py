@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import math
 import sys
 import types
@@ -23,12 +24,13 @@ from evidentia_mcp.signatures import (
     EVIDENCE_MCP_SIGN_OUTPUTS_ENV_VAR,
     EVIDENCE_MCP_SIGNER_FACTORY_ENV_VAR,
 )
-from evidentia_mcp.signed_dispatch import SIGNED_OUTPUT_META_KEY, wrap_signed_output
+from evidentia_mcp.signed_dispatch import SIGNATURE_STATUS_META_KEY, SIGNED_OUTPUT_META_KEY, wrap_signed_output
 from mcp import Client
 from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.session import ServerSession
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
@@ -75,10 +77,17 @@ def make_failing_signer() -> Callable[[bytes], dict[str, str]]:
     return sign
 
 
+def make_no_signer() -> Callable[[bytes], dict[str, str]]:
+    """A factory that finds no credential when the first answer has to be signed."""
+    raise RuntimeError("No credential in test")
+
+
 @pytest.fixture(autouse=True)
 def register_test_module(monkeypatch: pytest.MonkeyPatch) -> None:
     module = types.ModuleType("test_signed_dispatch_helpers")
-    module.__dict__.update(make_test_signer=make_test_signer, make_failing_signer=make_failing_signer)
+    module.__dict__.update(
+        make_test_signer=make_test_signer, make_failing_signer=make_failing_signer, make_no_signer=make_no_signer
+    )
     monkeypatch.setitem(sys.modules, module.__name__, module)
 
 
@@ -670,3 +679,164 @@ async def test_build_server_wires_real_tool_signing(monkeypatch: pytest.MonkeyPa
     assert any(item["id"] == "cisa-cpgs" for item in frameworks)
     assert envelope(result)["payload"] == result.structured_content
     assert envelope(result)["tool_name"] == "list_frameworks"
+
+
+def signature_status(result: CallToolResult | InputRequiredResult) -> object:
+    assert result.meta is not None
+    return result.meta[SIGNATURE_STATUS_META_KEY]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [None, {"ok": True}])
+@pytest.mark.parametrize(("factory", "status"), [("make_test_signer", "signed"), ("make_failing_signer", "failed")])
+async def test_status_says_whether_the_answer_was_signed(
+    monkeypatch: pytest.MonkeyPatch, structured: dict[str, Any] | None, factory: str, status: str
+) -> None:
+    enable_signing(monkeypatch, factory=factory)
+    # A tool cannot vouch for its own answer.
+    forged = {"other": "retained", SIGNATURE_STATUS_META_KEY: "signed"}
+    server, _ = server_returning(
+        CallToolResult(content=[TextContent(text="x")], structured_content=structured, meta=forged)
+    )
+    wrap_signed_output(server)
+
+    result = await server.call_tool("tool", {})
+    assert signature_status(result) == status
+    assert (envelope(result)["signature"] is not None) is (status == "signed")
+    assert isinstance(result, CallToolResult) and result.meta is not None
+    assert result.meta["other"] == "retained"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [[], [1, {"ok": True}], "scalar", 7, 1.5, False])
+async def test_a_result_the_signature_does_not_cover_says_so(monkeypatch: pytest.MonkeyPatch, structured: Any) -> None:
+    enable_signing(monkeypatch)
+    resolver = Mock(side_effect=AssertionError("unsupported output must not resolve signer"))
+    monkeypatch.setattr("evidentia_mcp.signed_dispatch._resolve_signer_factory", resolver)
+    original = CallToolResult(
+        content=[TextContent(text="display")],
+        structured_content=structured,
+        meta={"other": "retained", SIGNED_OUTPUT_META_KEY: {"signature": {"alg": "forged"}}},
+    )
+    server, _ = server_returning(original)
+    wrap_signed_output(server)
+
+    result = await server.call_tool("tool", {})
+    assert isinstance(result, CallToolResult)
+    assert result.meta == {"other": "retained", SIGNATURE_STATUS_META_KEY: "not_covered"}
+    assert result.content == original.content
+    assert result.structured_content == structured
+
+
+@pytest.mark.asyncio
+async def test_a_request_for_input_says_that_it_is_not_signed(monkeypatch: pytest.MonkeyPatch) -> None:
+    enable_signing(monkeypatch)
+    original = InputRequiredResult(request_state="synthetic-state", meta={"other": {"retained": True}})
+    server, _ = server_returning(original)
+    wrap_signed_output(server)
+
+    result = await server.call_tool("tool", {})
+    assert isinstance(result, InputRequiredResult)
+    assert result.request_state == "synthetic-state"
+    assert result.meta == {"other": {"retained": True}, SIGNATURE_STATUS_META_KEY: "not_covered"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_client_sees_the_missing_signature(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """The status must survive the transport of the current and the older protocol."""
+    enable_signing(monkeypatch, factory="make_failing_signer")
+    server = build_server()
+    with anyio.fail_after(20):
+        async with Client(server, mode=mode) as client:
+            result = await client.call_tool("list_frameworks", {})
+    assert result.is_error is False
+    assert signature_status(result) == "failed"
+    assert envelope(result)["signing_error"] == "HSM unavailable in test"
+
+
+def server_with_failing_tools() -> EvidentiaMCPServer:
+    server = EvidentiaMCPServer("failing-tools")
+
+    @server.tool()
+    def refuses(slug: str) -> dict[str, Any]:
+        raise ToolError(f"Unknown slug {slug}")
+
+    @server.tool()
+    def crashes() -> dict[str, Any]:
+        raise RuntimeError("private detail")
+
+    @server.tool()
+    def answers() -> dict[str, Any]:
+        return {"finding": "private-text"}
+
+    wrap_signed_output(server)
+    return server
+
+
+async def call_over_the_wire(
+    server: EvidentiaMCPServer, mode: str, tool: str, arguments: dict[str, Any]
+) -> CallToolResult:
+    with anyio.fail_after(20):
+        async with Client(server, mode=mode) as client:
+            return await client.call_tool(tool, arguments)
+
+
+ERRORS = [("refuses", {"slug": "x"}), ("refuses", {}), ("crashes", {}), ("no_such_tool", {})]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize(("tool", "arguments"), ERRORS)
+async def test_the_error_of_a_tool_says_that_it_is_not_signed(
+    monkeypatch: pytest.MonkeyPatch, mode: str, tool: str, arguments: dict[str, Any]
+) -> None:
+    """The SDK builds this result from an exception, after the wrapper that signs."""
+    unsigned = await call_over_the_wire(server_with_failing_tools(), mode, tool, arguments)
+    assert unsigned.is_error is True
+    assert SIGNATURE_STATUS_META_KEY not in (unsigned.meta or {})
+
+    enable_signing(monkeypatch)
+    result = await call_over_the_wire(server_with_failing_tools(), mode, tool, arguments)
+    assert result.is_error is True
+    assert result.content == unsigned.content
+    assert signature_status(result) == "not_covered"
+    assert SIGNED_OUTPUT_META_KEY not in (result.meta or {})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_factory_that_fails_withholds_the_answer_and_says_why(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mode: str
+) -> None:
+    enable_signing(monkeypatch, factory="make_no_signer")
+    server = server_with_failing_tools()
+    with caplog.at_level(logging.INFO, logger="evidentia.mcp.signatures"):
+        result = await call_over_the_wire(server, mode, "answers", {})
+
+    assert result.is_error is True
+    assert result.structured_content is None
+    assert "private-text" not in result.model_dump_json()
+    assert isinstance(result.content[0], TextContent)
+    assert "No credential in test" in result.content[0].text
+    assert signature_status(result) == "failed"
+    assert SIGNED_OUTPUT_META_KEY not in (result.meta or {})
+
+    (record,) = [item for item in caplog.records if item.name == "evidentia.mcp.signatures"]
+    event = record.ecs_record  # type: ignore[attr-defined]
+    assert event["event"]["action"] == "evidentia.sign.signing_failed"
+    assert event["error"] == {"type": "RuntimeError", "message": "No credential in test"}
+    assert event["evidentia"]["tool_name"] == "answers"
+
+    # The next answer tries again.
+    enable_signing(monkeypatch)
+    assert signature_status(await call_over_the_wire(server, mode, "answers", {})) == "signed"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_real_server_marks_the_errors_of_its_tools(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    enable_signing(monkeypatch)
+    result = await call_over_the_wire(build_server(), mode, "conmon_series", {"slug": "no-such-cadence", "since": "x"})
+    assert result.is_error is True
+    assert signature_status(result) == "not_covered"

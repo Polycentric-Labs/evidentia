@@ -113,7 +113,15 @@ class FileLock:
     def __enter__(self) -> FileLock:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # Append-binary mode: don't truncate; create if missing.
-        fd: IO[bytes] = self._path.open("a+b")
+        fd: IO[bytes]
+        try:
+            fd = self._path.open("a+b")
+        except PermissionError:
+            # Two users who share a store share its lock file, and only one of them may own it.
+            # The lock needs no right to write.
+            if not self._path.is_file():
+                raise
+            fd = self._path.open("rb")
         deadline = time.monotonic() + self._timeout
         try:
             while True:

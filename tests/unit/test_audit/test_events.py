@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from evidentia_core.audit.events import (
@@ -11,6 +12,7 @@ from evidentia_core.audit.events import (
     EventOutcome,
     EventType,
 )
+from evidentia_core.operations import OPERATIONS
 
 _ACTION_PATTERN = re.compile(r"^evidentia\.[a-z_]+\.[a-z_]+$")
 
@@ -148,3 +150,39 @@ def test_governance_catalog_action_member_to_value_mapping(name: str, value: str
 def test_sign_key_signed_event_present() -> None:
     assert EventAction.SIGN_KEY_SIGNED.value == "evidentia.sign.key_signed"
     assert EventAction["SIGN_KEY_SIGNED"].value == "evidentia.sign.key_signed"
+
+
+# -----------------------------------------------------------------------------
+# The names, the code and docs/log-schema.md
+# -----------------------------------------------------------------------------
+
+_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _documented(text: str) -> set[str]:
+    """Read the names in the first column. ``a.b.c`` / ``d`` stands for a.b.c and a.b.d."""
+    names: set[str] = set()
+    for cell in re.findall(r"^\| (`evidentia\..*?) \|", text, flags=re.MULTILINE):
+        first, *others = re.findall(r"`([^`]+)`", cell)
+        family = first.rpartition(".")[0]
+        names |= {first, *(name if name.startswith("evidentia.") else f"{family}.{name}" for name in others)}
+    return names
+
+
+def test_every_event_is_documented() -> None:
+    catalog = (_ROOT / "docs" / "log-schema.md").read_text(encoding="utf-8").partition("## Event catalog")[2]
+    missing = {action.value for action in EventAction} - _documented(catalog)
+    assert not missing, f"docs/log-schema.md does not say when these are emitted: {sorted(missing)}"
+
+
+def test_an_event_is_reserved_exactly_if_nothing_emits_it() -> None:
+    source = "".join(
+        path.read_text(encoding="utf-8")
+        for path in _ROOT.glob("packages/*/src/**/*.py")
+        if path.parts[-2:] != ("audit", "events.py")
+    )
+    emitted = {EventAction[name].value for name in re.findall(r"\bEventAction\.([A-Z][A-Z_0-9]+)\b", source)}
+    emitted |= {event.value for row in OPERATIONS for event in (*row.events, row.failure) if event}
+    schema = (_ROOT / "docs" / "log-schema.md").read_text(encoding="utf-8")
+    reserved = _documented(schema.partition("### Reserved\n")[2].partition("\n## ")[0])
+    assert reserved == {action.value for action in EventAction} - emitted

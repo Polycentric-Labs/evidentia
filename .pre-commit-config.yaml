@@ -42,7 +42,7 @@ repos:
         exclude: '^tests/fixtures/persisted_data/[0-9]'
       - id: check-yaml
         args: ['--allow-multiple-documents']
-        # The 82-catalog YAML files use anchors and aliases that
+        # The YAML files of the catalogs use anchors and aliases that
         # check-yaml's safe loader handles fine, but the upstream
         # catalogs/manifest is gigantic and slow — skip it.
         exclude: 'packages/evidentia-core/src/evidentia_core/catalogs/data/.*\.ya?ml$'
@@ -161,7 +161,7 @@ repos:
 
   # ---------------------------------------------------------------
   # YAML — yamllint covering CI workflows + Evidentia-authored
-  # catalog metadata. The 82 bundled catalog files are excluded
+  # catalog metadata. The bundled catalog files are excluded
   # (their upstream sources aren't yamllint-clean by our standards
   # and we don't author them).
   # ---------------------------------------------------------------

@@ -233,15 +233,17 @@ class TestGapAnalyze:
         assert "gaps" in result
         assert "frameworks_analyzed" in result
 
-    def test_missing_path_raises_filenotfound(self, tmp_path: Path) -> None:
-        server = build_server()
-        with _tool_failure(FileNotFoundError):
-            _invoke_tool(
-                server,
-                "gap_analyze",
-                inventory_path=str(tmp_path / "does-not-exist.json"),
-                frameworks=["nist-800-53-rev5-moderate"],
-            )
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    @pytest.mark.parametrize("name", ["does-not-exist.json", "no-such-folder/does-not-exist.json"])
+    def test_a_missing_inventory_is_explained_to_the_client(self, tmp_path: Path, tool: str, name: str) -> None:
+        with pytest.raises(ToolError) as caught:
+            _invoke_tool(build_server(), tool, inventory_path=str(tmp_path / name), frameworks=["soc2-tsc"])
+        assert not isinstance(caught.value, UnexpectedToolError)
+        assert str(caught.value) == (
+            f"Error executing tool {tool}: Cannot read the inventory does-not-exist.json: there is no such file"
+        )
+        assert isinstance(caught.value.__cause__, ToolError)
+        assert isinstance(caught.value.__cause__.__cause__, FileNotFoundError)
 
     @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
     @pytest.mark.parametrize(
@@ -266,6 +268,78 @@ class TestGapAnalyze:
             _invoke_tool(build_server(), tool, inventory_path=str(tiny_inventory), frameworks=frameworks)
         assert not isinstance(caught.value, UnexpectedToolError)
         assert str(caught.value).startswith(f"Error executing tool {tool}: {message}")
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    @pytest.mark.parametrize(
+        ("name", "content", "reason"),
+        [
+            (
+                "inventory.yaml",
+                b"organization: Example",
+                "Invalid Evidentia YAML: expected a mapping with 'controls' key",
+            ),
+            (
+                "inventory.yaml",
+                b"controls: [",
+                "line 1, column 12: expected the node content, but found '<stream end>'",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: AC-2, tags: private words}",
+                "tags: Input should be a valid list",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!bool private words}",
+                "line 3, column 8: this value is not a valid bool",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!timestamp private words}",
+                "line 3, column 8: this value is not a valid timestamp",
+            ),
+            (
+                "inventory.yaml",
+                b"organization: E^controls:^- {id: !!int private words}",
+                "line 3, column 8: this value is not a valid int",
+            ),
+            ("inventory.yaml", b'controls:^- {id: !!int ""}', "line 2, column 8: this value is not a valid int"),
+            ("inventory.json", b"{", "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+            ("inventory.csv", b"a,b^1,2", "CSV must have a control ID column. "),
+            ("inventory.yaml", bytes([255, 254]), "it is not UTF-8 text"),
+            ("inventory.txt", b"", "Unsupported file extension '.txt'. Supported: .yaml, .yml, .json, .csv"),
+        ],
+    )
+    def test_an_inventory_that_cannot_be_read_is_explained_to_the_client(
+        self, tmp_path: Path, tool: str, name: str, content: bytes, reason: str
+    ) -> None:
+        path = tmp_path / name
+        path.write_bytes(content.replace(b"^", bytes([10])))
+        with pytest.raises(ToolError) as caught:
+            _invoke_tool(build_server(), tool, inventory_path=str(path), frameworks=["soc2-tsc"])
+        assert not isinstance(caught.value, UnexpectedToolError)
+        assert str(caught.value).startswith(f"Error executing tool {tool}: Cannot read the inventory {name}: {reason}")
+        assert "private words" not in str(caught.value) and str(tmp_path) not in str(caught.value)
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    def test_an_inventory_that_the_system_refuses_is_explained_to_the_client(self, tmp_path: Path, tool: str) -> None:
+        folder = tmp_path / "folder.yaml"
+        folder.mkdir()
+        with pytest.raises(ToolError) as caught:
+            _invoke_tool(build_server(), tool, inventory_path=str(folder), frameworks=["soc2-tsc"])
+        assert not isinstance(caught.value, UnexpectedToolError)
+        assert "Cannot read the inventory folder.yaml: " in str(caught.value) and str(tmp_path) not in str(caught.value)
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    def test_a_bug_in_the_loader_is_not_shown_to_the_client(
+        self, tiny_inventory: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+    ) -> None:
+        def broken(path: Path) -> None:
+            raise KeyError("a bug")
+
+        monkeypatch.setattr("evidentia_mcp.server.load_inventory", broken)
+        with _tool_failure(KeyError, match="a bug"):
+            _invoke_tool(build_server(), tool, inventory_path=str(tiny_inventory), frameworks=["soc2-tsc"])
 
     @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
     def test_a_catalog_of_the_wrong_shape_is_explained_to_the_client(
@@ -471,6 +545,24 @@ class TestGapAnalyzePathGating:
                 inventory_path=str(candidate),
                 frameworks=["nist-800-53-rev5-moderate"],
             )
+
+    @pytest.mark.parametrize("tool", ["gap_analyze", "gap_analyze_sarif"])
+    def test_allow_root_does_not_tell_whether_a_file_outside_exists(self, tmp_path: Path, tool: str) -> None:
+        safe_root = tmp_path / "store"
+        safe_root.mkdir()
+        (tmp_path / "there.json").write_text("{}", encoding="utf-8")
+        answers = set()
+        for name in ("there.json", "not-there.json"):
+            with pytest.raises(UnexpectedToolError) as caught:
+                _invoke_tool(
+                    build_server(allow_root=safe_root),
+                    tool,
+                    inventory_path=str(tmp_path / name),
+                    frameworks=["soc2-tsc"],
+                )
+            assert isinstance(caught.value.__cause__, PathTraversalError)
+            answers.add(str(caught.value))
+        assert answers == {f"Error executing tool {tool}"}
 
     def test_allow_root_rejects_absolute_outside(self, tmp_path: Path) -> None:
         """Absolute path outside --allow-root → PathTraversalError."""

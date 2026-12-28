@@ -110,7 +110,8 @@ class LocalTokenAuthProvider(AuthProvider):
         # Constant-time comparison to prevent timing attacks. On bytes, because
         # compare_digest raises for a str with a character outside ASCII.
         if hmac.compare_digest(credential.encode("utf-8"), self._token.encode("utf-8")):
-            return AuthResult(authenticated=True, principal="local-operator")
+            # Whoever has the token sends the same one, so it proves no person.
+            return AuthResult(authenticated=True, principal="local-operator", shared=True)
         return AuthResult(authenticated=False, reason="invalid bearer token")
 
     def name(self) -> str:

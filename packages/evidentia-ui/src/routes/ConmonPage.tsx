@@ -469,6 +469,13 @@ function HealthPanel() {
         )}
 
         {health.isSuccess && (
+          <UnusedEvidence
+            leftOut={health.data.left_out_slugs as string[] | undefined}
+            unreadable={Number(health.data.unreadable_records ?? 0)}
+            files={health.data.unreadable_files as string[] | undefined}
+          />
+        )}
+        {health.isSuccess && (
           <pre
             className="mono text-xs"
             style={{

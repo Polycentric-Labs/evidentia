@@ -209,6 +209,8 @@ def test_a_repeated_id_fails(repo: Path, capsys: pytest.CaptureFixture[str]) -> 
 STEP = "jobs:\n  build:\n    steps:\n      - "
 RUN = f"{STEP}run: |\n          "
 UV = "uses: astral-sh/setup-uv@abc\n        with: "
+CODECOV = UV.replace("astral-sh/setup-uv", "codecov/codecov-action")
+BUILDX = UV.replace("astral-sh/setup-uv", "docker/setup-buildx-action")
 DIGEST = "sha256:" + "0" * 64
 
 
@@ -266,6 +268,12 @@ def test_limits_in_a_project_file(tmp_path: Path, text: str, expected: set[tuple
         (f"{STEP}{UV}{{python-version: '3.12', enable-cache: true}}", {("uv", "latest")}),
         (f"{STEP}uses: astral-sh/setup-uv@abc", {("uv", "latest")}),
         (f"{STEP}{UV}{{version: \"${{{{ matrix.new && '0.13' }}}}\"}}", {("uv", "0.13"), ("uv", "latest")}),
+        # so does the Codecov action, and Buildx takes a tag that moves with every BuildKit release
+        (f"{STEP}{CODECOV}{{files: a.xml}}", {("codecov", "latest")}),
+        (f"{STEP}{CODECOV}{{files: a.xml, version: v11.4.0}}", {("codecov", "v11.4.0")}),
+        (f"{STEP}uses: docker/setup-buildx-action@abc", {("moby/buildkit", "buildx-stable-1")}),
+        (f"{STEP}{BUILDX}{{driver-opts: network=host}}", {("moby/buildkit", "buildx-stable-1")}),
+        (f"{STEP}{BUILDX}{{driver-opts: 'image=moby/buildkit:v0.35.2@{DIGEST}'}}", {("moby/buildkit", "v0.35.2")}),
         # another action decides for itself
         (f"{STEP}uses: sigstore/cosign-installer@abc\n        with: {{cosign-release: ''}}", set()),
         (
@@ -345,7 +353,7 @@ URL = "https://github.com/x/one/releases/download"
         # an install command
         (
             "pip install one==7 'two<1' \"three>=1, <2,!=1.5\" four>=4",
-            {("one", "==7"), ("two", "<1"), ("three", "!=1.5,<2")},
+            {("one", "==7"), ("two", "<1"), ("three", "!=1.5,<2"), ("four", "latest")},
         ),
         ("python -m pip install --upgrade 'one[x]~=1.4'", {("one", "~=1.4")}),
         ("pip install \\\n  'one<2' \\\n  'two==3.*'", {("one", "<2"), ("two", "==3.*")}),
@@ -363,6 +371,74 @@ URL = "https://github.com/x/one/releases/download"
         ("uv run --with one==3 pytest\npipx run two==3", {("one", "==3"), ("two", "==3")}),
         ("npx --yes one@8.1.0 .\nnpm install -g @x/two@^3", {("one", "8.1.0"), ("@x/two", "^3")}),
         ("go install x.test/one/cmd/one@v1.7.7", {("x.test/one/cmd/one", "v1.7.7")}),
+        # and one that names no version, or only a floor, which gets the newest release
+        ("uvx one check dist/*", {("one", "latest")}),
+        (
+            "uvx --python 3.12 --from one two check\nuv tool run three@latest a",
+            {("one", "latest"), ("three", "latest")},
+        ),
+        ("uv -q tool install one 'two[x]>=4'", {("one", "latest"), ("two", "latest")}),
+        ("pipx run one two\npipx install three", {("one", "latest"), ("three", "latest")}),
+        ("npx --yes one@latest .\nnpm install --prefix a @x/two", {("one", "latest"), ("@x/two", "latest")}),
+        ("npm exec one two\nnpm x three four", {("one", "latest"), ("three", "latest")}),
+        (
+            "uvx --with one==3 -p 3.12 two\nuv run --with three a",
+            {("one", "==3"), ("two", "latest"), ("three", "latest")},
+        ),
+        ("uvx --from=one==3 two\nuvx --from=three four", {("one", "==3"), ("three", "latest")}),
+        ("python -m pip install --upgrade pip", {("pip", "latest")}),
+        ('"$VENV/bin/pip" install --quiet one', {("one", "latest")}),
+        ("pip install one -r two.txt > 1.log 2>&1", {("one", "latest")}),
+        (
+            'pip install "$ALL" -r two-$X.txt -c three$X.txt a/four-$X.whl https://$HOST/five one > $LOG',
+            {("one", "latest")},
+        ),
+        ("pip install ${{ inputs.pre && '--pre' || '-q' }} one 'two<2'", {("one", "latest"), ("two", "<2")}),
+        # every option that names a package counts
+        ("uv run --with one==1.0 --with two pytest", {("one", "==1.0"), ("two", "latest")}),
+        ("uv run --with one --with=two pytest", {("one", "latest"), ("two", "latest")}),
+        ("uv run -q -w one -w 'two<3' -w=three pytest", {("one", "latest"), ("two", "<3"), ("three", "latest")}),
+        ("uvx --with one,two[x,y] three==7.0.0", {("one", "latest"), ("two", "latest"), ("three", "==7.0.0")}),
+        ("uvx --with 'one>=1, <2,two>=2' three@3", {("one", "<2"), ("two", "latest"), ("three", "3")}),
+        (
+            "uvx --from one --with two three\npipx run --with four --spec five six",
+            {("one", "latest"), ("two", "latest"), ("four", "latest"), ("five", "latest")},
+        ),
+        ("npx -p one two\nnpx --package=three four", {("one", "latest"), ("three", "latest")}),
+        ("npm exec --package @x/one --package two -- three", {("@x/one", "latest"), ("two", "latest")}),
+        ("npx -y -- one two", {("one", "latest")}),
+        # npx downloads nothing with this option, so it runs the version of the lock file
+        ("npx --no-install one two\nnpm exec --no -- three", set()),
+        ("npx one --no-install\nnpx --no-installer two", {("one", "latest"), ("two", "latest")}),
+        ("npx --no-install one && npx two", {("two", "latest")}),
+        (
+            "uv tool install --with one two\npipx install --preinstall three four",
+            {("one", "latest"), ("two", "latest"), ("three", "latest"), ("four", "latest")},
+        ),
+        # but the command of `uv run` is no package, and neither is the environment of `pipx inject`
+        ("uv run --with one python -m pip install two", {("one", "latest"), ("two", "latest")}),
+        ("pipx inject one two 'three[x]>=4'", {("two", "latest"), ("three", "latest")}),
+        # nor is the value of another option
+        ("uvx --default-index https://x.test/simple one", {("one", "latest")}),
+        ("uvx --constraints limits.txt one", {("one", "latest")}),
+        ("pip install --root out one==7.0.0", {("one", "==7.0.0")}),
+        ("uv add --group dev one\nnpm install --workspace ui two", {("one", "latest"), ("two", "latest")}),
+        ("pip install -qUr a.txt one\nuvx -qw two three", {("one", "latest"), ("two", "latest"), ("three", "latest")}),
+        # and a letter can mean one thing to pip or uv and another to pipx or npm
+        (
+            "pip install -f out one\npipx install -f two\nnpm install -f three",
+            {("one", "latest"), ("two", "latest"), ("three", "latest")},
+        ),
+        ("pip wheel -w out one\nnpm install -w ui two", {("one", "latest"), ("two", "latest")}),
+        ("uvx --no-binary one\npip install --no-binary two three", {("one", "latest"), ("three", "latest")}),
+        # other ways to write such a tool
+        ("pip install 'one >= 1' \"two; python_version < '3.12'\"", {("one", "latest"), ("two", "latest")}),
+        ("pip install \"one<2; python_version < '3.12'\" 'two<3'", {("one", "<2"), ("two", "<3")}),
+        ("npx one@next\nnpm install two@beta", {("one", "latest"), ("two", "latest")}),
+        ('pip install --find-links="a b" $(cat c) one', {("one", "latest")}),
+        ("F='-q -p 3.12'\nT=one\nuvx $F \"$T\" a", {("one", "latest")}),
+        ("A='one two<2'\npip install $A", {("one", "latest"), ("two", "<2")}),
+        ("uvx ${{ inputs.pre && 'one' || 'two' }} check", {("one", "latest"), ("two", "latest")}),
         # options before the subcommand
         ("python -m pip --quiet install 'one<2'", {("one", "<2")}),
         ("pip -q install 'wheel<1' && uv -q tool install 'run<2'", {("wheel", "<1"), ("run", "<2")}),
@@ -390,11 +466,13 @@ URL = "https://github.com/x/one/releases/download"
         ("curl https://github.com/${{ github.repository }}/releases/download/${TAG}/a", set()),
         ("curl https://github.com/${{ github.repository }}/releases/latest/download/a", set()),
         ("gh release download --pattern a", set()),
+        ("uvx evidentia version\npip install --upgrade evidentia 'evidentia-core[x]>=0.14'", set()),
         # no limit at all
-        ("pip install one -r two.txt > 1.log 2>&1", set()),
-        ('pip install "$ALL" -r two-$X.txt -c three$X.txt a/four-$X.whl https://$HOST/five one > $LOG', set()),
+        ("pip install --require-hashes -r one.txt\npip install -e . -e a/two\nnpm ci\nnpm install", set()),
         ('T="${X}/${name}${more:+-more}"\npip install --python "$T" "${ALL[@]}"', set()),
-        ("uvx one check dist/*\nnpx one@latest\npip index versions one", set()),
+        ("pip index versions one\nuvx $ONE two", set()),
+        # a message that quotes a command: the words after it are no packages
+        ("echo \"'pip install evidentia' gives one and not two\"\ncat <<X\n`pip install evidentia` is one\nX", set()),
         ("if [ $n -lt 3 ]; then awk 'x<3 && y==4' a; fi", set()),
     ],
 )
@@ -502,6 +580,7 @@ def test_no_entry_covers_a_version_that_cannot_be_read(repo: Path, capsys: pytes
         (f"ARG V=1.2.3\nRUN curl {URL}/v${{V}}/one\n", {("one", "v1.2.3")}),
         (f"ENV V=1.2.3 W=1\nADD {URL}/v${{V}}/one /one\n", {("one", "v1.2.3")}),
         ("# RUN pip install one==0.9.0\nRUN pip install --require-hashes -r /tmp/a.txt\n", set()),
+        ("RUN pip install --no-cache-dir one\n", {("one", "latest")}),
     ],
 )
 @pytest.mark.parametrize("file", ["Dockerfile", "docker/Dockerfile.demo", ".clusterfuzzlite/Dockerfile"])
@@ -543,7 +622,7 @@ def test_a_base_image_without_a_readable_name_fails(repo: Path, capsys: pytest.C
             ".github/actions/a/action.yml",
             "inputs: {spec: {default: '>=0.7,<0.8'}, any: {default: ''}, own: {required: true}}\n"
             'runs:\n  steps:\n      - run: pip install "evidentia-core[x]${{ inputs.spec }}" one${{ inputs.any }}',
-            {("evidentia-core", "<0.8")},
+            {("evidentia-core", "<0.8"), ("one", "latest")},
         ),
         (
             ".github/actions/a/action.yml",
@@ -552,13 +631,15 @@ def test_a_base_image_without_a_readable_name_fails(repo: Path, capsys: pytest.C
             {("one", "0.14.0"), ("one", "0.12.12")},
         ),
         ("scripts/a.py", 'run(\n    "pip install -q "\n    "one==7.6.1 && x"\n)\n', {("one", "==7.6.1")}),
+        ("scripts/a.py", "A = \"pip install 'one<2; os_name' two==1.2\"\n", {("one", "<2"), ("two", "==1.2")}),
         (
             "scripts/a/b.py",
-            '"""pip install one==1"""\nA = f"pip install one=={V}", "pip install one==$V", "one==1.2", "npx", "one@1"',
+            '"""pip install one==1"""\nA = f"pip install one=={V}", "pip install one==$V", "one==1.2", "npx", "one@1"\n'
+            'B = "Install it with `pip install one`."',
             set(),
         ),
         ("scripts/a/b.sh", "# uvx one@1.2\nuvx two@1.2\ntest three==1.2\n", {("two", "1.2"), ("three", "==1.2")}),
-        (".githooks/pre-push", "uvx one@1.2\n", {("one", "1.2")}),
+        (".githooks/pre-push", "uvx one@1.2\nuvx two\n", {("one", "1.2"), ("two", "latest")}),
         (".clusterfuzzlite/build.sh", "pip3 install 'one<2'\n", {("one", "<2")}),
         ("Dockerfile", f"FROM dhi.io/python:3.13@{DIGEST} AS final\n", {("dhi.io/python", "3.13")}),
         ("docker/Dockerfile.demo", f"FROM python:3.13-slim@{DIGEST}\n", {("python", "3.13-slim")}),

@@ -14,11 +14,24 @@ from ._pack import INVENTORY, PACK, RECORDINGS, copy_store, expected, files, rea
 RENAMED_SLUG = ("occ-2026-13a-model-risk", "occ-2026-13-model-risk")
 KEYED_BY_SLUG = {"conmon_state", "conmon_alert_dedup"}
 
+# A series is calculated on reading. v0.14.0 added the days that two intervals can take,
+# which for a monthly cadence is 2 * (31 days + 5 days of tolerance) + 1.
+TWO_MONTHLY_INTERVALS = 73
+
 pytestmark = pytest.mark.filterwarnings("ignore:.*is deprecated:DeprecationWarning")
 
 
 def _expected(version: str, store: str) -> Any:
     recorded = expected(version, store)
+    if store == "conmon_series":
+        assert {series["frequency"] for series in recorded["series"].values()} == {"monthly"}
+        for series in recorded["series"].values():
+            series["two_intervals_days"] = TWO_MONTHLY_INTERVALS
+    if store == "control_inventory_file":
+        # v0.14.0 changed one meaning on purpose: these releases took not-applicable in OSCAL for a gap.
+        control = recorded["oscal-component.json"]["controls"][3]
+        assert (control["id"], control["status"]) == ("EX-4", "not_implemented")
+        control["status"] = "not_applicable"
     return json.loads(json.dumps(recorded).replace(*RENAMED_SLUG)) if store in KEYED_BY_SLUG else recorded
 
 
@@ -76,7 +89,7 @@ def test_a_field_that_a_file_leaves_out_keeps_its_meaning(version: str) -> None:
     current = readers.defaults()
 
     # v0.14.0 changed one meaning on purpose: a role policy without a default_role gave everybody admin and now denies.
-    assert recorded["RBACPolicy"].pop("default_role") == "admin"
+    assert recorded["RBACPolicy"]["default_role"] == "admin"
     recorded["RBACPolicy"]["default_role"] = "deny"
 
     # A field or a model that a later version added is not in the recording.

@@ -2,7 +2,8 @@
 
 A target in docs/deprecation-calendar.md can move to a later release. A text
 that repeats the release is wrong from that day on, so a warning refers to the
-calendar instead, and an option help that names a release is checked here.
+calendar instead. An option help or a notice that names a release is checked
+here.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 
 import pytest
 import typer
+from evidentia.cli._former_names import REMOVED_IN, former_names
 from evidentia.cli.main import app
 from evidentia_core.config import EvidentiaConfig
 from evidentia_core.conmon import migrate_deprecated_slugs, resolve_slug_alias
@@ -48,6 +50,16 @@ def test_an_option_that_announces_its_removal_has_a_row_with_the_same_releases()
         since, target = rows[0][2:4]
         for release in RELEASE.findall(text):
             assert release in f"{since} {target}", f"{flag} names {release}, the calendar has {since} and {target}"
+
+
+def test_the_notice_about_a_former_name_agrees_with_its_row() -> None:
+    names = former_names()
+    assert OLD_SLUG in names and "occ-sr-26-02" in names
+
+    for former, (_, current) in names.items():
+        rows = [row for row in _active_rows() if f"`{former}`" in row[0]]
+        assert len(rows) == 1, f"the calendar has no row for {former}"
+        assert f"`{current}`" in rows[0][1] and f"**{REMOVED_IN}**" in rows[0][3]
 
 
 @pytest.mark.parametrize(

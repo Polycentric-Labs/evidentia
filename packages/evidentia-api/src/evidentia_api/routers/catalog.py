@@ -22,9 +22,9 @@ Auth posture (v0.10.12 threat model)
 ------------------------------------
 Both CLI and HTTP surfaces apply the existing roles on mutating verbs:
 ``import`` is gated on ``require_role("write")`` and ``remove`` on
-``require_role("admin")``. The three read verbs have no gate: the CLI
-runs them for everybody, and over HTTP AuthProviderMiddleware asks for
-``read`` in front of them. Without a policy file
+``require_role("admin")``. The three read verbs need ``read``. Their
+routes have no gate of their own, because AuthProviderMiddleware asks for
+it in front of them. Without a policy file
 (``EVIDENTIA_RBAC_POLICY_FILE``) the CLI user and an authenticated API
 caller are admins, while a local API caller, an editor by default, may
 import but not remove.
@@ -48,6 +48,7 @@ import json
 import re
 import shutil
 import sys
+import threading
 from contextlib import suppress
 from datetime import date
 from pathlib import Path
@@ -55,8 +56,8 @@ from tempfile import mkdtemp
 from typing import Any, cast
 
 import yaml
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
-from evidentia_core.catalogs.loader import load_evidentia_catalog
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, note
+from evidentia_core.catalogs.loader import load_evidentia_catalog, resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
     FrameworkManifestEntry,
     load_manifest,
@@ -65,9 +66,12 @@ from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
+    CatalogStorageError,
+    UnreadableManifestError,
     catalog_entry_sha256,
     find_user_entry,
     load_user_manifest,
+    load_user_manifest_for,
     resolve_catalog_path,
 )
 from evidentia_core.models.catalog import ControlCatalog, TextDepth
@@ -76,6 +80,7 @@ from evidentia_core.models.open_corpora import (
     CatalogStorageErrorEnvelope,
     ExternalImportRequest,
     ImportResult,
+    NativeBudget,
     NativeReadError,
     NativeSourceError,
     native_operation,
@@ -83,19 +88,23 @@ from evidentia_core.models.open_corpora import (
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from evidentia_api.errors import (
     BODY_PARSE_ERROR_400,
+    DAMAGED_MANIFEST_503,
     RBAC_DENIED_403,
     api_error,
     error_responses,
-    log_newer_format,
+    log_manifest_refusal,
 )
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
 _log = get_logger("evidentia.api.catalog")
+# The storage refuses a change while another one is under way. Requests wait here for their turn instead.
+_turn = threading.RLock()
 
 # Kebab/dot framework IDs only. Must start with an alphanumeric and may
 # contain lowercase letters, digits, dots, hyphens, and underscores. This
@@ -175,6 +184,7 @@ async def get_crosswalk(
         {
             400: "Malformed ``framework_id`` (``error: invalid_id``).",
             404: "Unknown framework (``error: not_found``).",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -186,15 +196,12 @@ async def where_framework(
     Mirrors ``evidentia catalog where``. The user catalog dir is the one
     the ``EVIDENTIA_CATALOG_DIR`` env var (or platform default) points at.
     """
-    framework_id = _validate_framework_id(framework_id)
+    framework_id = resolve_framework_id_alias(_validate_framework_id(framework_id))
     bundled = load_manifest()
-    user = load_user_manifest()
     try:
-        path, entry, source = resolve_catalog_path(
-            framework_id,
-            bundled_manifest=bundled,
-            user_manifest=user,
-        )
+        path, entry, source = resolve_catalog_path(framework_id, bundled_manifest=bundled)
+    except CatalogStorageError:
+        raise
     except ValueError as exc:
         raise api_error(
             404,
@@ -231,6 +238,7 @@ async def where_framework(
         {
             400: "Malformed ``framework_id`` (``error: invalid_id``).",
             404: "Unknown framework (``error: not_found``).",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -240,9 +248,9 @@ async def license_info(framework_id: str) -> dict[str, object]:
     Mirrors ``evidentia catalog license-info``: user-imported entries
     take precedence over bundled, then 404 if neither knows the ID.
     """
-    framework_id = _validate_framework_id(framework_id)
+    framework_id = resolve_framework_id_alias(_validate_framework_id(framework_id))
     bundled = load_manifest()
-    user = load_user_manifest()
+    user = load_user_manifest_for(framework_id, bundled)
     entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         raise api_error(
@@ -383,7 +391,8 @@ def _json_catalog_date(value: object) -> str:
         }
     },
 )
-async def import_catalog(payload: CatalogImportPayload) -> dict[str, object] | Response:
+# Not async: FastAPI then runs it in a thread, and a large catalog does not hold up other requests.
+def import_catalog(payload: CatalogImportPayload) -> dict[str, object] | Response:
     """Import a user-supplied catalog into the local user catalog dir.
 
     LOCAL WRITE. Gated on ``require_role("write")``. Parses the inline
@@ -506,7 +515,8 @@ async def import_catalog(payload: CatalogImportPayload) -> dict[str, object] | R
         }
     ),
 )
-async def remove_catalog(framework_id: str) -> Response | None:
+# Not async, for the same reason as `import_catalog`.
+def remove_catalog(framework_id: str) -> Response | None:
     """Remove a user-imported catalog. 204 on success; 404 otherwise.
 
     LOCAL DELETE. Gated on ``require_role("admin")``. Bundled catalogs
@@ -516,20 +526,24 @@ async def remove_catalog(framework_id: str) -> Response | None:
     behavior.
     """
     framework_id = _validate_framework_id(framework_id)
-    user = load_user_manifest()
-    entry = user.get(framework_id)
-    if entry is None:
-        raise api_error(
-            404,
-            "not_found",
-            (f"No user-imported framework {framework_id!r}. Bundled catalogs cannot be removed."),
-            resource="user_catalog",
-            resource_id=framework_id,
-        )
-
-    outcome = _commit_catalog(
-        CatalogMutationIntent.remove(framework_id, expected_entry_sha256=catalog_entry_sha256(entry))
-    )
+    # An import that is under way may replace the entry.
+    with _turn:
+        try:
+            entry = load_user_manifest().get(framework_id)
+        except UnreadableManifestError:
+            # The transaction reads the same file and reports the failure in the documented envelope.
+            entry_sha256 = "0" * 64
+        else:
+            if entry is None:
+                raise api_error(
+                    404,
+                    "not_found",
+                    (f"No user-imported framework {framework_id!r}. Bundled catalogs cannot be removed."),
+                    resource="user_catalog",
+                    resource_id=framework_id,
+                )
+            entry_sha256 = catalog_entry_sha256(entry)
+        outcome = _commit_catalog(CatalogMutationIntent.remove(framework_id, expected_entry_sha256=entry_sha256))
     if isinstance(outcome, Response):
         return outcome
     _log.info(
@@ -601,7 +615,7 @@ def _catalog_failure(
     observation = transaction.observation
     if observation is None:
         raise exc
-    log_newer_format(exc)
+    log_manifest_refusal(exc)
     envelope = CatalogStorageErrorEnvelope.model_validate(
         {
             "code": observation.error_code,
@@ -619,11 +633,16 @@ def _catalog_success(transaction: CatalogManifestTransaction, result: Path | Imp
     return result
 
 
+def _commit_in_turn(transaction: CatalogManifestTransaction, intent: CatalogMutationIntent) -> Path | ImportResult:
+    with _turn:
+        return transaction.commit(intent)
+
+
 def _commit_catalog(intent: CatalogMutationIntent) -> Path | ImportResult | JSONResponse:
     """Translate ordinary transaction failures without hiding publication facts."""
     transaction = CatalogManifestTransaction()
     try:
-        result = transaction.commit(intent)
+        result = _commit_in_turn(transaction, intent)
     except Exception as exc:
         return _catalog_failure(transaction, intent, exc)
     return _catalog_success(transaction, result)
@@ -633,6 +652,24 @@ def _native_refusal(code: str = "native_source_invalid", status: int = 422) -> J
     return JSONResponse(
         status_code=status, content=NativeReadError.model_validate({"code": code}).model_dump(mode="json")
     )
+
+
+def _read_native_sources(body: bytes, budget: NativeBudget) -> dict[str, bytes]:
+    """Take the documents out of the request and check that they are the pinned ones."""
+    from evidentia_core.catalogs.loader import _load_catalog_data
+    from evidentia_core.catalogs.open_corpora import _source_snapshot
+
+    parsed = _load_catalog_data(None, raw_bytes=body, mode="wire_json")
+    payload = ExternalImportRequest.model_validate(parsed.data)
+    note(profile=payload.profile)
+    filenames = {
+        "bsi-catalog": "Grundschutz++-resolved_catalog.json",
+        "bsi-license": "LICENSE",
+        "bsi-readme": "README.md",
+    }
+    sources = {filenames[document.source_key]: document.raw_utf8.encode("utf-8") for document in payload.documents}
+    _source_snapshot(payload.profile, sources, budget)
+    return sources
 
 
 def _native_import_schema() -> dict[str, Any]:
@@ -676,9 +713,6 @@ def _native_import_schema() -> dict[str, Any]:
 )
 async def import_native_catalog(request: Request) -> ImportResult | Response:
     """Import the pinned BSI sources after authorization and bounded body admission."""
-    from evidentia_core.catalogs.loader import _load_catalog_data
-    from evidentia_core.catalogs.open_corpora import _source_snapshot
-
     # No typed body parameter: FastAPI must finish dependencies before reading bytes.
     transaction: CatalogManifestTransaction | None = None
     intent: CatalogMutationIntent | None = None
@@ -727,20 +761,10 @@ async def import_native_catalog(request: Request) -> ImportResult | Response:
                             await pending
             if declared is not None and declared != len(body):
                 return _native_refusal()
-            parsed = _load_catalog_data(None, raw_bytes=bytes(body), mode="wire_json")
-            payload = ExternalImportRequest.model_validate(parsed.data)
-            filenames = {
-                "bsi-catalog": "Grundschutz++-resolved_catalog.json",
-                "bsi-license": "LICENSE",
-                "bsi-readme": "README.md",
-            }
-            sources = {
-                filenames[document.source_key]: document.raw_utf8.encode("utf-8") for document in payload.documents
-            }
-            _source_snapshot(payload.profile, sources, budget)
-            intent = CatalogMutationIntent.native(sources)
+            # Both steps take seconds. In a thread they do not hold up other requests.
+            intent = CatalogMutationIntent.native(await run_in_threadpool(_read_native_sources, bytes(body), budget))
             transaction = CatalogManifestTransaction()
-            result = transaction.commit(intent)
+            result = await run_in_threadpool(_commit_in_turn, transaction, intent)
     except Exception as exc:
         if transaction is not None and intent is not None:
             return _catalog_failure(transaction, intent, exc)

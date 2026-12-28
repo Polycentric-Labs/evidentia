@@ -11,13 +11,12 @@ every file below was `git mv`-moved (history preserved).
   walkthrough-validation** → `docs/releases/plans/`
 - Standalone **design docs** → `docs/designs/`
 
-**Stub policy (maintainer decision, frozen-cited only):** GitHub does not
-redirect moved `blob/main/...` paths, so any file cited by an *immutable*
-surface (a published GitHub Release body) keeps a 3-line "Moved" stub at
-its **old** flat path so those links keep resolving. Files with no frozen
-external citation moved clean (no stub); a bookmarked old blob URL to one
-of those will 404 — they were never linked from an immutable surface. A
-`†` in the tables below marks the files that retain a stub at the old path.
+**Stub policy (maintainer decision):** GitHub does not redirect moved
+`blob/main/...` paths, so any file cited in the notes of a published
+release keeps a 3-line "Moved" stub at its **old** flat path so those
+links keep resolving. Files that no release notes cite moved clean (no
+stub); a bookmarked old blob URL to one of those will 404. A `†` in the
+tables below marks the files that retain a stub at the old path.
 
 This index maps **every** moved file (88 total) to its new location.
 
@@ -127,4 +126,4 @@ This index maps **every** moved file (88 total) to its new location.
 
 ---
 
-**Totals:** 37 reviews + 48 plans + 3 designs = 88 moved files; 34 frozen-cited stubs at old paths.
+**Totals:** 37 reviews + 48 plans + 3 designs = 88 moved files; 34 stubs at old paths.

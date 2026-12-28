@@ -144,9 +144,12 @@
     "Composite action against Meridian": [
       "Checkout PR",
       "Install uv",
-      "Sync workspace + install evidentia-core editable from PR",
+      "Build the wheels of this pull request",
       "Run gap-analysis composite action against Meridian",
-      "Verify expected outputs landed"
+      "Run it as an outside team does, with the release from PyPI",
+      "Download the uploaded reports",
+      "Verify expected outputs landed",
+      "Run the life of a repository, with pull requests that must fail"
     ],
     "fuzzing": [
       "Build Fuzzers",
@@ -186,6 +189,20 @@
       "Set up uv",
       "Install docs toolchain",
       "Build site (strict)"
+    ],
+    "acceptance kit (wheels of this tree, ubuntu-latest)": [
+      "Checkout",
+      "Install uv",
+      "Set up Python",
+      "Build the wheels",
+      "Run the kit against the wheels"
+    ],
+    "acceptance kit (wheels of this tree, windows-latest)": [
+      "Checkout",
+      "Install uv",
+      "Set up Python",
+      "Build the wheels",
+      "Run the kit against the wheels"
     ],
     "Build + smoke test": [
       "Checkout",
@@ -401,6 +418,17 @@
     "zizmor (Actions static analysis)": [
       "Checkout",
       "Audit workflows with zizmor (online, SHA-pinned action)"
+    ],
+    "console (browser)": [
+      "Checkout",
+      "Install uv",
+      "Set up Python",
+      "Sync workspace",
+      "Set up Node",
+      "Install frontend deps",
+      "Install Chromium for Playwright",
+      "Build the console and the demo",
+      "Playwright"
     ]
   },
   "workflow_jobs": [
@@ -415,21 +443,32 @@
         "packages/evidentia/**",
         "packages/evidentia-core/**",
         "packages/evidentia-ai/**",
-        "examples/meridian-fintech-v2/**"
+        "packages/evidentia-collectors/**",
+        "packages/evidentia-eval/**",
+        "packages/evidentia-integrations/**",
+        "examples/meridian-fintech/**",
+        "examples/meridian-fintech-v2/**",
+        "tests/unit/test_gap_analysis_action/**"
       ],
       "steps": [
         "Checkout PR",
         "Install uv",
-        "Sync workspace + install evidentia-core editable from PR",
+        "Build the wheels of this pull request",
         "Run gap-analysis composite action against Meridian",
-        "Verify expected outputs landed"
+        "Run it as an outside team does, with the release from PyPI",
+        "Download the uploaded reports",
+        "Verify expected outputs landed",
+        "Run the life of a repository, with pull requests that must fail"
       ],
       "mandatory_steps": [
         "Checkout PR",
         "Install uv",
-        "Sync workspace + install evidentia-core editable from PR",
+        "Build the wheels of this pull request",
         "Run gap-analysis composite action against Meridian",
-        "Verify expected outputs landed"
+        "Run it as an outside team does, with the release from PyPI",
+        "Download the uploaded reports",
+        "Verify expected outputs landed",
+        "Run the life of a repository, with pull requests that must fail"
       ]
     },
     {
@@ -569,6 +608,48 @@
       ]
     },
     {
+      "context": "acceptance kit (wheels of this tree, ubuntu-latest)",
+      "integration_id": 15368,
+      "workflow": ".github/workflows/consistency.yml",
+      "job_id": "acceptance-kit",
+      "paths": null,
+      "steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ],
+      "mandatory_steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ]
+    },
+    {
+      "context": "acceptance kit (wheels of this tree, windows-latest)",
+      "integration_id": 15368,
+      "workflow": ".github/workflows/consistency.yml",
+      "job_id": "acceptance-kit",
+      "paths": null,
+      "steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ],
+      "mandatory_steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Build the wheels",
+        "Run the kit against the wheels"
+      ]
+    },
+    {
       "context": "Build + smoke test",
       "integration_id": 15368,
       "workflow": ".github/workflows/container-build.yml",
@@ -653,7 +734,6 @@
         "Sync workspace (dogfood the local build, not pip)",
         "Analyze head",
         "Restore baseline",
-        "Seed baseline on cache miss (first run ever or key bump)",
         "Gap diff (markdown for PR comment)",
         "Post PR comment",
         "Gate on regressions"
@@ -1180,6 +1260,7 @@
         "CHANGELOG.md",
         "scripts/extract_changelog_block.py",
         "scripts/check_changelog_vs_commits.py",
+        "scripts/release_version.py",
         ".github/workflows/verify-changelog.yml"
       ],
       "steps": [
@@ -1274,25 +1355,54 @@
         "Checkout",
         "Audit workflows with zizmor (online, SHA-pinned action)"
       ]
+    },
+    {
+      "context": "console (browser)",
+      "integration_id": 15368,
+      "workflow": ".github/workflows/test.yml",
+      "job_id": "console-e2e",
+      "paths": null,
+      "steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Sync workspace",
+        "Set up Node",
+        "Install frontend deps",
+        "Install Chromium for Playwright",
+        "Build the console and the demo",
+        "Playwright"
+      ],
+      "mandatory_steps": [
+        "Checkout",
+        "Install uv",
+        "Set up Python",
+        "Sync workspace",
+        "Set up Node",
+        "Install frontend deps",
+        "Install Chromium for Playwright",
+        "Build the console and the demo",
+        "Playwright"
+      ]
     }
   ],
   "workflow_sources": {
-    ".github/workflows/action-smoke-test.yml": "4d915c12d58f0a131a69dd95e2c5fe1c4be228f62bcbb8b9bddf84348553ba75",
+    ".github/workflows/action-smoke-test.yml": "5ab56ae9d782103b48dd2f2c31ca79ae1d955395082b766be2dd3c7a430ce1f1",
     ".github/workflows/cflite-pr.yml": "2b1c4503bbfcc6b30bd261fb0a42652cd7a08dea87a35adf9bc12df123472486",
     ".github/workflows/codeql.yml": "9fd1624f1db061d34a0ce9a13579a1c9cafb5f8b64463a72d66df44e3513ed38",
     ".github/workflows/codspeed.yml": "08120c6bebdd71ceadd45f2ba41ce17f3c342f998a21f3daf0401963a535bc56",
-    ".github/workflows/consistency.yml": "9894e26741db677c69ca30973b4963131c904c6e3e55c27dd57ae3222c3aeb20",
-    ".github/workflows/container-build.yml": "d062118716c22ee3b8ee36d5e4515136d6a6525362db8490aaab62877554f80e",
+    ".github/workflows/consistency.yml": "5432f9ba72e3a4471eefba9c9adb0fdaa2f14d629a57640e0f409eb7e4df9557",
+    ".github/workflows/container-build.yml": "ac362098b189a9dc7eb2dc5f7778238b93b0a386f597ab6699d7d2289ca62e41",
     ".github/workflows/dast.yml": "15d72aafe6dd2b02177967e1941a529c4b19d75c516703d33274c3c455eac9f1",
     ".github/workflows/dependency-review.yml": "01e2051de73e7368ff6e3b26936af51c7734c6e0d93b303945571cecc6527f90",
-    ".github/workflows/evidentia.yml": "be7f294c3e954aef243f888ef9ba64fd8d6f309e89ed760f5605ec26466b817a",
+    ".github/workflows/evidentia.yml": "40265f016e0cee994f3eb226111aa996cce97ec5db100f1374e6acbc8f536000",
     ".github/workflows/parity.yml": "94b164466f7ade1612ae5235b073abd411c1c1a28000115412515aed34267514",
     ".github/workflows/secret-scan.yml": "480a6a649706c49a1e383651409ef2c6b6554efb54344b841f18f6f3e0ed3fbf",
-    ".github/workflows/test.yml": "8c4935be1fa89bdf65638639ccdaa5dd7d9535dd32750474a0c53a0585b0ce3f",
-    ".github/workflows/verify-changelog.yml": "dd8e771086f84d213fb1987860fca5b28853b23d250c4a3d43ef35cc59eca732",
+    ".github/workflows/test.yml": "7fc1505b75e035fded5a2d720ed8999d4b19f22c6b885ea7a463f9daa3b8e0b0",
+    ".github/workflows/verify-changelog.yml": "92c4d15c0125450e17ad01c63b236fd71df4bedcbc8e996490d2b7f245eabc1d",
     ".github/workflows/verify-osps-conformance.yml": "5c495ef00427c29de819e487e4e6ff33120ca8d73035a8580390c87925a2b3b0",
     ".github/workflows/verify-workflow-perms.yml": "9e3e8730e431d0b9fc0ca8351dbdaf644002747ad3097b6dc9e6feb9ccbe2386",
-    ".github/workflows/zizmor.yml": "1e14008031db40abc102e66e9d68b02a02f95ad51391c01b7a64a1b5821178bd"
+    ".github/workflows/zizmor.yml": "2e061c81ccb1db640af00f01760ee3ded9e94297cb43ba7d7bc3e49026b8e469"
   },
   "codspeed_linkage": {
     "minimum_commit_prefix_length": 7,

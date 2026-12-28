@@ -11,7 +11,7 @@ for the :class:`evidentia_core.models.model_risk.ModelInventory` model:
     1. Explicit ``override`` argument (CLI flag or test fixture)
     2. ``EVIDENTIA_MODEL_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir`` —
-       Windows: ``%APPDATA%\\Evidentia\\model_store\\``;
+       Windows: ``%LOCALAPPDATA%\\Evidentia\\evidentia\\model_store\\``;
        macOS:   ``~/Library/Application Support/evidentia/model_store/``;
        Linux:   ``~/.local/share/evidentia/model_store/``.
 
@@ -20,7 +20,7 @@ CRUD surface (mirrors vendor_store):
   - :func:`save_model` — write or overwrite a single model record;
     refreshes ``model.updated_at`` to the current UTC time before
     persisting (the model's auto-stamping handles ``created_at``).
-    Atomic ``os.replace`` save semantics.
+    The file is replaced in one step.
   - :func:`load_model_by_id` — read a single model by ID; returns
     ``None`` for well-formed-but-unknown IDs;
     :class:`InvalidModelIdError` on shape violations.
@@ -52,11 +52,8 @@ from platformdirs import user_data_dir
 
 from evidentia_core.models.common import utc_now
 from evidentia_core.models.model_risk import ModelInventory, Tier
-from evidentia_core.schema_version import refuse_to_replace_newer
-from evidentia_core.security.paths import (
-    PathTraversalError,
-    validate_within,
-)
+from evidentia_core.record_files import RecordFiles, StoreListing
+from evidentia_core.security.paths import PathTraversalError
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +68,8 @@ class InvalidModelIdError(ValueError):
     """
 
 
-def _validate_id_shape(model_id: str) -> None:
-    """Reject IDs that aren't a canonical UUID string.
+def _validate_id_shape(model_id: str) -> str:
+    """Return the canonical form of an ID, or refuse text that is no UUID.
 
     Accepts any UUID variant (v1/v3/v4/v5) — the v0.7.10 P0.6.1
     ModelInventory model stamps v4 via :func:`new_id`, but any
@@ -83,7 +80,7 @@ def _validate_id_shape(model_id: str) -> None:
     store directory.
     """
     try:
-        UUID(model_id)
+        return str(UUID(model_id))
     except (ValueError, AttributeError, TypeError) as exc:
         raise InvalidModelIdError(f"Invalid model ID format (expected UUID string): {model_id!r}") from exc
 
@@ -104,6 +101,10 @@ def get_model_store_dir(override: Path | None = None) -> Path:
     return Path(user_data_dir("evidentia", "Evidentia")) / "model_store"
 
 
+def _files(model_store_dir: Path | None) -> RecordFiles[ModelInventory]:
+    return RecordFiles(get_model_store_dir(model_store_dir), ModelInventory, "model record", old_names=True)
+
+
 def save_model(
     model: ModelInventory,
     model_store_dir: Path | None = None,
@@ -111,35 +112,23 @@ def save_model(
     """Persist a model record to the user-dir store atomically.
 
     Refreshes ``model.updated_at`` to the current UTC time before
-    writing. Returns the absolute path of the written JSON file.
-    The file is a plain ``model_dump_json(indent=2)`` of the model
-    record — no special framing, so an operator can edit it by hand
-    if needed (and reload via :func:`load_model_by_id`).
+    writing. A new record gets the canonical form of its ID, in
+    ``model`` as well. Returns the absolute path of the written JSON
+    file. The file is a plain ``model_dump_json(indent=2)`` of the
+    record, so an operator can edit it by hand if needed (and reload
+    via :func:`load_model_by_id`).
 
-    Atomic-write semantics (mirrors v0.7.9 P0.1 vendor_store M-1
-    fix): writes to ``<id>.json.tmp`` first then ``os.replace`` to
-    the canonical name. ``os.replace`` is atomic on both POSIX and
-    Windows per the Python docs. A crash mid-write leaves either
-    the prior valid JSON intact OR the new valid JSON in place —
-    never a half-written file that :func:`list_models` would have
-    to silently skip.
+    The save holds the lock of the store and replaces the file in one
+    step, so a crash leaves the old record or the new one and never
+    half of one. A caller that loads a record, changes it and saves it
+    holds :func:`evidentia_core.record_files.locked_store` from the
+    load to the save.
     """
-    _validate_id_shape(model.id)
-    store = get_model_store_dir(model_store_dir)
-    store.mkdir(parents=True, exist_ok=True)
-
+    model_id = _validate_id_shape(model.id)
     model.updated_at = utc_now()
-    # v0.7.11 P3 harmonization: apply validate_within
-    # belt-and-suspenders on the save path (matches the harmonized
-    # pattern across vendor_store + effective_challenge_store).
-    candidate = store / f"{model.id}.json"
-    out_path = validate_within(candidate, store)
-    refuse_to_replace_newer(out_path)
-    tmp_path = store / f"{model.id}.json.tmp"
-    tmp_path.write_text(model.model_dump_json(indent=2), encoding="utf-8")
-    os.replace(tmp_path, out_path)
-    logger.debug("Saved model record (atomic): %s", out_path)
-    return out_path
+    path = _files(model_store_dir).write(model_id, model)
+    logger.debug("Saved model record (atomic): %s", path)
+    return path
 
 
 def load_model_by_id(
@@ -156,13 +145,7 @@ def load_model_by_id(
     resolved-path violation (which the shape check should already
     have rejected — the path check is belt-and-suspenders).
     """
-    _validate_id_shape(model_id)
-    store = get_model_store_dir(model_store_dir)
-    candidate = store / f"{model_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return None
-    return ModelInventory.model_validate_json(path.read_text(encoding="utf-8"))
+    return _files(model_store_dir).load(_validate_id_shape(model_id))
 
 
 # Numeric ranks used to order Tier values in :func:`list_models`.
@@ -172,6 +155,13 @@ _TIER_RANK = {
     Tier.TIER_2.value: 1,
     Tier.TIER_3.value: 2,
 }
+
+
+def read_models(model_store_dir: Path | None = None) -> StoreListing[ModelInventory]:
+    """Read the whole store in the order of :func:`list_models`, and say which files could not be read."""
+    listing = _files(model_store_dir).read_all()
+    listing.records.sort(key=lambda m: (_TIER_RANK.get(m.tier, 99), m.name.lower()))
+    return listing
 
 
 def list_models(
@@ -187,20 +177,7 @@ def list_models(
     REST listing. Empty list if the store directory doesn't exist
     or contains no records.
     """
-    store = get_model_store_dir(model_store_dir)
-    if not store.exists():
-        return []
-    models: list[ModelInventory] = []
-    for path in store.glob("*.json"):
-        try:
-            models.append(ModelInventory.model_validate_json(path.read_text(encoding="utf-8")))
-        except Exception as exc:  # pragma: no cover — defensive
-            # A malformed file shouldn't crash the listing of
-            # well-formed records. Log + skip. Operators can spot it
-            # via the warning + manually inspect.
-            logger.warning("Skipping malformed model record %s: %s", path, exc)
-    models.sort(key=lambda m: (_TIER_RANK.get(m.tier, 99), m.name.lower()))
-    return models
+    return read_models(model_store_dir).records
 
 
 def delete_model(
@@ -213,15 +190,7 @@ def delete_model(
     the well-formed ID had no file on disk. Raises
     :class:`InvalidModelIdError` on shape violation.
     """
-    _validate_id_shape(model_id)
-    store = get_model_store_dir(model_store_dir)
-    candidate = store / f"{model_id}.json"
-    path = validate_within(candidate, store)
-    if not path.is_file():
-        return False
-    path.unlink()
-    logger.debug("Deleted model record: %s", path)
-    return True
+    return _files(model_store_dir).delete(_validate_id_shape(model_id))
 
 
 __all__ = [
@@ -232,5 +201,6 @@ __all__ = [
     "get_model_store_dir",
     "list_models",
     "load_model_by_id",
+    "read_models",
     "save_model",
 ]

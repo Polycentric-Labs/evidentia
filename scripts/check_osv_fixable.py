@@ -37,13 +37,15 @@ Exit codes:
     0 -- no fixable advisories (gate passes; unfixable CVEs reported)
     1 -- one or more fixable advisories (rebuild the published image)
     2 -- the scan JSON is missing / malformed (fail-closed: a gate that
-         cannot read its input is a FAILURE, not a skip)
+         cannot read its input is a FAILURE, not a skip), or it has no
+         operating system package although --need-os-packages asks for them
 
 Usage:
     python scripts/check_osv_fixable.py rescan.json
     python scripts/check_osv_fixable.py rescan.json --image ghcr.io/...:vX \\
         --summary-file "$GITHUB_STEP_SUMMARY"
     python scripts/check_osv_fixable.py rescan.json --no-fail   # visibility only
+    python scripts/check_osv_fixable.py rescan.json --need-os-packages   # an image
 """
 
 from __future__ import annotations
@@ -188,18 +190,42 @@ def classify(data: dict) -> tuple[list[Finding], list[Finding]]:
     return fixable, unfixable
 
 
+def examined(data: dict) -> Counter[str]:
+    """Count the packages of a scan by their source of advisories.
+
+    Complete only for a scan with ``--all-packages``; without it, packages that have no advisory are
+    missing. The name is empty for a package that the scanner could not look up.
+    """
+    packages = (package for result in data.get("results", []) for package in result.get("packages", []))
+    return Counter(package.get("package", {}).get("ecosystem") or "" for package in packages)
+
+
+def _examined_line(counts: Counter[str]) -> str:
+    parts = [f"{count} {name or 'without a source of advisories'}" for name, count in sorted(counts.items(), key=_last)]
+    return f"Examined: {', '.join(parts) or 'nothing'}"
+
+
+def _last(item: tuple[str, int]) -> tuple[bool, str]:
+    """Sort by name, with the packages that were not looked up at the end."""
+    return (not item[0], item[0])
+
+
 def _band_summary(findings: list[Finding]) -> str:
     counts = Counter(severity_band(f.max_severity) for f in findings)
     return ", ".join(f"{counts[b]} {b}" for b in _BAND_ORDER if counts[b])
 
 
-def render_markdown(fixable: list[Finding], unfixable: list[Finding], *, image: str | None = None) -> str:
+def render_markdown(
+    fixable: list[Finding], unfixable: list[Finding], *, image: str | None = None, scope: str | None = None
+) -> str:
     """Render a GitHub-flavoured markdown report for ``$GITHUB_STEP_SUMMARY``."""
     total = len(fixable) + len(unfixable)
     head = "# Post-publish container rescan — fixable-only policy"
     if image:
         head += f"\n\n**Image:** `{image}`"
     lines = [head, ""]
+    if scope:
+        lines.extend([scope, ""])
     lines.append(
         f"**{total}** advisories after allowlist · "
         f"**{len(fixable)} fixable** · {len(unfixable)} unfixable (no upstream fix)."
@@ -296,6 +322,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Report only; never exit non-zero on fixable advisories.",
     )
+    parser.add_argument(
+        "--need-os-packages",
+        action="store_true",
+        help="Fail if the scan has no Debian package, as a scan of an image must (run it with --all-packages).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -308,13 +339,24 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    counts = examined(data)
+    scope = _examined_line(counts)
+    print(scope)
+    if args.need_os_packages and not any(name.partition(":")[0] == "Debian" for name in counts):
+        print(
+            "ERROR: the scan has no operating system package. The scanner skips the packages of a system whose "
+            "ID in /etc/os-release it does not know, so this result says nothing about them.",
+            file=sys.stderr,
+        )
+        return 2
+
     fixable, unfixable = classify(data)
     _print_console(fixable, unfixable, no_fail=args.no_fail)
 
     if args.summary_file:
         try:
             args.summary_file.write_text(
-                render_markdown(fixable, unfixable, image=args.image),
+                render_markdown(fixable, unfixable, image=args.image, scope=scope),
                 encoding="utf-8",
             )
         except OSError as exc:

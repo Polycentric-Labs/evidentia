@@ -79,10 +79,14 @@ v0.7.9-reserved Model Risk Management module (deferred to v0.7.10
 
 ## Storage
 
-Vendor records are persisted as JSON files under a platformdirs-
-backed user directory, one file per vendor named `<vendor_id>.json`.
-The default location is `evidentia_data_dir() / vendor_store/`;
-operators can override via the `EVIDENTIA_VENDOR_STORE_DIR` env
+Vendor records are persisted as JSON files, one file per vendor
+named `<vendor_id>.json`. The default location is:
+
+- Windows: `%LOCALAPPDATA%\Evidentia\evidentia\vendor_store\`
+- macOS:   `~/Library/Application Support/evidentia/vendor_store/`
+- Linux:   `~/.local/share/evidentia/vendor_store/`
+
+Operators can override it via the `EVIDENTIA_VENDOR_STORE_DIR` env
 var (e.g., for CI test isolation, multi-tenant separation, or
 WORM-backend deployments).
 
@@ -299,7 +303,9 @@ Auto-detects file format from the extension. Correlation order:
 1. `--vendor-id` flag if supplied
 2. The questionnaire's embedded `vendor_id` (from the prefill)
 
-Without either, the command exits with a clear error.
+Without either, the command exits with a clear error. It also refuses a file
+whose `format` is not one of the values that `--format` takes. A file may leave
+the format out.
 
 Persistence to `Vendor.evidence_refs[]` is queued for a follow-up
 release once the audit-chain-of-custody Sigstore-signing wiring
@@ -320,6 +326,10 @@ findings from the pages before it are kept. The run record then says that
 the run is incomplete and why, and the command ends with
 [exit code 4](exit-codes.md). A token that the service refuses on the first
 page ends the command with an error.
+
+Over the REST API a request can set `base_url`. The server accepts only the
+hosts that the vendor documents and those that its operator lists. See
+[Which hosts the server may contact](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact).
 
 ### Vanta
 

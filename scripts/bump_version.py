@@ -6,10 +6,10 @@
     python scripts/bump_version.py --to 1.2.0 --dry-run   only list what would change
 
 A bump to a release candidate moves whatever follows the current build: the packages and the pins
-between them, uv.lock, the console's package.json and openapi.json, and the changelog. A bump to a
-final release also moves every line that names the release a reader should install, writes the
-README's release list and turns the headings in docs/ROADMAP.md. Both renew the wiki mirrors of the
-files they change. docs/release-checklist.md describes the whole path.
+between them, uv.lock, the console's package.json, package-lock.json and openapi.json, and the
+changelog. A bump to a final release also moves every line that names the release a reader should
+install, writes the README's release list and turns the headings in docs/ROADMAP.md. Both renew the
+wiki mirrors of the files they change. docs/release-checklist.md describes the whole path.
 
 ``scripts/version_tracked_files.yaml`` lists the files and says which of the two versions each one
 follows. ``check_version_consistency.py`` reads the same list, so the two cannot drift apart. The
@@ -17,6 +17,7 @@ follows. ``check_version_consistency.py`` reads the same list, so the two cannot
 
   - python_version       version = "X.Y.Z"            (pyproject.toml)
   - json_version         "version": "X.Y.Z"           (package.json, openapi.json)
+  - npm_lock_version     the two versions of the package itself (package-lock.json)
   - pip_extra_pin        evidentia[gui]==X.Y.Z        (Dockerfile, requirements.in)
   - workspace_pins       >=X.Y.Z,<X.(Y+1).0           (pins between workspace members, and no others)
   - cff_version          version: X.Y.Z               (CITATION.cff)
@@ -59,7 +60,6 @@ import extract_changelog_block
 import gen_readme_releases
 import release_version
 import sync_mirrors
-from release_version import Version
 
 # The declarative manifest that lists every file carrying the project
 # version (the ``tracked:`` section the bumper drives off) plus the
@@ -77,7 +77,9 @@ RELEASE_BODY_MIN_BYTES = 1500
 
 # The kinds that stand exactly once in each file they name. A pin may be absent: evidentia-core
 # depends on no sibling, and the Dockerfile names no version.
-_ONCE_PER_FILE = frozenset({"python_version", "json_version", "cff_version", "cff_date", "readme_container_tag"})
+_ONCE_PER_FILE = frozenset(
+    {"python_version", "json_version", "npm_lock_version", "cff_version", "cff_date", "readme_container_tag"}
+)
 
 
 def builder_base_image(dockerfile: Path | None = None) -> str:
@@ -170,7 +172,7 @@ def cur_parts_str(version: str) -> str:
     return f"{parts[0]}.{parts[1]}"
 
 
-def pin_range(version: Version) -> str:
+def pin_range(version: release_version.Version) -> str:
     """The range in which a package at ``version`` asks for the other packages."""
     return f">={version},<{version.next_minor}"
 
@@ -259,7 +261,7 @@ def sibling_pins(pyproject_text: str, packages: list[str]) -> list[tuple[str, st
     return pins
 
 
-def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Version) -> list[str]:
+def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: release_version.Version) -> list[str]:
     """Name every requirement on a workspace package that does not have ``pin_range(version)``."""
     expected = SpecifierSet(pin_range(version))
     return [
@@ -269,7 +271,9 @@ def wrong_sibling_pins(pyproject_text: str, packages: list[str], version: Versio
     ]
 
 
-def pins_left_behind(before: str, after: str, packages: list[str], current: Version, target: Version) -> list[str]:
+def pins_left_behind(
+    before: str, after: str, packages: list[str], current: release_version.Version, target: release_version.Version
+) -> list[str]:
     """Name every pin between the packages that the bump would miss, and what to write instead.
 
     ``before`` and ``after`` are one pyproject.toml without and with the edits of the bump. A pin is
@@ -360,6 +364,16 @@ def replacements_for_kind(
         return [(rf'(?m)^version = "{cur_re}"', f'version = "{target}"')]
     if kind == "json_version":
         return [(rf'"version": "{cur_re}"', f'"version": "{target}"')]
+    if kind == "npm_lock_version":
+        # The lock names its own package at the top and again in packages[""]. A dependency can have
+        # the same version, so one pattern goes from the first line through both fields.
+        name = r'"name": "[^"]+",\s*"version": "'
+        return [
+            (
+                rf'\A(\{{\s*{name}){cur_re}(",[^{{}}]*"packages": \{{\s*"": \{{\s*{name}){cur_re}"',
+                rf'\g<1>{target}\g<2>{target}"',
+            )
+        ]
     if kind == "pip_extra_pin":
         # v0.7.7.1 trap: the published image must install the NEW version.
         return [(rf"evidentia\[gui\]=={cur_re}{nla}", f"evidentia[gui]=={target}")]
@@ -558,7 +572,7 @@ def apply_anchors(
 # ── The bump ───────────────────────────────────────────────────────────────
 
 
-def check_step(current: Version, target: Version, changelog_text: str) -> None:
+def check_step(current: release_version.Version, target: release_version.Version, changelog_text: str) -> None:
     """Raise ValueError unless ``target`` can be the next version after ``current``."""
     *others, last = map(str, release_version.successors(current))
     next_ones = f"after {current} comes {', '.join(others)} or {last}"
@@ -581,7 +595,9 @@ def check_step(current: Version, target: Version, changelog_text: str) -> None:
         )
 
 
-def plan_bump(current: Version, target: Version, bump_date: str) -> tuple[dict[Path, bytes], dict[Path, int]]:
+def plan_bump(
+    current: release_version.Version, target: release_version.Version, bump_date: str
+) -> tuple[dict[Path, bytes], dict[Path, int]]:
     """Work out the new content of every file a bump changes, and how many edits each one gets.
 
     Nothing is written here. When an edit cannot be made, or its result would fail a check, this
@@ -861,7 +877,15 @@ def main(argv: list[str] | None = None) -> int:
             build_env = os.environ.copy()
             build_env["SOURCE_DATE_EPOCH"] = source_date_epoch
             build_proc = subprocess.run(
-                ["uv", "build", "--all-packages"],
+                # The command of release.yml. With another build backend the wheels differ, and so do the hashes.
+                [
+                    "uv",
+                    "build",
+                    "--all-packages",
+                    "--build-constraints",
+                    ".github/workflows/requirements/release-build.txt",
+                    "--require-hashes",
+                ],
                 capture_output=True,
                 text=True,
                 env=build_env,
@@ -999,12 +1023,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  docker/requirements.txt regenerated: {pkg_count} packages with SHA256 hashes")
 
     if planned and not args.dry_run:
+        # The files are the same on `main` and on a maintenance branch, so the steps name both.
         steps = [
             "Read the diff, and run `uv lock --check`.",
-            "Run `uv run python scripts/run_gate_suite.py --scope full`.",
-            "Commit on a release branch and open a pull request.",
-            f"After the merge, and only with explicit approval: `git tag -s {target.tag} <commit on main>`, then "
-            f"push that one tag.",
+            "Run `uv run python scripts/run_gate_suite.py --scope full`, then commit.",
+            "Get the commit to tag:\n"
+            "     - From `main`: open a pull request, and take the commit that it becomes on `main`.\n"
+            "     - From a maintenance branch: no pull request. Start the checks that Step 2.B in "
+            "docs/release-checklist.md names, and take the last commit of that branch.",
+            f"Only with explicit approval: `git tag -s {target.tag} <that commit>`, then push that one tag.",
         ]
         if not target.is_prerelease:
             steps.insert(

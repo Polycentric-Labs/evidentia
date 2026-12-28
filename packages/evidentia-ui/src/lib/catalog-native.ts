@@ -1,6 +1,7 @@
 /** Strict native-catalog wire checks. Publisher content stays inert.
  * Ordinary prose remains a server-validated projection; there is no public projection digest.
  */
+import { requireDigests } from "@/lib/digest";
 
 export type CatalogAuditContext = {
   authority: string;
@@ -1807,7 +1808,12 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const bundleBytes = new WeakMap<
   NativeBundle,
-  { wire: Uint8Array; documents: Uint8Array[]; refs: Set<string> }
+  {
+    /** The answer that held this bundle and nothing else, for the download. */
+    received: Uint8Array | null;
+    documents: Uint8Array[];
+    refs: Set<string>;
+  }
 >();
 
 export class NativeCatalogError extends Error {
@@ -1857,6 +1863,7 @@ function freeze<T>(value: T): T {
 }
 async function sha(bytes: Uint8Array, signal?: AbortSignal) {
   active(signal);
+  requireDigests();
   const result = await crypto.subtle.digest(
     "SHA-256",
     new Uint8Array(bytes).buffer,
@@ -2327,8 +2334,7 @@ async function verifyBundle(
     "bsi-grundschutz-plus-plus": "bsi-grundschutz-plus-plus-367d7750",
   };
   requireThat(data.profile === profiles[data.catalog_id]);
-  const wire = utf8(ascii(accepted));
-  requireThat(wire.length <= 12_058_624);
+  requireThat(utf8(ascii(accepted)).length <= 12_058_624);
   const encoded = utf8(
     "evidentia.catalog-native.v1\0" + ascii((accepted as Obj).data),
   );
@@ -2570,7 +2576,7 @@ async function verifyBundle(
     );
     active(signal);
     freeze(bundle);
-    bundleBytes.set(bundle, { wire, documents, refs: verifiedRefs });
+    bundleBytes.set(bundle, { received: null, documents, refs: verifiedRefs });
     return bundle;
   } catch (error) {
     documents.length = 0;
@@ -2587,7 +2593,11 @@ export async function decodeNativeBundle(
   request: NativeRequest,
   signal?: AbortSignal,
 ): Promise<NativeBundle> {
-  return verifyBundle(parse(text, false, signal).value, request, signal);
+  const value = parse(text, false, signal).value;
+  const bundle = await verifyBundle(value, request, signal);
+  // The object written again has other bytes than the answer, so another digest.
+  captured(bundle).received = utf8(text);
+  return bundle;
 }
 export async function decodeNativeCatalog(
   text: string,
@@ -2714,7 +2724,9 @@ function captured(bundle: NativeBundle) {
   return data;
 }
 export function nativeBundleDownload(bundle: NativeBundle): Uint8Array {
-  return new Uint8Array(captured(bundle).wire);
+  const { received } = captured(bundle);
+  requireThat(received);
+  return new Uint8Array(received);
 }
 export function nativeDocumentDownload(
   bundle: NativeBundle,

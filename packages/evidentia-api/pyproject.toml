@@ -1,6 +1,6 @@
 [project]
 name = "evidentia-api"
-version = "0.13.3"
+version = "0.14.0rc1"
 description = "FastAPI REST server + bundled React web UI for Evidentia"
 readme = "README.md"
 authors = [{name = "Allen Byrd", email = "allen@allenfbyrd.com"}]
@@ -24,19 +24,21 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "evidentia-core>=0.13.3,<0.14.0",
-    "evidentia-ai>=0.13.3,<0.14.0",
+    "evidentia-core>=0.14.0rc1,<0.15.0",
+    "evidentia-ai>=0.14.0rc1,<0.15.0",
     "fastapi>=0.141.1",
     # v0.13.0 review: request.url.path is Host-derived before Starlette 1.0.1
     # (GHSA-86qp-5c8j-p5mr); the middlewares key on scope["path"] and the
-    # floor keeps the fixed resolver in place.
-    "starlette>=1.0.1",
+    # floor keeps the fixed resolver in place. Starlette 1.1.0 no longer lets an
+    # address below /assets make a server on Windows sign in to a foreign host
+    # (CVE-2026-48818, GHSA-wqp7-x3pw-xc5r). Since 1.3.1, the limits for forms
+    # also count for URL-encoded ones (CVE-2026-54283, GHSA-82w8-qh3p-5jfq).
+    "starlette>=1.3.1",
     "uvicorn[standard]>=0.51.0",
-    # v0.7.2 supply-chain follow-up: floor bumped from >=0.0.9 to
-    # >=0.0.26 to exclude CVE-2026-40347 (GHSA-mj87-hwqh-73pj MEDIUM:
-    # DoS via large multipart preamble or epilogue data). Reachable
-    # via FastAPI multipart endpoints under `evidentia serve`.
-    "python-multipart>=0.0.26",
+    # In older versions, one request to an upload route of `evidentia serve` can
+    # hold up the server (GHSA-mj87-hwqh-73pj, GHSA-pp6c-gr5w-3c5g,
+    # GHSA-5rvq-cxj2-64vf). 0.0.31 is the first one without a published hole.
+    "python-multipart>=0.0.31",
     "sse-starlette>=2.1",
 ]
 

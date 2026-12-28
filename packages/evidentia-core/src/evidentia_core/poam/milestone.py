@@ -8,11 +8,10 @@ fixtures).
 
 Cycle-diff intent:
 
-The CONMON cycle calendar (v0.9.0 P3) reads "what's coming due in
-the next 30 days?" + "what's overdue right now?" off this module's
-:func:`upcoming_milestones` + :func:`derive_attention_state` helpers.
-Until P3 lands, those questions are answered by the CLI's
-``poam list --upcoming N`` flag.
+"What's coming due?" and "what's overdue right now?" are read off
+this module's :func:`upcoming_milestones` +
+:func:`derive_attention_state` helpers. On the command line,
+``evidentia poam calendar --window-days N`` answers both.
 """
 
 from __future__ import annotations
@@ -184,6 +183,7 @@ def derive_attention_state(
     milestones: Iterable[Milestone],
     *,
     today: date,
+    window_days: int = 7,
 ) -> dict[str, list[Milestone]]:
     """Bucket milestones into auditor-visible attention buckets.
 
@@ -192,20 +192,23 @@ def derive_attention_state(
     - ``"overdue"`` — milestones with derived-overdue == True. The
       OSCAL POA&M emit + report-renderer surface these as a HIGH
       attention signal regardless of the persisted status field.
-    - ``"due_soon"`` — milestones due within 7 days (inclusive)
-      that are not yet overdue and not yet completed.
+    - ``"due_soon"``: milestones due within ``window_days`` days
+      (inclusive) that are not yet overdue and not yet completed.
     - ``"closed"`` — milestones in the COMPLETED or VERIFIED state.
 
     Milestones not in any of those three buckets (PLANNED or
-    IN_PROGRESS with target_date > today + 7 days) are not returned
+    IN_PROGRESS with a later target_date) are not returned
     by this function — those are the "everything else, nothing to
     flag" cohort. Callers that need the full bucketing should use
     :func:`group_milestones_by_state` instead.
+
+    A negative ``window_days`` raises :class:`ValueError`.
     """
+    if window_days < 0:
+        raise ValueError("window_days must be >= 0")
     overdue: list[Milestone] = []
     due_soon: list[Milestone] = []
     closed: list[Milestone] = []
-    soon_horizon = today + timedelta(days=7)
     for milestone in milestones:
         status = POAMState(milestone.status)
         if status in {POAMState.COMPLETED, POAMState.VERIFIED}:
@@ -214,7 +217,7 @@ def derive_attention_state(
         if derive_overdue(milestone.target_date, status, today):
             overdue.append(milestone)
             continue
-        if today <= milestone.target_date <= soon_horizon:
+        if 0 <= (milestone.target_date - today).days <= window_days:
             due_soon.append(milestone)
     return {
         "overdue": sort_milestones_by_target_date(overdue),

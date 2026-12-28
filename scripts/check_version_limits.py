@@ -31,12 +31,17 @@ What counts as a limit:
 - ``overrides`` in the package.json of the UI, and a dependency there that has
   no caret range.
 - The version, release or tag that an action input names, ``latest`` included: it
-  is the exception to a pinned tool and needs a reason as well. A setup-uv step
-  that names no version takes the newest uv, so it counts as ``latest`` too.
+  is the exception to a pinned tool and needs a reason as well. A step of setup-uv
+  or the Codecov action that names no version takes the newest release, so it counts
+  as ``latest`` too. A setup-buildx step that names no image counts with the tag that
+  it takes, which moves with every BuildKit release.
 - In the scripts of workflows, composite actions, Dockerfiles and git hooks, and
   in the shell scripts of ``scripts/`` and ``.clusterfuzzlite/``: the tag of a
   GitHub release download (``latest`` when it names none), a version in an install
-  command of pip, pipx, uv, npm, npx or go, and ``name==1.2`` anywhere.
+  command of pip, pipx, uv, npm, npx or go, and ``name==1.2`` anywhere. A tool that
+  pip, pipx, uv, npm or npx takes without a version, with only a floor or by a tag
+  such as ``next`` counts as ``latest``. ``npx --no-install`` counts for nothing: it
+  runs only what ``npm ci`` installed from the lock file.
 - In the Python files of ``scripts/``: a download or an install command that one
   string holds together with the version.
 - A container image pinned by digest, and in a Dockerfile also a base image with a
@@ -52,21 +57,23 @@ releases are exempt: the run decides which one it takes.
 
 Left out:
 
-- actions pinned by commit. Dependabot moves the ones in the workflows, but it does
-  not look into ``.github/actions/gap-analysis``;
+- actions pinned by commit, because Dependabot moves them;
 - lock files, and the caret ranges in package.json;
 - files copied into the repository, such as the terminal player of the UI;
 - the Python versions of the CI jobs;
 - the dev container;
 - an image that a workflow names without a digest, or a Dockerfile with neither
   digest nor tag;
-- a tool that an install command takes without a version or as ``latest``, such as
-  ``uvx twine``, and what an action other than setup-uv takes when a step names no
-  version;
-- a download from anywhere but a GitHub release, and other package managers;
-- a requirement that comes whole from a variable which only the run knows, that a
-  script takes from a loop or a file, or that follows another one with a marker. The
-  patterns below search a script and do not run it.
+- what an action takes when a step names no version, apart from the three above, and
+  a tool that ``go`` installs as ``latest``;
+- a download from anywhere but a GitHub release, other package managers, and the
+  commands that upgrade or create something, such as ``uv tool upgrade`` and
+  ``npm create``;
+- a requirement that comes whole from a variable which only the run knows, or that a
+  script takes from a loop or a file, and an install command in the exec form of a
+  Dockerfile. The patterns below search a script and do not run it. They know the
+  usual options of each package manager by name. The word after any other option
+  counts as the package, and the real one can stay unread.
 
 Exit codes: 0 when nothing failed (warnings are allowed), 1 on a finding, 2 on
 a usage error.
@@ -85,7 +92,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date
 from fnmatch import fnmatchcase
-from itertools import chain
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +117,10 @@ _FIELDS = ("id", "limits", "where", "why", "ends", "checked_by", "review_by")
 # These stand in tables of their own under [tool.uv], so no requirement repeats them.
 _UV_KINDS = ("constraint ", "build-constraint ", "override ", "source ", "required-version ", "exclude-newer ")
 
+# Without a version these take the newest release of their tool. For setup-uv that holds
+# because [tool.uv] sets no required-version.
+_NEWEST_BY_DEFAULT = ("setup-uv", "codecov-action")
+
 # The values that each name of an expression can have.
 Known = dict[str, list[str]]
 _THIS_REPOSITORY: Known = {
@@ -129,11 +140,57 @@ _RELEASE_URL = re.compile(
 # The gap before a subcommand can hold options. A word after one is its value only when no subcommand fits there.
 _GAP = r"(?: -\S+(?: [^\s-]\S*)??)* "
 _RELEASE_COMMAND = re.compile(rf"\bgh release({_GAP})download\b{_ARGUMENTS}")
-_INSTALL_COMMAND = re.compile(
-    r"(?:\bpip[\d.]* (?:install|download|wheel)|\bpipx (?:install|run|inject)|\buvx|\buv (?:add|tool (?:install|run))"
-    r"|--with|\bnpm (?:install|i|add|exec|x)|\bnpx|\bgo (?:install|run|get))\b".replace(" ", _GAP)
-    + _ARGUMENTS
+_RUNS_A_TOOL = r"\buvx|\buv tool run|\bpipx run|\bnpx|\bnpm (?:exec|x)"
+_INSTALLS = (
+    r"\bpip[\d.]*\"? (?:install|download|wheel)|\bpipx install|\buv (?:add|tool install)|\bnpm (?:install|i|add)"
 )
+_INSTALL_COMMAND = re.compile(
+    rf"(?:{_RUNS_A_TOOL}|--with|{_INSTALLS}|\bpipx inject|\bgo (?:install|run|get))\b".replace(" ", _GAP) + _ARGUMENTS
+)
+# Quotes are still there in this one: in a message that quotes a command, the command ends with them. A `<` or `>`
+# ends it too, but not in `one<2`, which is what a variable without quotes can leave.
+_WORD = (
+    r"""(?:"[^"]*"|'[^']*'|"""
+    r"""(?:\$\{\{.*?\}\}|\$\([^)]*\)|=(?:"[^"]*"|'[^']*')|(?<=[\w\],])[<>]=?(?=\d)|[^\s"'`;&|()<>])+)"""
+)
+# The words after a command stay in the line, so that `pip install` in `uv run pip install one` is found as well.
+_COMMAND_WITH_QUOTES = re.compile(
+    rf"(({_RUNS_A_TOOL})|(\buv run)|(\bpipx inject)|{_INSTALLS})\b".replace(" ", _GAP) + rf"(?=((?:\s+{_WORD})*))"
+)
+# The options whose value is no package: all in the help of uv 0.13, pip 26.3 and pipx 1.22, and the usual
+# ones of npm 11, whose manual has about 90. A word after any other option counts as a package.
+_UV_VALUES = r"""
+    -[bCcfimPpr]|--(?:(?:[\w-]+-)?package|allow-insecure-host|bounds|branch|build-constraints|cache-dir|color
+    |config-file|config-setting|constraints|default-index|directory|env-file|exclude-newer|excludes|extra
+    |extra-index-url|find-links|fork-strategy|group|index|index-strategy|index-url|keyring-provider|link-mode
+    |marker|no-extra|no-group|only-group|optional|overrides|prerelease|project|python|python-platform|requirements
+    |resolution|rev|script|tag|tls-ca-store|torch-backend|upgrade-group|with-editable|with-requirements)
+"""
+_PIP_VALUES = r"""
+    -[detw]|--(?:abi|all-releases|build-constraint|cert|client-cert|config-settings|constraint|dest|editable
+    |exists-action|implementation|log|no-binary|only-binary|only-final|output-format|platform|prefix|progress-bar
+    |proxy|python-version|report|requirement|requirements-from-script|resume-retries|retries|root|root-user-action
+    |src|target|timeout|trusted-host|upgrade-strategy|uploaded-prior-to|use-deprecated|use-feature|wheel-dir)
+"""
+_PIPX_VALUES = r"""
+    -[ir]|--(?:app|backend|cooldown|fetch-python|include-resources-from|index-url|lock|output|pip-args|python
+    |python-args|requirement|suffix|upgrade-strategy)
+"""
+_NPM_VALUES = r"""
+    -[CcLw]|--(?:before|cache|call|cpu|include|install-strategy|libc|location|loglevel|omit|os|prefix|registry
+    |script-shell|tag|userconfig|workspace)
+"""
+# The first of these names that a command starts with decides, so pipx stands before pip.
+_TAKES_A_VALUE = {
+    "uv": re.compile(_UV_VALUES, re.VERBOSE),
+    "pipx": re.compile(_PIPX_VALUES, re.VERBOSE),
+    "pip": re.compile(f"{_UV_VALUES}|{_PIP_VALUES}", re.VERBOSE),  # `uv pip` as well
+    "np": re.compile(_NPM_VALUES, re.VERBOSE),  # npm and npx
+}
+# A tag of npm such as `next` moves like `latest`, and a marker does not hold a version.
+_FLOATING = re.compile(r"((?:@[\w.-]+/)?[A-Za-z][\w.-]*)(?:\[[^\]]*\])?(?:@[a-z][\w.-]*|\s*>=?\s*[\w.]+)?(?:\s*;.*)?")
+# uv takes several packages after one `--with`. A comma can also stand between extras or before a clause.
+_NEXT_PACKAGE = re.compile(r",(?![^\[]*\])(?!\s*[!=<>~])")
 _CLAUSE = r"\s*(?:===?|~=|!=|<=?|>=?)\s*v?[\d$%][\w.*+!${}%-]*"
 # A variable at the end of a word can hold clauses: `one$X`, but not `one$X.txt`.
 _BOUND = rf"(?:{_CLAUSE}|(?:\$\{{[^}}]*\}}+|\$\([^)]*\)|[$%]\w+)(?=[\s,]|$))"
@@ -299,7 +356,7 @@ def _readings(written: Any, known: Known) -> list[str]:
 
 
 def _commands(script: str, known: Known) -> Iterator[tuple[str, str]]:
-    """Yield each line as it is written together with each of its readings, whose quotes are gone."""
+    """Yield each line as it is written together with each of its readings."""
     known, assigned = dict(known), set()
     code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
     for line in code.replace("\\\n", " ").splitlines():
@@ -310,7 +367,11 @@ def _commands(script: str, known: Known) -> Iterator[tuple[str, str]]:
             assigned.add(name)
             known[f"env.{name}"] = values
         for reading in _readings(line, known):
-            yield " ".join(line.split()), " ".join(re.sub(r"[\"']", "", reading).split())
+            yield " ".join(line.split()), " ".join(reading.split())
+
+
+def _unquoted(line: str) -> str:
+    return " ".join(re.sub(r"[\"']", "", line).split())
 
 
 def _pin(file: str, name: str, version: str, line: str) -> Iterator[Limit]:
@@ -330,7 +391,8 @@ def _in_arguments(file: str, arguments: str, line: str, floors: bool = False) ->
 
 def _fetched(file: str, commands: Iterable[tuple[str, str]]) -> Iterator[Limit]:
     """Yield what install commands and release downloads ask for."""
-    for written, line in commands:
+    for written, reading in commands:
+        line = _unquoted(reading)
         for tool, tag in _RELEASE_URL.findall(line):
             yield from _pin(file, tool, tag or "latest", written)
         for before, after in _RELEASE_COMMAND.findall(line):
@@ -343,12 +405,47 @@ def _fetched(file: str, commands: Iterable[tuple[str, str]]) -> Iterator[Limit]:
             yield from _in_arguments(file, arguments, written)
             for tool, version in _TOOL_AT_VERSION.findall(arguments):
                 yield from _pin(file, tool, version, written)
+        for package in _packages(reading):  # the arguments above end at the `;` of a marker
+            yield from _in_arguments(file, package, written)
+
+
+def _packages(line: str) -> Iterator[str]:
+    """Yield each package that an install command names, together with the version it asks for."""
+    # `--with=one` and `-qr a.txt` mean `--with one` and `-q -r a.txt`.
+    line = re.sub(r"(?<!\S)(--(?:from|package|spec|with)|-[pw])=", r"\1 ", line)
+    line = re.sub(r"(?<!\S)(-[A-Za-z]+)([A-Za-z])(?!\S)", r"\1 -\2", line)
+    for command, runs_a_tool, uv_run, injects, arguments in _COMMAND_WITH_QUOTES.findall(line):
+        takes_a_value = next(options for program, options in _TAKES_A_VALUE.items() if command.startswith(program))
+        named: list[str] = []
+        others: list[str] = []
+        first_is_a_package = not (uv_run or injects)
+        for option, word in pairwise(["", *re.findall(_WORD, arguments)]):
+            if runs_a_tool and command.startswith("np") and word in ("--no", "--no-install"):
+                named, others = [], []  # npm downloads nothing then, so `npm ci` chose the version
+                break
+            if word.startswith("-") or takes_a_value.fullmatch(option):
+                continue
+            if option in ("--with", "-w"):
+                named.append(word)
+            elif option in ("--from", "--package", "--spec", "-p"):
+                named.append(word)
+                first_is_a_package = False  # but a command that this package brings
+            else:
+                others.append(word)
+                if runs_a_tool or uv_run:
+                    break  # the other words go to the tool
+        for word in named + (others if first_is_a_package else others[1:]):
+            yield from map(str.strip, _NEXT_PACKAGE.split(word.strip("\"'")))
 
 
 def _in_script(file: str, script: str, known: Known) -> Iterator[Limit]:
     commands = list(_commands(script, known))
     yield from _fetched(file, commands)
-    for written, line in commands:
+    for written, reading in commands:
+        for package in _packages(reading):
+            if tool := _FLOATING.fullmatch(package):
+                yield from _pin(file, tool[1], "latest", written)
+        line = _unquoted(reading)
         for tool, version in _EXACT_PIN.findall(line):
             yield Limit(file, canonicalize_name(tool), version)
         if lines := re.match(r"(.*)> ?docker/requirements\.in", line):
@@ -362,15 +459,16 @@ def _in_step(file: str, step: dict[str, Any], known: Known) -> Iterator[Limit]:
     action = step["uses"].split("@")[0].split("/")[-1]
     tool = re.sub(r"^setup-|-(action|installer)$", "", action)
     inputs = step.get("with") or {}
-    if action == "setup-uv" and "version-file" not in inputs:
+    if action in _NEWEST_BY_DEFAULT and "version-file" not in inputs:
         inputs = {"version": None, **inputs}
+    if action == "setup-buildx-action" and "image=" not in str(inputs.get("driver-opts")):
+        yield Limit(file, "moby/buildkit", "buildx-stable-1")
     for key, value in inputs.items():
         named = re.search(r"(?:^|[-_])(?:version|release|tag)(-file)?$", key)
         if not named or key.startswith("python-version"):
             continue
         for version in ["$"] if named[1] else _readings(value, known):  # the file itself is not read
-            # Without a version setup-uv takes the newest uv, because [tool.uv] sets no required-version.
-            if version or action == "setup-uv":
+            if version or action in _NEWEST_BY_DEFAULT:
                 yield from _pin(file, tool, version or "latest", f"{key}: {value}")
 
 
@@ -388,8 +486,8 @@ def _in_workflow(file: str, workflow: dict[str, Any]) -> Iterator[Limit]:
 
 def _in_dockerfile(file: str, text: str) -> Iterator[Limit]:
     yield from _in_script(file, text, {})
-    for written, line in _commands(text, {}):
-        for image, tag in _BASE_IMAGE.findall(line):
+    for written, reading in _commands(text, {}):
+        for image, tag in _BASE_IMAGE.findall(_unquoted(reading)):
             if tag or "$" in image:
                 yield from _pin(file, image, tag or image, written)
 

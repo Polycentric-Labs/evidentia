@@ -130,30 +130,36 @@ The `EventAction` enum is an append-only contract. Existing
 values are never removed or renamed post-v1.0. New values may
 be added in any minor release.
 
-Current namespaces (as of v0.10.12). Example values below
-are real members of `evidentia_core.audit.events.EventAction` — the
-enum module is the authoritative source:
+Current namespaces (as of v0.14.0). Example values below
+are real members of `evidentia_core.audit.events.EventAction`. The
+enum module is the authoritative source, and the
+[log schema](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/log-schema.md) says when each value is emitted. Four are
+reserved, which means that nothing emits them today:
 
 | Prefix | Domain | Example values |
 |--------|--------|----------------|
 | `COLLECT_*` | Evidence collection | `COLLECT_STARTED`, `COLLECT_COMPLETED`, `COLLECT_FAILED` |
 | `AUTH_*` | Authentication | `AUTH_CREDENTIAL_RESOLVED`, `AUTH_CREDENTIAL_FAILED` |
-| `CONFIG_*` | Configuration | `CONFIG_LOADED`, `CONFIG_RESOLVED`, `CONFIG_INVALID` |
+| `CONFIG_*` | Configuration | `CONFIG_LOADED`, `CONFIG_RESOLVED`, `CONFIG_INVALID`, `CONFIG_UPDATED` (v0.14.0) |
 | `SIGN_*` | Cryptographic signing | `SIGN_GPG_SIGNED`, `SIGN_SIGSTORE_SIGNED`, `SIGN_FAILED` |
 | `VERIFY_*` | Verification | `VERIFY_DIGEST_PASSED`, `VERIFY_SIGNATURE_PASSED`, `VERIFY_COMPLETED` |
 | `MANIFEST_*` | Manifest operations | `MANIFEST_GENERATED`, `MANIFEST_EMPTY_SET_ATTESTED`, `MANIFEST_INCOMPLETE` |
 | `AI_*` | AI/LLM operations | `AI_RISK_GENERATED`, `AI_EVAL_FAITHFULNESS_CHECKED` |
 | `AI_SYSTEM_*` (v0.9.3+) | AI system inventory | `AI_SYSTEM_CLASSIFIED`, `AI_SYSTEM_REGISTERED`, `AI_SYSTEM_UPDATED`, `AI_SYSTEM_RETIRED`, `AI_SYSTEM_DELETED`, `AI_SYSTEM_FIPS_CATEGORIZED` (v0.9.6), `AI_SYSTEM_OMB_CLASSIFIED` (v0.9.6; **deprecated-but-retained** v0.10.12 — legacy M-24-10 path, append-only so it is never removed), `AI_SYSTEM_HIGH_IMPACT_CLASSIFIED` (v0.10.12 — OMB M-25-21 high-impact determination), `AI_SYSTEM_SCR_EMITTED` (v0.9.6) |
-| `AI_MCP_*` | MCP server operations | `AI_MCP_TOOL_AUTHORIZED`, `AI_MCP_TOOL_DENIED` |
+| `AI_MCP_*` | MCP server operations | `AI_MCP_TOOL_AUTHORIZED`, `AI_MCP_TOOL_DENIED`, `AI_MCP_REGISTRY_MIGRATED` (v0.14.0) |
 | `POAM_*` | POA&M lifecycle | `POAM_CREATED`, `POAM_MILESTONE_REACHED`, `POAM_VERIFIED` |
-| `CONMON_*` | Continuous monitoring | `CONMON_DAEMON_STARTED`, `CONMON_ALERT_DISPATCHED`, `CONMON_CYCLE_DUE`, `CONMON_CYCLE_OVERDUE`, `CONMON_CYCLE_MARKED_COMPLETED` |
+| `CONMON_*` | Continuous monitoring | `CONMON_DAEMON_STARTED`, `CONMON_ALERT_DISPATCHED`, `CONMON_CYCLE_DUE`, `CONMON_CYCLE_OVERDUE`, `CONMON_CYCLE_MARKED_COMPLETED`, `CONMON_KSI_EMITTED` (v0.14.0), `CONMON_SERIES_EVALUATED` (v0.14.0), `CONMON_RELEASE_SERIES_EVALUATED` (v0.14.0) |
 | `EVIDENCE_*` (v0.9.6+) | Evidence WORM lineage | `EVIDENCE_VERSION_PERSISTED`, `EVIDENCE_WORM_VIOLATION_BLOCKED`, `EVIDENCE_LINEAGE_QUERIED` |
 | `RBAC_*` (v0.9.8+) | Multi-tenant RBAC | `RBAC_TENANT_BOUNDARY_CROSSED` |
 | `RETENTION_*` | Data retention | `RETENTION_RECORD_PUT`, `RETENTION_RECORD_EXTENDED`, `RETENTION_LEGAL_HOLD_APPLIED`, `RETENTION_LEGAL_HOLD_RELEASED`, `RETENTION_LIFECYCLE_TRANSITIONED`, `RETENTION_RECORD_PURGED`, `RETENTION_GDPR_PURGE` |
 | `GOVERNANCE_*` (v0.10.12) | Governance metrics / workflows | `GOVERNANCE_CHALLENGE_CREATED`, `GOVERNANCE_METRIC_CREATED`, `GOVERNANCE_METRIC_OBSERVED`, `GOVERNANCE_METRIC_DELETED`, `GOVERNANCE_WORKFLOW_RUN`, `GOVERNANCE_WORKFLOW_ADVANCED`, `GOVERNANCE_WORKFLOW_DELETED` |
 | `CATALOG_*` (v0.10.12) | Catalog management | `CATALOG_IMPORTED`, `CATALOG_REMOVED` |
 | `TRACEABILITY_*` (v0.10.12) | Control↔threat traceability | `TRACEABILITY_EMITTED` |
-| `INTEGRATIONS_*` (v0.10.12) | Output integrations | `INTEGRATIONS_SERVICENOW_PUSH` |
+| `INTEGRATIONS_*` (v0.10.12) | Output integrations | `INTEGRATIONS_SERVICENOW_PUSH`, `INTEGRATIONS_JIRA_PUSH` (v0.14.0), `INTEGRATIONS_JIRA_SYNC` (v0.14.0), `INTEGRATIONS_TABLEAU_PUBLISH` (v0.14.0), `INTEGRATIONS_POWERBI_PUBLISH` (v0.14.0) |
+| `GAP_*` (v0.14.0) | Gap analyses | `GAP_ANALYZED`, `GAP_REPORT_EXPORTED` |
+| `TPRM_*` (v0.14.0) | Vendor records | `TPRM_VENDOR_CREATED`, `TPRM_VENDOR_UPDATED`, `TPRM_VENDOR_DELETED` |
+| `MODEL_RISK_*` (v0.14.0) | Model records | `MODEL_RISK_MODEL_CREATED`, `MODEL_RISK_MODEL_UPDATED`, `MODEL_RISK_MODEL_DELETED`, `MODEL_RISK_DOCUMENT_EXPORTED` |
+| `PROJECT_*` (v0.14.0) | Setup of a project | `PROJECT_INITIALIZED` |
 
 Operators building alerting / SIEM integrations on top of the
 audit log can depend on these values being stable.
@@ -575,6 +581,20 @@ printable ASCII characters and ends with `... (shortened)` if text was
 cut. The two headers are PROVISIONAL, like the run record itself. The
 OCSF import has no run record and sends neither header.
 
+**Records that cannot be read (v0.14)**: a list leaves out a stored record
+that is damaged, and still answers 200 with the others. The field
+`unreadable_records` says how many are missing. The history of a piece of
+evidence is such a list too. If a version is missing there, the last one in
+the answer may not be the current one. An answer without room for a
+field has the number in the header `X-Evidentia-Unreadable-Records`: the
+list of AI systems, which is a plain array, and the two text reports. The
+log of the server names each file. On the command line the warning is on
+stderr, and the output on stdout and the exit code stay the same. Only the
+JSON of `tprm concentration-report` gains the field, because it is the
+report that the API returns. The MCP tools `tprm_vendor_list` and
+`poam_list` are exceptions. Their result is a plain list and has no room
+for the number, so only the log of the MCP server names the files.
+
 **Error responses (2026-07-06 error-shape convergence)**: every
 deliberate 4xx/5xx raised by a handler carries the structured
 machine-readable payload
@@ -589,7 +609,7 @@ stable, additions-only vocabulary (registry:
 texts and site-specific context fields are informative — not frozen.
 FastAPI/Pydantic request-validation 422s keep their array-shape
 ``detail`` (unchanged). Each operation's deliberately-raised 4xx/5xx
-statuses are documented in its OpenAPI ``responses``, and so are three
+statuses are documented in its OpenAPI ``responses``, and so are five
 answers that the server gives in place of a handler:
 
 - 401 with ``error: authentication_required`` and 403 with
@@ -602,6 +622,17 @@ answers that the server gives in place of a handler:
   [Persisted data](#persisted-data). All operations of an area that
   keeps such data document it. That includes the lists, which leave the
   data out and answer 200.
+- 503 with ``error: store_locked``, when the lock of the store that the
+  request wants to change cannot be taken, because another program has
+  held it for five seconds or the lock file cannot be opened. Nothing in
+  the store was changed. Every operation that takes such a lock documents
+  it. A client can send the request again.
+- 503 with ``error: feature_unavailable``, when evidence cannot be saved
+  with the access that `EVIDENTIA_EVIDENCE_STORE_MODE` asks for. Nothing
+  was saved, and only the log of the server has the reason. The three
+  operations that save evidence document it: `POST /api/evidence` and the
+  collection from a Nessus or a Greenbone report. Sending the request again
+  helps only after the operator has corrected the setup.
 
 An operation with an answer of its own for one of these statuses
 describes that answer.
@@ -719,6 +750,11 @@ unauthenticated caller, the fix takes effect in the release that
 announces it, without the deprecation window. The changelog entry
 carries the migration recipe.
 
+**Data loss exception**: when an operation replaces or removes a stored
+record, or a part of its history, without telling the caller, the fix
+takes effect in the release that announces it, without the deprecation
+window. The changelog entry carries the migration recipe.
+
 ---
 
 ## Compatibility testing
@@ -785,6 +821,15 @@ status file. The full list, with the files of each store, is
 - **A newer file is not overwritten** unless you ask for it, for example with
   `--force`. The explanation cache and the status file of the ConMon daemon
   are different: Evidentia can produce them again, so it replaces them.
+- **A record stays in its file.** A store names a new file after the ID of the
+  record, in lower case with hyphens. Some earlier versions used the ID as it was
+  typed, for example with braces or in upper case. Such a file is found under
+  every spelling of the ID, listed once and updated where it is. If a record is in
+  two files because of this, the one that was saved last counts, and deleting the
+  record removes both.
+- **`.evidentia.lock` is not data.** A store that is changed keeps this empty file
+  in its folder. The operating system holds the lock and ends it with the program,
+  so a leftover file blocks nothing, and a backup can leave it out.
 - **Some readers ignore the number.** They are the ones for imported catalogs
   of controls and for formats that other projects define: OCSF, OSCAL and CISO
   Assistant. An imported catalog of techniques, vulnerabilities or obligations
@@ -864,10 +909,26 @@ object from `structuredContent`, or the established content-only `result` list
 with standard optional fields restored. They do not authenticate `tool_name`,
 `signed_at`, the outer error flag, unrelated metadata, or display content when
 the structured object is signed. Clients must check for a signature and verify
-it before trusting the payload. Signer invocation failures retain the existing
-`signature=null` / `signing_error` envelope. Invalid enabled signer factories
-produce an error instead of unsigned success. The signing wrapper leaves non-object structured results and SDK input-request
-control flow unsigned. The modern SDK path can carry these shapes; legacy
+it before trusting the payload. The text form of a structured result (`content`)
+is not covered by the signature. A client that needs signed data must read the
+`payload` of the envelope, not the text. Signer invocation failures retain the existing
+`signature=null` / `signing_error` envelope and write the audit event
+`evidentia.sign.signing_failed`. Invalid enabled signer factories
+produce an error instead of unsigned success. That error has no envelope. It gives
+the reason in its text and writes the same audit event, and the answer of the tool
+is withheld. The signing wrapper leaves unsigned: non-object structured results,
+SDK input-request control flow, and the tool-error result of a call that raised.
+
+While signing is on, the metadata of every result has the key
+`evidentia/signature-status`: `signed`, `failed` (the envelope says why, or the
+error text when the signer factory failed) or `not_covered` (a tool-error result
+of a call that raised, or a kind of result that the envelope cannot carry; both
+have no envelope). The key is absent when signing is off. It is a notice for the
+reader and not signed itself, so it does not replace the check of the signature. A
+call that ends in a protocol error, such as one that the CIMD registry denies, has
+no result and therefore no status.
+
+The modern SDK path can carry the shapes that stay unsigned; legacy
 schema validation rejects them. None of the original fourteen tools declares such an
 output.
 
@@ -885,13 +946,18 @@ cycle.
 | `EVIDENTIA_API_AUTH_TOKEN_FILE` | v0.8.1 | File with the bearer token of the API, like `evidentia serve --auth-token-file`. With it, every request for data needs the token |
 | `EVIDENTIA_POAM_STORE_DIR` | v0.9.0 | POA&M JSON store directory |
 | `EVIDENTIA_AI_REGISTRY_DIR` | v0.9.3 | AI-gov registry directory |
-| `EVIDENTIA_TRUST_PROXY_HEADERS` | v0.9.5 | `X-Forwarded-For` ingest gate |
+| `EVIDENTIA_TRUST_PROXY_HEADERS` | v0.9.5 | `1` lets a proxy name the address of the caller with `X-Forwarded-For`; any other value turns that off. Without `EVIDENTIA_TRUSTED_PROXIES` only a proxy on the same machine counts |
 | `EVIDENTIA_RBAC_POLICY_FILE` | v0.9.5 (FastAPI), v0.9.6 (CLI) | RBAC policy YAML path |
 | `EVIDENTIA_RBAC_IDENTITY` | v0.9.6 | CLI RBAC identity |
 | `EVIDENTIA_EVIDENCE_STORE_DIR` | v0.9.6 | Evidence store root directory |
 | `EVIDENTIA_EVIDENCE_AUTO_MIRROR_WORM` | v0.9.7 | Gate auto-mirror to cloud WORM |
 | `EVIDENTIA_EVIDENCE_WORM_BACKEND_FACTORY` | v0.9.7 | Dotted-path factory for auto-mirror backend |
+| `EVIDENTIA_EVIDENCE_STORE_MODE` | v0.14.0 | Who can read new evidence on Linux and macOS: `owner` (the default), only the account that saved it, or `group`, also the group of the store folder. See [Share a store between accounts](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/track-evidence-lineage.md#share-a-store-between-accounts) |
 | `EVIDENTIA_API_LOOPBACK_ROLE` | v0.14.0 | Role of a caller on the server's own machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` (the default) or `admin` |
+| `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` | v0.14.0 | Hosts that the REST API may contact for a collector or an integration, besides the documented hosts of each vendor: `integration=host[:port]`, separated by commas. `*.example.com` stands for one or more labels. [Defaults and one example per integration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact) |
+| `EVIDENTIA_COLLECTOR_KEY_DIR` | v0.14.0 | The folder with the key and certificate files that a request may name. Without it a request can name none |
+| `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES` | v0.14.0 | The AWS profiles that a request may choose, separated by commas. Without it a request can choose none |
+| `EVIDENTIA_TRUSTED_PROXIES` | v0.14.0 | The proxies whose `X-Forwarded-For` counts: IP addresses and networks, separated by commas. The list alone is enough to turn that on |
 
 `EVIDENTIA_RBAC_TENANT` (v0.9.8) names the tenant of a CLI call, and
 `--rbac-tenant` overrides it. The variable is PROVISIONAL. The register of
@@ -945,13 +1011,24 @@ variables, with the status proposed for each of them in v1.0.
 | **NORMATIVE** | **2026-12-25** | **Exit code 4 for missing evidence (v0.14).** A `collect` command that wrote its result but missed some of the requested evidence exits 4. The new flag `--allow-incomplete` turns that into 0. Six commands from v0.13 (`entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `registry`, `release-cadence`) exited 1 in that case, and the others exited 0. Exit 1 now means that the command itself failed. `collect scap` exits 4 when the selected assessment holds no evaluated outcome. With `--output PATH`, every command that writes a findings list, except `collect ocsf`, also writes the run record to `PATH.manifest.json`. New options raise the limits of three collectors: `collect aws --max-findings`, `collect okta --max-mfa-users` and `collect snowflake --login-history-max-rows`. No flag was removed or renamed. |
 | **NORMATIVE** | **2026-12-25** | **Completeness of a collection over REST (v0.14).** The 15 routes that read a source system and return a findings list take the optional query parameter `include_manifest`; with `true` they answer `{"findings": [...], "manifest": {...}}`. The default list is unchanged. Their answers carry the header `X-Evidentia-Collection-Complete` and, for an incomplete run, `X-Evidentia-Collection-Reason`. Three request bodies take a new optional limit from 1 to 100000: `max_findings` (`aws`), `max_mfa_users` (`okta`) and `login_history_max_rows` (`snowflake`). A value outside that range gives 400 `invalid_field`. No route, field or status code was removed. |
 | **NORMATIVE** | **2026-12-25** | **Completeness in the Assessment Result (v0.14).** `gap analyze` takes `--collection-manifest PATH` (repeatable) and `--allow-incomplete`, reads `FINDINGS.json.manifest.json` next to the findings, and exits 4 when the embedded evidence is incomplete. `POST /api/gap/export` takes the optional fields `findings` and `collection_manifests`. `gap_report_to_oscal_ar()` and `export_report()` take the optional parameter `collection_manifests`. The document states completeness in the properties `collection-completeness`, `collection-run-id` and `collector-id`, which are PROVISIONAL like the run record. Nothing was removed or renamed. |
-| **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for the commands that check a role. `GET /api/health` gains the nullable `loopback_role`. |
+| **NORMATIVE** | **2026-12-25** | **Access to the API (v0.14.0).** The deprecation policy gains a security exception, and this release uses it. Without a token, only a caller on the server's own machine is let in, with the role from the new `--loopback-role`, `EVIDENTIA_API_LOOPBACK_ROLE` or `create_app(loopback_role=...)`, or with the `default_role` of a configured policy file. Everybody else gets a 401, whose `detail` is now the structured object and no longer a string. An RBAC policy file that omits `default_role` denies whoever it does not list: in the API on every path that is not open to everybody, and in the CLI for every command that is not. `GET /api/health` gains the nullable `loopback_role`. |
 | **NORMATIVE** | **2026-12-25** | **v0.14: new "Persisted data" section.** Data that an earlier release of the same major version wrote stays readable. 1.0.0 will read data from 0.11 and later as well. A former name in a file works until the release that the deprecation calendar gives for its removal. Going back after a newer release wrote is not supported. A file whose `schema_version` is a higher number than the reader knows is refused or left out with a warning, and it is not overwritten. For such a file `collect entra-m365` ends with 1 instead of 2, and `collect incident-clock` with 1 instead of 77. The REST API has the new error key `newer_schema_version` (409 for stored data, 400 for data in the request). New module `evidentia_core.schema_version`. No removals, no renames. |
 | **NORMATIVE** | **2026-12-25** | **Additions of v0.14.0.** This row names them in one place, and what joined the release later has a row of its own below. The rows above explain the run record, exit code 4, completeness, access and persisted data. No model field, command, option, route, tool or variable was removed or renamed. Models (section 1): `GapDiff.frameworks_missing_from_head`. CLI (section 3): the options `--allow-incomplete`, `--collection-manifest`, `--max-findings`, `--max-mfa-users`, `--login-history-max-rows` and `--loopback-role`. Exit code 3 means that a check ran and its answer is no, 4 that evidence is missing and 5 that nothing was checked. [exit-codes.md](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md) lists the commands, and which of them [used another number before](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/exit-codes.md#moving-from-a-version-before-v0140). The JSON of `conmon check` and `conmon health` has `left_out_slugs`, `unreadable_records` and `unreadable_files`, that of `conmon series` has `unreadable_records` and `unreadable_files`, and `newer_version_unreadable` for each observation, that of `poam calendar` has `unreadable_records`, and that of `oscal verify` has `status`, `skipped_checks` and `collection_completeness`. `oscal verify` accepts the signing predicate on [both domains](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/verification.md#two-sets-of-identifiers). Library (section 5): the parameter `create_app(loopback_role=...)`. No new name is in section 5, so none is frozen. The ones that a package exports include `CollectorValidation` in `evidentia_core.audit`; `CadenceEvidence`, `read_cadence_evidence`, `SeriesEvidence`, `read_series_evidence` and `resolve_slug_alias` in `evidentia_core.conmon`; `UnusableFrameworkError` in `evidentia_core.gap_analyzer`; `REMOVED_FRR_IDS` and `removed_requirements` in `evidentia_core.fedramp`; and `CollectionManifestError` and `CompletenessCheck` in `evidentia_core.oscal`. New modules, such as `evidentia_core.exit_codes` with `ExitCode` and `evidentia_core.schema_version`, hold more. REST (section 6): the query parameter `include_manifest` with two response headers, a limit in the body of three collector routes, `findings` and `collection_manifests` in `POST /api/gap/export`, `loopback_role` in `GET /api/health`, the error keys `authentication_required` and `newer_schema_version`, and the report fields named above in the answers of `/api/gap/diff`, `/api/conmon/check`, `/api/conmon/health`, `/api/conmon/series` and `/api/oscal/verify`. MCP: no new tool or parameter; the results of `gap_diff` and `verify_signed_artifact` have the new report fields. Variables: `EVIDENTIA_API_LOOPBACK_ROLE`. |
 | **NORMATIVE** | **2026-12-25** | **Lists compared with the code (v0.14.0).** The commands `init`, `doctor`, `version` and `traceability` and the global option `--rbac-tenant` were missing from section 3. `EVIDENTIA_API_AUTH_TOKEN_FILE`, which the API has read since v0.8.1, joins the table of variables. `EVIDENTIA_RBAC_TENANT` is named as PROVISIONAL. The options for threshold defaults no longer include `--health-score-weights`, which no release had. The prefixes `/api/version` and `/api/collect` were missing from section 6. |
 | **NORMATIVE** | **2026-12-25** | **Description of `verify_signed_artifact` (v0.14.0).** The description of this MCP tool now names the field `collection_completeness` of its report. The captured contract in the test suite records the new text. The names, parameters and schemas of all tools are unchanged. |
 | **NORMATIVE** | **2026-12-25** | **Two fields of the gap report (v0.14.0).** `GapAnalysisReport` gains the optional fields `system_name` and `inventory_sha256`. The reader of Evidentia inventories fills the first from the `system_name` key of the file, and the rows of `GET /api/gap/reports` carry it as well. The second is the SHA-256 of the text of an inventory in the body of `POST /api/gap/analyze`. Such a report has `inventory_source: null`, no longer the path of a temporary file on the server, and the gap store keeps it under its text, organization, system name and frameworks. The next run with the same four replaces it, and its links to tickets go with it. Stored reports keep their keys. |
 | **NORMATIVE** | **2026-12-26** | **Answers of the server in the OpenAPI document (v0.14.0).** Every operation except `GET /api/health` and `GET /api/version` documents the 401 `authentication_required` and the 403 `rbac_denied`. The operations of the areas that keep data document the 409 `newer_schema_version`, which this page had named as an exception. Only the document changed: the API gives the same answers as before. |
+| **NORMATIVE** | **2026-12-27** | **Write rights of a SQL login (v0.14.0).** A default changes: `collect sql` no longer creates a temporary table on a PostgreSQL or MySQL server to learn whether its login can write. It reads the rights of the login from the catalog. The new option `--active-write-test`, off by default, and the new body field `active_write_test` of `POST /api/collectors/sql/postgres/collect` and `POST /api/collectors/sql/mysql/collect` add the old test. A value that is no boolean gives 400 `invalid_field`, and so does `true` for the other three SQL routes; their command exits 2. The finding `EVIDENTIA-WRITE-PRIV-DETECTED` keeps its id and status and now depends on the rights that the login holds, no longer on `default_transaction_read_only` or `read_only`. A login that holds none has no finding even when the server accepts writes, and a superuser has one even when its transactions are read-only by default. Rights that the old test could not see count as well, such as ownership of a materialized view, the `REPLICATION` attribute and `ALTER SYSTEM` on a parameter in PostgreSQL, or `ROLE_ADMIN` in MySQL. SQL Server and Oracle are asked for the same broad roles and privileges as before, and a right on a single object gives no finding there. When `TEMPORARY` on the database is the only right, the severity is `low`. Its `raw_data` gains `write_rights`, `write_access_method` and `active_write_test`, and `can_create_temp_table` can be `null`. When the catalog does not answer, the run is incomplete with the reason `write privilege: not determined`. For MySQL that includes a login without a proven right to write that holds a right the collector does not judge, such as `EXECUTE` or `PROXY`; for SQL Server it includes a role membership that the server returns as `NULL`, and `is_sysadmin`, `is_db_owner` and `is_db_datawriter` are then `null`. |
+| **NORMATIVE** | **2026-12-27** | **Several SAM records of one firm (v0.14.0).** A registry lookup by UEI (`sam-exclusions` and `sam-entity`) that returns more than one record has the `lookup_outcome` `found`, no longer `ambiguous`, when every record carries that UEI. A complete `sam-exclusions` lookup of this kind therefore exits 0 instead of 4. `ambiguous` stays for a lookup by name and for records of different firms. The four values, the models and the schemas are unchanged, and a result that an earlier version wrote with `ambiguous` still loads. |
+| **NORMATIVE** | **2026-12-27** | **Default window of a cadence series (v0.14.0).** A default changes: without a start date and a look-back, `conmon series`, `POST /api/conmon/series` and the MCP tool `conmon_series` no longer always take 365 days. The window is long enough for two intervals of the cadence with tolerance, and never shorter than 365 days, so the default changes for semiannual and longer cadences only. An explicit look-back or date still wins. With an end date and neither a start date nor a look-back, the default changes for every cadence: its length counts back from the end date and no longer from today, so a past period can be judged. An end date in the future does not move the start. A look-back still counts from today. `lookback_days` accepts `null` in the REST body and in the MCP tool, and that is the new default. The `series` verdict of `conmon check` uses the same window. `CadenceSeries` gains `window_basis` (`dates`, `lookback_days`, `cadence`, `twelve_months`, or null in a series that an earlier version wrote) and `two_intervals_days`. The description says which window was used and why. |
+| **NORMATIVE** | **2026-12-27** | **Unsigned MCP answers (v0.14.0).** Additions: with signing on, every result has the metadata key `evidentia/signature-status` (`signed`, `failed`, `not_covered`), also a result without an envelope and the tool-error result of a call that raised, and a failed signature writes `evidentia.sign.signing_failed`. A signer factory that fails still gives an error; that error now has the status `failed` and writes the same event. The Sigstore signer resolves a new identity token when the one it holds has expired. A token that the operator passed explicitly is not replaced. A signer that returns nothing or an empty value has failed: `signature` is null and `signing_error` is set. The envelope has no new field. |
+| **NORMATIVE** | **2026-12-27** | **Where a credential of the server may go (v0.14.0).** This release uses the security exception of the deprecation policy. Up to v0.13.3 a REST request named the host, and the server sent its own credential there. The `read` role was enough for the collectors, and a server without a token and a policy file gave that role to everybody. Now the operator decides. Each integration accepts the documented hosts of its vendor, and `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS` adds others; databases, Tableau Server and GitHub Enterprise always need an entry, and so does an `org_url` of Okta with a path. `block_private_ips: false` works only for a host with an entry. A key or certificate file has to be in `EVIDENTIA_COLLECTOR_KEY_DIR`, and `profile` of the AWS route has to be in `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`. `model` of `POST /api/explain/...` and `POST /api/risk/generate` has to be a plain name, because LiteLLM reads an address out of some names; the operator sets any other model with `EVIDENTIA_LLM_MODEL` or `llm.model` in `evidentia.yaml`. A refusal is a 403 with the new error key `not_allowed_by_operator` and the fields `field`, `setting` and `example`; an address without a single reading, or with `http://` for Okta or Tableau, is a 400 `invalid_field`. These routes answer that way before they look for the credential, so a 503 `credentials_missing` can turn into one of them. No credential follows a redirect or a link to another origin, on the command line either; only the Snowflake driver still handles redirects by itself. [The recipe](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/2-guides/run-collectors.md#moving-from-a-version-before-v0140) has one example per integration. |
+| **NORMATIVE** | **2026-12-27** | **Proxies, other sites and alerts (v0.14.0).** The same exception covers the first two of these changes. `EVIDENTIA_TRUST_PROXY_HEADERS=1` believed `X-Forwarded-For` from everybody, and now only from a proxy on the same machine or in the new `EVIDENTIA_TRUSTED_PROXIES`. A request that carries a credential and changes something gets a 403 with the new error key `cross_origin_refused` if the browser says that it comes from another site; an origin in `create_app(cors_origins=...)` is allowed, and a program that sends neither `Origin` nor `Sec-Fetch-Site` is not affected. The third repairs the guard for webhook addresses: an alert no longer follows a redirect, its address is checked at every delivery, it goes to the receiver directly and no longer through the proxy of `http_proxy` or `https_proxy`, and offline mode refuses alerts by webhook or mail to a host outside [its list](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#what---offline-guards). |
+| **NORMATIVE** | **2026-12-28** | **Readers that name what they cannot read (v0.14.0).** Additions: the MCP tool `conmon_check_state` returns `unknown_slugs` and `left_out_slugs`, and the REST API has the error key `catalog_manifest_invalid` (503), for a manifest of imported catalogs that cannot be read. `GET /api/frameworks/{framework_id}`, `GET /api/frameworks/{framework_id}/controls/{control_id}`, `GET /api/catalog/where`, `GET /api/catalog/license-info/{framework_id}` and `POST /api/explain/{framework}/{control_id}` document it. The two `catalog` routes accept a former framework ID and answer with the current one. The `explain` route does so too, and the report of a new gap analysis has the current one as well. In the gap store, it replaces the report on the same inventory that an earlier release stored under the former ID, and that key is gone. A command that looks up a former name prints a line on standard error. The descriptions of the MCP tools `conmon_check_state`, `gap_analyze` and `gap_analyze_sarif` name the new fields and refusals. Refused now: an OSCAL requirement without a `control-id`, and a completed questionnaire with an unknown `format`. No names were removed. |
+| **NORMATIVE** | **2026-12-27** | **Stores that keep every change (v0.14.0).** The deprecation policy gains a data loss exception, and this release uses it for POA&M items. `POST /api/poam/items` with the ID of a stored item no longer replaces it. The answer is a 409 `already_exists`, or a 201 with the stored item if the request repeats it. `PUT /api/poam/items/{id}`, the `POST` of a milestone, `poam create --overwrite`, `poam update` and `poam milestone add` now follow the rules that the milestone `PATCH` had: a status does not go back, a completed or verified milestone cannot be left out, and one that is finished when it first appears needs an `evidence_ref`. The rules, for the `PATCH` as well, also keep the `evidence_ref` of a finished milestone from being cleared, and two milestones of an item from having the same `id`. They keep the stored `created_at` of the item and of its milestones. A change against the rules gets a 400 `invalid_body`, or a 422 for the `POST` of an item, and exit code 1. `poam create` exits 1 if it had to refuse an item or could not read a stored one. A change holds the lock of its store from the read to the write. If the lock cannot be taken, the answer is a 503 `store_locked` or exit code 1, and nothing is changed. The answers of these lists gain the field `unreadable_records`: `/api/poam/items`, `/api/poam/calendar`, `/api/tprm/vendors`, `/api/tprm/concentration`, `/api/model-risk/models`, `/api/governance/challenges`, `/api/governance/metrics`, `/api/governance/workflows`, `/api/retention`, `/api/ai-gov/acquisitions`, `/api/gap/reports` and `/api/evidence/{lineage_id}/history`. `GET /api/ai-gov/systems` and the two text reports send the number in the header `X-Evidentia-Unreadable-Records`. `ConcentrationReport` gains the field too. The alerts of `conmon watch` are remembered for each channel. The entries of `conmon dedup-list --json` and `GET /api/conmon/dedup-list` gain `channel`, the answer of the API also `unreadable_records` and `file_unreadable`, and `AlertDeduper.should_suppress()` and `mark_dispatched()` the optional parameter `channel`. New variable: `EVIDENTIA_EVIDENCE_STORE_MODE`. A server does not start if its value is unknown, and answers 503 `feature_unavailable` if evidence cannot be saved with that access. No model field, command, option, route or variable was removed or renamed. |
+| **NORMATIVE** | **2026-12-27** | **Roles on the command line (v0.14.0).** With a policy file, every command asks for the role of its REST counterpart before it runs, and a denied one exits 77. `serve`, `version`, `doctor` and `mcp doctor` stay open. `eval stub-smoke` and `traceability emit` are for a `reader`, but a signature that goes to Sigstore needs an `editor`. Until v0.13.3 only 13 commands asked. This uses the security exception of the deprecation policy, because a file that names a `reader` promised a limit that most commands did not keep. A policy file that cannot be read stops a command with exit code 1. A blank `--rbac-identity` or `--rbac-tenant`, or an identity such as `@@acme` that has only a tenant, is a usage error (exit code 2), also without a policy file. Nothing else changes without one. [If you had a policy file before v0.14.0](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/3-concepts/rbac-and-multi-tenancy.md#if-you-had-a-policy-file-before-v0140) says what to add to it. |
+| **NORMATIVE** | **2026-12-27** | **Who a governance record names (v0.14.0).** `Workflow`, `WorkflowStepEvent` and `EffectiveChallenge` gain the optional field `attribution`: the kind of caller, its identity, and whether the name in the record is only claimed. Stored records load without it. Whoever signed in to the API under a name of their own is the initiator, actor or challenger. A request that names somebody else gets a 403 with the new key `actor_mismatch`, and a command with a configured identity exits 2. `actor` in the body of `POST /api/governance/workflows/{workflow_id}/advance`, `--actor` and `--challenger-email` are optional for a caller with an identity. A name has to be one line of at most 320 characters (400 `invalid_field`, or exit code 2). A new workflow or challenge gets its status, history and times from Evidentia, whatever the request says, and it no longer replaces a stored one with the same ID (409 `already_exists`). `AuthResult` gains the optional field `shared` for a credential that proves no person, and the provider for the API token sets it. |
+| **NORMATIVE** | **2026-12-27** | **One audit record for each outcome (v0.14.0).** Every command and API request that changes, sends, signs or checks something leaves an event about its outcome, also if it fails or is refused. A second one follows if the run ended worse than the first one says. That event and all others of the same run have the new field `evidentia.operation`. A record without details of its own has `evidentia.result`, too. `EventAction` gains 20 values: the prefixes `TPRM_*`, `MODEL_RISK_*`, `PROJECT_*` and `GAP_*`, and new ones under `CONFIG_*`, `AI_*`, `INTEGRATIONS_*` and `CONMON_*`. Fourteen values that nothing emitted before are emitted now, and four are documented as reserved. `evidentia.verify.digest_passed` and `digest_failed` come once for each document. No value was removed or renamed. The [log schema](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/log-schema.md) has the fields and every event. The server writes them to its log however it is started, and `--json-logs`, `--verbose` and `--quiet` hold for it as well. The new variables `EVIDENTIA_API_JSON_LOGS` and `EVIDENTIA_API_LOG_LEVEL` do the same. The [table of variables](#env-var-public-contract-v097-new) does not list them, so neither is frozen. |
 
 
 ### Public registry collection contract (v0.13)

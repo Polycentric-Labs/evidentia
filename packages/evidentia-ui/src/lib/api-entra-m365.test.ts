@@ -19,6 +19,44 @@ it("preserves sub-microsecond source timestamps across JSON fetch parsing", asyn
       .mockResolvedValue(new Response(JSON.stringify(value), { status: 200 })),
   );
   expect(
-    await api.collectEntraM365({ tenant_label: "synthetic-review" }),
+    (await api.collectEntraM365({ tenant_label: "synthetic-review" })).result,
   ).toEqual(value);
+});
+
+const answer = (body: BodyInit, status = 200) =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(body, { status })),
+  );
+const collect = () => api.collectEntraM365({ tenant_label: "synthetic-review" });
+
+it("keeps the exact text of the answer beside the parsed result", async () => {
+  // Spacing, a \u escape and 1.0 all disappear when an object is written again.
+  const rawJson =
+    '{\r\n  "extra": [1.0, "\\u00e9"], ' +
+    JSON.stringify(DEMO_ENTRA_M365_PARTIAL).slice(1);
+  answer(rawJson);
+  const received = await collect();
+  expect(received.rawJson).toBe(rawJson);
+  expect(received.result).toMatchObject(DEMO_ENTRA_M365_PARTIAL);
+});
+
+it.each([
+  ["is not UTF-8", new Uint8Array([0x22, 0xff, 0x22])],
+  ["is not JSON", "{"],
+  ["is not a result", '{"status":"complete"}'],
+  ["is null", "null"],
+])("refuses an answer that %s", async (_name, body) => {
+  answer(body);
+  await expect(collect()).rejects.toThrow(
+    "The server's answer is not a readable Entra/M365 result.",
+  );
+});
+
+it("still reports a refusal with its payload", async () => {
+  answer('{"detail":"no"}', 422);
+  await expect(collect()).rejects.toMatchObject({
+    status: 422,
+    payload: { detail: "no" },
+  });
 });

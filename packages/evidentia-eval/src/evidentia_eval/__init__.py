@@ -1,6 +1,6 @@
 """evidentia-eval — DFAH determinism + faithfulness harness for Evidentia.
 
-Decision-Faithfulness Assessment Harness per arXiv 2601.15322.
+Determinism-Faithfulness Assurance Harness per arXiv 2601.15322.
 Validates that risk-statement generation (or any AI-driven
 artifact production) is auditor-defensibly stable: same input +
 same model + same temperature produces the same output, and a
@@ -14,7 +14,8 @@ Three metrics ship:
   fraction of samples that match the modal output (modulo
   whitespace + punctuation normalization). Reported as a 0..1
   score; CI-gateable via
-  ``evidentia eval --fail-on-determinism-rate-below 0.95``.
+  ``evidentia eval risk-determinism
+  --fail-on-determinism-rate-below 0.95``.
 - **Replay equivalence** — re-running with a pinned context
   (``GenerationContext`` instance) produces an output whose
   SHA-256 hash matches the original. Either the run is replay-

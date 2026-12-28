@@ -69,6 +69,21 @@ def test_sign_raises_airgap_error_in_offline_mode(monkeypatch: pytest.MonkeyPatc
         sign_file(artifact)
 
 
+def test_a_signature_that_offline_mode_prevents_is_recorded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("evidentia_core.oscal.sigstore.sigstore_available", lambda: True)
+    monkeypatch.setattr("evidentia_core.network_guard.is_offline", lambda: True)
+    artifact = tmp_path / "x.json"
+    artifact.write_text("{}")
+    with pytest.raises(SigstoreAirGapError):
+        sign_file(artifact)
+    (record,) = [record.ecs_record for record in caplog.records if hasattr(record, "ecs_record")]
+    assert record["event"]["action"] == "evidentia.sign.sigstore_skipped_airgap"
+    assert record["event"]["outcome"] == "failure"
+    assert record["evidentia"] == {"artifact_path": str(artifact)}
+
+
 def test_verify_raises_airgap_error_in_offline_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("evidentia_core.oscal.sigstore.sigstore_available", lambda: True)
     monkeypatch.setattr("evidentia_core.network_guard.is_offline", lambda: True)

@@ -37,11 +37,13 @@ Public submodules + subpackages of `evidentia_core` (import directly, e.g. `from
 - `evidentia_core.models`
 - `evidentia_core.network_guard`
 - `evidentia_core.ocsf`
+- `evidentia_core.operations`
 - `evidentia_core.oscal`
 - `evidentia_core.plugins`
 - `evidentia_core.poam`
 - `evidentia_core.poam_store`
 - `evidentia_core.rbac`
+- `evidentia_core.record_files`
 - `evidentia_core.release_cadence`
 - `evidentia_core.retention`
 - `evidentia_core.retention_metadata_store`

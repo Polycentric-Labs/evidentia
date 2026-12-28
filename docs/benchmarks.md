@@ -163,8 +163,9 @@ reproducible.
 
 ### AI risk-statement generation (TTFT + P95)
 
-- **Method**: run `evidentia risk generate <gap-id>` against a
-  fixed corpus of 20 representative gaps from
+- **Method**: run `evidentia risk generate --context
+  <system-context.yaml> --gaps <report.json> --gap-id <gap-id>`
+  against a fixed corpus of 20 representative gaps from
   `examples/meridian-fintech-v2/`, against each LLM provider with
   a stub system context. Capture: time-to-first-token (streaming
   start), wall-clock to last token, P50/P95/P99 across runs.
@@ -189,8 +190,9 @@ reproducible.
 ### FastAPI server p95 latency under sustained load
 
 - **Method**: `locust` or `wrk` against `evidentia serve` running
-  in `--dev` mode, hitting the existing `/api/gaps`, `/api/risks`,
-  `/api/health` endpoints. 5-minute sustained run at 50 RPS;
+  in `--dev` mode, hitting the existing `/api/gap/reports`,
+  `/api/frameworks` and `/api/health` endpoints. 5-minute sustained
+  run at 50 RPS;
   capture P50/P95/P99 latency + error rate.
 - **Goal**: establish a baseline + alerting threshold for
   enterprise deployments.

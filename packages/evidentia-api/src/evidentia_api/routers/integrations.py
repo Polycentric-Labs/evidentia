@@ -19,24 +19,26 @@ import threading
 import uuid
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
 
 from evidentia_core import network_guard
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.gap_store import (
     InvalidReportKeyError,
+    get_gap_store_dir,
     load_report_by_key,
     save_report,
     store_lock,
 )
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.network_guard import OfflineViolationError, SSRFBlockedError
+from evidentia_core.record_files import locked_store
 from evidentia_core.security.paths import PathTraversalError
 from fastapi import APIRouter
 from pydantic import ValidationError
 
 from evidentia_api._credential_env import resolve_credential_env_name
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api._egress import http_target, require_listed
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 logger = logging.getLogger(__name__)
@@ -95,9 +97,16 @@ def _load_report(key: str) -> GapAnalysisReport:
     return report
 
 
+def _check_lock() -> None:
+    """Refuse a locked store before Jira gets an issue, because only the saved report links a gap to its issue."""
+    with locked_store(get_gap_store_dir()):
+        pass
+
+
 def _save_report(key: str, report: GapAnalysisReport) -> None:
     """Save what Jira changed, unless a newer analysis has replaced the report in the meantime."""
-    with store_lock:
+    # The issues exist by now, so this waits longer than an ordinary change.
+    with locked_store(get_gap_store_dir(), timeout_seconds=60), store_lock:
         stored = load_report_by_key(key)
         if stored is not None and stored.id != report.id:
             logger.warning("A new analysis, %s, replaced gap report %s during a Jira run.", stored.id, report.id)
@@ -196,7 +205,7 @@ def jira_status() -> dict[str, Any]:
                 "``max_issues`` body field (``error: invalid_field``)."
             ),
             404: "No such stored report (``error: not_found``).",
-            503: ("Jira env configuration incomplete (``error: credentials_missing``)."),
+            503: f"Jira env configuration incomplete (``error: credentials_missing``), or: {STORE_LOCKED_503}",
         }
     ),
 )
@@ -241,6 +250,7 @@ def jira_push(
             field="max_issues",
         )
 
+    _check_lock()
     with JiraClient(cfg) as client:
         result = push_open_gaps(
             report,
@@ -248,6 +258,13 @@ def jira_push(
             severity_filter=severity_filter,
             max_issues=max_issues,
         )
+    note(
+        result=Result.FAILED if result.errored else None,
+        created=result.created,
+        updated=result.updated,
+        skipped=result.skipped,
+        errored=result.errored,
+    )
 
     # Persist the updated report — push_open_gaps stamps jira_issue_key
     # onto gaps it created issues for.
@@ -273,7 +290,7 @@ def jira_push(
             403: "Write permission denied (``error: rbac_denied``).",
             400: "Malformed ``report_key`` (``error: invalid_id``).",
             404: "No such stored report (``error: not_found``).",
-            503: ("Jira env configuration incomplete (``error: credentials_missing``)."),
+            503: f"Jira env configuration incomplete (``error: credentials_missing``), or: {STORE_LOCKED_503}",
         }
     ),
 )
@@ -298,8 +315,15 @@ def jira_sync(report_key: str) -> dict[str, Any]:
     except ValueError as e:
         raise api_error(503, "credentials_missing", str(e)) from e
 
+    _check_lock()
     with JiraClient(cfg) as client:
         result = sync_report(report, client)
+    note(
+        result=Result.FAILED if result.errored else None,
+        updated=result.updated,
+        skipped=result.skipped,
+        errored=result.errored,
+    )
 
     _save_report(report_key, report)
 
@@ -333,7 +357,10 @@ def jira_status_map() -> dict[str, dict[str, str]]:
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: "Write permission denied (``error: rbac_denied``).",
+            403: (
+                "Write permission denied (``error: rbac_denied``), or the operator of the server has not "
+                "allowed the host of ``server_url`` (``error: not_allowed_by_operator``)."
+            ),
             400: (
                 "Malformed ``report_key`` (``error: invalid_id``); "
                 "missing ``server_url`` (``error: missing_field``); "
@@ -363,7 +390,10 @@ def tableau_publish(
         :class:`GapAnalysisReport`.
 
     Required body:
-      - ``server_url``: Tableau Server / Cloud base URL.
+      - ``server_url``: Tableau Server / Cloud base URL. A Tableau
+        Server needs an entry of the operator in
+        ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``; the hosts of Tableau
+        Cloud do not.
 
     Optional body:
       - ``site_id``: Tableau site slug (default empty for default
@@ -378,9 +408,8 @@ def tableau_publish(
       - ``overwrite``: bool (default true) — overwrite existing
         datasets vs. fail on conflict.
 
-    Per ``~/.claude/CLAUDE.md`` secret-handling protocol, the PAT
-    name + secret values NEVER flow through the request body —
-    only the env-var names do.
+    The PAT name + secret values NEVER flow through the request
+    body, only the env-var names do.
     """
     request_id = _new_request_id()
     try:
@@ -405,15 +434,15 @@ def tableau_publish(
             field="server_url",
         )
 
-    # SSRF + offline guard on the body-controlled Tableau host. Tableau is
-    # the one integration whose outbound host comes from the request body
-    # (Jira / ServiceNow base URLs are env-sourced; Power BI is the fixed
-    # api.powerbi.com), so without this any caller that may write could point
-    # server_url at a private / loopback / cloud-metadata (169.254.169.254)
-    # address and exfiltrate the Tableau PAT. Same chokepoint every collector
-    # uses; block_private_ips defaults True (an explicit `false` opts out for
-    # a trusted internal Tableau Server).
+    # Tableau is the one integration here whose host comes from the request
+    # body (Jira and ServiceNow take theirs from the environment, Power BI has
+    # a fixed one). The operator decides which hosts may get the token. The
+    # guard after that refuses an allowed name that points to a private address.
+    target = http_target("tableau", server_url, "server_url")
+    server_url = target.url
     block_private = _body_flag(payload, "block_private_ips", True)
+    if not block_private:
+        require_listed(target, "server_url")
     try:
         network_guard.check_url(
             server_url,
@@ -476,13 +505,12 @@ def tableau_publish(
 
     overwrite = _body_flag(payload, "overwrite", True)
 
-    host = urlparse(server_url).hostname or ""
     try:
         # Pin the validated public IPs through the Tableau SDK's own
         # re-resolution (anti-DNS-rebind), mirroring the collectors. The
         # pin is a no-op when block_private_ips=false (validated_ips empty).
         if validated_ips:
-            with network_guard.pin_resolved_host(host, validated_ips):
+            with network_guard.pin_resolved_host(target.host, validated_ips):
                 result = publish_report(
                     config=cfg,
                     report=report,
@@ -516,6 +544,7 @@ def tableau_publish(
             request_id=request_id,
         ) from exc
 
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
     return result.model_dump()
 
 
@@ -568,8 +597,8 @@ def powerbi_publish(
       - ``clear_before_push``: bool (default true) — full-refresh
         semantics; clear datasets before pushing new rows.
 
-    Per CLAUDE.md secret-handling protocol, the client secret value
-    NEVER flows through the request body — only the env-var name.
+    The client secret value NEVER flows through the request body,
+    only the env-var name does.
     """
     request_id = _new_request_id()
     try:
@@ -674,6 +703,7 @@ def powerbi_publish(
             request_id=request_id,
         ) from exc
 
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
     return result.model_dump()
 
 

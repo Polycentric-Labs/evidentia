@@ -1,4 +1,7 @@
-"""`gap analyze` answers input that it cannot use with one message and exit 1."""
+"""`gap analyze` answers input that it cannot use with one message and exit 1.
+
+Without any framework the arguments are incomplete, and the exit code is 2.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +15,9 @@ import pytest
 from evidentia.cli import gap
 from evidentia.cli.main import app
 from evidentia_core.catalogs.registry import FrameworkRegistry
+from evidentia_core.exit_codes import ExitCode
 from evidentia_core.gap_analyzer import GapAnalyzer
+from terminal import words
 from typer.testing import CliRunner, Result
 
 INVENTORY = """\
@@ -153,7 +158,15 @@ def test_a_catalog_of_the_wrong_shape_is_no_traceback(analyze: Analyze, tmp_path
     ids=["none", "a comma", "blanks", "a blank in the config"],
 )
 def test_no_framework_at_all_is_not_full_coverage(analyze: Analyze, args: tuple[str, ...], config: str | None) -> None:
-    assert "Error: no frameworks specified." in _message(analyze(*args, config=config))
+    result = analyze(*args, config=config)
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert (result.exit_code, result.stdout) == (ExitCode.USAGE, ""), result.output
+    assert (
+        "Invalid value for --frameworks: No frameworks specified. Pass --frameworks on the command line "
+        "or add a `frameworks: [...]` list to your evidentia.yaml."
+    ) in words(result.stderr)
+    assert not Path("report.json").exists()
+    assert not Path("gap-store").exists()
 
 
 @pytest.mark.parametrize("names", ["soc2-tsc", "soc2-tsc, nist-800-53-mod"], ids=["one", "with commas"])
@@ -245,6 +258,42 @@ def test_an_inventory_that_cannot_be_read_is_named(analyze: Analyze, file: str, 
     text = _message(analyze("--frameworks", "soc2-tsc", inventory=inventory, file=file))
     assert f"Error: cannot read the inventory {file}" in text
     assert reason in text
+
+
+FINDING = {"title": "One", "description": "One.", "severity": "high", "source_system": "example"}
+
+
+@pytest.mark.parametrize(
+    ("option", "content", "reason"),
+    [
+        ("--findings", "[{", "is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 3"),
+        ("--findings", "{}", "must be a JSON array of SecurityFinding objects, as `evidentia collect` writes it"),
+        ("--findings", json.dumps([FINDING, {**FINDING, "severity": 1}]), "entry 2: severity: Input should be"),
+        ("--findings", "[1]", "entry 1: Input should be a valid dictionary"),
+        ("--vendor-inventory", "", "is not valid JSON: Expecting value: line 1 column 1"),
+        (
+            "--vendor-inventory",
+            "{}",
+            "must be a JSON array of Vendor objects, as `evidentia tprm vendor list --json` writes it",
+        ),
+        ("--vendor-inventory", '[{"name": "One"}]', "entry 1: type: Field required"),
+    ],
+    ids=[
+        "findings, damaged JSON",
+        "findings, an object",
+        "findings, a wrong value in the second one",
+        "findings, a number",
+        "vendors, an empty file",
+        "vendors, an object",
+        "vendors, a missing field",
+    ],
+)
+def test_a_list_of_records_that_cannot_be_read_is_named(
+    analyze: Analyze, option: str, content: str, reason: str
+) -> None:
+    Path("records.json").write_text(content, encoding="utf-8")
+    text = _message(analyze("--frameworks", "soc2-tsc", "--format", "oscal-ar", option, "records.json"))
+    assert re.search(f"Error: records.json:? {re.escape(reason)}", text)
 
 
 # "evidentia init --preset empty" writes only a comment below the key.

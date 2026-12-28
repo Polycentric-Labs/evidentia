@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Check, Copy, Save } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,8 @@ import { useWizardStore } from "@/lib/wizard-store";
 /**
  * Renders the three generated YAML files + recommended framework list
  * returned by /api/init/wizard. Each file has a Copy button so users
- * can paste into their editor of choice.
+ * can paste into their editor of choice. Where the browser does not let the
+ * console copy, the button selects the text instead and says so.
  *
  * The "Write files to disk" button (v0.10.12) posts to /api/init/commit,
  * which regenerates the same files server-side and writes them to the
@@ -147,11 +148,26 @@ export function WizardPreview() {
 }
 
 function YamlCard({ filename, content }: { filename: string; content: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "unavailable" | "refused">(
+    "idle",
+  );
+  const text = useRef<HTMLElement>(null);
   const onCopy = async () => {
-    await navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    // The type says that it is always there. A page that came over plain http from
+    // another computer has none.
+    const { clipboard }: { clipboard?: Clipboard } = navigator;
+    try {
+      if (clipboard) {
+        await clipboard.writeText(content);
+        setState("copied");
+        setTimeout(() => setState((now) => (now === "copied" ? "idle" : now)), 1800);
+        return;
+      }
+      setState("unavailable");
+    } catch {
+      setState("refused");
+    }
+    if (text.current) getSelection()?.selectAllChildren(text.current);
   };
   return (
     <Card>
@@ -163,7 +179,7 @@ function YamlCard({ filename, content }: { filename: string; content: string }) 
           onClick={onCopy}
           aria-label={`Copy ${filename}`}
         >
-          {copied ? (
+          {state === "copied" ? (
             <>
               <Check className="h-3.5 w-3.5" /> Copied
             </>
@@ -175,8 +191,16 @@ function YamlCard({ filename, content }: { filename: string; content: string }) 
         </Button>
       </CardHeader>
       <CardContent>
+        {(state === "unavailable" || state === "refused") && (
+          <p role="alert" className="mb-2 text-sm text-muted-foreground">
+            {state === "unavailable"
+              ? "The browser lets the console copy only on a page that came over https or from localhost."
+              : "The browser did not let the console copy."}{" "}
+            The text is selected, so you can copy it with Ctrl+C or Cmd+C.
+          </p>
+        )}
         <pre className="block scroll-72">
-          <code>{content}</code>
+          <code ref={text}>{content}</code>
         </pre>
       </CardContent>
     </Card>

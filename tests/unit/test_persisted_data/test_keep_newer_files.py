@@ -115,6 +115,8 @@ def test_the_api_does_not_create_a_record_over_a_newer_file(
     path = min(data.glob("*.json"))
     record = json.loads(path.read_text(encoding="utf-8"))
     client = _client()
+    # Some stores refuse a second record with the same ID, whatever its version.
+    path.unlink()
     assert client.post(CREATE[store], json=record).status_code == 201
     add_field(path, "schema_version", 2)
     before = files(data)

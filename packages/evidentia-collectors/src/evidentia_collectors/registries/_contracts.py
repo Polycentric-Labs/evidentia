@@ -7,7 +7,7 @@ import ipaddress
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
@@ -1374,6 +1374,26 @@ def _finding_body(
     }
 
 
+def _several_identities(observations: Sequence[RegistryObservation]) -> bool:
+    return len({item.matched_identity for item in observations}) > 1
+
+
+def _all_name_the_requested_firm(request: RegistryLookupRequest, observations: Sequence[RegistryObservation]) -> bool:
+    """Whether a UEI was asked for and every record carries it.
+
+    SAM gives each record an identity of its own, so several records of one
+    firm look like several candidates. The UEI belongs to one firm only.
+    """
+    target = request.root.target
+    if not isinstance(target, UEITarget):
+        return False
+    for item in observations:
+        holder = item.fields.get("exclusionIdentification") if item.registry == "sam-exclusions" else item.fields
+        if not isinstance(holder, dict) or holder.get("ueiSAM") != target.uei:
+            return False
+    return True
+
+
 def _assemble_result(
     request: RegistryLookupRequest,
     run_id: str,
@@ -1393,7 +1413,7 @@ def _assemble_result(
     complete = not gap
     outcome: LookupOutcome = (
         "ambiguous"
-        if len({item.matched_identity for item in observations}) > 1
+        if _several_identities(observations) and not _all_name_the_requested_firm(request, observations)
         else "found"
         if observations
         else "not_found"
@@ -1525,6 +1545,11 @@ def _validate_result(value: RegistryLookupResult) -> None:
         value.manifest.collector_version,
         value.manifest.evidentia_version,
     )
+    if (value.lookup_outcome, expected["lookup_outcome"]) == ("ambiguous", "found") and _several_identities(
+        value.observations
+    ):
+        # Up to v0.13.3 several records of one firm were called ambiguous. Such a result stays readable.
+        expected["lookup_outcome"] = "ambiguous"
     if result_json_bytes(_wire_object(value)) != result_json_bytes(checked_result_json(expected)):
         raise RegistryInputError("invalid_result")
 

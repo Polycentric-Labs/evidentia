@@ -10,7 +10,8 @@
 #                       GitHub PAT        ghp_[A-Za-z0-9]{36}
 #                       PEM private key   -----BEGIN ... PRIVATE KEY-----
 #
-# BLOCK (exit 1) on any match. PASS (exit 0) when clean.
+# BLOCK (exit 1) on any match, and (exit 2) on a file that could not be
+# scanned. PASS (exit 0) when clean.
 #
 # Known-placeholder allowlist (AWS-key check only): the AWS access-key
 # pattern is value-precise — a match whose token is one of AWS's published
@@ -22,7 +23,7 @@
 # trufflehog / detect-secrets do. The GitHub-PAT + PEM checks have no
 # analogous well-known example, so they remain plain filename-only scans.
 #
-# CRITICAL — secret-handling protocol (~/.claude/CLAUDE.md):
+# CRITICAL:
 #   This script MUST NEVER print, echo, or otherwise surface the matched
 #   secret value or the offending file's contents. It reports ONLY the
 #   filename + the pattern-TYPE that matched (e.g. "potential AWS access
@@ -132,6 +133,17 @@ AWS_KEY_ALLOWLIST=(
     "AKIAI44QH8DHBEXAMPLE"
 )
 
+# grep exits 1 for no match. Anything higher means that the file was not
+# scanned, which must not pass as clean.
+require_scan() {
+    local status="$1"
+    local f="$2"
+    if [ "${status}" -gt 1 ]; then
+        echo "BLOCK check_secrets: could not scan ${f} (grep exit ${status}); push again" >&2
+        exit 2
+    fi
+}
+
 # Patterns: a human label + the ERE. Self-documenting; the label is what
 # the operator sees, the regex never is.
 scan_content() {
@@ -140,7 +152,10 @@ scan_content() {
     local f="$3"
     # -I skips binary; -l prints filename only; -E extended regex; -q would
     # suppress the filename, so use -l and discard via redirect-to-test.
-    if grep -I -l -E -- "${regex}" "${f}" >/dev/null 2>&1; then
+    local status=0
+    grep -I -l -E -- "${regex}" "${f}" >/dev/null 2>&1 || status=$?
+    require_scan "${status}" "${f}"
+    if [ "${status}" -eq 0 ]; then
         echo "BLOCK check_secrets: potential ${label} in ${f}" >&2
         return 0  # hit
     fi
@@ -158,8 +173,9 @@ scan_aws_key() {
     local f="$1"
     local regex='AKIA[0-9A-Z]{16}'
     # Extract only the matched tokens (-o), binary-safe (-I). No matches -> ok.
-    local matches
-    matches="$(grep -I -o -E -- "${regex}" "${f}" 2>/dev/null || true)"
+    local matches status=0
+    matches="$(grep -I -o -E -- "${regex}" "${f}" 2>/dev/null)" || status=$?
+    require_scan "${status}" "${f}"
     [ -z "${matches}" ] && return 1  # no hit
 
     # Keep only tokens that are NOT in the placeholder allowlist. A real key

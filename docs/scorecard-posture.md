@@ -97,9 +97,10 @@ with external contributors. No artificial action.
 harness existed; Evidentia's attack surface is structured-data parsing
 (OSCAL/YAML/JSON catalogs, OCSF findings) rather than raw byte streams.
 **Disposition:** v0.10.12 adds **ClusterFuzzLite** (the Scorecard-credited
-vehicle) running six **atheris** harnesses over the untrusted-input parsers —
-catalog import, OSCAL profile + `oscal verify`, OCSF ingest, gap-report loader,
-and TPRM questionnaire — wired via `tests/fuzz/`, `.clusterfuzzlite/`, and the
+vehicle) running **atheris** harnesses over the untrusted-input parsers. There
+are seven today: catalog import, OSCAL profile, `oscal verify`, OCSF ingest,
+gap-report loader, TPRM questionnaire and DSSE envelope. They are wired via
+`tests/fuzz/`, `.clusterfuzzlite/`, and the
 `cflite-pr.yml` + `cflite-batch.yml` workflows, plus a cross-platform
 `hypothesis` property suite. The harnesses graduate to OSS-Fuzz later unchanged.
 (The scaffold already surfaced + fixed a real CWE-248 in `oscal verify`.)

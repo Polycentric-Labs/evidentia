@@ -1,7 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { getSession, signIn } from "@/lib/http";
 
 import { AppLayout } from "./AppLayout";
 
@@ -61,5 +63,32 @@ describe("Console page navigation", () => {
     expect(
       screen.getByRole("link", { name: /^AI Governance/ }),
     ).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("Sign-out", () => {
+  const answerWith = (status: number) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status })),
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is offered only to a session with a token, and ends it", async () => {
+    renderAt("/collect");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+
+    answerWith(200);
+    await act(() => signIn("t".repeat(24)));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Sign out" }));
+
+    expect(getSession()).toEqual({
+      kind: "sign-in",
+      signedIn: false,
+      notice: "signed-out",
+    });
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   });
 });

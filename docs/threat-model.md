@@ -102,7 +102,7 @@ applied to every body-controlled outbound host — including the Tableau
 publish `server_url` (closed v0.10.12).
 
 - 16 REST endpoints under `/api/*` (POST `/api/gap/analyze`,
-  POST `/api/risk/generate`, GET `/api/gap/diff`, etc.)
+  POST `/api/risk/generate`, POST `/api/gap/diff`, etc.)
 - Pydantic validation on every request body
 - Path validation via `validate_within` for any file path or
   gap-store key flowing through the request
@@ -120,8 +120,7 @@ publish `server_url` (closed v0.10.12).
 - `evidentia gap analyze` (inventory path, findings, output,
   frameworks, organization, system_name, optional GPG signing)
 - `evidentia risk generate` (gap report path, gap-id filter, model)
-- `evidentia catalog` (load, upload, list, show)
-- `evidentia config` (get, set, validate)
+- `evidentia catalog` (import, list, show)
 - `evidentia.yaml` parsing — `yaml.safe_load` + `EvidentiaConfig.model_validate`
 - Bundled + user-imported catalogs via `resolve_catalog_path` with
   allowlist
@@ -288,8 +287,8 @@ All inherit the established defense baseline (Pydantic
 `extra="forbid"`; `validate_within` for path inputs; UUID-shape
 validation for IDs; manual `HTTPException(400, ...)` for runtime
 body errors per the v0.7.8 F-V08-DAST-3 invariant; never accept
-secrets via CLI args or REST request bodies; env-var-only
-credential sourcing per CLAUDE.md secret-handling protocol).
+secrets via CLI args or REST request bodies; credentials come only
+from environment variables).
 Specific new surfaces + their hardening:
 
 ### P0.1 — TPRM vendor inventory (CLI + REST + storage)
@@ -423,6 +422,18 @@ The new `--security-headers / --no-security-headers` flag on
 OFF for localhost (dev-loop parity). Operators behind a TLS-
 terminating reverse proxy that already injects these headers can
 suppress duplicates via `--no-security-headers`.
+
+**Since v0.14.0** the headers are on for every bind, except that a
+loopback bind leaves out Strict-Transport-Security. The bind says
+nothing about who opens the console: a proxy on the same machine is
+the recommended setup for several people, and its server is bound to
+loopback. HSTS stays out there because it would bind every subdomain
+of the proxy's name to https for a year. The CSP no longer allows
+inline scripts. `/api/docs` and `/api/redoc` have a policy of their
+own, which allows their viewer from its CDN and, by its hash, the one
+script that starts it. Inline styles are still allowed. The refusals
+of the server (401, 403 and 429) carry the headers too. Only the bare
+500 for an unhandled error does not.
 
 ### v0.7.8 carry-over hardening
 
@@ -703,9 +714,8 @@ shell + python; no external network calls; no new dependencies.
 
 ### Standing-rule sweep posture (carries forward)
 
-All 21 forbidden tokens unchanged. The `.local/release-notes-
-audit-2026-05-04.md` private audit log stays gitignored
-throughout.
+All 21 forbidden tokens unchanged. The maintainer's private audit
+log of the release notes stays out of the repository throughout.
 
 ---
 
@@ -1333,8 +1343,12 @@ pinning.md`. Bucketed as F-V82-S1 LOW for v0.8.3+ enhancement.
 **Surface change**: not a runtime surface — internal CI hardening:
 
 - `[tool.mutmut]` config + `.github/workflows/mutmut.yml`
-  (weekly + workflow_dispatch) targets `gap_analyzer` +
-  `risk_statements` modules for mutation testing.
+  (weekly + workflow_dispatch) for mutation testing of the
+  `gap_analyzer` + `risk_statements` modules. *Correction of
+  2026-12-28: until that day the run tested nothing, because mutmut
+  crashed while it loaded its settings and the workflow hid it. The
+  job now fails on a crash and when no mutant was tested. It compares
+  no run with a baseline and enforces no score.*
 - 8 new hypothesis property-based tests in `tests/property/`
   cover canonical invariants on the normalizer + crosswalk
   engine (idempotence, case-folding, prefix-stripping, type-
@@ -1346,9 +1360,10 @@ catches gaps in test ASSERTIONS (not just LINE coverage);
 property-based tests catch input-shape regressions hand-written
 test corpora miss.
 
-**Residual risk**: no new attack surface. Future work: raise
-mutmut baseline + expand `paths_to_mutate` to OSCAL exporter +
-plugin contracts.
+**Residual risk**: no new attack surface. A falling mutation score
+fails no check, so somebody has to read the weekly result
+(`docs/mutation-testing.md`). Future work: extend the mutated code to
+the OSCAL exporter + plugin contracts.
 
 ### DFAH faithfulness scoring (P3.1)
 
@@ -1497,7 +1512,7 @@ read from LiteLLM env vars by `_guarded_completion`.
 ### DFAH calibration corpus + threshold tuning (P1.3)
 
 **Surface change**: new `tests/data/dfah-calibration/corpus.jsonl`
-(50 entries × 4 categories) + `scripts/tune_faithfulness_threshold.py`
+(51 entries in 4 categories) + `scripts/tune_faithfulness_threshold.py`
 (threshold sweep + Youden's J recommendation).
 
 **Threat coverage**: not a runtime surface — internal
@@ -1954,8 +1969,8 @@ leaked.
 ### `--faithfulness-threshold-mode` CLI flag (P2)
 
 **Surface change**: NEW `--faithfulness-threshold-mode
-{framework-aware,fixed}` flag on `evidentia eval risk-
-determinism` CLI surface (default `framework-aware`).
+{framework-aware,fixed}` flag on the CLI surface of
+`evidentia eval risk-determinism` (default `framework-aware`).
 Validation: invalid value → exit 2 with error message naming
 both valid options.
 
@@ -2096,7 +2111,12 @@ v0.9.0; the emitter has tracked `OSCAL_SCHEMA_VERSION` since —
   existing record with the same `id`. Documented as idempotent
   (re-POST safe). PUT is the explicit-replace verb with `id` +
   `created_at` server-pinned. The path-parameter authority
-  matches the v0.7.9 TPRM convention.
+  matches the v0.7.9 TPRM convention. Since v0.14.0 a POST does
+  not overwrite: the same item again returns the stored one, and
+  a different one gets a 409. One function,
+  `evidentia_core.poam.rules.check_poam_change`, checks POST, PUT,
+  PATCH and the CLI, so no route rewinds a status or drops a
+  finished milestone.
 - *Error normalization*: 400 for runtime body-content
   validation (per v0.7.8 F-V08-DAST-3 normalization); 404 for
   shape-violation + not-found IDs (per v0.7.9 P0.1 H-3
@@ -2222,7 +2242,10 @@ produces docs + data-corpus entries, not code).
   per-(slug, state) timestamp store. JSON; same atomic-replace
   pattern. v0.9.3 F-V93-Q10 review fix: corrupted state backs up
   to `.json.corrupt-<utc-iso>` with WARNING audit event before
-  reset (was silent reset previously).
+  reset (was silent reset previously). Since v0.14.0 the key
+  includes the channel, so a delivery on one channel cannot hide
+  a failure on another, and `dedup-list` leaves a corrupted file
+  where it is.
 - *SMTP relay* (outbound network): operator-supplied host + port.
   STARTTLS-only enforced via `SMTPConfig.__post_init__` reject of
   `use_starttls=False` AND runtime `has_extn("STARTTLS")` check
@@ -2356,7 +2379,10 @@ produces docs + data-corpus entries, not code).
   cloud-metadata-service IAM-credential exfiltration vector
   (POST to 169.254.169.254). DNS resolution at config-construction
   time; DNS-rebinding caveat documented for adversarial-DNS
-  environments.
+  environments. Up to v0.13.3 the channel then followed redirects, also
+  to a private address and to plain HTTP, and resolved the name again
+  when it sent. Since v0.14.0 each delivery checks the address, connects
+  to the one that it checked without a proxy and follows no redirect.
 - **F-V93-S10 LOW** (CWE-770 resource allocation): closed via
   per-client-IP token-bucket rate-limit middleware on POST
   /api/ai-gov/register + /classify. Default 60/min + burst 10.
@@ -2507,6 +2533,11 @@ NEW EvidenceArtifact fields (`version`, `lineage_id`,
   bypass + audit-log evasion (CWE-345 source-validation
   weakness). Operators MUST only enable behind a proxy that
   strips + re-adds the headers.
+- **Up to v0.13.3 the switch trusted everybody**, so a caller could
+  write a new address into each request. The rate limit then never
+  applied, and the access log named the wrong address. Since v0.14.0
+  only the proxies in `EVIDENTIA_TRUSTED_PROXIES` count, or one on the
+  same machine if that list is empty.
 - When enabled, `ProxyHeadersMiddleware` runs as the OUTER
   ring (Starlette middleware reverse-add order), replacing
   `scope["client"]` BEFORE rate-limit + audit-log middleware
@@ -2609,6 +2640,11 @@ with the canonical recovery suggestion (call
 per lineage chain, one file per version. UUID canonicalization +
 `validate_within` path-traversal protection mirror the v0.9.0
 poam_store pattern.
+
+On POSIX only the account that saved a version can read it (mode
+0600). `EVIDENTIA_EVIDENCE_STORE_MODE=group`, new in v0.14.0, opens
+new files to the group of the store folder (0640, folders 0750) and
+to nobody else. If the group cannot be set, nothing is saved.
 
 `evidentia_core.evidence_store_worm` adds an optional cloud-WORM
 mirror composing with the existing `WORMBackend` ABC (S3 Object
@@ -2840,6 +2876,11 @@ unchanged, so the low-level server's output-schema validation still
 passes. A FastMCP-1.27 tuple-return contract mismatch (F-V98-01,
 CRITICAL) was caught + fixed in-cycle with real-FastMCP integration
 tests.
+
+The signature covers the structured content only. The text form of the
+same result can be changed in transit without breaking it. Since v0.14.0
+a result also says in `_meta` whether it was signed, and a failed
+signature is an audit event. The status itself is not signed.
 
 ### Surface 3: In-tree Sigstore-keyless MCP signer (NEW v0.9.8 P1.2)
 
@@ -3361,9 +3402,21 @@ For a request to count as local, all of this has to be true:
 The `Host` rule stops a web page that points its own name at 127.0.0.1
 (DNS rebinding). The last rule stops a page that sends requests through
 the browser of somebody who runs Evidentia on the same machine.
-`EVIDENTIA_TRUST_PROXY_HEADERS=1` opens no gap here. It takes the client
-address from `X-Forwarded-For`, which a caller can forge, but a request
-with that header is never local.
+A proxy that the operator trusts opens no gap here. The server takes the
+address for the rate limit and the access log from its `X-Forwarded-For`,
+but these rules look at the peer of the connection, and a request with
+that header is never local.
+uvicorn has a setting of its own for this, `FORWARDED_ALLOW_IPS`, which
+trusts this machine by default. Do not set it to `*`: uvicorn would then
+believe every caller before the rate limit sees the address.
+
+A caller with a credential passes one more check if the request changes
+something. A proxy or a login adds the credential to whatever a signed-in
+browser sends, and a page of another site can make a browser send a
+request. So the server refuses a request that the browser marks as
+cross-site, and one whose `Origin` names another host than its `Host`
+header, unless the operator allows that origin with CORS. A program that
+is no browser sends neither header.
 
 A token file counts however the server was started. The startup code of
 the application reads it, and a server that runs this code, like
@@ -3407,13 +3460,27 @@ does.
 - **Spoofing**: the token is one shared secret, compared in constant
   time. Whoever holds it is `local-operator`, and the server cannot
   tell two holders apart.
+- **Repudiation**: a workflow, a step event and a challenge name a
+  person, and `attribution` says how the server knows the name. Only
+  somebody who signed in under a name of their own is recorded without
+  `claimed: true`, and they cannot act under another name. The name
+  that comes with the shared token, from a local caller or from a
+  command without an identity stays a claim. The configured identity
+  of a command is not marked as a claim either, but its `caller` is
+  `command_line`, and nobody checked it. The server sets the status,
+  the history and the times of a new workflow, so a request cannot
+  bring in approvals that did not happen.
 - **Elevation of privilege**: by default only the holder of the token
   is an admin. A local caller can read and write, but deleting records
   and writing the configuration file need `admin`. A policy file that
   omits `default_role` denies whoever it does not list. The API then
   refuses that caller on every path that is not open to everybody,
-  reads included. The CLI asks the policy only in
-  [some commands](wiki/3-concepts/rbac-and-multi-tenancy.md#what-a-policy-covers).
+  reads included, and the CLI in every command except
+  [a few that show no data](wiki/3-concepts/rbac-and-multi-tenancy.md#what-a-policy-covers).
+  The name of a CLI caller is not authenticated: it comes from
+  `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY`. Whoever may write
+  the stores can also change them without Evidentia, so file
+  permissions decide who that is.
 - **Information disclosure**: a stranger learns the version, the API
   description and whether a token is configured. The 401 names the fix.
   While no token is configured, it does not say which check failed; the
@@ -3421,6 +3488,9 @@ does.
   credential, for example `invalid bearer token`, and the log has the
   same reason. `/api/metrics` (version, audit-event volume, failure
   rates) and all gap, risk and vendor data need a credential.
+- **Information disclosure, token**: whoever signs in to the console
+  has the token in the browser, see
+  [below](#the-token-in-a-browser).
 - **SSRF**: a stranger can no longer start a collector and use the
   network position of the server. For callers who can, the default-on
   **private-IP guard** limits where the server connects. Since
@@ -3458,10 +3528,62 @@ Three smaller limits:
 - The server speaks plain HTTP. Beyond the loopback interface, put a
   proxy with TLS in front of it, or the token travels in clear text.
 - A proxy that adds the token takes over the access control. Whoever
-  passes its login is `local-operator`, and a page on another site can
-  borrow that login through the person's browser. The
-  [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
-  refuses such requests.
+  passes its login is `local-operator`. A page on another site cannot
+  change anything through that login, because the server refuses the
+  request. It can still make the browser read, but not see the answer.
+  The [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
+  refuses that as well.
+
+### The token in a browser
+
+If a token is configured and nothing in front of the server adds it, the
+console asks for it. Before v0.14.0 it could not send one, so a browser
+needed a proxy. The form is for one operator or a small team that shares
+the token. This is the only secret that the console ever handles, and
+whoever has it is an admin unless a policy file says otherwise.
+
+How the token is protected:
+
+- It is in a variable of one module and nowhere else: no cookie, no
+  browser storage, no address, no message on the page. A reload forgets
+  it. One function sends every request. It adds the token only for
+  `/api/` of the server the page came from, and refuses to follow a
+  redirect with it. A lint rule keeps other code from sending requests of
+  its own.
+- The token is not a cookie, so a page on another site cannot use it.
+- The Content-Security-Policy lets the console load scripts only from its
+  own server and send requests only there. `frame-ancestors 'none'` keeps
+  another page from framing the form.
+- The console forgets the token when the server refuses it, when the user
+  signs out, and when the browser puts the page aside for its back button.
+  The data it had loaded goes too.
+
+What remains:
+
+- **Code that runs in the page can take the token.** Memory is no
+  protection against a flaw in the console, a manipulated dependency in
+  its bundle, or a browser extension that may read the page. The policy
+  stops a script that was injected into the page or comes from elsewhere.
+  It does not stop a dependency, which is part of the bundle, or an
+  extension.
+- **The token travels in clear text without TLS**, and so does all data.
+  The form says so when the page did not come over https from another
+  machine. It does not refuse, and a page that somebody on the way has
+  changed can say anything.
+- **A session has no end of its own.** It lasts until somebody signs out,
+  reloads or closes the tab, or the operator changes the token file and
+  restarts the server. An unlocked computer with an open tab is signed in.
+- **Nobody can be shut out alone.** All holders share one token and one
+  name in the log. To shut one out, change the token for all.
+- **Attempts are not limited.** A random token as in the command above
+  cannot be guessed. A word that somebody made up can.
+- **The browser may save the token** in its password manager if the user
+  agrees. The console cannot see or delete that copy.
+
+With a proxy that signs people in and adds the token, the token never
+reaches a browser. Code in the page can then use the session but not
+carry the token away. The proxy decides how long a login lasts, can shut
+out one person, and names each in its log. The way to it needs TLS too.
 
 ### Recommended posture
 
@@ -3472,16 +3594,19 @@ Three smaller limits:
    `--auth-token-file` or `EVIDENTIA_API_AUTH_TOKEN_FILE`. Mount the
    file into a container. Never build the token into an image or pass it
    on the command line.
-3. **Browsers on a network**: the console sends no token itself, so put
-   an authenticating TLS proxy in front that adds it. See
+3. **Browsers on a network**: put an authenticating TLS proxy in front
+   that adds the token. See
    [Air-gapped deployments](air-gapped.md#several-people-behind-nginx).
+   One operator, or a small team that shares the token, can enter it in
+   the console instead. That needs TLS as well.
 4. **Local-only work**: use `evidentia --offline serve` or
    `EVIDENTIA_API_OFFLINE=1` when the deployment does gap and risk
    analysis without live collection, and isolate the host or container
    network as well. The flag does not establish a process-wide egress
    boundary or eliminate every SSRF path.
-5. **Security headers**: they are on by default when `--host` is not a
-   loopback address, as in the container. See
+5. **Security headers**: they are on by default. Strict-Transport-Security
+   is the exception: it needs `--security-headers` or a `--host` that is
+   not a loopback address, as in the container. See
    [§v0.7.9 security-headers middleware](#defense-in-depth-security-headers-middleware).
    Use `--no-security-headers` only if a TLS-terminating proxy already
    adds them.
@@ -3623,9 +3748,23 @@ Greenbone store writes, gap analysis, risk generation and explanations require
 `write`; compute-only operations and every other collect route require `read`.
 The default policy maps every identity to admin, so the gates are inert until
 an operator installs a policy file, and an unloadable policy file now stops
-the server instead of falling back to that default. The CLI mutators outside
-`evidence`, `catalog`, `collect` and `conmon release-series` still rely on the
-operator shell (v0.13.1).
+the server instead of falling back to that default.
+
+The CLI asks the same policy before every command since v0.14.0, with the role
+of the REST operation that does the same. `evidentia_core.operations` holds the
+role of each command and each operation, and tests compare it with both. A
+command that is missing from that table needs `admin`.
+
+The same table names the audit events of every command and operation that
+changes, sends, signs or checks something. Since v0.14.0 one of them says how
+the run ended, also after a failure or a refusal. A run that breaks after it
+wrote its event leaves a second one
+([log schema](log-schema.md#one-record-for-the-outcome-of-each-operation)).
+The records go to the log of the process, that of the server included
+([log of the server](log-schema.md#the-log-of-the-server)). Whoever controls
+that machine can drop or change them, so a deployment that has to prove what
+happened sends the log to another system as it is written. `--quiet` leaves
+them out, and so does a server log level of `error`.
 
 Since v0.14.0 the REST gates hold without a policy file too. A caller on the
 server's own machine then has the loopback role. That is `editor` by default,
@@ -3639,14 +3778,93 @@ Routes that let the body name the env var holding a credential accept only a
 name matching `^[A-Z][A-Z0-9_]{0,63}$` that starts with the integration's own
 prefix (`TABLEAU_`, `POWERBI_`, `GOOGLE_WORKSPACE_`, `VANTA_`,
 `EVIDENTIA_POSTGRES_` and so on). A body can no longer point a route at an
-unrelated variable and have its value sent to a host the same body chose. The
-residual, an integration's own credential sent to a caller-supplied host by a
-writer, is listed for an operator allowlist in the v0.13.1 plan.
+unrelated variable and have its value sent to a host the same body chose. One
+gap stayed open: an integration's own credential still went to a host that the
+caller supplied, and the `read` role was enough for that. v0.14.0 closes it, see
+[The host in a request](#the-host-in-a-request-v0140).
+
+### The host in a request (v0.14.0)
+
+**What was wrong.** A REST request can name the system to collect from, and the
+server signs in there with its own credential. Up to v0.13.3 nothing limited
+that host to the integration. A caller with the `read` role could name a host
+of its own and obtain the server's API token for that integration. On a server
+without a token and a policy file, every caller had that role. Before v0.13.0
+these routes asked for no role at all. The guard for private addresses did not
+help, because the host of such a caller is a public one, and the same request
+could switch the guard off.
+
+| Versions | Field of the request | What went to the host |
+|---|---|---|
+| v0.7.7 to v0.13.3 | Okta `org_url` | The API token |
+| v0.7.7 to v0.13.3 | `connection_uri` of PostgreSQL, MySQL, SQL Server and Oracle | A login with the password of the server |
+| v0.7.8 to v0.13.3 | Databricks `workspace_url` | The token, or the login that the SDK finds |
+| v0.7.8 to v0.13.3 | Tableau `server_url` | The access token. Since v0.13.0 this route needs the `write` role; before that it asked for none |
+| v0.7.9 to v0.13.3 | Vanta, Drata, BitSight and SecurityScorecard `base_url` | The API token |
+| v0.10.10 to v0.13.3 | GitHub `base_url` | The API token |
+| v0.13.0 to v0.13.3 | Google Workspace `base_url` | The access token |
+| v0.4.0-alpha.1 to v0.13.3 | `model` of `POST /api/explain/...` and `POST /api/risk/generate` | The key for Hugging Face, if the server has one |
+
+Before v0.13.0 a request could also name the environment variable that holds
+the credential, so the value of any variable could go to that host.
+Snowflake takes an account name and connects below Snowflake's own domain, but
+from v0.7.8 on a request could name any key file that the server can read.
+
+The last row is less plain than the others. LiteLLM, which calls the providers
+of the models, takes a URL in the name of a Hugging Face model for the address
+of the service. It looks the model up first, but the same name could lead that
+lookup to a file that anybody can publish on huggingface.co. Some other names
+with a URL made the server connect to that address without a key. Since v0.13.0
+both routes ask for the `write` role. Before that they asked for no role.
+
+**What the server does now.** The operator decides, in the environment of the
+server, and no request can change it:
+
+- Each integration has a list of hosts: the documented ones of the vendor, and
+  the entries of `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`. A database, Tableau
+  Server and GitHub Enterprise have no default. The check comes before the
+  server looks for the credential.
+- The server connects to the address that it checked, rebuilt from its parts.
+  An address that two programs could read differently is refused.
+- A request can lift the guard for private addresses only for a host with an
+  entry of the operator.
+- A key file has to be in `EVIDENTIA_COLLECTOR_KEY_DIR`, and an AWS profile in
+  `EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`.
+- A request can choose a model only by a plain name. The operator sets any
+  other one with `EVIDENTIA_LLM_MODEL` or in the configuration file, which
+  only an `admin` can change through the API.
+- No client takes a credential to another origin after a redirect or for the
+  next page, except the Snowflake driver (see below). One function decides that
+  for all others.
+
+The collector routes stay at `read`. With the host fixed by the operator, a
+reader can start a collection and see its findings, but not choose where the
+credential goes. That still spends the credential and the rate limit of the
+vendor.
+
+**What remains.** An entry with `*.` trusts every name below that domain, so
+use it only for a domain where strangers cannot get a name. A default such as
+`*.okta.com` covers the tenants of other customers too, and a caller can still
+name one of those. The token then goes to the vendor, not to that customer. For
+Okta this holds because the server refuses a path below a default host: a flow of
+Okta Workflows has an address with a path, and it can read the headers of a
+request. The Snowflake driver follows redirects by itself and has no
+documented way to check them. On the command line nothing is limited, because
+the person who types the host also owns the credential.
+
+[The guide](wiki/2-guides/run-collectors.md#which-hosts-the-server-may-contact)
+has the defaults, one example per integration and the steps for an upgrade.
 
 ### Configuration (decision D10)
 
 `GET` and `PUT /api/config` return the file as written. The library keeps
 expanding `${VAR}` at load time; the API no longer discloses the expansion.
+
+Since v0.14.0 the server also takes the model of its own LLM calls from that
+file, again as written. Expanding it there would let whoever may save the
+configuration read any variable of the server in `GET /api/llm-status`, or
+have its value sent to a host that `llm.model` names. An operator who wants
+the model from the environment sets `EVIDENTIA_LLM_MODEL`.
 
 ### Evidence provenance (decision D11)
 
@@ -3678,18 +3896,46 @@ API; without one the console's write and collector flows cannot complete.
 This fails closed. The serve guide documents the pattern; a token field is a
 v0.13.1 item.
 
+**Since v0.14.0** the console can send the token itself: it asks for the token
+when the server wants one and nothing in front adds it. A proxy that signs
+people in stays the recommended setup for several people. The flows named above
+are still gated on `auth_configured`. [The token in a
+browser](#the-token-in-a-browser) says how the token is protected and what
+remains.
+
 ### Sigstore signing in MCP servers
 
 Each signed tool result costs one Fulcio issuance and one public Rekor entry,
 so the signing identity, the time and the SHA-256 of the output become public.
-A long-running server keeps the identity token it started with; once it
-expires, results arrive unsigned with `signature=None` (v0.13.1 item).
+Until v0.13.3 a long-running server kept the identity token it started with, and
+results arrived unsigned with `signature=None` once that expired. Since v0.14.0
+the signer gets a new token from the environment. A token passed as
+`identity_token=` is never replaced. Each answer says whether it is signed, in
+the metadata key `evidentia/signature-status`.
+
+## v0.14.0 attack-surface delta (PRE-TAG 2026-12-28)
+
+This release adds no parser and no new kind of outgoing connection. It narrows the boundaries that
+v0.13.0 left open, and the text above describes them as they are now. This table says where.
+
+| Boundary | Up to v0.13.3 | Since v0.14.0 | Section |
+|---|---|---|---|
+| Who may call the API | everybody who reaches the port | callers with a token; local ones by their role | [Serve posture](#serve-posture-who-gets-in-t3) |
+| The host in a request | any public host gets the server's credential | hosts of the vendor and of the operator's list | [The host in a request](#the-host-in-a-request-v0140) |
+| The name of a model | can hold an address | a plain name | [The host in a request](#the-host-in-a-request-v0140) |
+| Commands | 13 of them ask the role policy | each one does | [Authorization](#authorization-on-the-rest-surface-decision-d8) |
+| Outcome of an operation | no event after most failures | one event for each outcome | [Authorization](#authorization-on-the-rest-surface-decision-d8) |
+| The token in a browser | cannot be sent | in the memory of the page, no inline scripts | [The token in a browser](#the-token-in-a-browser) |
+
+New input to trust: `EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`, `EVIDENTIA_COLLECTOR_KEY_DIR`,
+`EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES`, `EVIDENTIA_TRUSTED_PROXIES`, `EVIDENTIA_API_CONFIG_FILE`
+and `EVIDENTIA_EVIDENCE_STORE_MODE`. All six come from the environment of the server, so whoever can
+set them already controls it.
 
 ---
 
 *First published v0.7.7 (2026-05). Origin: promoted from a
 project-internal deep-pass note to a public-surface doc to
 satisfy pre-release-review v4 G5 (threat-model existence gate)
-ahead of the v0.8.0 minor release. The internal note remains in
-`.local/` for cycle-by-cycle drafting; the public doc here is the
-canonical reference for auditors + integrators.*
+ahead of the v0.8.0 minor release. This page is the canonical
+reference for auditors + integrators.*

@@ -10,8 +10,7 @@ class PowerBIConfig(BaseModel):
 
     Holds workspace identity + Azure AD service-principal
     identifiers + the env-var name where the client secret lives.
-    Per ``~/.claude/CLAUDE.md`` secret-handling protocol, the
-    config object NEVER stores the secret value itself.
+    The config object NEVER stores the secret value itself.
     """
 
     model_config = ConfigDict(frozen=True)

@@ -105,7 +105,7 @@ class TestListVendors:
         r = api_client.get("/api/tprm/vendors")
         assert r.status_code == 200
         body = r.json()
-        assert body == {"total": 0, "skip": 0, "limit": 100, "vendors": []}
+        assert body == {"total": 0, "skip": 0, "limit": 100, "vendors": [], "unreadable_records": 0}
 
     def test_list_returns_pagination_envelope(self, api_client: TestClient) -> None:
         for n in ["A", "B", "C"]:
@@ -499,6 +499,14 @@ class TestDDQuestionnaireIngestEndpoint:
             json=self._completed_body(),
         )
         assert r.status_code == 404
+
+    def test_ingest_unknown_format_returns_400(self, api_client: TestClient) -> None:
+        r = api_client.post(
+            f"/api/tprm/vendors/{self._add_vendor(api_client)}/dd-questionnaire/ingest",
+            json=self._completed_body() | {"format": "sig-full"},
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_body"
 
     def test_ingest_empty_questions_returns_400(self, api_client: TestClient) -> None:
         # Unparseable / empty questionnaire content: nothing correlates.

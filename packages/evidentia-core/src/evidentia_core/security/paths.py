@@ -75,6 +75,23 @@ def _resolve(path: Path) -> str:
     return resolved
 
 
+def _on_another_share(path: Path, root: Path) -> bool:
+    """Tell whether ``path`` names a network share, or a device of Windows, outside ``root``.
+
+    Windows signs in to the host of a share as soon as a program asks about a path there, and
+    ``os.path.realpath`` asks. A caller who may name a path could so make the server sign in to
+    a host of their choice. This looks at the text of the path only. On a share, the path has to
+    start with the permitted folder as the operator spells it, or as Windows does. A link that
+    leads there from another folder of the share does not count.
+    """
+    text = os.path.normcase(path)
+    if os.path.splitdrive(text)[0] and not text.startswith("\\\\"):
+        return False  # It starts with a drive letter.
+    # The root can be written with the drive letter that stands for this share.
+    folders = (os.path.normcase(form).rstrip("\\") + "\\" for form in (os.path.abspath(root), _resolve(root)))
+    return not any(f"{text}\\".startswith(folder) for folder in folders)
+
+
 def _leads_elsewhere(path: str, inside: str) -> bool:
     """Tell whether opening ``path``, whose text starts with ``inside``, could end somewhere else.
 
@@ -140,6 +157,13 @@ def validate_within(candidate: Path, safe_root: Path) -> Path:
     except UnicodeEncodeError as error:
         # JSON can carry half of a surrogate pair. Linux and macOS have no file name for it.
         raise PathTraversalError("Path contains a character that no file name has.") from error
+    if os.name == "nt":
+        # os.path.abspath works on the text, as Windows would, and does not ask about the path. It puts a
+        # name such as /??/UNC/host/share on the current drive. Python 3.12 would pass it on, and Windows
+        # would go to the host. A name that is too long for this keeps its text and has no drive.
+        candidate = Path(os.path.abspath(candidate))
+        if _on_another_share(candidate, safe_root):
+            raise PathTraversalError("Path resolves outside the permitted directory.")
     resolved = _resolve(candidate)
     root = _resolve(safe_root)
     if os.path.normcase(resolved) == os.path.normcase(root):

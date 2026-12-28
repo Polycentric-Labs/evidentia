@@ -24,7 +24,7 @@ Public surface (imports from ``evidentia_integrations.powerbi``):
   datasets, authenticate to Power BI, ensure the datasets exist,
   push rows. Returns a :class:`PowerBIPublishResult`.
 
-Per ``~/.claude/CLAUDE.md`` secret-handling protocol:
+How the client secret is handled:
 
 - The integration NEVER accepts a client secret in code at the CLI
   surface. The CLI surface (``evidentia integrations powerbi

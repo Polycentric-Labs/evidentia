@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "scans"
@@ -174,7 +175,7 @@ def test_collect_nessus_no_save_evidence_saves_nothing(runner: CliRunner, tmp_pa
     assert "not saved" in result.output.lower()
 
 
-def test_collect_nessus_unknown_cadence_slug_exits_1(runner: CliRunner, tmp_path: Path) -> None:
+def test_collect_nessus_unknown_cadence_slug_is_a_wrong_argument(runner: CliRunner, tmp_path: Path) -> None:
     pytest.importorskip("defusedxml")
     result = runner.invoke(
         app,
@@ -187,8 +188,8 @@ def test_collect_nessus_unknown_cadence_slug_exits_1(runner: CliRunner, tmp_path
             "not-a-real-cadence",
         ],
     )
-    assert result.exit_code == 1
-    assert "unknown cadence slug" in result.output
+    assert result.exit_code == 2
+    assert "unknown cadence slug" in words(result.stderr)
 
 
 def test_collect_nessus_hostile_fixture_exits_1(runner: CliRunner, tmp_path: Path) -> None:

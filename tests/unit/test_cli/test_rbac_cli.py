@@ -171,6 +171,41 @@ class TestLifecycleIdentity:
 
         assert get_rbac_identity() is None
 
+    def test_blank_env_treated_as_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", "  ")
+        monkeypatch.setenv("EVIDENTIA_RBAC_TENANT", " ")
+
+        from evidentia.cli._rbac_lifecycle import get_rbac_identity, get_rbac_tenant
+
+        assert get_rbac_identity() is None
+        assert get_rbac_tenant() is None
+
+    @pytest.mark.parametrize("nobody", ["", "   ", "@@acme", " @@acme"])
+    def test_a_blank_override_is_an_error(self, monkeypatch: pytest.MonkeyPatch, nobody: str) -> None:
+        """The operator gave a name, so falling back to another one or to none would hide the mistake."""
+        monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", "env-identity")
+
+        from evidentia.cli._rbac_lifecycle import NoIdentityError, get_rbac_identity, set_rbac_identity_override
+
+        set_rbac_identity_override(nobody)
+        with pytest.raises(NoIdentityError, match="--rbac-identity"):
+            get_rbac_identity()
+
+    def test_a_tenant_without_a_name_in_the_env_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", "@@acme")
+
+        from evidentia.cli._rbac_lifecycle import NoIdentityError, get_rbac_identity
+
+        with pytest.raises(NoIdentityError, match="EVIDENTIA_RBAC_IDENTITY"):
+            get_rbac_identity()
+
+    def test_a_blank_tenant_override_is_an_error(self) -> None:
+        from evidentia.cli._rbac_lifecycle import NoIdentityError, get_rbac_tenant, set_rbac_tenant_override
+
+        set_rbac_tenant_override(" ")
+        with pytest.raises(NoIdentityError, match="--rbac-tenant"):
+            get_rbac_tenant()
+
 
 # ── v0.9.8 P1.3 — Multi-tenant lifecycle + decision dispatch ──────
 
@@ -729,6 +764,31 @@ class TestGlobalRbacIdentityFlag:
         from evidentia.cli._rbac_lifecycle import get_rbac_identity
 
         assert get_rbac_identity() == "alice@example.com"
+
+    @pytest.mark.parametrize(
+        ("arguments", "env", "source"),
+        [
+            (["--rbac-identity", ""], None, "--rbac-identity"),
+            (["--rbac-identity", "   "], None, "--rbac-identity"),
+            (["--rbac-identity", "@@acme"], None, "--rbac-identity"),
+            (["--rbac-identity", "alice", "--rbac-tenant", ""], None, "--rbac-tenant"),
+            ([], "@@acme", "EVIDENTIA_RBAC_IDENTITY"),
+        ],
+    )
+    def test_an_identity_that_names_nobody_is_a_usage_error(
+        self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, arguments: list[str], env: str | None, source: str
+    ) -> None:
+        from evidentia.cli._rbac_lifecycle import _reset_rbac_cache
+        from evidentia.cli.main import app
+
+        _reset_rbac_cache()
+        if env is not None:
+            monkeypatch.setenv("EVIDENTIA_RBAC_IDENTITY", env)
+        result = runner.invoke(app, [*arguments, "poam", "list"])
+        _reset_rbac_cache()
+        assert result.exit_code == 2, result.output
+        assert result.stderr.startswith(f"Error: {source} ")
+        assert result.stdout == ""
 
     def test_no_global_flag_leaves_override_none(self, runner: CliRunner) -> None:
         from evidentia.cli._rbac_lifecycle import (

@@ -2,7 +2,7 @@
 
 **Status:** DRAFT for review (2026-06-12). Brainstormed + threat-modeled this session.
 **Decision lineage:** amends the 2026-06-02 demo strategy (see `docs/ROADMAP.md` §"Demo &
-showcase strategy" + the private `evidentia_demo_strategy_decision` memory).
+showcase strategy").
 **Next step after approval:** `writing-plans` → phased build.
 
 ## 1. Goal & audience
@@ -41,8 +41,8 @@ deep edits to that repo. Every deploy + domain attach is **Tier-4** (your approv
 
 ## 4. Tier 0 — asciinema cast (self-hosted)
 
-The no-regret floor. Record the **Meridian v2** sequence (the runbook already exists at
-`.local/plans/demo-script-zeev-and-future.md`; CLI verbs are frozen/stable):
+The no-regret floor. Record the **Meridian v2** sequence (a runbook exists already, outside
+the repository; CLI verbs are frozen/stable):
 
 ```
 evidentia doctor
@@ -139,7 +139,7 @@ Tier-4 approval gate.
 
 ## 10. References
 
-- Threat-model run: `tasks/w19e7upla.output` (15-threat register, skeptic-verified).
-- Recon: README quickstart + `examples/meridian-fintech-v2/` + `.local/plans/demo-script-…md`;
+- Threat-model run of the same session (15-threat register, skeptic-verified).
+- Recon: README quickstart + `examples/meridian-fintech-v2/` + the demo runbook;
   GUI feasibility (VITE_DEMO + ~21 fixtures).
-- Decision lineage: `docs/ROADMAP.md` §Demo & showcase strategy; `evidentia_demo_strategy_decision` memory.
+- Decision lineage: `docs/ROADMAP.md` §Demo & showcase strategy.

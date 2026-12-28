@@ -5,12 +5,13 @@ we enumerate the full set here. Operators building SIEM alerts, FedRAMP
 3PAOs running audit queries, and Big-4 reviewers correlating evidence
 all need a stable vocabulary they can pin to. Ad-hoc action names break
 audit-trail continuity across releases; a registry fixes the vocabulary
-so a query like ``event.action:evidentia.collect.finding_retrieved`` is
+so a query like ``event.action:evidentia.collect.completed`` is
 meaningful at v0.6.0, v0.7.0, and v0.8.0 alike.
 
 Adding a new event:
     1. Append to :class:`EventAction`.
-    2. Document in ``docs/log-schema.md``.
+    2. Document in ``docs/log-schema.md``. A test compares the two, and it
+       finds a name that nothing emits: those are listed there as reserved.
     3. Add a test in ``tests/unit/test_audit/test_events.py`` asserting the
        name matches the ``evidentia.<namespace>.<verb>`` convention.
 
@@ -183,6 +184,8 @@ class EventAction(str, Enum):
     #     the specific Milestone whose state changed
     #   - prior_state / new_state: present on _UPDATED + _CLOSED +
     #     _VERIFIED; captures the transition for audit-trail diffing
+    #   - removed_milestones: present on _UPDATED when a change leaves out
+    #     milestones; the milestone_id and the last state of each
     POAM_CREATED = "evidentia.poam.created"
     """Fired when a POA&M item lands in the store for the first time
     (typically via ``evidentia poam create --from-gap-report <path>``
@@ -212,18 +215,18 @@ class EventAction(str, Enum):
     emits this event from save_poam."""
 
     POAM_CLOSED = "evidentia.poam.closed"
-    """Fired when the LAST open milestone on a POA&M item transitions
-    to COMPLETED, or when the operator explicitly marks the POA&M
-    as fully remediated via ``ControlGap.status = REMEDIATED``.
+    """Fired when the status of a POA&M item changes to REMEDIATED.
+    Completing its last milestone does not close an item.
     Pairs with POAM_VERIFIED to bracket the auditor sign-off cycle."""
 
     POAM_VERIFIED = "evidentia.poam.verified"
-    """A POA&M record was removed (v0.13.0 review: deletes left no trace)."""
-    POAM_DELETED = "evidentia.poam.deleted"
     """Fired when an auditor (or the operator on the auditor's
     behalf, with appropriate provenance) confirms a closed POA&M.
-    Terminal — no further events fire on the same POA&M unless a
+    Terminal: no further events fire on the same POA&M unless a
     NEW gap is filed referencing it."""
+
+    POAM_DELETED = "evidentia.poam.deleted"
+    """Fired when a POA&M record is removed from the store."""
 
     # v0.9.0 P3: CONMON (Continuous Monitoring) cycle-calendar events.
     # Emitted by the CONMON CLI query path when an operator
@@ -255,7 +258,7 @@ class EventAction(str, Enum):
     organization is behind on its monitoring obligations."""
 
     # CONMON daemon lifecycle events (v0.9.3 P1.1) — emitted by the
-    # `evidentia conmon watch --poll` long-running daemon as it
+    # `evidentia conmon watch` long-running daemon as it
     # transitions through its lifecycle. STARTED captures
     # daemon-config attestation at boot; STOPPED captures graceful
     # exit. Together with CONMON_CYCLE_DUE/OVERDUE they form the
@@ -314,7 +317,7 @@ class EventAction(str, Enum):
 
     CONMON_HEALTH_REPORT_GENERATED = "evidentia.conmon.health_report_generated"
     """Fired when ``evidentia conmon health`` or
-    ``GET /api/conmon/health`` produces a report. Payload includes
+    ``POST /api/conmon/health`` produces a report. Payload includes
     the overall health score + per-framework counts so auditors can
     reconstruct the operator's CONMON posture at any historical
     point from the audit log alone."""
@@ -495,6 +498,29 @@ class EventAction(str, Enum):
     CATALOG_REMOVED = "evidentia.catalog.removed"
     TRACEABILITY_EMITTED = "evidentia.traceability.emitted"
     INTEGRATIONS_SERVICENOW_PUSH = "evidentia.integrations.servicenow_push"
+
+    # One event for each kind of record or document that an operation of the command line or the REST API
+    # changes, sends or checks (see evidentia_core.operations).
+    CONFIG_UPDATED = "evidentia.config.updated"
+    PROJECT_INITIALIZED = "evidentia.project.initialized"
+    GAP_ANALYZED = "evidentia.gap.analyzed"
+    GAP_REPORT_EXPORTED = "evidentia.gap.report_exported"
+    AI_EXPLAIN_CACHE_CLEARED = "evidentia.ai.explain_cache_cleared"
+    AI_MCP_REGISTRY_MIGRATED = "evidentia.mcp.registry_migrated"
+    TPRM_VENDOR_CREATED = "evidentia.tprm.vendor_created"
+    TPRM_VENDOR_UPDATED = "evidentia.tprm.vendor_updated"
+    TPRM_VENDOR_DELETED = "evidentia.tprm.vendor_deleted"
+    MODEL_RISK_MODEL_CREATED = "evidentia.model_risk.model_created"
+    MODEL_RISK_MODEL_UPDATED = "evidentia.model_risk.model_updated"
+    MODEL_RISK_MODEL_DELETED = "evidentia.model_risk.model_deleted"
+    MODEL_RISK_DOCUMENT_EXPORTED = "evidentia.model_risk.document_exported"
+    INTEGRATIONS_JIRA_PUSH = "evidentia.integrations.jira_push"
+    INTEGRATIONS_JIRA_SYNC = "evidentia.integrations.jira_sync"
+    INTEGRATIONS_TABLEAU_PUBLISH = "evidentia.integrations.tableau_publish"
+    INTEGRATIONS_POWERBI_PUBLISH = "evidentia.integrations.powerbi_publish"
+    CONMON_KSI_EMITTED = "evidentia.conmon.ksi_emitted"
+    CONMON_SERIES_EVALUATED = "evidentia.conmon.series_evaluated"
+    CONMON_RELEASE_SERIES_EVALUATED = "evidentia.conmon.release_series_evaluated"
 
 
 class EventCategory(str, Enum):

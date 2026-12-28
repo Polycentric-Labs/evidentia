@@ -13,11 +13,12 @@ Endpoints:
 
   - ``GET    /api/poam/items`` — list POA&M items with optional
     skip/limit pagination + severity/status filters
-  - ``POST   /api/poam/items`` — create (or replace) a POA&M item;
-    body shape is the full ControlGap model
+  - ``POST   /api/poam/items``: create a POA&M item; body shape is
+    the full ControlGap model. An item that exists is not replaced
   - ``GET    /api/poam/items/{poam_id}`` — fetch single POA&M
   - ``PUT    /api/poam/items/{poam_id}`` — full-replace (preserves
-    id + created_at; refreshes updated milestone timestamps)
+    id + created_at; refreshes updated milestone timestamps). The
+    rules of :mod:`evidentia_core.poam.rules` apply
   - ``DELETE /api/poam/items/{poam_id}`` — remove from store
   - ``POST   /api/poam/items/{poam_id}/milestones`` — append a new
     milestone (returns the updated POA&M)
@@ -37,7 +38,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any
 
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, nothing_to_record
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.models.gap import (
@@ -48,19 +49,23 @@ from evidentia_core.models.gap import (
     POAMState,
 )
 from evidentia_core.poam.milestone import derive_attention_state
-from evidentia_core.poam.state import is_valid_transition
+from evidentia_core.poam.rules import PoamRuleError, removed_milestones
 from evidentia_core.poam_store import (
     InvalidPoamIdError,
+    PoamExistsError,
+    PoamUnreadableError,
+    create_poam,
     delete_poam,
-    list_poams,
+    get_poam_store_dir,
     load_poam_by_id,
-    save_poam,
+    read_poams,
+    update_poam,
 )
-from evidentia_core.schema_version import NewerFormatError
+from evidentia_core.record_files import locked_store
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import STORE_LOCKED_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
@@ -68,6 +73,31 @@ _log = get_logger("evidentia.api.poam")
 
 
 # ── helpers ────────────────────────────────────────────────────────
+
+
+def _load_or_404(poam_id: str) -> ControlGap:
+    """The stored item. A malformed id is as unknown as any other."""
+    try:
+        poam = load_poam_by_id(poam_id)
+    except InvalidPoamIdError:
+        poam = None
+    if poam is None:
+        raise api_error(
+            404,
+            "not_found",
+            f"POA&M {poam_id!r} not found.",
+            resource="poam_item",
+            resource_id=poam_id,
+        )
+    return poam
+
+
+def _update_or_400(poam: ControlGap) -> ControlGap:
+    """Save a changed item and return it as it was before."""
+    try:
+        return update_poam(poam)
+    except PoamRuleError as exc:
+        raise api_error(400, "invalid_body", str(exc)) from exc
 
 
 def _filter_poams(
@@ -159,8 +189,8 @@ async def list_poam_items(
             valid=sorted(e.value for e in GapStatus),
         )
 
-    all_poams = list_poams()
-    filtered = _filter_poams(all_poams, severity, status, owner=owner, reviewer=reviewer)
+    listing = read_poams()
+    filtered = _filter_poams(listing.records, severity, status, owner=owner, reviewer=reviewer)
     total = len(filtered)
     page = filtered[skip : skip + limit]
     return {
@@ -168,6 +198,7 @@ async def list_poam_items(
         "skip": skip,
         "limit": limit,
         "items": [p.model_dump(mode="json") for p in page],
+        "unreadable_records": len(listing.unreadable),
     }
 
 
@@ -179,27 +210,50 @@ async def list_poam_items(
     responses=error_responses(
         {
             403: "Write permission denied (``error: rbac_denied``).",
-            422: ("Body-content semantic failure (``error: invalid_body``)."),
+            409: (
+                "An item with this ``id`` exists and differs from the body, or its file "
+                "cannot be read (``error: already_exists``)."
+            ),
+            422: (
+                "Malformed ``id``, a milestone that is finished without an "
+                "``evidence_ref``, or two milestones with one ID (``error: invalid_body``)."
+            ),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def create_poam_item(payload: ControlGap) -> ControlGap:
+def create_poam_item(payload: ControlGap) -> ControlGap:
     """Create a POA&M item.
 
     Body shape is the full ControlGap model. Server fills id /
     created_at / evidentia_version via Pydantic default_factory
-    when the client omits them. Idempotent: re-POSTing a body with
-    the same id overwrites (use PUT for explicit replace semantics).
+    when the client omits them.
+
+    An item that exists is not replaced. Sending the same item again
+    is a retry: the answer is 201 with the stored item and nothing is
+    written. A body that differs from the stored item gets a 409; PUT
+    changes an item. A milestone that is already ``completed`` or
+    ``verified`` must name its evidence in ``evidence_ref``, and each
+    milestone has an ID of its own.
     """
-    poam = payload.model_copy()
     try:
-        save_poam(poam)
-    except NewerFormatError:
-        raise
-    except (InvalidPoamIdError, ValueError) as exc:
+        poam, created = create_poam(payload.model_copy())
+    except PoamExistsError as exc:
+        raise api_error(
+            409,
+            "already_exists",
+            # PUT cannot read a damaged file either.
+            str(exc) if isinstance(exc, PoamUnreadableError) else f"{exc} Use PUT to change it.",
+            resource="poam_item",
+            resource_id=payload.id,
+        ) from exc
+    except (InvalidPoamIdError, PoamRuleError) as exc:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
         raise api_error(422, "invalid_body", str(exc)) from exc
+    if not created:
+        nothing_to_record()
+        return poam
     _log.info(
         action=EventAction.POAM_CREATED,
         outcome=EventOutcome.SUCCESS,
@@ -252,41 +306,33 @@ async def get_poam_item(poam_id: str) -> ControlGap:
     response_model=ControlGap,
     responses=error_responses(
         {
+            400: "The change breaks a rule for POA&M items (``error: invalid_body``).",
             403: "Write permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``poam_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def replace_poam_item(poam_id: str, payload: ControlGap) -> ControlGap:
+def replace_poam_item(poam_id: str, payload: ControlGap) -> ControlGap:
     """Full-replace a POA&M item.
 
     Preserves the original ``id`` + ``created_at`` even if the
     client supplies different values (path param is authoritative
     for identity; created_at is immutable once the record exists).
-    Milestone timestamps refresh via poam_store.save_poam's
-    state-change-detection path.
+    The same holds for the ``created_at`` of a milestone.
+
+    The change follows the rules of the milestone PATCH: no status
+    goes back, neither that of the item nor that of a milestone, and a
+    milestone that is ``completed`` or ``verified`` cannot be left
+    out or lose its ``evidence_ref``. A new milestone with one of these
+    states names its evidence there, and no two milestones have the same
+    ID.
     """
-    try:
-        existing = load_poam_by_id(poam_id)
-    except InvalidPoamIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        ) from exc
-    if existing is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        )
-    prior_status = existing.status
-    poam = payload.model_copy(update={"id": existing.id, "created_at": existing.created_at})
-    save_poam(poam)
+    with locked_store(get_poam_store_dir()):
+        poam = payload.model_copy(update={"id": _load_or_404(poam_id).id})
+        before = _update_or_400(poam)
+    prior_status = before.status
+    removed = removed_milestones(before, poam)
     _log.info(
         action=EventAction.POAM_UPDATED,
         outcome=EventOutcome.SUCCESS,
@@ -296,6 +342,7 @@ async def replace_poam_item(poam_id: str, payload: ControlGap) -> ControlGap:
             "control_id": f"{poam.framework}:{poam.control_id}",
             "prior_state": _enum_value(prior_status),
             "new_state": _enum_value(poam.status),
+            **({"removed_milestones": removed} if removed else {}),
         },
     )
     if (
@@ -324,10 +371,11 @@ async def replace_poam_item(poam_id: str, payload: ControlGap) -> ControlGap:
         {
             403: "Admin permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``poam_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def delete_poam_item(poam_id: str) -> None:
+def delete_poam_item(poam_id: str) -> None:
     """Delete a POA&M item. 204 on success, 404 on shape-violation OR unknown."""
     try:
         removed = delete_poam(poam_id)
@@ -392,42 +440,32 @@ class MilestoneUpdatePayload(BaseModel):
     response_model=ControlGap,
     responses=error_responses(
         {
+            400: ("A milestone that is finished from the start without an ``evidence_ref`` (``error: invalid_body``)."),
             403: "Write permission denied (``error: rbac_denied``).",
             404: ("Unknown or malformed ``poam_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def add_milestone(
+def add_milestone(
     poam_id: str,
     payload: MilestoneCreatePayload,
 ) -> ControlGap:
-    """Append a new milestone to an existing POA&M."""
-    try:
-        poam = load_poam_by_id(poam_id)
-    except InvalidPoamIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        ) from exc
-    if poam is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        )
+    """Append a new milestone to an existing POA&M.
+
+    One that is already ``completed`` or ``verified`` names its evidence
+    in ``evidence_ref``.
+    """
     ms = Milestone(
         target_date=payload.target_date,
         description=payload.description,
         status=payload.status,
         evidence_ref=payload.evidence_ref,
     )
-    poam.poam_milestones.append(ms)
-    save_poam(poam)
+    with locked_store(get_poam_store_dir()):
+        poam = _load_or_404(poam_id)
+        poam.poam_milestones.append(ms)
+        _update_or_400(poam)
     _log.info(
         action=EventAction.POAM_UPDATED,
         outcome=EventOutcome.SUCCESS,
@@ -449,73 +487,52 @@ async def add_milestone(
     responses=error_responses(
         {
             403: "Write permission denied (``error: rbac_denied``).",
-            400: ("Backward/invalid state transition (``error: invalid_body``)."),
+            400: "The change breaks a rule for POA&M items (``error: invalid_body``).",
             404: ("Unknown or malformed ``poam_id``, or unknown ``milestone_id`` (``error: not_found``)."),
+            503: STORE_LOCKED_503,
         }
     ),
 )
-async def update_milestone(
+def update_milestone(
     poam_id: str,
     milestone_id: str,
     payload: MilestoneUpdatePayload,
 ) -> ControlGap:
-    """Update an existing milestone. Backward state transitions blocked."""
-    try:
-        poam = load_poam_by_id(poam_id)
-    except InvalidPoamIdError as exc:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        ) from exc
-    if poam is None:
-        raise api_error(
-            404,
-            "not_found",
-            f"POA&M {poam_id!r} not found.",
-            resource="poam_item",
-            resource_id=poam_id,
-        )
-    target_ms: Milestone | None = next(
-        (m for m in poam.poam_milestones if m.id == milestone_id),
-        None,
-    )
-    if target_ms is None:
-        raise api_error(
-            404,
-            "not_found",
-            (f"Milestone {milestone_id!r} not found on POA&M {poam_id!r}."),
-            resource="milestone",
-            resource_id=milestone_id,
-        )
-    prior_state = POAMState(target_ms.status)
+    """Update an existing milestone.
 
-    if payload.status is not None and payload.status != prior_state:
-        if not is_valid_transition(prior_state, payload.status):
+    The status follows the state machine and never goes back. The
+    ``evidence_ref`` of a milestone that is ``completed`` or ``verified``
+    can be replaced but not cleared.
+    """
+    with locked_store(get_poam_store_dir()):
+        poam = _load_or_404(poam_id)
+        target_ms: Milestone | None = next(
+            (m for m in poam.poam_milestones if m.id == milestone_id),
+            None,
+        )
+        if target_ms is None:
             raise api_error(
-                400,
-                "invalid_body",
-                (
-                    f"Invalid state transition "
-                    f"{prior_state.value} → {payload.status.value}; "
-                    f"backward transitions blocked. File a new "
-                    f"milestone with a fresh target_date to re-open work."
-                ),
+                404,
+                "not_found",
+                (f"Milestone {milestone_id!r} not found on POA&M {poam_id!r}."),
+                resource="milestone",
+                resource_id=milestone_id,
             )
-        target_ms.status = payload.status
+        prior_state = POAMState(target_ms.status)
 
-    if payload.target_date is not None:
-        target_ms.target_date = payload.target_date
-    if payload.description is not None:
-        target_ms.description = payload.description
-    if payload.evidence_ref is not None:
-        # Explicit empty string treated as "clear"; None passed in the
-        # body means "no change" by the Pydantic-optional convention.
-        target_ms.evidence_ref = payload.evidence_ref or None
+        if payload.status is not None:
+            target_ms.status = payload.status
 
-    save_poam(poam)
+        if payload.target_date is not None:
+            target_ms.target_date = payload.target_date
+        if payload.description is not None:
+            target_ms.description = payload.description
+        if payload.evidence_ref is not None:
+            # Explicit empty string treated as "clear"; None passed in the
+            # body means "no change" by the Pydantic-optional convention.
+            target_ms.evidence_ref = payload.evidence_ref or None
+
+        _update_or_400(poam)
 
     new_state = POAMState(target_ms.status)
     if payload.status is not None and new_state == POAMState.COMPLETED and prior_state != POAMState.COMPLETED:
@@ -605,7 +622,8 @@ async def get_calendar(
         today_val = datetime.now(tz=UTC).date()
 
     all_milestones: list[tuple[ControlGap, Milestone]] = []
-    for poam in list_poams():
+    listing = read_poams()
+    for poam in listing.records:
         for ms in poam.poam_milestones:
             all_milestones.append((poam, ms))
     buckets = derive_attention_state([ms for _, ms in all_milestones], today=today_val)
@@ -635,4 +653,5 @@ async def get_calendar(
             }
             for ms in buckets["due_soon"]
         ],
+        "unreadable_records": len(listing.unreadable),
     }

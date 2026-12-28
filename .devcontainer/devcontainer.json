@@ -28,8 +28,7 @@
     "ghcr.io/devcontainers/features/node:1": {
       "version": "24"
     },
-    // GitHub CLI for the publishing-authority workflow + gh API
-    // helpers documented in CLAUDE.md.
+    // GitHub CLI, for pull requests and for reading CI results.
     "ghcr.io/devcontainers/features/github-cli:1": {
       "version": "latest"
     },
@@ -117,8 +116,8 @@
 
   // Environment variables that should be set inside the container.
   // Real secrets (OPENAI_API_KEY, ANTHROPIC_API_KEY, etc.) are NOT
-  // baked in — devs paste them into a `.env.local` per the secret-
-  // handling protocol in ~/.claude/CLAUDE.md.
+  // baked in. docs/ide-setup.md says where to keep them and how to
+  // load them for one command.
   "containerEnv": {
     "EVIDENTIA_DEV_CONTAINER": "1",
     "PYTHONDONTWRITEBYTECODE": "1",

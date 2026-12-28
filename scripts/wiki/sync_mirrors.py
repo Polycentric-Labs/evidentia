@@ -67,9 +67,8 @@ Modes
     drifted. (CI / pre-tag drift gate; wired into ``sync-wiki.yml`` so a
     push always refreshes the mirrors before the wiki push.)
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only reads canonical docs + writes
-the in-tree wiki mirror files.
+This script NEVER pushes, tags, or publishes. It only reads canonical docs +
+writes the in-tree wiki mirror files.
 """
 
 from __future__ import annotations

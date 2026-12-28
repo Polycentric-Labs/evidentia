@@ -52,3 +52,7 @@ def test_the_steps_write_what_their_job_reads(name: str) -> None:
             if "uses" not in steps[owner] and output not in WRITTEN.findall(steps[owner]["run"])
         ]
         assert lost == []
+        # Nor does GitHub complain about an output of a step that comes later.
+        for position, step in enumerate(job["steps"]):
+            before = {earlier["id"] for earlier in job["steps"][:position] if "id" in earlier}
+            assert {owner for owner, _ in read_from("steps", step)} <= before, step["name"]

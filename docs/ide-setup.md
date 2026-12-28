@@ -70,16 +70,21 @@ Pre-canned tasks live in `.vscode/tasks.json`:
 ### Python / backend
 
 - **`uv sync (all-extras, all-packages)`** — refresh dependencies
-- **`pytest -q (full suite, no coverage)`** — fast test run (~13s)
+- **`pytest -q (full suite, no coverage)`**: the whole suite without
+  coverage. It takes minutes, so run single files from the Testing panel
+  while you work
 - **`pytest --cov=packages (full suite + coverage)`** — coverage XML
   for Coverage Gutters + HTML report (`htmlcov/`)
-- **`mypy --strict (all 6 packages)`** — strict type-check
+- **`mypy (the same call as in CI)`**: type check of seven packages
+  (`evidentia-eval` is not among them)
 - **`ruff check`** / **`ruff check --fix`** / **`ruff format`** —
   lint surface
-- **`uv build --all-packages`** — produce 6 wheels + 6 sdists
+- **`uv build --all-packages`**: build 8 wheels and 8 source distributions
 - **`twine check dist/*`** — distribution validation
-- **`Pre-release gate (ruff + mypy + pytest + build + twine)`** — the
-  full release-checklist Step 5 gate as a single task
+- **`Pre-release gate (ruff + mypy + pytest + build + twine)`**: most of
+  Step 5 of the [release checklist](release-checklist.md) in one task. That
+  step also checks the formatting, scans for known vulnerabilities and looks
+  at the permissions of the workflows
 - **`evidentia doctor (smoke check)`** — runtime health check
 - **`evidentia serve (FastAPI + UI on :8000)`** — local dev server
 
@@ -101,7 +106,8 @@ Pre-canned debug configs live in `.vscode/launch.json`:
 - **`Pytest — single test (prompt)`** — prompt for a node id
 - **`evidentia serve — FastAPI + UI`** — debug the FastAPI app
 - **`evidentia gap analyze — Meridian sample`** — debug a gap analysis
-  run end-to-end against the bundled sample inventory
+  run end-to-end with the inventory of the Meridian example. The report
+  goes to `examples/meridian-fintech-v2/report.json`, which Git ignores
 - **`evidentia explain — single control`** — prompt for a control id,
   debug the explain pipeline
 - **`evidentia doctor`** — debug the doctor command (incl. `--check-air-gap`)
@@ -123,11 +129,11 @@ pre-commit run --all-files # one-time sweep (optional)
 Active hooks:
 
 - **ruff (check + format)** — same `[tool.ruff]` config as CI
-- **mypy** (strict) — same source roots + flags as the
-  `test.yml::typecheck` job
+- **mypy**: the flags of the `test.yml::typecheck` job on five of its seven
+  packages. `evidentia-ai` and `evidentia-mcp` are checked only in CI
 - **markdownlint-cli2** — config at `.markdownlint.yaml`
-- **prettier** — applies to `packages/evidentia-ui/{src,public}/`;
-  excludes generated TypeScript types at `src/types/api.ts`
+- **prettier**: applies to `packages/evidentia-ui/{src,public}/`, except
+  `src/types/api.ts`
 - **yamllint** — config at `.yamllint`; scoped to `.github/` and
   `docs/` YAML (the bundled catalog data files under
   `packages/evidentia-core/.../catalogs/data/` are out of scope —
@@ -154,9 +160,9 @@ cloning and you get:
 
 - Python 3.12 (the primary CI matrix version + `[tool.ruff]` target; CI also
   runs the suite on 3.14 and 3.15)
-- Node 20 (matches release.yml + test.yml `actions/setup-node` pin)
+- Node 24 (the version that release.yml and test.yml set up)
 - `uv` (Astral) — primary Python package + project manager
-- `gh` (GitHub CLI) — for the publishing-authority workflow
+- `gh` (GitHub CLI), for pull requests and for reading CI results
 - `gpg` + `git` + standard build tools (from the base image)
 - All recommended VS Code extensions pre-installed (matches
   `.vscode/extensions.json`)
@@ -167,8 +173,10 @@ cloning and you get:
   downloads persist across container rebuilds
 
 Real secrets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.) are NOT
-baked into the container — paste them into a local `.env` per the
-secret-handling protocol in your global Claude config.
+baked into the container. Keep them in a local `.env` file, which
+`.gitignore` leaves out of commits. Evidentia does not read that file
+by itself, so load it when you start a command:
+`uv run --env-file .env evidentia <command>`.
 
 ---
 
@@ -186,11 +194,11 @@ secret-handling protocol in your global Claude config.
 
 ### "Mypy is slow"
 
-- Mypy runs `--strict` against all 6 packages by default. To narrow
-  scope, edit `python.linting.mypyArgs` in `.vscode/settings.json` to
-  point at the specific package you're working on.
-- Disable continuous mypy by setting `python.linting.mypyEnabled` to
-  `false` and run mypy via the Tasks panel instead.
+- The mypy extension checks the files that are open in the editor. To leave
+  some of them out, add a pattern for their paths to
+  `mypy-type-checker.ignorePatterns` in `.vscode/settings.json`.
+- To switch it off, disable the extension `ms-python.mypy-type-checker` for
+  this workspace and run mypy via the Tasks panel instead.
 
 ### "Ruff format-on-save modifies too much"
 

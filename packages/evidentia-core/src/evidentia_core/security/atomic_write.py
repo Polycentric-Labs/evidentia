@@ -1,20 +1,9 @@
-"""Atomic text-file write helper (v0.9.5 P1.5).
+"""Atomic text-file write helper.
 
-Closes v0.9.4 F-V94-Q3 follow-up: lifts the inline
-``write-tmp → os.replace → cleanup-on-OSError`` pattern that v0.9.4
-applied at 4 call sites (``write_daemon_status``, ``save_state_file``,
-``AlertDeduper._save_state``, ``_save_idempotency_store``) into a
-single helper so future atomic-write sites get the cleanup behavior
-for free.
-
-The pattern matters: ``Path.write_text`` is atomic only at the OS
-``os.replace`` level. The naive ``path.write_text(data)`` truncates
-the destination BEFORE writing the new content, so a crash during the
-write leaves the file zero-length or partially-written. The
-``write-to-.tmp-then-replace`` pattern is the standard fix; cleaning
-up the orphaned ``.tmp`` file on the ``OSError`` exception path
-(disk-full, permission-denied) avoids accumulating sidecar artifacts
-over time.
+``Path.write_text`` empties the file before it writes the new content, so a
+crash in between leaves an empty or partial file. :func:`atomic_write_text`
+writes a second file next to the first one and then puts it in its place in
+one step (``os.replace``). A reader finds the old content or the new one.
 
 Example::
 
@@ -28,33 +17,83 @@ Example::
 
 Design notes:
 
-- The helper is **synchronous + non-locking**. Callers that need
-  exclusive write coordination (e.g., conmon daemon writing the
-  state file from multiple processes) MUST wrap the call in a
-  :class:`evidentia_core.security.file_lock.FileLock` themselves.
-  Atomicity + serialization are orthogonal concerns; the helper
-  handles atomicity, ``FileLock`` handles serialization.
+- Every write has a temporary name of its own, ``.evidentia-<16 hex
+  digits>.tmp`` in the folder of the destination. With one name for all of
+  them, a second writer would write into the file that the first one is about
+  to put in place. A program that is killed in the middle can leave such a
+  file. It is safe to delete while no program of Evidentia is running.
 
-- The parent directory is created if missing (``mkdir(parents=True,
-  exist_ok=True)``) — matches the v0.9.4 inline patterns. Callers
-  that want a strict "directory must pre-exist" check should
-  validate before calling.
+- The helper does not lock. It keeps every version of a file whole, and it
+  does not keep two callers from losing one of two changes. A caller that
+  reads a file, changes the content and writes it back holds
+  :func:`evidentia_core.record_files.locked_store` or a
+  :class:`evidentia_core.security.file_lock.FileLock` the whole time.
 
-- The ``.tmp`` suffix is fixed (``path.suffix + ".tmp"``) — the
-  v0.9.4 inline patterns used the same convention. Lock-file
-  scanners in operator tooling can rely on the ``.tmp`` extension
-  to identify orphaned artifacts.
+- A missing parent folder is created. A caller that wants an error instead
+  checks before the call.
 
-- The helper is **text-only** (UTF-8 by default). Binary atomic
-  writes are uncommon in Evidentia's call sites; a sibling
-  ``atomic_write_bytes`` can be added later if a clear need
-  emerges. Keeping the surface small avoids YAGNI proliferation.
+- On POSIX the new file gets the mode and the group of the one that it
+  replaces, and nobody else can read it before that. If the writer cannot give
+  it that group, the group that it has instead gets only what everybody has. A
+  file that did not exist follows the umask. On Windows, and for access lists
+  on POSIX, the new file has what its folder gives to a new file.
+
+- On Windows a file cannot be replaced while another program has it open, and
+  it cannot be opened at the moment it is replaced. Both last a moment, so the
+  write and :func:`read_shared_text` try again for a short time.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
+import secrets
+import stat
+import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+# How long to wait for another program to close a file. Longer than any read or write of a record.
+_IN_USE_SECONDS = 2.0
+
+
+def while_in_use(action: Callable[[], Any]) -> Any:
+    """Run ``action``, and on Windows try again while another program has the file open."""
+    deadline = time.monotonic() + _IN_USE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            # POSIX has no such state, so there the error means what it says.
+            if sys.platform != "win32" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
+def read_shared_text(path: Path, *, encoding: str = "utf-8") -> str:
+    """Read a file that :func:`atomic_write_text` may be replacing right now."""
+    text: str = while_in_use(lambda: path.read_text(encoding=encoding))
+    return text
+
+
+def _give_access(path: Path, like: os.stat_result) -> None:
+    """Give a file the owner, the group and the mode of another one, as far as this account can."""
+    if sys.platform != "win32":
+        mode = stat.S_IMODE(like.st_mode) & 0o777
+        own = path.stat()
+        if own.st_uid != like.st_uid:
+            with contextlib.suppress(OSError):  # Only root can.
+                os.chown(path, like.st_uid, -1)
+        if own.st_gid != like.st_gid:
+            try:
+                os.chown(path, -1, like.st_gid)
+            except OSError:
+                mode = mode & ~0o070 | (mode & 0o007) << 3
+        # A file system without modes shows the same one for all files, and may refuse to change it.
+        if stat.S_IMODE(own.st_mode) != mode:
+            path.chmod(mode)
 
 
 def atomic_write_text(
@@ -65,38 +104,31 @@ def atomic_write_text(
 ) -> None:
     """Atomically write ``data`` to ``path``.
 
-    Implementation:
-
-    1. Ensure parent directory exists.
-    2. Write the new content to ``{path}.tmp``.
-    3. ``os.replace`` the temp file over the destination (atomic
-       on the same filesystem; documented POSIX + Windows behavior).
-    4. On any ``OSError`` during steps 2-3, delete the orphaned
-       ``.tmp`` file (best-effort; suppresses secondary OSError
-       from the cleanup itself) and re-raise the original
-       exception.
-
     Args:
         path: Destination file path.
         data: Text content to write.
-        encoding: Text encoding for the file write. Default
-            ``"utf-8"`` matches every existing call site.
+        encoding: Text encoding for the file write.
 
     Raises:
-        OSError: If the write or replace fails (e.g., disk full,
-            permission denied, cross-filesystem replace). The
-            ``.tmp`` sidecar is cleaned up before the exception
-            propagates.
+        OSError: If the write or the replacement fails (e.g., disk full,
+            permission denied, cross-filesystem replace). The destination
+            is unchanged then, and the temporary file is gone.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(f".evidentia-{secrets.token_hex(8)}.tmp")
+    replaced: os.stat_result | None = None
+    if sys.platform != "win32":
+        with contextlib.suppress(FileNotFoundError):
+            replaced = path.stat()
     try:
+        if replaced:
+            tmp.touch(mode=0o600, exist_ok=False)
         tmp.write_text(data, encoding=encoding)
-        tmp.replace(path)
-    except OSError:
-        # Clean up orphaned .tmp on write failure so disk-full /
-        # permission errors don't accumulate sidecar artifacts
-        # over time.
+        if replaced:
+            _give_access(tmp, replaced)
+        while_in_use(lambda: tmp.replace(path))
+    except BaseException:
+        # The name is never used again, so a leftover would stay forever.
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise

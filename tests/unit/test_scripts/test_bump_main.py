@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -30,6 +31,7 @@ tracked:
   - {path: "packages/*/pyproject.toml", kind: python_version, follows: current_build}
   - {path: "packages/*/pyproject.toml", kind: workspace_pins, follows: current_build}
   - {path: packages/evidentia-ui/package.json, kind: json_version, follows: current_build}
+  - {path: packages/evidentia-ui/package-lock.json, kind: npm_lock_version, follows: current_build}
   - {path: CITATION.cff, kind: cff_version, follows: latest_final}
   - {path: CITATION.cff, kind: cff_date, follows: latest_final}
   - {path: README.md, kind: readme_container_tag, follows: latest_final}
@@ -101,12 +103,36 @@ Plan: [`v0.14-plan.md`](releases/plans/v0.14-plan.md).
 ## v0.13 - The shared spine - SHIPPED
 """
 
+# A dependency has the version of the project as well, and it is not ours to move.
+NPM_LOCK = """\
+{{
+  "name": "@evidentia/ui",
+  "version": "{version}",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {{
+    "": {{
+      "name": "@evidentia/ui",
+      "version": "{package_version}",
+      "dependencies": {{
+        "clsx": "0.13.3"
+      }}
+    }},
+    "node_modules/clsx": {{
+      "version": "0.13.3",
+      "license": "MIT"
+    }}
+  }}
+}}
+"""
+
 # The files that name the build, and the ones that name the release a reader should install.
 OF_THE_BUILD = {
     "CHANGELOG.md",
     "docs/wiki/6-project/changelog.md",
     "packages/evidentia-ai/pyproject.toml",
     "packages/evidentia-core/pyproject.toml",
+    "packages/evidentia-ui/package-lock.json",
     "packages/evidentia-ui/package.json",
     "pyproject.toml",
     "uv.lock",
@@ -123,6 +149,10 @@ OF_THE_RELEASE = {
 def package(name: str, version: str, pin: str = "") -> str:
     dependencies = f'dependencies = [\n    "evidentia-core{pin}",\n    "botocore>=0.13.3",\n]\n' if pin else ""
     return f'[project]\nname = "{name}"\nversion = "{version}"\n{dependencies}'
+
+
+def npm_lock(version: str, package_version: str) -> str:
+    return NPM_LOCK.format(version=version, package_version=package_version)
 
 
 def files_at(current: str) -> dict[str, str]:
@@ -148,6 +178,7 @@ def files_at(current: str) -> dict[str, str]:
         "docs/releases/plans/v0.15-plan.md": "# The v0.15 plan\n",
         "packages/evidentia-ai/pyproject.toml": package("evidentia-ai", current, f">={build},<{build.next_minor}"),
         "packages/evidentia-core/pyproject.toml": package("evidentia-core", current),
+        "packages/evidentia-ui/package-lock.json": npm_lock(current, current),
         "packages/evidentia-ui/package.json": f'{{\n  "name": "ui",\n  "version": "{current}"\n}}\n',
         "pyproject.toml": package("evidentia-workspace", current)
         + "\n[tool.uv.sources]\nevidentia-ai = { workspace = true }\nevidentia-core = { workspace = true }\n",
@@ -244,10 +275,11 @@ def test_a_version_that_cannot_follow_is_refused(
     assert here.changed() == set()
 
 
-def test_the_checklist_has_the_step_that_the_refusal_names() -> None:
+def test_the_checklist_has_the_step_that_the_command_names() -> None:
     checklist = (REPO_ROOT / "docs" / "release-checklist.md").read_text(encoding="utf-8")
     step = checklist.partition("\n## Step 2.B ")[2].partition("\n## ")[0]
     assert "maintenance branch" in step
+    assert "tag its last commit instead of one on `main`" in step
 
 
 @pytest.mark.parametrize(
@@ -344,6 +376,15 @@ UNMOVABLE_PINS = {
             '{\n  "version": "0.13.2"\n}\n',
             r"packages/evidentia-ui/package\.json should hold one json_version for 0\.13\.3.*finds 0",
         ),
+        *(
+            (
+                "0.14.0rc1",
+                "packages/evidentia-ui/package-lock.json",
+                lock,
+                r"packages/evidentia-ui/package-lock\.json should hold one npm_lock_version for 0\.13\.3.*finds 0",
+            )
+            for lock in (npm_lock("0.13.2", "0.13.3"), npm_lock("0.13.3", "0.13.2"))
+        ),
         (
             "0.14.0rc1",
             "pyproject.toml",
@@ -429,6 +470,7 @@ def test_a_candidate_moves_the_build_and_leaves_the_release(
     assert here.text("packages/evidentia-ai/pyproject.toml") == package("evidentia-ai", "0.14.0rc1", pin)
     lock = here.text("uv.lock")
     assert (lock.count('version = "0.14.0rc1"'), lock.count('version = "0.13.3"')) == (3, 1)
+    assert here.text("packages/evidentia-ui/package-lock.json") == npm_lock("0.14.0rc1", "0.14.0rc1")
     changelog = here.text("CHANGELOG.md")
     assert rv.block_versions(changelog) == ["0.14.0rc1", "0.13.3", "0.13.2", "0.13.1"]
     assert f"## [0.14.0rc1] - {today()}\n\n### Added\n\n- **A new command.**" in changelog
@@ -463,6 +505,26 @@ def test_a_patch_release_leaves_the_roadmap_headings(repo: Callable[..., Repo]) 
     assert here.text("docs/ROADMAP.md") == ROADMAP.replace("v0.13.3 shipped", "v0.13.4 shipped")
 
 
+@pytest.mark.parametrize("target", ["0.13.4rc1", "0.13.4", "0.14.0"])
+def test_the_next_steps_fit_main_and_a_maintenance_branch(
+    repo: Callable[..., Repo], capsys: pytest.CaptureFixture[str], target: str
+) -> None:
+    """Both have the same files at this point, so the command cannot know which of them it runs on."""
+    repo()
+    assert bump.main(["--to", target]) == 0
+    steps = capsys.readouterr().out.partition("\nNext steps:\n")[2].splitlines()
+    [on_main] = [line for line in steps if "open a pull request" in line]
+    assert "`main`" in on_main
+    assert "maintenance" not in on_main
+    [on_the_branch] = [line for line in steps if "maintenance branch" in line]
+    assert "no pull request" in on_the_branch
+    assert "Step 2.B in docs/release-checklist.md" in on_the_branch
+    assert "last commit of that branch" in on_the_branch
+    [tag] = [line for line in steps if "git tag" in line]
+    assert "Only with explicit approval" in tag
+    assert f"`git tag -s v{target} <that commit>`" in tag
+
+
 @pytest.mark.parametrize("target", ["0.14.0rc2", "0.14.0"])
 def test_a_patch_from_a_maintenance_branch_stays_below_the_candidate(repo: Callable[..., Repo], target: str) -> None:
     """The tree is what Step 2.B of the checklist makes of it once 0.13.4 is out."""
@@ -483,7 +545,8 @@ def test_a_patch_from_a_maintenance_branch_stays_below_the_candidate(repo: Calla
 
 
 def test_every_file_keeps_its_line_endings(repo: Callable[..., Repo]) -> None:
-    crlf = {name: START[name].replace("\n", "\r\n") for name in ("uv.lock", "CHANGELOG.md", "README.md")}
+    names = ("uv.lock", "packages/evidentia-ui/package-lock.json", "CHANGELOG.md", "README.md")
+    crlf = {name: START[name].replace("\n", "\r\n") for name in names}
     here = repo(overrides=dict(crlf))
     bump.main(["--to", "0.13.4"])
     for name in OF_THE_BUILD | OF_THE_RELEASE:
@@ -549,6 +612,27 @@ def test_the_requirements_can_be_regenerated_without_a_bump(
     assert bump.main(["--to", "0.13.3", "--regenerate-requirements", "--dry-run"]) == 0
     assert "would have run uv build" in capsys.readouterr().out
     assert here.changed() == set()
+
+
+def test_the_regenerated_hashes_come_from_the_build_of_the_release(
+    repo: Callable[..., Repo], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag promises the hashes of release.yml, and another build backend writes other wheels."""
+    here = repo()
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        # git answers with a time, and the build fails, so that nothing runs after it
+        return subprocess.CompletedProcess(command, int(command[0] == "uv"), "1700000000\n", "no build here")
+
+    monkeypatch.setattr(bump, "__file__", str(here.root / "scripts" / "bump_version.py"))
+    monkeypatch.setattr(subprocess, "run", run)
+    assert bump.main(["--to", "0.13.3", "--regenerate-requirements"]) == 0
+
+    [build] = [command for command in calls if command[0] == "uv"]
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert f"run: {shlex.join(build)}\n" in release
 
 
 def test_the_limits_are_the_ones_the_checks_use() -> None:

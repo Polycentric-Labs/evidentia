@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 import sys
 
-from evidentia_core.config import load_config
 from evidentia_core.network_guard import inspect_llm_endpoint
 from fastapi import APIRouter
 
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
+from evidentia_api.errors import error_responses
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import AirGapCheck, AirGapCheckResponse
 
@@ -88,7 +89,12 @@ async def doctor() -> dict[str, object]:
     return {"subsystems": subsystems}
 
 
-@router.post("/doctor/check-air-gap", response_model=AirGapCheckResponse, dependencies=[require_role("read")])
+@router.post(
+    "/doctor/check-air-gap",
+    response_model=AirGapCheckResponse,
+    dependencies=[require_role("read")],
+    responses=error_responses({500: UNREADABLE_CONFIG_500}),
+)
 async def check_air_gap() -> AirGapCheckResponse:
     """Describe selected configuration without probing network services.
 
@@ -98,10 +104,8 @@ async def check_air_gap() -> AirGapCheckResponse:
     """
     checks: list[AirGapCheck] = []
 
-    cfg = load_config()
-    model = os.environ.get("EVIDENTIA_LLM_MODEL") or (cfg.llm.model if cfg.llm else None) or "gpt-4o"
-
     # Subsystem: LLM client
+    model, _ = server_llm_settings()
     llm_is_local, detail = inspect_llm_endpoint(model)
     checks.append(AirGapCheck(subsystem="llm_client", status="ok" if llm_is_local else "would_leak", detail=detail))
 

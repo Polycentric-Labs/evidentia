@@ -127,9 +127,18 @@ def sign_file(
     without consulting any external key material.
     """
     _ensure_available()
-    _ensure_online()
-
     artifact = Path(artifact_path)
+    try:
+        _ensure_online()
+    except SigstoreAirGapError:
+        _log.warning(
+            action=EventAction.SIGN_SIGSTORE_SKIPPED_AIRGAP,
+            outcome=EventOutcome.FAILURE,
+            message=f"No Sigstore bundle for {artifact.name}: offline mode",
+            evidentia={"artifact_path": str(artifact)},
+        )
+        raise
+
     if not artifact.is_file():
         raise SigstoreSigningError(f"Artifact not found: {artifact}")
     resolved_bundle = Path(bundle_path) if bundle_path else default_bundle_path(artifact)

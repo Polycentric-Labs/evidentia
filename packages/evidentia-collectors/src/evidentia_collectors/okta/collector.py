@@ -337,12 +337,14 @@ class OktaCollector:
 
     def _request_once(self, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
         """One GET attempt: pin the resolution, map connection failures,
-        and raise a status-code-carrying OktaQueryError for >= 400.
+        and raise a status-code-carrying OktaQueryError for >= 300.
+        The client follows no redirect, because the token would go along.
         Returns the raw response (not parsed JSON) so a caller needing
         response headers, like the paginated user list's Link header,
         can read them.
         """
         from evidentia_core.network_guard import pin_resolved_host
+        from evidentia_core.security.egress import describe_status
 
         client = self._ensure_client()
         # F-V1010-S1: pin the validated resolution across the request so
@@ -353,9 +355,9 @@ class OktaCollector:
                 response = client.get(path, params=params)
         except httpx.HTTPError as e:
             raise OktaConnectionError(f"GET {path} failed: {e}") from e
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise OktaQueryError(
-                f"GET {path} returned HTTP {response.status_code}",
+                f"GET {path} returned {describe_status(response)}",
                 status_code=response.status_code,
                 retry_after=_seconds_until_reset(response) if response.status_code == 429 else None,
             )

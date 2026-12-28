@@ -11,12 +11,15 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   incidentDemoCases,
   incidentDemoResponse,
 } from "@/lib/demo/incident-clock-fixtures";
 import type {
+  CollectionManifest,
+  CollectResponse,
+  EntraM365CollectResult,
   GreenboneCollectResponse,
   NessusCollectResponse,
   SecurityFinding,
@@ -64,12 +67,19 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 const healthMock = vi.mocked(api.health);
+const collectAwsMock = vi.mocked(api.collectAws);
 const collectGithubMock = vi.mocked(api.collectGithub);
+const collectOktaMock = vi.mocked(api.collectOkta);
+const collectSnowflakeMock = vi.mocked(api.collectSnowflake);
 const collectGoogleWorkspaceMock = vi.mocked(api.collectGoogleWorkspace);
 const collectOcsfMock = vi.mocked(api.collectOcsf);
 const collectNessusMock = vi.mocked(api.collectNessus);
 const collectGreenboneMock = vi.mocked(api.collectGreenbone);
 const collectEntraMock = vi.mocked(api.collectEntraM365);
+const received = (result: EntraM365CollectResult) => ({
+  result: structuredClone(result),
+  rawJson: JSON.stringify(result),
+});
 const collectConvertMock = vi.mocked(api.collectConvert);
 const collectorsStatusMock = vi.mocked(api.collectorsStatus);
 
@@ -135,11 +145,46 @@ const GREENBONE_RESULT: GreenboneCollectResponse = {
   },
 };
 
+/** What a collector answers: its findings and its run record. */
+const run = (
+  findings: SecurityFinding[],
+  changes: Partial<CollectionManifest> = {},
+): CollectResponse => ({
+  findings,
+  manifest: {
+    ...NESSUS_RESULT.manifest,
+    total_findings: findings.length,
+    ...changes,
+  },
+});
+
+/** Choose a collector, fill in its form and confirm. */
+async function runCollector(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  fields: Record<string, string> = {},
+) {
+  await waitFor(() =>
+    expect(
+      screen.getByText(/running hits an external api/i),
+    ).toBeInTheDocument(),
+  );
+  const picker = screen.getByRole("radiogroup", { name: "Collector" });
+  await user.click(within(picker).getByRole("radio", { name }));
+  for (const [label, value] of Object.entries(fields)) {
+    await user.clear(screen.getByLabelText(label));
+    await user.type(screen.getByLabelText(label), value);
+  }
+  await user.click(screen.getByRole("button", { name: /run collector/i }));
+  await user.click(await screen.findByRole("button", { name: /^confirm/i }));
+}
+
 function healthValue(authConfigured: boolean) {
   return {
     status: "ok",
     version: "0.10.12",
     auth_configured: authConfigured,
+    loopback_role: authConfigured ? null : ("editor" as const),
   };
 }
 
@@ -155,7 +200,10 @@ function renderWithClient(ui: ReactElement) {
 describe("CollectPage", () => {
   beforeEach(() => {
     healthMock.mockReset();
+    collectAwsMock.mockReset();
     collectGithubMock.mockReset();
+    collectOktaMock.mockReset();
+    collectSnowflakeMock.mockReset();
     collectGoogleWorkspaceMock.mockReset();
     collectOcsfMock.mockReset();
     collectNessusMock.mockReset();
@@ -199,7 +247,7 @@ describe("CollectPage", () => {
   it("runs the matching collect* method when authed (GitHub)", async () => {
     const user = userEvent.setup();
     healthMock.mockResolvedValue(healthValue(true));
-    collectGithubMock.mockResolvedValue([FINDING]);
+    collectGithubMock.mockResolvedValue(run([FINDING]));
 
     renderWithClient(<CollectPage />);
 
@@ -233,7 +281,7 @@ describe("CollectPage", () => {
   it("runs the matching collect* method when authed (Google Workspace)", async () => {
     const user = userEvent.setup();
     healthMock.mockResolvedValue(healthValue(true));
-    collectGoogleWorkspaceMock.mockResolvedValue([FINDING]);
+    collectGoogleWorkspaceMock.mockResolvedValue(run([FINDING]));
 
     renderWithClient(<CollectPage />);
 
@@ -268,6 +316,190 @@ describe("CollectPage", () => {
     // The returned finding renders.
     expect(await screen.findByText("Public S3 bucket")).toBeInTheDocument();
     expect(screen.getByText(/1 finding returned/i)).toBeInTheDocument();
+  });
+
+  it("does not pass an incomplete run without findings off as a clean one", async () => {
+    const user = userEvent.setup();
+    healthMock.mockResolvedValue(healthValue(true));
+    const reason =
+      "aws-security-hub: stopped at max_findings=1, the source has more";
+    collectAwsMock.mockResolvedValue(
+      run([], {
+        is_complete: false,
+        incomplete_reason: reason,
+        truncated: true,
+        truncated_by: ["max_findings"],
+        warnings: ["aws-config: slowed down"],
+        validation: { basis: "fixture" },
+      }),
+    );
+    renderWithClient(<CollectPage />);
+    await runCollector(user, "AWS", { "Findings limit (max_findings)": "1" });
+    expect(collectAwsMock).toHaveBeenCalledExactlyOnceWith({ max_findings: 1 });
+
+    const alert = await screen.findByRole("alert", { name: "Incomplete run" });
+    expect(alert).toHaveTextContent(reason);
+    expect(screen.getByText("aws-config: slowed down")).toBeInTheDocument();
+    expect(
+      screen.getByText(/only been checked against recorded answers/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("The collector ran but returned no findings."),
+    ).not.toBeInTheDocument();
+    const empty = screen.getByText(
+      /returned no findings, but it did not read everything/,
+    );
+    // The run comes first, the findings after it.
+    expect(
+      alert.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Raise max_findings" }));
+    expect(screen.getByLabelText("Findings limit (max_findings)")).toHaveFocus();
+  });
+
+  it("keeps the plain sentence for a complete run without findings", async () => {
+    const user = userEvent.setup();
+    healthMock.mockResolvedValue(healthValue(true));
+    collectAwsMock.mockResolvedValue(run([]));
+    renderWithClient(<CollectPage />);
+    await runCollector(user, "AWS");
+    expect(collectAwsMock).toHaveBeenCalledExactlyOnceWith({});
+    expect(
+      await screen.findByText("The collector ran but returned no findings."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Complete run")).toBeInTheDocument();
+  });
+
+  it("sends the limits of the Okta and Snowflake forms as numbers", async () => {
+    const user = userEvent.setup();
+    healthMock.mockResolvedValue(healthValue(true));
+    collectOktaMock.mockResolvedValue(run([FINDING]));
+    collectSnowflakeMock.mockResolvedValue(run([FINDING]));
+    renderWithClient(<CollectPage />);
+    await runCollector(user, "Okta", {
+      "Org URL": "https://org.example",
+      "Limit on users whose MFA factors are checked (max_mfa_users)": "50",
+    });
+    await waitFor(() =>
+      expect(collectOktaMock).toHaveBeenCalledExactlyOnceWith({
+        org_url: "https://org.example",
+        max_mfa_users: 50,
+      }),
+    );
+    await runCollector(user, "Snowflake", {
+      Account: "acme",
+      User: "AUDIT",
+      "Login history limit (login_history_max_rows)": "100000",
+    });
+    await waitFor(() =>
+      expect(collectSnowflakeMock).toHaveBeenCalledExactlyOnceWith({
+        account: "acme",
+        user: "AUDIT",
+        login_history_max_rows: 100000,
+      }),
+    );
+  });
+
+  it("refuses a limit that the server would refuse", async () => {
+    const user = userEvent.setup();
+    healthMock.mockResolvedValue(healthValue(true));
+    renderWithClient(<CollectPage />);
+    const limit = screen.getByLabelText("Findings limit (max_findings)");
+    for (const [value, valid] of [
+      ["0", false],
+      ["1", true],
+      ["1.5", false],
+      ["100000", true],
+      ["100001", false],
+    ] as const) {
+      await user.clear(limit);
+      await user.type(limit, value);
+      expect([value, (limit as HTMLInputElement).validity.valid]).toEqual([
+        value,
+        valid,
+      ]);
+    }
+  });
+
+  it.each([
+    ["Nessus", /nessus scan/i, "Nessus XML", /ingest nessus/i],
+    ["Greenbone", /greenbone report/i, "Greenbone XML", /ingest greenbone/i],
+  ])(
+    "says why a %s import is incomplete",
+    async (_name, tab, field, button) => {
+      const user = userEvent.setup();
+      healthMock.mockResolvedValue(healthValue(false));
+      const cut = {
+        is_complete: false,
+        incomplete_reason: "results: read 10 of 40, stopped at rows=10",
+        truncated: true,
+        truncated_by: ["rows"],
+        warnings: ["1 description shortened"],
+      };
+      collectNessusMock.mockResolvedValue({
+        ...NESSUS_RESULT,
+        manifest: { ...NESSUS_RESULT.manifest, ...cut },
+        findings: [],
+      });
+      collectGreenboneMock.mockResolvedValue({
+        ...GREENBONE_RESULT,
+        manifest: { ...GREENBONE_RESULT.manifest, ...cut },
+        findings: [],
+      });
+      renderWithClient(<CollectPage />);
+      await user.click(screen.getByRole("tab", { name: tab }));
+      fireEvent.change(await screen.findByLabelText(field), {
+        target: { value: "<report/>" },
+      });
+      await user.click(screen.getByRole("button", { name: button }));
+      expect(
+        await screen.findByRole("alert", { name: "Incomplete run" }),
+      ).toHaveTextContent(cut.incomplete_reason);
+      expect(screen.getByText("1 description shortened")).toBeInTheDocument();
+      // `rows` belongs to the report that was uploaded. No field here raises it.
+      expect(screen.queryByRole("button", { name: /raise/i })).toBeNull();
+      expect(
+        screen.queryByText("The collector ran but returned no findings."),
+      ).not.toBeInTheDocument();
+
+    },
+  );
+
+  it("shows which setting allows a host that the server refused", async () => {
+    const user = userEvent.setup();
+    const setting = "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS";
+    const message = `The vanta integration must not connect to vanta.example.com. The operator of this server allows a host with the environment variable ${setting}, for example ${setting}=vanta=vanta.example.com`;
+    healthMock.mockResolvedValue(healthValue(true));
+    vi.mocked(api.collectVanta).mockRejectedValue(
+      new ApiError(message, 403, {
+        detail: {
+          error: "not_allowed_by_operator",
+          field: "base_url",
+          setting,
+          example: "vanta=vanta.example.com",
+          message,
+        },
+      }),
+    );
+
+    renderWithClient(<CollectPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /run collector/i }),
+      ).toBeEnabled(),
+    );
+    const picker = screen.getByRole("radiogroup", { name: "Collector" });
+    await user.click(within(picker).getByRole("radio", { name: "Vanta" }));
+    await user.type(
+      screen.getByLabelText("Base URL"),
+      "https://vanta.example.com",
+    );
+    await user.click(screen.getByRole("button", { name: /run collector/i }));
+    await user.click(await screen.findByRole("button", { name: /^confirm/i }));
+
+    // The sentence of the server, not the JSON around it.
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it("defaults the OCSF block_private_ips guard ON", async () => {
@@ -347,7 +579,9 @@ describe("CollectPage", () => {
     });
 
     expect(await screen.findByText("Public S3 bucket")).toBeInTheDocument();
-    expect(screen.getByText(/scan complete/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Complete run" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/evidence saved/i)).toBeInTheDocument();
   });
 
@@ -411,7 +645,9 @@ describe("CollectPage", () => {
     });
 
     expect(await screen.findByText("Public S3 bucket")).toBeInTheDocument();
-    expect(screen.getByText(/scan complete/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Complete run" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/evidence saved/i)).toBeInTheDocument();
   });
 
@@ -539,9 +775,7 @@ describe("Entra/M365 full result flow", () => {
     healthMock.mockReset();
     collectEntraMock.mockReset();
     healthMock.mockResolvedValue(healthValue(true));
-    collectEntraMock.mockResolvedValue(
-      structuredClone(DEMO_ENTRA_M365_PARTIAL),
-    );
+    collectEntraMock.mockResolvedValue(received(DEMO_ENTRA_M365_PARTIAL));
   });
 
   async function openForm() {
@@ -570,9 +804,7 @@ describe("Entra/M365 full result flow", () => {
 
   it("keeps all nine states and diagnostics visible when there are no findings", async () => {
     healthMock.mockResolvedValue(healthValue(false));
-    collectEntraMock.mockResolvedValue(
-      structuredClone(DEMO_ENTRA_M365_UNAVAILABLE),
-    );
+    collectEntraMock.mockResolvedValue(received(DEMO_ENTRA_M365_UNAVAILABLE));
     await openForm();
     await onlyDlp();
     await userEvent.click(
@@ -627,7 +859,7 @@ describe("Entra/M365 full result flow", () => {
     const result = structuredClone(DEMO_ENTRA_M365_PARTIAL);
     const marker = '<img src="synthetic" onerror="window.sourceExecuted=true">';
     result.findings[0].description = marker;
-    collectEntraMock.mockResolvedValue(result);
+    collectEntraMock.mockResolvedValue(received(result));
     await openForm();
     await userEvent.clear(screen.getByLabelText("Lookback days"));
     await userEvent.type(screen.getByLabelText("Lookback days"), "7");

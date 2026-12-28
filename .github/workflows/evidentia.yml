@@ -2,21 +2,19 @@
 # Evidentia dogfoods its own gap-diff workflow.
 #
 # Every PR that touches the Meridian v2 fintech inventory (or the NIST /
-# SOC 2 / GDPR catalogs it depends on) triggers a gap-diff against the
-# main-branch baseline. If the PR makes the Meridian posture worse, the
-# Check is red. If it improves, the Check is green with a comment showing
-# what closed.
+# SOC 2 / GDPR catalogs it depends on) is compared with the commit that it
+# starts from. If the PR makes the Meridian posture worse, the Check is red.
+# If it improves, the Check is green with a comment showing what closed.
 #
-# This isn't a real compliance program — Meridian is a fictional demo
-# scenario — but running the workflow on every PR proves that the
-# `gap diff` command works end-to-end and keeps the documented expected
-# counts in sync with reality as the bundled catalogs evolve.
+# Meridian is a fictional demo scenario and not a real compliance program,
+# but running the workflow on every PR proves that the `gap diff` command
+# works end-to-end and keeps the documented expected counts in sync with
+# reality as the bundled catalogs evolve.
 #
 # NOTE for external users: this workflow uses `uv sync` to test the
 # LOCAL source. For your own repo, use the composite action at
 # `.github/actions/gap-analysis/` (see docs/github-action/README.md).
-# The composite action installs evidentia-core from PyPI and is the
-# supported integration path.
+# It installs a release from PyPI and is the supported integration path.
 #
 
 name: Compliance check (Meridian v2 demo scenario)
@@ -28,13 +26,8 @@ on:
       - "examples/meridian-fintech-v2/my-controls*.yaml"
       - "packages/evidentia-core/src/evidentia_core/catalogs/data/**"
       - ".github/workflows/evidentia.yml"
-  push:
-    branches: [main]
-    paths:
-      - "examples/meridian-fintech-v2/my-controls.yaml"
-      - "packages/evidentia-core/src/evidentia_core/catalogs/data/**"
 
-# JUSTIFIED: composite-action e2e smoke posts a PR comment with the result summary
+# JUSTIFIED: the job posts the gap diff as a comment on the PR (pull-requests: write)
 permissions:
   contents: read
   pull-requests: write
@@ -57,56 +50,43 @@ jobs:
       - name: Sync workspace (dogfood the local build, not pip)
         run: uv sync --locked --all-packages
 
-      # ---- Head (current PR state; main after merge) ----
+      # ---- Head (the PR, merged into its base branch) ----
       - name: Analyze head
         run: |
           uv run --locked evidentia gap analyze \
             --inventory examples/meridian-fintech-v2/my-controls.yaml \
             --frameworks nist-800-53-rev5-moderate,soc2-tsc \
-            --output /tmp/head.json \
+            --output "$RUNNER_TEMP/head.json" \
             --format json
 
-      # ---- Baseline (main-branch state, cached across PR runs) ----
-      # NOTE (v0.7.6): cache key bumped from `meridian-baseline-*` to
-      # `meridian-baseline-v0.7.6-*`. The old cache contained a
-      # GapAnalysisReport JSON with a legacy `controlbridge_version`
-      # top-level field (from before the ControlBridge → Evidentia
-      # rename). Pydantic strict mode (`extra="forbid"`) rejects it,
-      # crashing `gap diff` with `ValidationError: 1 validation error
-      # for GapAnalysisReport / controlbridge_version / Extra inputs
-      # are not permitted`. Bumping the key invalidates the stale
-      # cache without needing a `gh cache delete` mutation.
+      # ---- Base (the commit that the PR starts from) ----
+      # It gets an environment of its own, because the catalogs are part of the
+      # package: with the code of the PR on both sides, a change to a catalog
+      # would not show. Nothing comes from an earlier run, so the base can be
+      # neither old nor missing. scripts/check_pr_readiness.py looks for this
+      # step by its name.
       - name: Restore baseline
-        id: baseline
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: /tmp/base.json
-          key: meridian-baseline-v0.7.6-${{ github.base_ref || github.ref_name }}
-          restore-keys: |
-            meridian-baseline-v0.7.6-main
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          cd "$RUNNER_TEMP/base"
+          uv sync --locked --all-packages
+          uv run --locked evidentia gap analyze \
+            --inventory examples/meridian-fintech-v2/my-controls.yaml \
+            --frameworks nist-800-53-rev5-moderate,soc2-tsc \
+            --output "$RUNNER_TEMP/base.json" \
+            --format json
 
-      # v0.7.9 (PR #18 fix): the actions/cache@v5 bump tightened
-      # cache-key scoping; PR runs can't always restore the main-
-      # branch cache. When the cache misses on ANY event (push or
-      # pull_request), seed the baseline from /tmp/head.json so the
-      # diff step always has a base file to read. On push we record
-      # the seeded baseline into the cache via the next-run save;
-      # on PR we just produce a clean no-regression diff for the
-      # first run after a cache key bump.
-      - name: Seed baseline on cache miss (first run ever or key bump)
-        if: steps.baseline.outputs.cache-hit != 'true'
-        run: cp /tmp/head.json /tmp/base.json
-
-      # ---- PR path: compute diff, post comment, gate on regressions ----
+      # ---- Compute the diff, post the comment, gate on regressions ----
+      # Only a PR starts this workflow. The conditions are still here because
+      # scripts/check_workflow_gate_fidelity.py expects them.
       - name: Gap diff (markdown for PR comment)
         if: github.event_name == 'pull_request'
         run: |
           uv run --locked evidentia gap diff \
-            --base /tmp/base.json \
-            --head /tmp/head.json \
+            --base "$RUNNER_TEMP/base.json" \
+            --head "$RUNNER_TEMP/head.json" \
             --format markdown \
-            --output /tmp/diff.md
-        continue-on-error: true
+            --output "$RUNNER_TEMP/diff.md"
 
       - name: Post PR comment
         if: always() && github.event_name == 'pull_request'
@@ -114,42 +94,52 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            if (!fs.existsSync('/tmp/diff.md')) {
+            const diff = `${process.env.RUNNER_TEMP}/diff.md`;
+            if (!fs.existsSync(diff)) {
               core.info('No diff produced; skipping PR comment.');
               return;
             }
-            const body = fs.readFileSync('/tmp/diff.md', 'utf8');
-            // Replace any existing Evidentia comment so we don't spam
-            // on subsequent pushes.
-            const comments = await github.rest.issues.listComments({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-            });
-            const mine = comments.data.find(c =>
-              c.user.type === 'Bot' && c.body.includes('Evidentia gap diff')
-            );
-            if (mine) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: mine.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
+            // The smoke test of the composite action posts a text like this
+            // one on the same PR, so the comment of this job has a mark.
+            const mark = '<!-- meridian-gap-diff -->';
+            const body = `${mark}\n${fs.readFileSync(diff, 'utf8')}`;
+            // The token of a PR from a fork cannot write. The gate below has
+            // to judge that PR as well, so a refused comment is a warning.
+            try {
+              // Replace any existing Evidentia comment so we don't spam
+              // on subsequent pushes.
+              const comments = await github.rest.issues.listComments({
                 issue_number: context.issue.number,
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                body,
               });
+              const mine = comments.data.find(c =>
+                c.user.type === 'Bot' && c.body.includes(mark)
+              );
+              if (mine) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: mine.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  issue_number: context.issue.number,
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  body,
+                });
+              }
+            } catch (error) {
+              core.warning(`No comment on the PR: ${error.message}`);
             }
 
       - name: Gate on regressions
         if: github.event_name == 'pull_request'
         run: |
           uv run --locked evidentia gap diff \
-            --base /tmp/base.json \
-            --head /tmp/head.json \
+            --base "$RUNNER_TEMP/base.json" \
+            --head "$RUNNER_TEMP/head.json" \
             --format github \
             --fail-on-regression

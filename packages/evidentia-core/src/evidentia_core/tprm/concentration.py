@@ -189,6 +189,11 @@ class ConcentrationReport(EvidentiaModel):
         default_factory=list,
         description="Per-dimension analyses, in the order requested.",
     )
+    unreadable_records: int = Field(
+        default=0,
+        ge=0,
+        description="How many stored vendor records could not be read, so that the percentages leave them out.",
+    )
     evidentia_version: str = Field(
         default_factory=current_version,
         description="evidentia-core version that produced this report.",

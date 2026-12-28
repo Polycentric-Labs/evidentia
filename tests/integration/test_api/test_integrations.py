@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 import pytest
 from evidentia_api.errors import api_error
-from evidentia_core.gap_store import load_report_by_key, save_report
+from evidentia_core.gap_store import get_gap_store_dir, load_report_by_key, save_report
 from evidentia_core.models.gap import ControlGap, GapAnalysisReport, GapSeverity, ImplementationEffort
+from evidentia_core.record_files import locked_store
 from fastapi.testclient import TestClient
 
 
@@ -274,6 +275,73 @@ class TestJiraMeetsOtherRequests:
         assert stored is not None and stored.id == newer.id
 
 
+class TestJiraAndALockedStore:
+    """A push has to save the report, or the next one creates every issue again."""
+
+    @pytest.fixture
+    def jira(self, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[Callable[[], None]]]:
+        """The issues that a push creates, and what else happens while it does."""
+        created: list[str] = []
+        meanwhile: list[Callable[[], None]] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                created.append(f"SEC-{len(created) + 1}")
+                while meanwhile:
+                    meanwhile.pop()()
+                return httpx.Response(201, json={"key": created[-1]})
+            key = req.url.path.rpartition("/")[2]
+            return httpx.Response(200, json={"key": key, "id": key, "fields": {}})
+
+        _set_jira_env(monkeypatch)
+        _patch_client_transport(monkeypatch, httpx.MockTransport(handler))
+        return created, meanwhile
+
+    @pytest.fixture
+    def hold(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[float], None]]:
+        """Another program takes the lock of the gap store for some seconds."""
+        monkeypatch.setattr("evidentia_core.record_files.LOCK_TIMEOUT_SECONDS", 0.1)
+        over = threading.Event()
+        with ThreadPoolExecutor(1) as pool:
+
+            def take(seconds: float) -> None:
+                taken = threading.Event()
+
+                def program() -> None:
+                    with locked_store(get_gap_store_dir()):
+                        taken.set()
+                        over.wait(seconds)
+
+                pool.submit(program)
+                assert taken.wait(30)
+
+            yield take
+            over.set()
+
+    def test_jira_gets_no_issue_while_the_store_is_locked(
+        self, api_client: TestClient, jira: tuple[list[str], Any], hold: Callable[[float], None]
+    ) -> None:
+        key = save_report(_report_with_three_open_gaps()).stem
+        hold(60)
+
+        answer = api_client.post(f"/api/integrations/jira/push/{key}")
+
+        assert (answer.status_code, answer.json()["detail"]["error"]) == (503, "store_locked")
+        assert jira[0] == []
+
+    def test_a_push_waits_until_it_can_save_the_issue_keys(
+        self, api_client: TestClient, jira: tuple[list[str], list[Callable[[], None]]], hold: Callable[[float], None]
+    ) -> None:
+        key = save_report(_report_with_three_open_gaps()).stem
+        created, meanwhile = jira
+        meanwhile.append(lambda: hold(1))
+
+        assert api_client.post(f"/api/integrations/jira/push/{key}").status_code == 200
+
+        stored = load_report_by_key(key)
+        assert stored is not None and {gap.jira_issue_key for gap in stored.gaps} == set(created)
+
+
 def test_routes_that_write_to_an_outside_system_take_turns(
     api_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,6 +352,7 @@ def test_routes_that_write_to_an_outside_system_take_turns(
         ("tableau/publish", {"server_url": "https://93.184.216.34"}),
         ("powerbi/publish", {"workspace_id": "w", "tenant_id": "t", "client_id": "c"}),
     ]
+    monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=93.184.216.34")
     two_at_once = threading.Barrier(2)
     met: list[str] = []
 
@@ -350,7 +419,8 @@ class TestJiraPushCap:
 
 
 class TestTableauPublishEndpoint:
-    def test_guarded_server_url_returns_400(self, api_client: TestClient) -> None:
+    def test_guarded_server_url_returns_400(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=example.tableau")
         # The SSRF/offline guard on the body-controlled ``server_url``
         # deliberately fires BEFORE the report-key lookup, so this
         # request never reaches the invalid-key branch (which the
@@ -366,6 +436,17 @@ class TestTableauPublishEndpoint:
         assert detail["error"] == "invalid_field"
         assert detail["field"] == "server_url"
 
+    def test_a_host_that_the_operator_did_not_list_is_refused(self, api_client: TestClient) -> None:
+        for server_url in ("https://example.tableau", "https://169.254.169.254/", "https://192.0.2.1/"):
+            r = api_client.post(
+                "/api/integrations/tableau/publish/0123456789abcdef",
+                json={"server_url": server_url, "block_private_ips": False},
+            )
+            assert r.status_code == 403, server_url
+            detail = r.json()["detail"]
+            assert detail["error"] == "not_allowed_by_operator"
+            assert (detail["field"], detail["setting"]) == ("server_url", "EVIDENTIA_COLLECTOR_ALLOWED_HOSTS")
+
     def test_missing_server_url_returns_400(self, api_client: TestClient) -> None:
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
@@ -377,7 +458,8 @@ class TestTableauPublishEndpoint:
         assert detail["field"] == "server_url"
         assert "server_url" in detail["message"]
 
-    def test_invalid_risks_array_returns_400(self, api_client: TestClient) -> None:
+    def test_invalid_risks_array_returns_400(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=example.tableau.com")
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={
@@ -391,11 +473,13 @@ class TestTableauPublishEndpoint:
         assert r.status_code == 400
         assert r.json()["detail"]["error"] == "invalid_field"
 
-    def test_private_server_url_refused_ssrf(self, api_client: TestClient) -> None:
-        # SSRF guard: a body-controlled server_url pointing at a private /
-        # cloud-metadata host (169.254.169.254 = link-local) must be refused
-        # BEFORE any outbound, PAT-bearing request — the same network_guard
-        # chokepoint every collector uses. Literal IP, so no DNS needed.
+    def test_private_server_url_refused_ssrf(self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        # SSRF guard: a server_url pointing at a private / cloud-metadata
+        # host (169.254.169.254 = link-local) must be refused BEFORE any
+        # outbound, PAT-bearing request, even when the operator listed it:
+        # the same network_guard chokepoint every collector uses. Literal
+        # IP, so no DNS needed.
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", "tableau=169.254.169.254")
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={"server_url": "https://169.254.169.254/"},
@@ -406,11 +490,15 @@ class TestTableauPublishEndpoint:
         assert detail["field"] == "server_url"
         assert "tableau" in detail["message"].lower()
 
-    def test_http_server_url_refused_non_tls(self, api_client: TestClient) -> None:
-        # The PAT must never go over a plaintext channel: an http:// URL is
-        # refused by the TableauConfig https field_validator. block_private
-        # is opted out so the SSRF guard does not fire first, isolating the
-        # scheme check.
+    @pytest.mark.parametrize("setting", ["", "tableau=192.0.2.1", "tableau=192.0.2.1:80"])
+    def test_http_server_url_refused_non_tls(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, setting: str
+    ) -> None:
+        # The PAT must never go over a plaintext channel. block_private is
+        # opted out so the SSRF guard does not fire first, isolating the
+        # scheme check. No entry of the operator changes that: one with
+        # http:// stops the server.
+        monkeypatch.setenv("EVIDENTIA_COLLECTOR_ALLOWED_HOSTS", setting)
         r = api_client.post(
             "/api/integrations/tableau/publish/0123456789abcdef",
             json={
@@ -419,6 +507,9 @@ class TestTableauPublishEndpoint:
             },
         )
         assert r.status_code == 400
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["field"]) == ("invalid_field", "server_url")
+        assert "https://" in detail["message"]
 
 
 # ── Power BI publish endpoint (v0.7.8 P1.2) ───────────────────────

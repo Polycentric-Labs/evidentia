@@ -539,6 +539,7 @@ Collect compliance evidence from a SQL database (read-only).
 | `--adapter, -a` | SQL adapter: postgres, mysql, sqlite, mssql, oracle. |
 | `--connection-uri, -u` | Database connection URI WITHOUT embedded password. Example: postgres://reader@db.example.com/app?sslmode=require. Pass the password via the --password-env env var. |
 | `--password-env` | Environment variable containing the DB password. Default: EVIDENTIA_POSTGRES_PASSWORD. The collector refuses to read the password from a CLI flag per the secret-handling protocol. |
+| `--active-write-test` | Also test for write rights by creating a temporary table, which is then removed. This writes to the inspected server. postgres and mysql only. Without this option the rights are read from the catalog and nothing is changed. |
 | `--block-private-ips, --allow-private-ips` | Reject hosts that resolve to RFC1918 / link-local / loopback / multicast / reserved ranges before opening the connection. Default True — closes the SSRF surface that could otherwise expose AWS / GCP / Azure instance-metadata endpoints (169.254.169.254) or internal services. Use --allow-private-ips to override for trusted internal endpoints. |
 | `--output, -o` | Where to write the findings JSON. The run record, which says whether the run is complete, goes next to it with .manifest.json appended to the name. Without this option only a summary is printed. |
 | `--allow-incomplete` | Exit 0 instead of 4 when some of the requested evidence is missing. The result still says what is missing and why. |
@@ -571,7 +572,7 @@ Report due-soon + overdue cycles from a tracked-state YAML.
 | `--today` | Override 'today' for deterministic CLI snapshots (YYYY-MM-DD). Production operators omit this flag. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
 | `--json` | Emit JSON instead of human-readable tables. |
-| `--evidence-store` | Evidence store root. When given, a cadence missing from the state file takes the date of its latest evidence artifact (matched by metadata.cadence_slug), and every row gains a series verdict over the last 365 days. --state-file becomes optional. |
+| `--evidence-store` | Evidence store root. When given, a cadence missing from the state file takes the date of its latest evidence artifact (matched by metadata.cadence_slug), and every row gains a series verdict over the default window of its cadence, see conmon series. --state-file becomes optional. |
 
 ### `evidentia conmon dedup-list`
 
@@ -661,9 +662,9 @@ Assert the cadence evidence series for SLUG over a window.
 | --- | --- |
 | `SLUG` | — |
 | `--evidence-store` | Evidence store root directory. Defaults to EVIDENTIA_EVIDENCE_STORE_DIR, else the platform user-data directory (evidentia_core.evidence_store.get_evidence_store_dir). |
-| `--since` | ISO-8601 date; window start. When both --since and --until are omitted, the window is the last --lookback-days days ending today. When only one of the two is given, the other is filled from that same default window (not derived from the given bound). |
-| `--until` | ISO-8601 date; window end. See --since for the fill rule. |
-| `--lookback-days` | Look-back window in days, used to fill any bound --since / --until don't supply. Default 365. |
+| `--since` | ISO-8601 date; window start. Without it the window starts --lookback-days before today. Without that option too, the default length counts back from --until, or from today if --until is omitted or later than today. |
+| `--until` | ISO-8601 date; window end. Omit for today. |
+| `--lookback-days` | Start the window this many days before today, also when --until is given. Not used with --since. Omit for the default length of the cadence: 365 days, or longer if two intervals with tolerance need more. |
 | `--tolerance-days` | Grace period (days) added to the cadence's interval before a spacing counts as a gap. Omit for the cadence-appropriate default (evidentia_core.conmon.series.default_tolerance_days). |
 | `--json` | Emit machine-readable JSON instead of rich tables. |
 | `--emit-findings` | Write a JSON array to this path holding the SecurityFinding of a series that is gapped, insufficient, or continuous without all of its evidence, because a record could not be read (evidentia_core.conmon.series.series_to_finding). The array is empty for every other continuous series. |
@@ -677,8 +678,8 @@ Long-running poll daemon for CONMON cycle attention-state.
 | `--state-file` | YAML mapping {cadence_slug: ISO-8601-date} of last-completed dates. Re-read each poll cycle so operators can mark cycles completed without daemon restart. Missing file is tolerated — the daemon logs + retries. |
 | `--poll-interval` | Seconds between poll cycles. Default: 3600s (1 hour). Minimum: 60s — sub-minute polling adds no signal for daily/weekly/monthly CONMON cadences. |
 | `--window-days` | Due-soon window (days from today). Default: 14 days. Overdue cycles always surface regardless of this window. |
-| `--alert-dedup-file` | Path to alerting deduplication state file (JSON). Required when any --smtp-* or --webhook-* flag is set. Prevents the same (slug, state) from re-alerting on every poll within the suppression window. |
-| `--alert-suppression-hours` | Suppression window per (slug, state). Default: 24h. Set to 0 to alert on every detection (useful for testing; never in prod). |
+| `--alert-dedup-file` | Path to alerting deduplication state file (JSON). Required when any --smtp-* or --webhook-* flag is set. Prevents the same (slug, state) from re-alerting on the same channel on every poll within the suppression window. |
+| `--alert-suppression-hours` | Suppression window per (slug, state, channel). Default: 24h. Set to 0 to alert on every detection (useful for testing; never in prod). |
 | `--smtp-host` | SMTP server hostname. Enables SMTP alerting when set. |
 | `--smtp-port` | SMTP server port. Default: 587 (STARTTLS submission). |
 | `--smtp-username` | SMTP auth username. Omit for unauthenticated relays. |
@@ -727,7 +728,7 @@ Run the DFAH harness against the live RiskStatementGenerator.
 | `--faithfulness-threshold` | Minimum claim-score below which a FAITHFULNESS_VIOLATION fires. When unset (default), looks up the framework-aware default (NIST 0.60 / FFIEC 0.35 / ISO27001 0.30) for the per-prompt framework when --faithfulness-threshold-mode is 'framework-aware' (default), or 0.30 framework-agnostic when 'fixed'. Explicit values always win over the mode flag. Per-corpus calibration via scripts/tune_faithfulness_threshold.py. |
 | `--faithfulness-method` | Scoring method: 'jaccard' (stdlib; default) or 'semantic' (requires `pip install evidentia-ai[eval-faithfulness]`). |
 | `--faithfulness-threshold-mode` | v0.8.7 P2: how to resolve the threshold when --faithfulness-threshold is unset. 'framework-aware' (default) extracts framework from the prompt_id (format <framework>:<control_id>) + looks up the v0.8.5-empirical per-framework default via evidentia_eval.faithfulness.resolve_threshold(). 'fixed' uses the framework-agnostic 0.30 default. Explicit --faithfulness-threshold value always wins. |
-| `--source-clauses-file` | Path to YAML mapping prompt_id → list[str] of source clauses. prompt_id matches the gap's '<framework>:<control_id>' (or '<framework>:<control_id>#N' for gap-disambiguation). Required when --check-faithfulness is set. |
+| `--source-clauses-file` | Path to a YAML file that maps each prompt_id to a list of source clauses. prompt_id matches the gap's '<framework>:<control_id>' (or '<framework>:<control_id>#N' for gap-disambiguation). Required when --check-faithfulness is set. |
 
 ### `evidentia eval stub-smoke`
 
@@ -757,7 +758,7 @@ Evidence-artifact lineage commands — WORM-enforced append-only versioning (v0.
 
 ### `evidentia evidence history`
 
-Walk a lineage chain — list every persisted version with timestamps.
+List every version of a lineage chain with timestamps.
 
 | Flag / argument | Description |
 | --- | --- |
@@ -843,9 +844,9 @@ Run gap analysis against one or more frameworks.
 | `--allow-incomplete` | Exit 0 instead of 4 when some of the embedded evidence is missing. The report still says what is missing and why. |
 | `--vendor-inventory` | Optional TPRM vendor inventory JSON (v0.7.9 P0.5). When supplied with --format oscal-ar, each vendor is added to the AR's metadata.parties[] (standard OSCAL discovery) AND back-matter.resources[] (tamper-evident vendor record with SHA-256 hash). Produce with `evidentia tprm vendor list --json > vendors.json`. |
 | `--sign-with-gpg` | Optional GPG key ID (v0.7.0). When supplied with --format oscal-ar, the exported JSON is signed with a detached ASCII-armored signature written to <output>.asc. Verify with `evidentia oscal verify <output> --require-signature`. |
-| `--sign-with-sigstore` | Optional Sigstore/Rekor signing (v0.7.0). When supplied with --format oscal-ar, the exported JSON is keyless-signed via Fulcio + Rekor using the workflow's ambient OIDC identity (GitHub Actions, Google Workload Identity, AWS, etc.). Bundle written to <output>.sigstore.json by default. Coexists with --sign-with-gpg for defence-in-depth. Refused in air-gap mode (use GPG instead). Requires the [sigstore] extra: `pip install 'evidentia-core[sigstore]'`. |
+| `--sign-with-sigstore` | Optional Sigstore/Rekor signing (v0.7.0). When supplied with --format oscal-ar, the exported JSON is keyless-signed via Fulcio + Rekor using the workflow's ambient OIDC identity (GitHub Actions, Google Cloud, GitLab CI, Buildkite, CircleCI). Bundle written to <output>.sigstore.json by default. Coexists with --sign-with-gpg for defence-in-depth. Refused in air-gap mode (use GPG instead). Requires the [sigstore] extra: `pip install 'evidentia-core[sigstore]'`. |
 | `--sigstore-bundle` | Custom Sigstore bundle output path. Defaults to <output>.sigstore.json. Only used with --sign-with-sigstore. |
-| `--sigstore-identity-token` | Optional explicit OIDC token for Sigstore signing. When omitted, sigstore-python's detect_credential() resolves it from ambient GitHub Actions / GCP / AWS environment. Read from $SIGSTORE_ID_TOKEN if not passed. |
+| `--sigstore-identity-token` | Optional explicit OIDC token for Sigstore signing. When omitted, sigstore-python's detect_credential() looks for the identity of GitHub Actions, Google Cloud, GitLab CI, Buildkite or CircleCI. On any other platform a token is needed. Read from $SIGSTORE_ID_TOKEN if not passed. |
 | `--sign-with-key` | Optional PEM/PKCS#8 private key (Ed25519 or RSA). With --format oscal-ar, the exported JSON is DSSE-signed (in-toto Statement v1) to <output>.dsse.json — air-gap-clean, no gpg binary. Encrypted keys: supply the passphrase via $EVIDENTIA_SIGNING_KEY_PASSPHRASE (never a flag). Verify with `evidentia oscal verify <output> --verify-key <pubkey.pem>`. |
 
 ### `evidentia gap diff`
@@ -875,7 +876,7 @@ Add a new effective-challenge log record.
 | Flag / argument | Description |
 | --- | --- |
 | `--subject-model-id` | ModelInventory.id being challenged. |
-| `--challenger-email` | Email of the independent challenger. |
+| `--challenger-email` | Email of the independent challenger. Default: your --rbac-identity, and then it can name nobody else. |
 | `--challenger-role` | Challenger's role label (e.g., 'MRM Director'). |
 | `--challenge-date` | ISO-8601 date the challenge event occurred (YYYY-MM-DD). |
 | `--challenge-topic` | Short topic label. |
@@ -994,7 +995,7 @@ Transition a workflow step to a new status.
 | `WORKFLOW_ID` | — |
 | `--step` | Step index (0-based) to transition. |
 | `--new-status` | approved / rejected / skipped / in_progress. |
-| `--actor` | Actor identity (typically email). |
+| `--actor` | Actor identity (typically email). Default: your --rbac-identity, and then it can name nobody else. |
 | `--note` | Optional rationale / approval note. |
 
 ### `evidentia governance workflow delete`
@@ -1326,7 +1327,7 @@ Auto-generate POA&M items from a gap-analysis report.
 | --- | --- |
 | `--from-gap-report` | Path to a JSON-serialized GapAnalysisReport (from `evidentia gap analyze --output report.json` or the saved gap_store). Each contained gap becomes one POA&M item, subject to the severity filter below. |
 | `--all` | Materialize ALL gaps as POA&M items. Without this flag, only CRITICAL + HIGH gaps are materialized (the auditor-expected default per FedRAMP POA&M guidance: open POA&M items for material findings; document non-material gaps elsewhere). |
-| `--overwrite` | Re-materialize POA&M items even if one already exists with the same ID (gap.id). Without this flag, existing POA&Ms are skipped to preserve milestone history. |
+| `--overwrite` | Update a POA&M item that already exists with the same ID (gap.id) from the report. The rules of `poam update` apply: an item whose status would go back, or that would lose a finished milestone, is refused and stays. Without this flag, existing POA&Ms are skipped. |
 
 ### `evidentia poam delete`
 
@@ -1363,7 +1364,7 @@ Add a new milestone to an existing POA&M.
 | `--target-date` | ISO-8601 target completion date (YYYY-MM-DD). |
 | `--description, -d` | Human-readable milestone description. |
 | `--status` | Initial status. Default: planned. Valid: ['planned', 'in_progress', 'overdue', 'completed', 'verified']. |
-| `--evidence-ref` | Optional reference to the evidence artifact (URL/URI/Sigstore bundle path/Jira key/etc.). |
+| `--evidence-ref` | Reference to the evidence artifact (URL/URI/Sigstore bundle path/Jira key/etc.). Required with --status completed or verified. |
 
 ### `evidentia poam milestone update`
 
@@ -1394,7 +1395,7 @@ Edit a POA&M item's top-level fields.
 | Flag / argument | Description |
 | --- | --- |
 | `POAM_ID` | — |
-| `--status` | Set the gap-level status (open / in_progress / remediated / accepted / not_applicable). Forward-only for some transitions per the gap-store state machine. |
+| `--status` | Set the gap-level status (open / in_progress / accepted / remediated / not_applicable). It never goes back in this order, and the last two are final: file a new item to re-open work. |
 | `--assigned-to` | Set or clear the assigned-owner email/LDAP. |
 | `--remediation-guidance` | Replace the remediation_guidance text. |
 | `--add-tag` | Append a tag to the POA&M's tags list (deduplicated). |
@@ -1515,7 +1516,7 @@ Start the Evidentia web UI (REST API + React SPA).
 | `--dev` | Dev mode: permissive CORS for the Vite dev server at :5173. Use with `npm run dev` in packages/evidentia-ui/. |
 | `--no-browser` | Don't auto-open a browser on startup. |
 | `--reload` | Enable uvicorn --reload for backend development. |
-| `--security-headers, --no-security-headers` | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, Permissions-Policy) on every response. Default: auto — enabled when --host is non-loopback (operator opted into network exposure); disabled for localhost-bound dev binds. Pass --security-headers to force ON; --no-security-headers to force OFF (e.g., when a TLS-terminating reverse proxy already injects these headers and you don't want duplicates). |
+| `--security-headers, --no-security-headers` | Send defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, Strict-Transport-Security). Default: all of them when --host is non-loopback, and all but Strict-Transport-Security on localhost, because that one binds the whole domain of a proxy to https. --security-headers sends all of them, --no-security-headers none (for a proxy that sends its own). |
 | `--auth-token-file` | Path to a file containing the bearer token. When set, every /api/* route requires `Authorization: Bearer <token>` from the file. Liveness probes (/api/health, /api/version, /api/openapi.json, /api/docs, /api/redoc) bypass auth for Kubernetes / load-balancer readiness checks. When omitted (default), only callers on the same machine get in, with the role that --loopback-role sets. |
 | `--loopback-role` | Role of a caller on the same machine while there is no --auth-token-file and no RBAC policy file. Default: EVIDENTIA_API_LOOPBACK_ROLE, else editor, which reads and writes but cannot delete records or change the server configuration. |
 

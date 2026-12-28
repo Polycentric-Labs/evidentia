@@ -49,6 +49,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from evidentia_core.audit.events import EventAction
 from evidentia_core.retention.metadata import (
     RetentionLifecycleStage,
     RetentionMetadata,
@@ -159,6 +160,7 @@ class GCSBucketLockWORM(WORMBackend):
             )
         except GoogleAPIError as e:
             raise WORMBackendError(f"GCS metadata put failed for record {record_id!r}: {e}") from e
+        self._record(EventAction.RETENTION_RECORD_PUT, metadata)
 
     def get(self, record_id: str) -> bytes:
         blob = self._bucket.blob(self._payload_key(record_id))
@@ -201,6 +203,7 @@ class GCSBucketLockWORM(WORMBackend):
             meta_blob.delete()
         except GoogleAPIError as e:
             raise WORMBackendError(f"GCS delete failed for record {record_id!r}: {e}") from e
+        self._record(EventAction.RETENTION_RECORD_PURGED, metadata)
 
     def extend_retention(self, record_id: str, new_lock_until: date) -> RetentionMetadata:
         from evidentia_core.models.common import utc_now
@@ -231,6 +234,7 @@ class GCSBucketLockWORM(WORMBackend):
             )
         except GoogleAPIError as e:
             raise WORMBackendError(f"GCS metadata update failed for record {record_id!r}: {e}") from e
+        self._record(EventAction.RETENTION_RECORD_EXTENDED, new_metadata)
         return new_metadata
 
     def apply_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -249,6 +253,7 @@ class GCSBucketLockWORM(WORMBackend):
             new_metadata.model_dump_json(indent=2),
             content_type="application/json",
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_APPLIED, new_metadata)
         return new_metadata
 
     def release_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -267,6 +272,7 @@ class GCSBucketLockWORM(WORMBackend):
             new_metadata.model_dump_json(indent=2),
             content_type="application/json",
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_RELEASED, new_metadata)
         return new_metadata
 
     def _update_metadata(self, record_id: str, new_metadata: RetentionMetadata) -> None:

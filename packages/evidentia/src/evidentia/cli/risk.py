@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 from pathlib import Path
 from typing import Any
 
 import typer
 import yaml
+from evidentia_core.audit import Result, note
+from evidentia_core.config import llm_settings
 from evidentia_core.risk_quant import (
     OpenFAIRScenario,
     generate_risk_quantification_report,
@@ -18,8 +18,12 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
+from evidentia.cli._arguments import one_of
+from evidentia.cli._configuration import loaded_config
+from evidentia.cli._console_text import plain, printable, write_data
+
 app = typer.Typer(help="AI-powered risk statement generation + risk quantification.")
-console = Console()
+console = Console(emoji=False)
 
 
 @app.command("generate")
@@ -86,31 +90,15 @@ def generate(
     from evidentia_core.models.gap import GapAnalysisReport
 
     if not gaps and not gap_id:
-        console.print("[red]Error: must provide either --gaps or --gap-id.[/red]")
-        raise typer.Exit(code=1)
+        raise typer.BadParameter("Pass one of them.", param_hint=["--gaps", "--gap-id"])
 
     # v0.2.1: resolve LLM model/temperature via config precedence:
     # CLI flag > env var > evidentia.yaml > RiskStatementGenerator default.
-    from evidentia_core.config import EvidentiaConfig, get_default
+    resolved_model, resolved_temperature = llm_settings(loaded_config(ctx), model)
 
-    cfg_obj = ctx.obj.get("config") if ctx.obj else None
-    cfg: EvidentiaConfig = cfg_obj if cfg_obj is not None else EvidentiaConfig()
-    resolved_model = get_default(cfg, model, "llm.model", env_var="EVIDENTIA_LLM_MODEL")
-    # Temperature is harder to precedence via get_default (0.0 is falsy) —
-    # do it explicitly. Flag > env > yaml.
-    import contextlib
-
-    resolved_temperature: float | None = None
-    env_temp = os.environ.get("EVIDENTIA_LLM_TEMPERATURE")
-    if env_temp is not None:
-        with contextlib.suppress(ValueError):
-            resolved_temperature = float(env_temp)
-    if resolved_temperature is None and cfg.llm.temperature is not None:
-        resolved_temperature = cfg.llm.temperature
-
-    console.print(f"[cyan]Loading system context from[/cyan] [bold]{context}[/bold]...")
+    console.print(f"[cyan]Loading system context from[/cyan] [bold]{printable(context)}[/bold]...")
     sys_ctx = SystemContext.from_yaml(context)
-    console.print(f"[green]Loaded:[/green] {sys_ctx.organization} / {sys_ctx.system_name}")
+    console.print(f"[green]Loaded:[/green] {printable(sys_ctx.organization)} / {printable(sys_ctx.system_name)}")
 
     # v0.2.1: when --gaps is omitted, load the most recent report from
     # the user-dir gap store (populated by every `gap analyze` run).
@@ -127,7 +115,7 @@ def generate(
             )
             raise typer.Exit(code=1)
         console.print(
-            f"[cyan]Using latest gap report:[/cyan] {report.organization} "
+            f"[cyan]Using latest gap report:[/cyan] {printable(report.organization)} "
             f"({report.total_gaps} gaps, {len(report.frameworks_analyzed)} frameworks)"
         )
     else:
@@ -138,7 +126,7 @@ def generate(
     if gap_id:
         target_gaps = [g for g in target_gaps if g.id == gap_id]
         if not target_gaps:
-            console.print(f"[red]No gap found with id={gap_id}[/red]")
+            console.print(f"[red]No gap found with id={printable(gap_id)}[/red]")
             raise typer.Exit(code=1)
 
     if limit:
@@ -147,12 +135,13 @@ def generate(
     console.print(
         f"[cyan]Generating risk statements for[/cyan] "
         f"[bold]{len(target_gaps)}[/bold] gaps using model "
-        f"[bold]{resolved_model or 'default'}[/bold]"
-        + (f" @ temperature={resolved_temperature}" if resolved_temperature is not None else "")
+        f"[bold]{printable(resolved_model or 'default')}[/bold]"
+        + (f" @ temperature={printable(str(resolved_temperature))}" if resolved_temperature is not None else "")
         + "..."
     )
 
     generator = RiskStatementGenerator(model=resolved_model, temperature=resolved_temperature)
+    note(total=len(target_gaps))
 
     risks = []
     with Progress(
@@ -166,8 +155,13 @@ def generate(
                 risk = generator.generate(gap, sys_ctx, emit_trace=emit_trace)
                 risks.append(risk)
             except Exception as e:
-                console.print(f"[red]Failed for {gap.control_id}: {e}[/red]")
+                console.print(f"[red]Failed for {printable(gap.control_id)}: {printable(e)}[/red]")
             progress.advance(task)
+
+    # The exit code is 0 even if no statement worked, so the audit record has to say it.
+    failed = len(target_gaps) - len(risks)
+    result = Result.DONE if not failed else Result.INCOMPLETE if risks else Result.FAILED
+    note(result=result, succeeded=len(risks), failed=failed)
 
     # Write output
     output.write_text(
@@ -179,7 +173,7 @@ def generate(
         encoding="utf-8",
     )
     console.print(f"[green]Generated[/green] {len(risks)}/{len(target_gaps)} risk statements")
-    console.print(f"[green]Output:[/green] [bold]{output}[/bold]")
+    console.print(f"[green]Output:[/green] [bold]{printable(output)}[/bold]")
 
 
 # ── Open FAIR risk quantification (v0.7.11 P1.5 G4) ───────────────
@@ -194,7 +188,7 @@ def _load_scenarios_or_exit(path: Path) -> list[OpenFAIRScenario]:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as e:
-        console.print(f"[red]Error:[/red] could not read {path}: {e}")
+        console.print(f"[red]Error:[/red] could not read {printable(path)}: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     suffix = path.suffix.lower()
@@ -207,24 +201,28 @@ def _load_scenarios_or_exit(path: Path) -> list[OpenFAIRScenario]:
             # Try YAML first (it's a JSON superset for valid JSON)
             raw = yaml.safe_load(text)
     except (yaml.YAMLError, json.JSONDecodeError) as e:
-        console.print(f"[red]Error:[/red] {path} is not valid YAML/JSON: {e}")
+        console.print(f"[red]Error:[/red] {printable(path)} is not valid YAML/JSON: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     if raw is None:
         return []
     if not isinstance(raw, list):
-        console.print(f"[red]Error:[/red] {path} must be a list of scenario records (got {type(raw).__name__}).")
+        console.print(
+            f"[red]Error:[/red] {printable(path)} must be a list of scenario records (got {type(raw).__name__})."
+        )
         raise typer.Exit(code=1)
 
     scenarios: list[OpenFAIRScenario] = []
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
-            console.print(f"[red]Error:[/red] entry {i} in {path} is not a mapping; got {type(entry).__name__}.")
+            console.print(
+                f"[red]Error:[/red] entry {i} in {printable(path)} is not a mapping; got {type(entry).__name__}."
+            )
             raise typer.Exit(code=1)
         try:
             scenarios.append(OpenFAIRScenario.model_validate(entry))
         except ValidationError as e:
-            console.print(f"[red]Error:[/red] entry {i} in {path} failed validation: {e}")
+            console.print(f"[red]Error:[/red] entry {i} in {printable(path)} failed validation: {printable(e)}")
             raise typer.Exit(code=1) from e
     return scenarios
 
@@ -310,18 +308,15 @@ def quantify(
         - name: Ransomware on file server
           ...
     """
-    if method not in ("open-fair", "fair-mc"):
-        console.print(f"[red]Error:[/red] --method must be 'open-fair' or 'fair-mc' (got {method!r}).")
-        raise typer.Exit(code=1)
+    one_of(method, ("open-fair", "fair-mc"), "--method")
+    if method == "fair-mc" and iterations < 1:
+        raise typer.BadParameter(f"Expected 1 or more, not {iterations}.", param_hint="--iterations")
 
     scenarios_list = _load_scenarios_or_exit(scenarios)
 
     if method == "open-fair":
         rendered = generate_risk_quantification_report(scenarios_list)
     else:  # fair-mc
-        if iterations < 1:
-            console.print(f"[red]Error:[/red] --iterations must be >= 1 (got {iterations}).")
-            raise typer.Exit(code=1)
         from evidentia_core.risk_quant.monte_carlo import (
             generate_monte_carlo_report,
             simulate_ale,
@@ -345,20 +340,20 @@ def quantify(
                 for sc, res in sims:
                     for i, ale in enumerate(res.samples, start=1):
                         writer.writerow([sc.name, i, ale])
-            console.print(f"[green]Wrote[/green] {len(sims)} scenario(s) × {iterations} iterations to {csv_path}")
+            # The report may follow on standard output.
+            typer.echo(f"Wrote {len(sims)} scenario(s) × {iterations} iterations to {plain(csv_path)}", err=True)
 
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force to overwrite.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force to overwrite.")
         raise typer.Exit(code=1)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
     console.print(
-        f"[green]Wrote[/green] FAIR quantification report to [bold]{output}[/bold] ({len(scenarios_list)} scenario(s))."
+        f"[green]Wrote[/green] FAIR quantification report to [bold]{printable(output)}[/bold] "
+        f"({len(scenarios_list)} scenario(s))."
     )

@@ -68,6 +68,11 @@ def _baseline_responses() -> dict[str, Any]:
         ),
         # _probe_write_privilege
         "@@global.read_only": (1, 1),  # both read-only
+        # _own_grants: the rights that docs/sql-collectors.md asks for
+        "SHOW GRANTS": [
+            ("GRANT PROCESS ON *.* TO `evidentia_reader`@`%`",),
+            ("GRANT SELECT ON `mysql`.`user` TO `evidentia_reader`@`%`",),
+        ],
         # mysql.user enumeration
         "FROM mysql.user": [
             ("root", "localhost", "Y", "N"),

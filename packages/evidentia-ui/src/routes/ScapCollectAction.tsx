@@ -10,8 +10,10 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DigestNotice } from "@/components/common/DigestNotice";
 import { api } from "@/lib/api";
 import { IS_DEMO } from "@/lib/demo";
+import { digestsAvailable } from "@/lib/digest";
 import { SCAP_DEMO_CASES } from "@/lib/demo/scap-demo-cases";
 import type { scapDemoSource } from "@/lib/demo/scap-fixtures";
 import {
@@ -28,6 +30,11 @@ import {
 } from "@/lib/scap";
 
 const PAGE = 20;
+/** The import is complete, and still it says nothing about the system. */
+const NOT_EVALUATED = [
+  "no_selected_outcome_evidence",
+  "selected_outcomes_not_evaluated",
+];
 const failureText =
   "SCAP collection did not complete. Check the selected file, profile, assessment index and optional assertion, then try again.";
 function Preview({ value }: { value: unknown }) {
@@ -221,6 +228,9 @@ export function ScapCollectAction({
     }
   };
   const r = response?.result;
+  const notEvaluated = r?.diagnostics.filter((item) =>
+    NOT_EVALUATED.includes(item.code),
+  );
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -232,6 +242,7 @@ export function ScapCollectAction({
         </CardDescription>
       </CardHeader>
       <CardContent className="min-w-0 space-y-5">
+        {!digestsAvailable() && <DigestNotice subject="SCAP collection" />}
         {IS_DEMO && (
           <div className="space-y-2 rounded border p-3">
             <Label htmlFor="scap-demo">Synthetic SCAP example</Label>
@@ -381,7 +392,7 @@ export function ScapCollectAction({
         )}
         <Button
           type="button"
-          disabled={pending || !freshAuth}
+          disabled={pending || !freshAuth || !digestsAvailable()}
           onClick={() => void collect()}
         >
           {pending ? "Collecting SCAP..." : "Collect SCAP"}
@@ -408,6 +419,22 @@ export function ScapCollectAction({
               establish vulnerability, compliance, scanner population
               completeness or source authenticity.
             </p>
+            {notEvaluated && notEvaluated.length > 0 && (
+              <Alert variant="destructive" aria-labelledby="scap-not-evaluated">
+                <AlertTitle id="scap-not-evaluated">
+                  Nothing was evaluated
+                </AlertTitle>
+                <AlertDescription>
+                  {notEvaluated.map((item) => (
+                    <p key={item.code}>{item.message}</p>
+                  ))}
+                  <p>
+                    The file was read completely, but it does not show how the
+                    system does.
+                  </p>
+                </AlertDescription>
+              </Alert>
+            )}
             <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
               <div>
                 <dt className="font-medium">Source profile and SHA-256</dt>

@@ -312,6 +312,8 @@ def test_repeated_string_subclass_is_refused_before_hashing() -> None:
             calls.append("equality")
             raise AssertionError("A source equality callback must not execute")
 
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+
     for operation in (canonical_size, canonical_bytes, detached):
         with pytest.raises(ScapFailure):
             operation(["repeated", TrapString("repeated")], 4096)

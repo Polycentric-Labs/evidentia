@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 from thefuzz import fuzz
 
+from evidentia_core._yaml_loaders import PlacedSafeLoader
 from evidentia_core.catalogs.loader import _iter_mappings, _require_mapping
 from evidentia_core.models.control import (
     ControlImplementation,
@@ -87,6 +88,26 @@ STATUS_ALIASES: dict[str, ControlStatus] = {
     "na": ControlStatus.NOT_APPLICABLE,
 }
 
+# The values that OSCAL names for implementation-status/@state in
+# oscal_implementation-common_metaschema.xml. "alternative" is an implementation
+# too, one that the remarks explain.
+OSCAL_STATUS: dict[str, ControlStatus] = {
+    "implemented": ControlStatus.IMPLEMENTED,
+    "partial": ControlStatus.PARTIALLY_IMPLEMENTED,
+    "planned": ControlStatus.PLANNED,
+    "alternative": ControlStatus.IMPLEMENTED,
+    "not-applicable": ControlStatus.NOT_APPLICABLE,
+}
+
+# RequirementAssessment.Result of CISO Assistant (backend/core/models.py).
+CISO_ASSISTANT_RESULT: dict[str, ControlStatus] = {
+    "compliant": ControlStatus.IMPLEMENTED,
+    "partially_compliant": ControlStatus.PARTIALLY_IMPLEMENTED,
+    "non_compliant": ControlStatus.NOT_IMPLEMENTED,
+    "not_applicable": ControlStatus.NOT_APPLICABLE,
+    "not_assessed": ControlStatus.NOT_IMPLEMENTED,
+}
+
 
 def load_inventory(path: str | Path) -> ControlInventory:
     """Load a control inventory from any supported format.
@@ -132,10 +153,16 @@ def _parse_json(content: str, source_path: str) -> ControlInventory:
 
 def _parse_evidentia_yaml(content: str, source_path: str) -> ControlInventory:
     """Parse Evidentia YAML format."""
-    data = yaml.safe_load(content)
+    data = yaml.load(content, Loader=PlacedSafeLoader)
     if not isinstance(data, dict) or "controls" not in data:
         raise ValueError("Invalid Evidentia YAML: expected a mapping with 'controls' key")
     return _parse_evidentia_dict(data, source_path, "evidentia")
+
+
+def _list(item: dict[str, Any], name: str) -> Any:
+    """Return a list field. A name with nothing after it means an empty list; the model refuses a wrong type."""
+    value = item.get(name)
+    return [] if value is None else value
 
 
 def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: str) -> ControlInventory:
@@ -162,11 +189,11 @@ def _parse_evidentia_dict(data: dict[str, Any], source_path: str, format_name: s
                 description=item.get("description"),
                 status=status,
                 implementation_notes=item.get("implementation_notes") or item.get("notes"),
-                responsible_roles=item.get("responsible_roles", []),
-                evidence_references=item.get("evidence_references", []),
+                responsible_roles=_list(item, "responsible_roles"),
+                evidence_references=_list(item, "evidence_references"),
                 owner=item.get("owner"),
-                frameworks=item.get("frameworks", []),
-                tags=item.get("tags", []),
+                frameworks=_list(item, "frameworks"),
+                tags=_list(item, "tags"),
             )
         )
 
@@ -251,6 +278,12 @@ def _require_text(value: Any, what: str) -> str:
     return value
 
 
+def _oscal_status(word: str) -> ControlStatus:
+    """Read a status word. OSCAL allows others than its own, and those of Evidentia are read as well."""
+    own = STATUS_ALIASES.get(word.replace("-", " "), ControlStatus.NOT_IMPLEMENTED)
+    return OSCAL_STATUS.get(word, own)
+
+
 def _parse_oscal_component_definition(data: dict[str, Any], source_path: str) -> ControlInventory:
     """Parse an OSCAL component-definition JSON into a ControlInventory."""
     comp_def = _require_mapping(data["component-definition"], "component-definition")
@@ -261,22 +294,21 @@ def _parse_oscal_component_definition(data: dict[str, Any], source_path: str) ->
         for ctrl_impl in _iter_mappings(
             component.get("control-implementations", []), "component.control-implementations"
         ):
-            for impl_req in _iter_mappings(
-                ctrl_impl.get("implemented-requirements", []), "control-implementation.implemented-requirements"
+            requirements = "control-implementation.implemented-requirements"
+            for number, impl_req in enumerate(
+                _iter_mappings(ctrl_impl.get("implemented-requirements", []), requirements)
             ):
                 control_id = _require_text(impl_req.get("control-id", ""), "implemented-requirement.control-id").upper()
+                if not control_id.strip():
+                    raise ValueError(f"{requirements}[{number}] has no control-id")
 
                 # Determine status from OSCAL properties
                 status = ControlStatus.IMPLEMENTED
                 for prop in _iter_mappings(impl_req.get("props", []), "implemented-requirement.props"):
                     if prop.get("name") == "implementation-status":
-                        oscal_status = _require_text(prop.get("value", ""), "implementation-status.value").lower()
-                        if "partial" in oscal_status:
-                            status = ControlStatus.PARTIALLY_IMPLEMENTED
-                        elif "planned" in oscal_status:
-                            status = ControlStatus.PLANNED
-                        elif "not" in oscal_status:
-                            status = ControlStatus.NOT_IMPLEMENTED
+                        status = _oscal_status(
+                            _require_text(prop.get("value", ""), "implementation-status.value").lower().strip()
+                        )
 
                 description = ""
                 for statement in _iter_mappings(impl_req.get("statements", []), "implemented-requirement.statements"):
@@ -307,20 +339,21 @@ def _parse_ciso_assistant(data: dict[str, Any], source_path: str) -> ControlInve
     controls: list[ControlImplementation] = []
     for assessment in _iter_mappings(assessments, "CISO Assistant assessments"):
         for req in _iter_mappings(assessment.get("requirements", []), "CISO Assistant assessment.requirements"):
+            # Many frameworks have requirements without a ref_id, and there it is null or empty.
+            ids = [req[key] for key in ("ref_id", "urn") if key in req]
+            given = [value for value in ids if value is not None and str(value).strip()]
             control_id = _require_text(
-                req.get("ref_id", req.get("urn", "")), "CISO Assistant requirement.ref_id (or urn)"
+                next(iter(given or ids), ""), "CISO Assistant requirement.ref_id (or urn)"
             ).strip()
             if not control_id:
                 continue
 
-            status_value = _require_text(req.get("status", ""), "CISO Assistant requirement.status").lower()
-            status_map = {
-                "compliant": ControlStatus.IMPLEMENTED,
-                "partially_compliant": ControlStatus.PARTIALLY_IMPLEMENTED,
-                "non_compliant": ControlStatus.NOT_IMPLEMENTED,
-                "not_applicable": ControlStatus.NOT_APPLICABLE,
-            }
-            status = status_map.get(status_value, ControlStatus.NOT_IMPLEMENTED)
+            # CISO Assistant keeps the answer in "result". Its "status" says how far the work is, and
+            # counts only if there is no result.
+            result = req.get("result")
+            answer = "status" if result is None or not str(result).strip() else "result"
+            word = _require_text(req.get(answer, ""), f"CISO Assistant requirement.{answer}").lower().strip()
+            status = CISO_ASSISTANT_RESULT.get(word, ControlStatus.NOT_IMPLEMENTED)
 
             controls.append(
                 ControlImplementation(

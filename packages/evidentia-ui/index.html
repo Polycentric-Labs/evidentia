@@ -6,20 +6,8 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#2563c9" />
 
-    <!-- Apply the saved theme before first paint (no flash of wrong theme). -->
-    <script>
-      (function () {
-        try {
-          var stored = localStorage.getItem("evidentia-theme");
-          var dark = stored
-            ? stored === "dark"
-            : window.matchMedia("(prefers-color-scheme: dark)").matches;
-          if (dark) document.documentElement.classList.add("dark");
-        } catch (e) {
-          /* localStorage/matchMedia unavailable — default to light. */
-        }
-      })();
-    </script>
+    <!-- Sets the theme before the first paint. No inline script: the server's policy blocks it. -->
+    <script src="/theme-init.js"></script>
 
     <!-- Favicons + app icons (files live in public/, served at the web root). -->
     <link rel="icon" href="/favicon.ico" sizes="any" />

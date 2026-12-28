@@ -9,11 +9,12 @@
 /**
  * Read an SSE body to completion, dispatching each parsed event to `onEvent`.
  *
- * Splits on the SSE record separator (`\n\n`), joins each record's `data:`
- * lines with a newline (per the SSE spec), and dispatches parsed JSON to
- * `onEvent`. Malformed payloads are skipped silently — sse-starlette emits
- * keep-alive comment pings that aren't JSON `data:` payloads. The caller's
- * event union binds `T`; no validation is performed beyond `JSON.parse`.
+ * Splits on the empty line between SSE records (lines may end with LF, CRLF or
+ * CR; the server sends CRLF), joins each record's `data:` lines with a newline
+ * (per the SSE spec), and dispatches parsed JSON to `onEvent`. Malformed payloads
+ * are skipped silently, because sse-starlette emits keep-alive comment pings that
+ * aren't JSON `data:` payloads. The caller's event union binds `T`; no validation is
+ * performed beyond `JSON.parse`.
  */
 export async function readSse<T>(
   body: ReadableStream<Uint8Array>,
@@ -29,11 +30,11 @@ export async function readSse<T>(
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
-      const parts = buffer.split("\n\n");
+      const parts = buffer.split(/\r\n\r\n|\n\n|\r\r/);
       buffer = parts.pop() ?? "";
       for (const part of parts) {
         const dataLines = part
-          .split("\n")
+          .split(/\r\n|\n|\r/)
           .filter((l) => l.startsWith("data:"))
           .map((l) => l.slice(5).trimStart());
         if (dataLines.length === 0) continue;

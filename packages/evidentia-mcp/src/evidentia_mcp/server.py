@@ -5,29 +5,25 @@ Evidentia's library functions into a shape MCP clients
 (Claude Desktop, Claude Code, ChatGPT Desktop, custom
 clients) can call directly.
 
-Tool surface (v0.8.0 ship):
+Tool surface:
 
-- ``list_frameworks`` — enumerate the 89 bundled catalogs +
-  their tier / placeholder / license-required metadata.
-- ``get_control`` — return the raw catalog entry (id, title,
-  description) for a single control. Read-only; no LLM.
-- ``gap_analyze`` — load a control inventory from disk, run
+- Catalogs: ``list_frameworks``, ``get_control`` and
+  ``get_catalog_native``.
+- Gap analysis: ``gap_analyze`` loads a control inventory
+  from disk and runs
   :class:`evidentia_core.gap_analyzer.GapAnalyzer` against
-  the requested frameworks, return the report as a JSON-
-  serializable dict. Read-only; no LLM.
-- ``gap_diff`` — load two ``GapAnalysisReport`` JSON files
-  from disk, run :func:`evidentia_core.gap_diff.compute_gap_diff`,
-  return the diff summary. Read-only; no LLM.
+  the requested frameworks, ``gap_analyze_sarif`` returns
+  the same result as SARIF, and ``gap_diff`` compares two
+  ``GapAnalysisReport`` files with
+  :func:`evidentia_core.gap_diff.compute_gap_diff`.
+- Evidence: ``collect_ocsf`` and ``verify_signed_artifact``.
+- Local records: ``tprm_vendor_list`` and ``poam_list``.
+- Continuous monitoring: ``conmon_list_cadences``,
+  ``conmon_next_due``, ``conmon_check_state``,
+  ``conmon_health`` and ``conmon_series``.
 
-Tools that require the LLM provider env vars (LiteLLM-driven
-``OPENAI_API_KEY`` / ``ANTHROPIC_API_KEY`` / etc.) gracefully
-return a structured error when the env var is absent rather
-than crashing the server.
-
-Future slices add: ``risk_generate``, ``explain_control_llm``,
-``oscal_emit``, ``collect_aws`` / ``collect_github`` /
-``collect_jira``. Each new tool ships with a self-contained
-test fixture.
+No tool calls an LLM, and none writes to disk. A new tool
+ships with a self-contained test fixture.
 
 Per the Evidentia secret-handling protocol, the MCP server
 NEVER accepts credentials in tool arguments — provider-specific
@@ -38,25 +34,31 @@ traces).
 
 from __future__ import annotations
 
+import csv
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
+import yaml
+from evidentia_core._file_problem import first_problem
+from evidentia_core._yaml_loaders import DatesAsWritten
 from evidentia_core.catalogs.registry import FrameworkRegistry
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
 from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
-from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal, without_format_number
 from evidentia_core.security.paths import validate_within
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_TIMEOUT
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
-from mcp.types import CallToolResult, InputRequiredResult, TextContent
+from mcp.types import CallToolRequestParams, CallToolResult, InputRequiredResult, TextContent
 from pydantic import Field, ValidationError
 from pydantic_core import PydanticSerializationError
 
@@ -118,6 +120,19 @@ def _native_tool_refusal(error: BaseException) -> str | None:
         return None
 
 
+def _read_inventory(path: Path) -> ControlInventory:
+    """Read the inventory of both gap tools, or give the client the first problem in it."""
+    try:
+        return load_inventory(path)
+    except NewerFormatError:
+        raise
+    except FileNotFoundError as exc:
+        raise ToolError(f"Cannot read the inventory {path.name}: there is no such file") from exc
+    except (OSError, ValueError, yaml.YAMLError, csv.Error) as exc:
+        # The headers of a CSV file can be of any length.
+        raise ToolError(f"Cannot read the inventory {path.name}: {first_problem(exc)[:500]}") from exc
+
+
 def _analyze_gaps(inventory: ControlInventory, frameworks: list[str], *, show_efficiency: bool) -> GapAnalysisReport:
     """Run the analysis behind both gap tools.
 
@@ -154,11 +169,26 @@ class EvidentiaMCPServer(MCPServer[Any]):
         except ToolError as error:
             cause: BaseException | None = error
             while cause is not None:
-                if (refusal := newer_format_refusal(cause, public=True)) is not None:
+                if isinstance(cause, UnreadableManifestError):
+                    refusal: str | None = cause.public
+                else:
+                    refusal = newer_format_refusal(cause, public=True)
+                if refusal is not None:
                     # Only a ToolError that a tool raises itself reaches the client with its text.
                     raise ToolError(f"Error executing tool {name}: {refusal}") from cause
                 cause = cause.__cause__
             raise
+
+    async def _handle_call_tool(
+        self, ctx: ServerRequestContext[Any], params: CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
+        """Mark the results that the SDK builds from an exception, when signatures are asked for."""
+        result = await super()._handle_call_tool(ctx, params)
+        if not self._evidentia_signed_wrapped:
+            return result
+        from evidentia_mcp.signed_dispatch import mark_unwrapped
+
+        return mark_unwrapped(result)
 
 
 def build_server(
@@ -376,8 +406,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
     def list_frameworks() -> list[dict[str, str]]:
         """List the bundled compliance catalogs + their metadata.
 
-        Returns one entry per framework (89 frameworks ship
-        in-tree as of v0.8.0). Each entry carries:
+        Returns one entry per framework. Each entry carries:
 
         - ``id``: catalog identifier (e.g., ``nist-800-53-rev5-moderate``)
         - ``name``: human-readable name
@@ -456,7 +485,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             cross-framework efficiency analysis if requested.
 
         Raises:
-            FileNotFoundError: inventory_path does not exist.
+            ToolError: the inventory does not exist or cannot be read.
+                The message names the file and the first problem.
             ToolError: a framework cannot be used: it is unknown, or
                 its catalog is damaged or has no controls to compare.
                 The message names the framework and the reason.
@@ -474,9 +504,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = validate_within(candidate, resolved_allow_root)
         else:
             path = candidate.resolve(strict=False)
-        if not path.exists():
-            raise FileNotFoundError(f"Inventory file not found: {path}")
-        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
+        report = _analyze_gaps(_read_inventory(path), frameworks, show_efficiency=show_efficiency)
         return report.model_dump(mode="json")
 
     @server.tool()
@@ -607,7 +635,10 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             raise ValueError(
                 f"last_completed must be ISO-8601 date (YYYY-MM-DD); got {last_completed!r}: {exc}"
             ) from exc
-        due = next_due(slug, anchor)
+        try:
+            due = next_due(slug, anchor)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
         return {
             "slug": slug,
             "last_completed": anchor.isoformat(),
@@ -632,6 +663,11 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             A dict with ``overdue``, ``due_soon``, and ``current``
             lists of cadences. Each entry carries the slug,
             framework, activity, next_due date, and days_until_due.
+            Two more lists name what was not checked:
+            ``unknown_slugs`` the names that are not a cadence, and
+            ``left_out_slugs`` the cadences whose date cannot be
+            used. No overdue cadence is an all-clear only when both
+            are empty.
 
         Raises:
             FileNotFoundError: ``state_file_path`` does not exist.
@@ -639,8 +675,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 parse as a mapping.
         """
         from datetime import date as _date
+        from datetime import datetime as _datetime
 
-        import yaml as yaml_mod
         from evidentia_core.conmon import (
             derive_status,
             get_cadence,
@@ -656,26 +692,31 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         if not path.exists():
             raise FileNotFoundError(f"State file not found: {path}")
         try:
-            raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-        except yaml_mod.YAMLError as exc:
+            raw = yaml.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+        except (yaml.YAMLError, ValueError) as exc:
             raise ValueError(f"Could not parse state file {path}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ValueError(f"State file {path} must contain a mapping at top level")
-        refuse_newer_format(raw, str(path))
+        raw = without_format_number(raw, str(path))
 
         today = _date.today()
         overdue: list[dict[str, str]] = []
         due_soon: list[dict[str, str]] = []
         current: list[dict[str, str]] = []
-        for slug, anchor_str in migrate_deprecated_slugs(raw).items():
+        unknown_slugs: list[str] = []
+        left_out_slugs: list[str] = []
+        for slug, value in migrate_deprecated_slugs(raw).items():
             cadence = get_cadence(slug)
             if cadence is None:
-                continue  # unknown slugs surface in CLI, not here
-            try:
-                anchor = _date.fromisoformat(str(anchor_str))
-            except ValueError:
+                unknown_slugs.append(str(slug))
                 continue
-            due = next_due(slug, anchor)
+            try:
+                # YAML reads a date with a time as a datetime, and the time does not matter here.
+                anchor = _date.fromisoformat(str(value.date() if isinstance(value, _datetime) else value))
+                due = next_due(slug, anchor)
+            except ValueError:
+                left_out_slugs.append(slug)
+                continue
             state = derive_status(due, today, window_days=window_days)
             row = {
                 "slug": slug,
@@ -696,6 +737,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             "overdue": overdue,
             "due_soon": due_soon,
             "current": current,
+            "unknown_slugs": unknown_slugs,
+            "left_out_slugs": left_out_slugs,
         }
 
     @server.tool()
@@ -718,6 +761,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         import dataclasses
 
         from evidentia_core.conmon import health_from_state_file
+        from evidentia_core.conmon.daemon import StateFileError
 
         candidate = Path(state_file_path).expanduser()
         if resolved_allow_root is not None:
@@ -726,7 +770,14 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"State file not found: {path}")
-        report = health_from_state_file(path)
+        try:
+            report = health_from_state_file(path)
+        except NewerFormatError:
+            raise
+        except ValueError as exc:
+            # The text of a StateFileError names the file already.
+            reason = exc.public if isinstance(exc, StateFileError) else f"{path.name}: {exc}"
+            raise ToolError(reason) from exc
         # HealthReport is a frozen dataclass — convert via
         # dataclasses.asdict for JSON-serializable output (mirrors
         # the conmon-health CLI verb's JSON serialization path).
@@ -738,7 +789,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         evidence_store_dir: str | None = None,
         since: str | None = None,
         until: str | None = None,
-        lookback_days: int = 365,
+        lookback_days: int | None = None,
         tolerance_days: int | None = None,
     ) -> dict[str, Any]:
         """Assert the cadence evidence series for a slug over a window (v0.13).
@@ -756,14 +807,19 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 ``EVIDENTIA_EVIDENCE_STORE_DIR``, else the platform
                 user-data directory. Resolved against ``--allow-root``
                 when set.
-            since: ISO-8601 date; window start. When both ``since`` and
-                ``until`` are omitted, the window is the last
-                ``lookback_days`` days ending today. When only one of
-                the two is given, the other is filled from that same
-                default window (not derived from the given bound).
-            until: ISO-8601 date; window end. See ``since`` for the
-                fill rule.
-            lookback_days: Look-back window in days. Default 365.
+            since: ISO-8601 date; window start. Without it the window
+                starts ``lookback_days`` before today. Without that
+                argument too, the default length counts back from
+                ``until``, or from today if ``until`` is omitted or
+                later than today.
+            until: ISO-8601 date; window end. Omit for today.
+            lookback_days: Start the window this many days before today,
+                also when ``until`` is given. Not used with ``since``.
+                ``None`` (default) uses the default length of the
+                cadence: 365 days, or longer if two intervals with
+                tolerance need more. The result says which window was
+                used and why (``window_basis`` in the series, and the
+                description).
             tolerance_days: Grace period (days) added to the cadence's
                 interval before a spacing counts as a gap. ``None``
                 (default) uses the cadence-appropriate default.
@@ -782,15 +838,12 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 precedes ``since``, or (when ``--allow-root`` is set)
                 ``evidence_store_dir`` resolves outside the bound root.
         """
-        from datetime import UTC
         from datetime import date as _date
-        from datetime import datetime as _datetime
-        from datetime import time as _time
 
         from evidentia_core.conmon import get_cadence, read_series_evidence
         from evidentia_core.conmon.series import (
             assert_series,
-            default_window,
+            resolve_window,
         )
         from evidentia_core.evidence_store import get_evidence_store_dir
 
@@ -809,13 +862,17 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         since_parsed = _parse_iso_date(since, "since")
         until_parsed = _parse_iso_date(until, "until")
 
-        default_start, default_end = default_window(lookback_days=lookback_days)
-        start_date = since_parsed if since_parsed is not None else default_start.date()
-        end_date = until_parsed if until_parsed is not None else default_end.date()
-        if end_date < start_date:
-            raise ValueError(f"until ({end_date.isoformat()}) is before since ({start_date.isoformat()})")
-        window_start = _datetime.combine(start_date, _time.min, tzinfo=UTC)
-        window_end = _datetime.combine(end_date, _time.max, tzinfo=UTC)
+        window = resolve_window(
+            cadence,
+            since=since_parsed,
+            until=until_parsed,
+            lookback_days=lookback_days,
+            tolerance_days=tolerance_days,
+        )
+        if window.end < window.start:
+            raise ValueError(
+                f"until ({window.end.date().isoformat()}) is before since ({window.start.date().isoformat()})"
+            )
 
         if evidence_store_dir is not None:
             candidate = Path(evidence_store_dir).expanduser()
@@ -828,14 +885,15 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             store = None
         resolved_store = get_evidence_store_dir(store)
 
-        evidence = read_series_evidence(resolved_store, slug, window_start=window_start, window_end=window_end)
+        evidence = read_series_evidence(resolved_store, slug, window_start=window.start, window_end=window.end)
         series = assert_series(
             slug,
             evidence.artifacts,
-            window_start=window_start,
-            window_end=window_end,
+            window_start=window.start,
+            window_end=window.end,
             tolerance_days=tolerance_days,
             unreadable_files=evidence.unreadable_files,
+            window_basis=window.basis,
         )
         return {
             "series": series.model_dump(mode="json"),
@@ -882,9 +940,9 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             :func:`evidentia_core.gap_analyzer.sarif.gap_report_to_sarif`.
 
         Raises:
-            FileNotFoundError: ``inventory_path`` does not exist.
-            ToolError: a framework cannot be used, for the reasons
-                that ``gap_analyze`` lists.
+            ToolError: the inventory cannot be read or a framework
+                cannot be used, for the reasons that ``gap_analyze``
+                lists.
             ValueError: the path resolves outside the bound
                 ``--allow-root``.
         """
@@ -895,9 +953,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = validate_within(candidate, resolved_allow_root)
         else:
             path = candidate.resolve(strict=False)
-        if not path.exists():
-            raise FileNotFoundError(f"Inventory file not found: {path}")
-        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
+        report = _analyze_gaps(_read_inventory(path), frameworks, show_efficiency=show_efficiency)
         return gap_report_to_sarif(report)
 
     @server.tool()

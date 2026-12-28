@@ -291,8 +291,9 @@ forms carry only a saved-report key plus non-secret options.
    Because these verbs perform credentialed external writes with server-side
    secrets, the console requires the server to have API auth configured (set
    `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart `evidentia serve`) before it will
-   enable them. The console sends no token itself, so open it through a
-   [proxy that adds the token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx).
+   enable them. The console then [asks for the token](serve-the-web-ui.md#sign-in).
+   For several people, use a
+   [proxy that signs them in and adds the token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx).
    The read-only test / status-map probes stay enabled either way. This is the
    browser-equivalent of the CLI relying on a credentialed operator shell. It does
    not bind other programs on the server's machine: without a token they may call
@@ -328,9 +329,8 @@ forms carry only a saved-report key plus non-secret options.
   prints the token, so a clean re-export is safe.
 - **Console write buttons are greyed out with "External writes are disabled"**:
   the server has no token. Configure API authentication
-  (`EVIDENTIA_API_AUTH_TOKEN_FILE`), restart `evidentia serve`, and front the console
-  with a reverse proxy that injects the bearer header (the console sends none itself;
-  see the serve guide). The read-only probes work without it.
+  (`EVIDENTIA_API_AUTH_TOKEN_FILE`), restart `evidentia serve` and
+  [sign in](serve-the-web-ui.md#sign-in). The read-only probes work without it.
 - **"Select a target report above to enable this write."** — no report is
   selected in the **Target report** card. Pick one; if the list is empty, run
   `evidentia gap analyze` to populate the gap store.

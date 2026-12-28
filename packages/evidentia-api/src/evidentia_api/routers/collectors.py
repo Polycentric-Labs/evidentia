@@ -29,11 +29,12 @@ import reprlib
 from datetime import datetime
 from typing import Any
 
-from evidentia_core.audit import CollectionManifest
+from evidentia_core.audit import CollectionManifest, Result, note, nothing_to_record
 from evidentia_core.conmon.calendar import get_cadence
 from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.schema_version import NewerFormatError
+from evidentia_core.security.egress import EgressTarget
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -41,8 +42,18 @@ from starlette.requests import ClientDisconnect
 
 from evidentia_api._collect_response import CollectAnswer, CollectBody, collect_responses
 from evidentia_api._credential_env import prefix_of, resolve_credential_env_name
+from evidentia_api._egress import (
+    HOST_403,
+    account_target,
+    aws_profile,
+    http_target,
+    key_file,
+    require_listed,
+    sql_target,
+)
 from evidentia_api.errors import (
     AUTHENTICATION_REQUIRED_401,
+    EVIDENCE_STORE_MODE_503,
     ErrorEnvelope,
     api_error,
     error_responses,
@@ -157,18 +168,44 @@ else:
         raise api_error(503, "feature_unavailable", "The Entra/M365 collector is not installed.")
 
 
-def _block_private_ips(body: dict[str, Any]) -> bool:
+def _block_private_ips(body: dict[str, Any], target: EgressTarget, field: str) -> bool:
     """Parse the optional ``block_private_ips`` body flag (default True).
 
-    SECURE-BY-DEFAULT (threat-model T2): every networked collector
-    endpoint refuses, by default, a host that resolves to a private /
-    loopback / link-local / metadata address. Callers collecting from a
-    trusted internal endpoint must explicitly send
-    ``{"block_private_ips": false}`` — the deliberate opt-out mirroring
-    the CLI's ``--allow-private-ips`` flag. Any non-false value (missing,
-    None, true) keeps the guard ON.
+    Every networked collector endpoint refuses, by default, a host that
+    resolves to a private / loopback / link-local / metadata address
+    (threat-model T2). ``{"block_private_ips": false}`` turns that off for
+    a host that the operator listed, and is refused for any other. Any
+    other value (missing, None, true) keeps the guard on.
     """
-    return body.get("block_private_ips", True) is not False
+    if body.get("block_private_ips", True) is not False:
+        return True
+    require_listed(target, field)
+    return False
+
+
+def _active_write_test(body: dict[str, Any], *, offered: bool = True) -> bool:
+    """Read the optional ``active_write_test`` body flag (default False).
+
+    It makes a collector write to the database it inspects, so a value that
+    is no boolean decides nothing and is refused. So is ``true`` for an
+    adapter that has no such test: the caller would believe that it ran.
+    """
+    asked = body.get("active_write_test")
+    if asked is not None and not isinstance(asked, bool):
+        raise api_error(
+            400,
+            "invalid_field",
+            f"active_write_test must be true or false; got {reprlib.repr(asked)}",
+            field="active_write_test",
+        )
+    if asked and not offered:
+        raise api_error(
+            400,
+            "invalid_field",
+            "active_write_test is offered for PostgreSQL and MySQL only.",
+            field="active_write_test",
+        )
+    return bool(asked)
 
 
 def _limit(
@@ -200,7 +237,10 @@ def _limit(
     responses=collect_responses(
         {
             400: "Invalid ``max_findings`` body field (``error: invalid_field``).",
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: (
+                "Read permission denied (``error: rbac_denied``), or the operator of the server has not listed "
+                "this ``profile`` (``error: not_allowed_by_operator``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "AWS collector not installed or AWS unreachable "
@@ -216,7 +256,10 @@ def aws_collect(answer: CollectAnswer, payload: dict[str, Any] | None = None) ->
     Request body (optional):
 
     - ``region``: override region
-    - ``profile``: optional AWS profile name
+    - ``profile``: optional AWS profile name. The operator lists the
+      names that a request can choose in
+      ``EVIDENTIA_COLLECTOR_ALLOWED_AWS_PROFILES``. Without this field
+      the server uses its own credentials.
     - ``include_config``: bool (default True)
     - ``include_security_hub``: bool (default True)
     - ``max_findings``: read at most this many Security Hub findings
@@ -233,7 +276,7 @@ def aws_collect(answer: CollectAnswer, payload: dict[str, Any] | None = None) ->
 
     body = payload or {}
     region = body.get("region") if isinstance(body.get("region"), str) else None
-    profile = body.get("profile") if isinstance(body.get("profile"), str) else None
+    profile = aws_profile(body.get("profile") if isinstance(body.get("profile"), str) else None, "profile")
     include_config = bool(body.get("include_config", True))
     include_security_hub = bool(body.get("include_security_hub", True))
     max_findings = _limit(body, "max_findings") or 1000
@@ -263,8 +306,11 @@ def aws_collect(answer: CollectAnswer, payload: dict[str, Any] | None = None) ->
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing or malformed ``repo`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing or malformed ``repo`` body field (``error: missing_field``), or a ``base_url`` that is "
+                "not a plain URL (``error: invalid_field``)."
+            ),
             404: "Repository not found (``error: not_found``).",
             502: "GitHub API call failed (``error: upstream_error``).",
             503: ("GitHub collector import failed (``error: feature_unavailable``)."),
@@ -277,6 +323,12 @@ def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     Request body (required):
 
     - ``repo``: repository in 'owner/repo' format
+
+    Optional:
+
+    - ``base_url``: API address of a GitHub Enterprise instance that the
+      operator lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS`` (default
+      ``https://api.github.com``).
 
     Credentials are sourced from the server's ``$GITHUB_TOKEN`` env var.
     """
@@ -303,16 +355,18 @@ def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             "Request body must include 'repo' in 'owner/repo' format.",
             field="repo",
         )
-    token = os.environ.get("GITHUB_TOKEN")
     base_url = payload.get("base_url") if isinstance(payload.get("base_url"), str) else None
+    target = http_target("github", (base_url or "").strip() or "https://api.github.com", "base_url")
+    block_private_ips = _block_private_ips(payload, target, "base_url")
+    token = os.environ.get("GITHUB_TOKEN")
 
     try:
         with GitHubCollector(
             owner=owner,
             repo=repo_name,
             token=token,
-            base_url=base_url,
-            block_private_ips=_block_private_ips(payload),
+            base_url=target.url,
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except GitHubCollectorError as e:
@@ -329,9 +383,9 @@ def github_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: (
-                "Missing ``org_url`` or invalid ``inactive_threshold_days`` / "
+                "Missing ``org_url`` or invalid ``org_url`` / ``inactive_threshold_days`` / "
                 "``max_users`` / ``max_mfa_users`` body field "
                 "(``error: missing_field`` / ``error: invalid_field``)."
             ),
@@ -350,7 +404,9 @@ def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
 
     Request body (required):
 
-    - ``org_url``: ``https://your-org.okta.com``
+    - ``org_url``: ``https://your-org.okta.com``, without a path. A custom
+      domain needs an entry of the operator in
+      ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
 
     Optional:
 
@@ -384,6 +440,8 @@ def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
             "Request body must include 'org_url'.",
             field="org_url",
         )
+    target = http_target("okta", org_url, "org_url")
+    block_private_ips = _block_private_ips(payload, target, "org_url")
     inactive_threshold_days = _limit(payload, "inactive_threshold_days") or 90
     # No upper end, as in the CLI: a larger org needs a larger number.
     max_users = _limit(payload, "max_users", high=None) or 10_000
@@ -400,12 +458,12 @@ def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
 
     try:
         with OktaCollector(
-            org_url=org_url,
+            org_url=target.url,
             api_token=api_token,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
             max_mfa_users=max_mfa_users,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except OktaCollectorError as e:
@@ -423,9 +481,9 @@ def okta_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody:
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: (
-                "Invalid ``customer`` / ``inactive_threshold_days`` / "
+                "Invalid ``base_url`` / ``customer`` / ``inactive_threshold_days`` / "
                 "``max_users`` / ``login_window_days`` / "
                 "``max_login_events`` body field "
                 "(``error: invalid_field``)."
@@ -451,7 +509,8 @@ def google_workspace_collect(
 
     - ``customer``: Directory API customer id (default ``my_customer``).
     - ``base_url``: override the Admin SDK base URL (default
-      ``https://admin.googleapis.com``).
+      ``https://admin.googleapis.com``) with a host that the operator
+      lists in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
     - ``inactive_threshold_days``: int from 1 to 100000, default 90.
     - ``max_users``: int from 1 to 100000, default 10000.
     - ``login_window_days``: int from 0 to 180, default 30; 0 skips the
@@ -464,9 +523,8 @@ def google_workspace_collect(
 
     Auth: a pre-minted OAuth 2.0 access token carrying
     admin.directory.user.readonly, and admin.reports.audit.readonly
-    when login_window_days is greater than 0. Per CLAUDE.md
-    secret-handling protocol, the token MUST come from a server-side
-    env var.
+    when login_window_days is greater than 0. The token MUST come
+    from a server-side env var.
 
     Response: list of SecurityFinding objects covering six evidence
     sources: user inventory, inactive accounts, admin accounts, super
@@ -493,7 +551,9 @@ def google_workspace_collect(
         ) from e
 
     body = payload or {}
-    base_url = str(body.get("base_url") or "https://admin.googleapis.com").strip() or "https://admin.googleapis.com"
+    base_url = str(body.get("base_url") or "").strip() or "https://admin.googleapis.com"
+    target = http_target("google-workspace", base_url, "base_url")
+    block_private_ips = _block_private_ips(body, target, "base_url")
     customer = str(body.get("customer") or "my_customer").strip()
     if not customer:
         raise api_error(
@@ -530,13 +590,13 @@ def google_workspace_collect(
     try:
         with GoogleWorkspaceCollector(
             api_token=api_token,
-            base_url=base_url,
+            base_url=target.url,
             customer=customer,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
             login_window_days=login_window_days,
             max_login_events=max_login_events,
-            block_private_ips=_block_private_ips(body),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except GoogleWorkspaceCollectorError as e:
@@ -558,8 +618,12 @@ def google_workspace_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name "
+                "exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` "
+                "(``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -578,13 +642,21 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
     - ``connection_uri``: Database URI WITHOUT embedded password
       (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).
     - ``password_env``: env-var name to read the password from.
-      Default: ``EVIDENTIA_POSTGRES_PASSWORD``. Per CLAUDE.md
-      secret-handling protocol, the password value MUST NOT come
-      through the request body.
+      Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value
+      MUST NOT come through the request body.
+    - ``active_write_test``: optional, default ``false``. ``true`` also
+      creates a temporary table on the server to test for write rights,
+      and rolls it back.
 
-    Response: list of SecurityFinding objects. Read-only by design —
-    detected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED
-    finding mapped to NIST AC-6.
+    The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+    there is no default.
+    A certificate or key that the URI names must be in the
+    folder of ``EVIDENTIA_COLLECTOR_KEY_DIR``.
+
+    Response: list of SecurityFinding objects. The run reads the catalog
+    and changes nothing unless ``active_write_test`` asks for it. If the
+    login holds rights to write, an EVIDENTIA-WRITE-PRIV-DETECTED finding
+    (NIST AC-6) names them and says how they were found.
     """
     try:
         from evidentia_collectors.sql.postgres import (
@@ -598,6 +670,7 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
             ("PostgreSQL collector not installed. Run `pip install 'evidentia-collectors[sql-postgres]'`."),
         ) from e
 
+    active_write_test = _active_write_test(payload)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -606,6 +679,8 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
             "Request body must include 'connection_uri'.",
             field="connection_uri",
         )
+    target = sql_target("postgres", connection_uri, "connection_uri")
+    block_private_ips = _block_private_ips(payload, target, "connection_uri")
     password_env = resolve_credential_env_name(
         payload,
         "password_env",
@@ -623,9 +698,10 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
 
     try:
         with PostgresCollector(
-            connection_uri=connection_uri,
+            connection_uri=target.url,
             password=password,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
+            active_write_test=active_write_test,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except PostgresCollectorError as e:
@@ -646,8 +722,12 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name "
+                "exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` "
+                "(``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -667,9 +747,17 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
       embedded password.
     - ``password_env``: env-var name to read the password from.
       Default: ``EVIDENTIA_MYSQL_PASSWORD``.
+    - ``active_write_test``: optional, default ``false``. ``true`` also
+      creates a temporary table on the server to test for write rights,
+      and drops it again.
 
-    Read-only by design — write privilege fires
-    EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
+    The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+    there is no default.
+
+    The run reads the grants of the login and changes nothing unless
+    ``active_write_test`` asks for it. If the login holds rights to
+    write, an EVIDENTIA-WRITE-PRIV-DETECTED finding (NIST AC-6) names
+    them and says how they were found.
     """
     try:
         from evidentia_collectors.sql.mysql import (
@@ -683,6 +771,7 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             ("MySQL collector not installed. Run `pip install 'evidentia-collectors[sql-mysql]'`."),
         ) from e
 
+    active_write_test = _active_write_test(payload)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -691,6 +780,8 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             "Request body must include 'connection_uri'.",
             field="connection_uri",
         )
+    target = sql_target("mysql", connection_uri, "connection_uri")
+    block_private_ips = _block_private_ips(payload, target, "connection_uri")
     password_env = resolve_credential_env_name(
         payload, "password_env", "EVIDENTIA_MYSQL_PASSWORD", allowed_prefixes=(prefix_of("EVIDENTIA_MYSQL_PASSWORD"),)
     )
@@ -705,9 +796,10 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
 
     try:
         with MySQLCollector(
-            connection_uri=connection_uri,
+            connection_uri=target.url,
             password=password,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
+            active_write_test=active_write_test,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except MySQLCollectorError as e:
@@ -725,8 +817,12 @@ def mysql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name "
+                "exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` "
+                "(``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -746,6 +842,9 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
       embedded password.
     - ``password_env``: env-var name to read the password from.
       Default: ``EVIDENTIA_MSSQL_PASSWORD``.
+
+    The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+    there is no default.
 
     Read-only by design — sysadmin / db_owner / db_datawriter
     membership detection fires EVIDENTIA-WRITE-PRIV-DETECTED
@@ -767,6 +866,7 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             ),
         ) from e
 
+    _active_write_test(payload, offered=False)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -775,6 +875,8 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
             "Request body must include 'connection_uri'.",
             field="connection_uri",
         )
+    target = sql_target("mssql", connection_uri, "connection_uri")
+    block_private_ips = _block_private_ips(payload, target, "connection_uri")
     password_env = resolve_credential_env_name(
         payload, "password_env", "EVIDENTIA_MSSQL_PASSWORD", allowed_prefixes=(prefix_of("EVIDENTIA_MSSQL_PASSWORD"),)
     )
@@ -789,9 +891,9 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
 
     try:
         with MSSQLCollector(
-            connection_uri=connection_uri,
+            connection_uri=target.url,
             password=password,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except MSSQLCollectorError as e:
@@ -809,8 +911,12 @@ def mssql_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBody
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``connection_uri`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing ``connection_uri`` (``error: missing_field``), or a ``connection_uri`` that does not name "
+                "exactly one host or sets an option that a request cannot set, or an invalid ``active_write_test`` "
+                "(``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed, password env var unset, or "
@@ -831,6 +937,9 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     - ``password_env``: env-var name to read the password from.
       Default: ``EVIDENTIA_ORACLE_PASSWORD``.
 
+    The operator lists the host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``;
+    there is no default.
+
     Read-only by design — DBA / SYSDBA / ANY-table grant detection
     fires EVIDENTIA-WRITE-PRIV-DETECTED finding mapped to NIST AC-6.
     """
@@ -846,6 +955,7 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             ("Oracle collector not installed. Run `pip install 'evidentia-collectors[sql-oracle]'`."),
         ) from e
 
+    _active_write_test(payload, offered=False)
     connection_uri = str(payload.get("connection_uri") or "").strip()
     if not connection_uri:
         raise api_error(
@@ -854,6 +964,8 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             "Request body must include 'connection_uri'.",
             field="connection_uri",
         )
+    target = sql_target("oracle", connection_uri, "connection_uri")
+    block_private_ips = _block_private_ips(payload, target, "connection_uri")
     password_env = resolve_credential_env_name(
         payload, "password_env", "EVIDENTIA_ORACLE_PASSWORD", allowed_prefixes=(prefix_of("EVIDENTIA_ORACLE_PASSWORD"),)
     )
@@ -868,9 +980,9 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
 
     try:
         with OracleCollector(
-            connection_uri=connection_uri,
+            connection_uri=target.url,
             password=password,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except OracleCollectorError as e:
@@ -889,7 +1001,10 @@ def oracle_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     responses=collect_responses(
         {
             403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``database_path`` body field (``error: missing_field``)."),
+            400: (
+                "Missing ``database_path`` body field (``error: missing_field``) or invalid "
+                "``active_write_test`` body field (``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector import failed or database not readable / "
@@ -913,11 +1028,11 @@ def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     ``file:?mode=ro`` URI. If the underlying filesystem still
     permits write, EVIDENTIA-WRITE-PRIV-DETECTED fires (AC-6).
 
-    Path containment: when the ``EVIDENTIA_SQLITE_SAFE_ROOT`` env
-    var is set, the collector refuses any ``database_path`` that
-    resolves outside it (path-traversal mitigation; CWE-22). For
-    multi-tenant deployments this MUST be set; for single-tenant
-    trusted-perimeter deployments it can be left unset.
+    Path containment: the collector refuses any ``database_path``
+    that resolves outside the folder of the
+    ``EVIDENTIA_SQLITE_SAFE_ROOT`` env var (path-traversal mitigation;
+    CWE-22). Without that variable the folder is the one the server
+    was started in, so set it to the folder that holds your databases.
     """
     try:
         from evidentia_collectors.sql.sqlite import (
@@ -931,6 +1046,7 @@ def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
             f"SQLite collector failed to import: {e}",
         ) from e
 
+    _active_write_test(payload, offered=False)
     database_path = str(payload.get("database_path") or "").strip()
     if not database_path:
         raise api_error(
@@ -963,8 +1079,11 @@ def sqlite_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectBod
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
-            400: ("Missing ``workspace_url`` body field (``error: missing_field``)."),
+            403: HOST_403,
+            400: (
+                "Missing ``workspace_url`` (``error: missing_field``), or one that is not a plain URL "
+                "(``error: invalid_field``)."
+            ),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
                 "Collector not installed or workspace unreachable "
@@ -983,14 +1102,15 @@ def databricks_collect(
     Request body (required):
 
     - ``workspace_url``: Databricks workspace URL
-      (e.g., ``https://my-workspace.cloud.databricks.com``).
+      (e.g., ``https://my-workspace.cloud.databricks.com``). A host
+      outside the domains of Databricks needs an entry of the operator
+      in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
 
     Auth is delegated to the Databricks SDK's unified-auth
     resolver — credentials come from server-side environment
     variables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +
     ``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or
-    ``.databrickscfg``). Per CLAUDE.md secret-handling protocol,
-    the request body NEVER carries a token.
+    ``.databrickscfg``). The request body NEVER carries a token.
 
     Response: list of SecurityFinding objects covering 4 evidence
     sources (PAT inventory, cluster compliance, service principal
@@ -1022,11 +1142,13 @@ def databricks_collect(
             "Request body must include 'workspace_url'.",
             field="workspace_url",
         )
+    target = http_target("databricks", workspace_url, "workspace_url")
+    block_private_ips = _block_private_ips(payload, target, "workspace_url")
 
     try:
         with DatabricksCollector(
-            host=workspace_url,
-            block_private_ips=_block_private_ips(payload),
+            host=target.url,
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except DatabricksCollectorError as e:
@@ -1048,7 +1170,7 @@ def databricks_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: (
                 "Missing ``account`` / ``user`` body field, invalid "
                 "``login_history_window_days`` / ``login_history_max_rows``, "
@@ -1084,7 +1206,9 @@ def snowflake_collect(
       request body.
     - ``private_key_path``: path to a PEM-encoded RSA private key
       for key-pair authentication. When set, password_env is
-      ignored.
+      ignored. The file must be in the folder that the operator names
+      with ``EVIDENTIA_COLLECTOR_KEY_DIR``, and a relative path starts
+      there. Without that setting the field is refused.
     - ``warehouse``: optional warehouse name.
     - ``role``: optional role name.
     - ``login_history_window_days``: how many days back to scan in
@@ -1099,9 +1223,8 @@ def snowflake_collect(
     - Key-pair (preferred for production; Snowflake is deprecating
       password auth)
 
-    Per CLAUDE.md secret-handling protocol, the request body NEVER
-    carries a plaintext password. Operators set the password env
-    var server-side and reference it by name.
+    The request body NEVER carries a plaintext password. Operators
+    set the password env var server-side and reference it by name.
 
     Response: list of SecurityFinding objects covering 6 evidence
     sources (login history, user inventory, grant inventory,
@@ -1137,8 +1260,11 @@ def snowflake_collect(
             field="user",
         )
 
+    target = account_target("snowflake", account, "account")
+    block_private_ips = _block_private_ips(payload, target, "account")
+
     private_key_path = payload.get("private_key_path")
-    private_key_path_str: str | None = str(private_key_path) if private_key_path else None
+    private_key_path_str = key_file(str(private_key_path), "private_key_path") if private_key_path else None
 
     password: str | None = None
     if private_key_path_str is None:
@@ -1165,7 +1291,7 @@ def snowflake_collect(
 
     try:
         with SnowflakeCollector(
-            account=account,
+            account=target.url,
             user=user,
             password=password,
             private_key_path=private_key_path_str,
@@ -1173,7 +1299,7 @@ def snowflake_collect(
             role=str(role) if role else None,
             login_history_window_days=login_history_window_days,
             login_history_max_rows=login_history_max_rows,
-            block_private_ips=_block_private_ips(payload),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except SnowflakeCollectorError as e:
@@ -1195,7 +1321,7 @@ def snowflake_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
@@ -1226,8 +1352,8 @@ def vanta_collect(
 
     Auth: a Vanta Personal Access Token (developer / scripting
     use) OR an OAuth 2.0 client-credentials access token, scoped
-    to ``vendors:read``. Per CLAUDE.md secret-handling protocol,
-    the token MUST come from a server-side env var.
+    to ``vendors:read``. The token MUST come from a server-side
+    env var.
 
     Response: list of SecurityFinding objects covering the
     Vanta-managed vendor inventory + per-vendor high-risk flag
@@ -1260,7 +1386,9 @@ def vanta_collect(
         ) from e
 
     body = payload or {}
-    base_url = str(body.get("base_url") or "https://api.vanta.com").strip() or "https://api.vanta.com"
+    base_url = str(body.get("base_url") or "").strip() or "https://api.vanta.com"
+    target = http_target("vanta", base_url, "base_url")
+    block_private_ips = _block_private_ips(body, target, "base_url")
     max_vendors = _limit(body, "max_vendors") or 2000
     token_env = resolve_credential_env_name(body, "token_env", "VANTA_API_TOKEN", allowed_prefixes=("VANTA_",))
     api_token = os.environ.get(token_env)
@@ -1280,9 +1408,9 @@ def vanta_collect(
     try:
         with VantaCollector(
             api_token=api_token,
-            base_url=base_url,
+            base_url=target.url,
             max_vendors=max_vendors,
-            block_private_ips=_block_private_ips(body),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except VantaCollectorError as e:
@@ -1304,7 +1432,7 @@ def vanta_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: ("Invalid ``max_vendors`` body field (``error: invalid_field``)."),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
@@ -1333,8 +1461,8 @@ def drata_collect(
       the request body.
 
     Auth: a Drata Personal API token with read-only access to
-    the vendor inventory. Per CLAUDE.md secret-handling protocol,
-    the token MUST come from a server-side env var.
+    the vendor inventory. The token MUST come from a server-side
+    env var.
 
     Response: list of SecurityFinding objects covering the
     Drata-managed vendor inventory + per-vendor high-risk flag
@@ -1367,7 +1495,9 @@ def drata_collect(
         ) from e
 
     body = payload or {}
-    base_url = str(body.get("base_url") or "https://public-api.drata.com").strip() or "https://public-api.drata.com"
+    base_url = str(body.get("base_url") or "").strip() or "https://public-api.drata.com"
+    target = http_target("drata", base_url, "base_url")
+    block_private_ips = _block_private_ips(body, target, "base_url")
     max_vendors = _limit(body, "max_vendors") or 2000
     token_env = resolve_credential_env_name(body, "token_env", "DRATA_API_TOKEN", allowed_prefixes=("DRATA_",))
     api_token = os.environ.get(token_env)
@@ -1387,9 +1517,9 @@ def drata_collect(
     try:
         with DrataCollector(
             api_token=api_token,
-            base_url=base_url,
+            base_url=target.url,
             max_vendors=max_vendors,
-            block_private_ips=_block_private_ips(body),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except DrataCollectorError as e:
@@ -1411,7 +1541,7 @@ def drata_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: ("Invalid ``max_companies`` / ``rating_threshold`` body field (``error: invalid_field``)."),
             500: ("Unexpected collector failure (``error: collector_failed``)."),
             503: (
@@ -1439,8 +1569,7 @@ def bitsight_collect(
 
     Auth: BitSight Personal API token. The collector wraps the
     token in HTTP Basic auth (token:empty-password) internally.
-    Per CLAUDE.md secret-handling protocol, the token MUST come
-    from a server-side env var.
+    The token MUST come from a server-side env var.
 
     Response: list of SecurityFinding objects covering BitSight
     portfolio inventory + per-company low-rating flag.
@@ -1462,7 +1591,9 @@ def bitsight_collect(
         ) from e
 
     body = payload or {}
-    base_url = str(body.get("base_url") or "https://api.bitsighttech.com").strip() or "https://api.bitsighttech.com"
+    base_url = str(body.get("base_url") or "").strip() or "https://api.bitsighttech.com"
+    target = http_target("bitsight", base_url, "base_url")
+    block_private_ips = _block_private_ips(body, target, "base_url")
     max_companies = _limit(body, "max_companies") or 2000
     rating_threshold = _limit(body, "rating_threshold", low=250, high=900) or 700
     token_env = resolve_credential_env_name(body, "token_env", "BITSIGHT_API_TOKEN", allowed_prefixes=("BITSIGHT_",))
@@ -1478,10 +1609,10 @@ def bitsight_collect(
     try:
         with BitSightCollector(
             api_token=api_token,
-            base_url=base_url,
+            base_url=target.url,
             max_companies=max_companies,
             low_rating_threshold=rating_threshold,
-            block_private_ips=_block_private_ips(body),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except BitSightCollectorError as e:
@@ -1503,7 +1634,7 @@ def bitsight_collect(
     response_model=CollectBody,
     responses=collect_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: (
                 "Invalid ``portfolio_id`` / ``max_companies`` / "
                 "``score_threshold`` body field "
@@ -1540,9 +1671,8 @@ def securityscorecard_collect(
 
     Auth: SSC API token passed as
     ``Authorization: Token <value>`` (NOT Bearer or Basic).
-    The collector handles header construction internally. Per
-    CLAUDE.md secret-handling protocol, the token MUST come
-    from a server-side env var.
+    The collector handles header construction internally. The
+    token MUST come from a server-side env var.
 
     Response: list of SecurityFinding objects covering SSC
     portfolio inventory + per-company low-score flag.
@@ -1586,9 +1716,9 @@ def securityscorecard_collect(
             _validate_portfolio_id_shape(portfolio_id_str)
         except SecurityScorecardInvalidPortfolioIdError as e:
             raise api_error(400, "invalid_field", str(e), field="portfolio_id") from e
-    base_url = (
-        str(body.get("base_url") or "https://api.securityscorecard.io").strip() or "https://api.securityscorecard.io"
-    )
+    base_url = str(body.get("base_url") or "").strip() or "https://api.securityscorecard.io"
+    target = http_target("securityscorecard", base_url, "base_url")
+    block_private_ips = _block_private_ips(body, target, "base_url")
     max_companies = _limit(body, "max_companies") or 2000
     score_threshold = _limit(body, "score_threshold", low=0, high=100)
     if score_threshold is None:
@@ -1609,10 +1739,10 @@ def securityscorecard_collect(
         with SecurityScorecardCollector(
             api_token=api_token,
             portfolio_id=portfolio_id_str,
-            base_url=base_url,
+            base_url=target.url,
             max_companies=max_companies,
             low_score_threshold=score_threshold,
-            block_private_ips=_block_private_ips(body),
+            block_private_ips=block_private_ips,
         ) as collector:
             findings, manifest = collector.collect_v2()
     except SecurityScorecardCollectorError as e:
@@ -1637,7 +1767,7 @@ def securityscorecard_collect(
     response_model=list[SecurityFinding],
     responses=error_responses(
         {
-            403: "Read permission denied (``error: rbac_denied``).",
+            403: HOST_403,
             400: (
                 "Bad content / URL — missing or conflicting input "
                 "mode, malformed OCSF, non-HTTPS URL, SSRF refusal, "
@@ -1667,8 +1797,8 @@ def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
       if it resolves to a private / loopback / link-local / metadata /
       multicast / reserved address BEFORE any socket opens. Callers
       ingesting from a trusted internal endpoint must explicitly send
-      ``{"block_private_ips": false}`` — the deliberate opt-out
-      mirroring the CLI's ``--allow-private-ips`` flag.
+      ``{"block_private_ips": false}``, and the operator must have listed
+      that host in ``EVIDENTIA_COLLECTOR_ALLOWED_HOSTS``.
 
     NO credentials: OCSF ingest is file/URL only — the request body
     NEVER carries a secret. Third-party OCSF input is trust-boundary
@@ -1719,9 +1849,14 @@ def ocsf_collect(payload: dict[str, Any]) -> list[SecurityFinding]:
             assert url is not None  # narrowed by the guards above
             # URL mode routes through the collector's SSRF-guarded fetch —
             # the host is resolved + refused via the shared network_guard
-            # chokepoint BEFORE any socket opens. block_private_ips defaults
-            # to True; only an explicit `false` opts out.
-            findings = collect_ocsf_url(url, block_private_ips=_block_private_ips(payload))
+            # chokepoint BEFORE any socket opens. An explicit `false` opts
+            # out of that for a host that the operator listed.
+            block_private_ips = payload.get("block_private_ips", True) is not False
+            if not block_private_ips:
+                target = http_target("ocsf", url, "url")
+                require_listed(target, "url")
+                url = target.url
+            findings = collect_ocsf_url(url, block_private_ips=block_private_ips)
     except OCSFIngestError as e:
         raise api_error(400, "invalid_body", str(e)) from e
     except RecursionError as e:
@@ -1760,7 +1895,9 @@ class NessusCollectResponse(BaseModel):
                 "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
                 "``plugin_output_max_chars`` (``error: invalid_body``)."
             ),
-            503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
+            503: (
+                f"Optional ``scan`` extra not installed (``error: feature_unavailable``), or: {EVIDENCE_STORE_MODE_503}"
+            ),
         }
     ),
 )
@@ -1843,6 +1980,9 @@ def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
     if save_evidence_flag:
         save_evidence(artifact, get_evidence_store_dir())
         saved = True
+        note(lineage_id=artifact.effective_lineage_id, result=None if manifest.is_complete else Result.INCOMPLETE)
+    else:
+        nothing_to_record()
 
     return NessusCollectResponse(
         findings=findings,
@@ -1884,7 +2024,9 @@ class GreenboneCollectResponse(BaseModel):
                 "(over 50 MB), an unknown ``cadence_slug``, or an invalid "
                 "``description_max_chars`` (``error: invalid_body``)."
             ),
-            503: ("Optional ``scan`` extra not installed (``error: feature_unavailable``)."),
+            503: (
+                f"Optional ``scan`` extra not installed (``error: feature_unavailable``), or: {EVIDENCE_STORE_MODE_503}"
+            ),
         }
     ),
 )
@@ -1968,6 +2110,9 @@ def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse:
     if save_evidence_flag:
         save_evidence(artifact, get_evidence_store_dir())
         saved = True
+        note(lineage_id=artifact.effective_lineage_id, result=None if manifest.is_complete else Result.INCOMPLETE)
+    else:
+        nothing_to_record()
 
     return GreenboneCollectResponse(
         findings=findings,
@@ -2227,7 +2372,8 @@ def collectors_status() -> dict[str, Any]:
                 "is sourced server-side from the env var named via "
                 "password_env (default SNOWFLAKE_PASSWORD). For "
                 "production, prefer key-pair auth via "
-                "private_key_path. The collector NEVER accepts a "
+                "private_key_path, a file in the folder that "
+                "EVIDENTIA_COLLECTOR_KEY_DIR names. The collector NEVER accepts a "
                 "plaintext password via the request body."
             ),
             "default_password_env_configured": bool(os.environ.get("SNOWFLAKE_PASSWORD")),

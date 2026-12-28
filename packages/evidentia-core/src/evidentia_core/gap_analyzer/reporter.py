@@ -108,8 +108,8 @@ def export_report(
         ``sign_with_sigstore=True``.
     sigstore_identity_token:
         Optional explicit OIDC token for Sigstore signing. When omitted,
-        sigstore-python's ``detect_credential()`` resolves it from the
-        ambient GitHub Actions / GCP / AWS environment.
+        sigstore-python's ``detect_credential()`` looks for the identity of
+        GitHub Actions, Google Cloud, GitLab CI, Buildkite or CircleCI.
     key_sign_path:
         Optional path to a PEM/PKCS#8 private key (Ed25519 or RSA). When
         supplied alongside ``format="oscal-ar"``, the AR JSON is DSSE-signed
@@ -206,7 +206,8 @@ def _export_csv(report: GapAnalysisReport, path: Path) -> Path:
             ]
         )
 
-    path.write_text(output.getvalue(), encoding="utf-8")
+    # A CSV line ends with \r\n already. Text mode on Windows would turn that into \r\r\n.
+    path.write_text(output.getvalue(), encoding="utf-8", newline="")
     return path
 
 

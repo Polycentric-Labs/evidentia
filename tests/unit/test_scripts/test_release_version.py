@@ -246,6 +246,7 @@ _NOT_OUR_VERSION = {
     "scripts/check_doc_counts.py": "a percentage in a badge URL",
     "scripts/verify_osps_conformance.py": "a control identifier such as OSPS-AC-01.01",
     "scripts/pre_push/check_gitleaks.py": "the version of the gitleaks tool",
+    "scripts/acceptance_kit.py": "the version ranges of any package, in a file that runs without the repository",
     # These read a tag name in a shell step, where scripts/ is not always checked out.
     ".github/workflows/release.yml": "the tag guard",
     ".github/workflows/post-publish-smoke.yml": "the tag guard",
@@ -321,3 +322,11 @@ def test_no_second_copy_of_the_version_pattern() -> None:
         if path.relative_to(REPO_ROOT).as_posix() not in _NOT_OUR_VERSION and (found := _patterns_in(path))
     }
     assert copies == {}, "take the pattern from scripts/release_version.py"
+
+
+@pytest.mark.parametrize(("workflow", "prefix"), [("release.yml", "refs/tags/v"), ("post-publish-smoke.yml", "v")])
+def test_the_tag_guard_has_the_same_grammar(workflow: str, prefix: str) -> None:
+    """Bash has no group that only groups, so the copy in shell writes ``(?:`` as ``(``."""
+    text = (REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+    in_shell = rv.VERSION.replace("(?:", "(")
+    assert re.findall(r"^ *version_tag='(.*)'$", text, re.MULTILINE) == [f"^{prefix}{in_shell}$"]

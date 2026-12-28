@@ -23,11 +23,16 @@ class AuthResult:
             log, so it must not repeat the credential. If a client
             leaves out the scheme, the first word of the header
             belongs to the credential too.
+        shared: True if several people may hold this credential,
+            as with one API token for a whole team. The principal
+            then names the credential and no person. A name in a
+            request stays a claim, and the records say so.
     """
 
     authenticated: bool
     principal: str | None = None
     reason: str | None = None
+    shared: bool = False
 
 
 class AuthProvider(ABC):

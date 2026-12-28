@@ -14,6 +14,9 @@ All four can be verified by consumers using standard open-source tooling.
 This doc covers the recipes. The last section covers something else: the
 OSCAL documents that Evidentia signs for you.
 
+The recipes show where a release comes from. To see whether it also works on
+your computer, run the [acceptance kit](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/acceptance-kit.md).
+
 ## Verifying PEP 740 attestations on PyPI wheels
 
 **Bash / Linux / macOS**
@@ -80,6 +83,8 @@ Use cosign 3.1.6 or newer. Older versions can report success after checking only
 the provenance
 ([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx)).
 The recipe works for every image at this address, the oldest being v0.9.1.
+Images from v0.7.5 to v0.9.0 are at
+[an older address](#images-from-v075-to-v090).
 
 **Bash / Linux / macOS**
 
@@ -198,6 +203,54 @@ cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
 #   with the provenance as its base64 payload
 ```
 
+## Images from v0.7.5 to v0.9.0
+
+Until v0.9.0 the project lived at `allenfbyrd/evidentia` on GitHub and published
+its images at `ghcr.io/allenfbyrd/evidentia`. They are still there, and anyone
+can pull them without a login. Only v0.8.3 never had one.
+
+**That address gets no updates.** Its `latest` tag is v0.9.0 and stays there. For
+an image that gets fixes, use `ghcr.io/polycentric-labs/evidentia`.
+
+To check an old image, name the old owner in the address and in the identity. The
+rest of the signature command is the same, and so are the cosign version that you
+need and the output that you should see.
+
+**Bash / Linux / macOS**
+
+```bash
+TAG=v0.9.0   # the release that you want to check
+
+# Verify the signature
+cosign verify ghcr.io/allenfbyrd/evidentia:$TAG \
+  --new-bundle-format=false \
+  --certificate-identity "https://github.com/allenfbyrd/evidentia/.github/workflows/release.yml@refs/tags/$TAG" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the build provenance
+gh attestation verify oci://ghcr.io/allenfbyrd/evidentia:$TAG -R allenfbyrd/evidentia --bundle-from-oci
+```
+
+**PowerShell (Windows)**
+
+```powershell
+$TAG = 'v0.9.0'   # the release that you want to check
+
+# Verify the signature
+cosign verify ghcr.io/allenfbyrd/evidentia:$TAG `
+  --new-bundle-format=false `
+  --certificate-identity "https://github.com/allenfbyrd/evidentia/.github/workflows/release.yml@refs/tags/$TAG" `
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the build provenance
+gh attestation verify oci://ghcr.io/allenfbyrd/evidentia:$TAG -R allenfbyrd/evidentia --bundle-from-oci
+```
+
+**Why `--bundle-from-oci`?** `gh` normally asks GitHub for the provenance. The
+repository has moved since these images were built, so GitHub no longer finds
+theirs, and `gh` stops with `HTTP 404`. With the option it reads the copy that is
+stored next to the image.
+
 ## Verifying signed OSCAL documents
 
 `evidentia oscal verify` checks the documents that `gap analyze` and
@@ -230,9 +283,11 @@ Verifiers from v0.14.0 on accept both predicate types. They compare the value as
 a whole string and refuse any other. The old one has no end date, so a document
 that an earlier release signed keeps verifying.
 
-The verifier does not check property namespaces. An `ns` that is in neither
-column is no reason for it to refuse a document, although a signature covers the
-value like the rest of the file.
+A document with embedded run records says in a property whether its evidence is
+complete. The verifier reads that property only under one of the two namespaces in
+the first row, so with any other `ns` it refuses the document. It does not check
+the `ns` of any other property, although a signature covers the value like the
+rest of the file.
 
 Upgrade the machines that verify before the machines that sign. A verifier older
 than v0.14.0 knows only the `evidentia.dev` predicate type, and it will refuse a

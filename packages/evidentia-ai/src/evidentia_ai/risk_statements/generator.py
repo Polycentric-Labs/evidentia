@@ -61,15 +61,18 @@ from evidentia_ai.client import (
     get_instructor_client,
     get_operator_identity,
     get_temperature,
+    provider_errors,
 )
 from evidentia_ai.exceptions import (
     LLM_TRANSIENT_EXCEPTIONS as _LLM_TRANSIENT_EXCEPTIONS,
 )
 from evidentia_ai.exceptions import (
+    NETWORK_ATTEMPTS,
     LLMUnavailableError,
     LLMValidationError,
     RiskGenerationFailed,
     RiskStatementError,
+    attempts_before,
 )
 from evidentia_ai.risk_statements.prompts import (
     RISK_CONTEXT_TEMPLATE,
@@ -201,9 +204,10 @@ class RiskStatementGenerator:
     ) -> tuple[RiskStatement, int]:
         retrying = build_retrying(
             function_name="risk_statement_generate",
-            max_attempts=3,
+            max_attempts=NETWORK_ATTEMPTS,
             retry_on=_LLM_TRANSIENT_EXCEPTIONS,
             event_action=EventAction.AI_RISK_RETRY,
+            log_error_text=False,
         )
         last_attempt = 0
         risk: RiskStatement | None = None
@@ -213,7 +217,7 @@ class RiskStatementGenerator:
         # tenacity callback's _log.warning(...) picks it up automatically.
         with _log.scope(trace_id=run_id) if run_id else _no_scope():
             for attempt in retrying:
-                with attempt:
+                with attempt, provider_errors():
                     last_attempt = attempt.retry_state.attempt_number
                     risk = self.client.chat.completions.create(
                         model=self.model,
@@ -244,15 +248,16 @@ class RiskStatementGenerator:
         client = get_async_instructor_client()
         retrying = build_async_retrying(
             function_name="risk_statement_generate_async",
-            max_attempts=3,
+            max_attempts=NETWORK_ATTEMPTS,
             retry_on=_LLM_TRANSIENT_EXCEPTIONS,
             event_action=EventAction.AI_RISK_RETRY,
+            log_error_text=False,
         )
         last_attempt = 0
         risk: RiskStatement | None = None
         with _log.scope(trace_id=run_id) if run_id else _no_scope():
             async for attempt in retrying:
-                with attempt:
+                with attempt, provider_errors():
                     last_attempt = attempt.retry_state.attempt_number
                     risk = await client.chat.completions.create(
                         model=self.model,
@@ -651,18 +656,18 @@ class RiskStatementGenerator:
         failure_kind: str,
         run_id: str | None = None,
     ) -> None:
+        # Only the class of the error. Its text can quote what the provider or the model answered: the one from
+        # instructor has every answer in full.
         _log.error(
             action=EventAction.AI_RISK_FAILED,
             outcome=EventOutcome.FAILURE,
-            message=(f"Risk-statement generation failed for {gap_label} ({failure_kind}): {type(exc).__name__}: {exc}"),
-            error={
-                "type": type(exc).__name__,
-                "message": str(exc),
-            },
+            message=f"Risk-statement generation failed for {gap_label} ({failure_kind}): {type(exc).__name__}",
+            error={"type": type(exc).__name__},
             evidentia={
                 "model": self.model,
                 "gap_label": gap_label,
                 "failure_kind": failure_kind,
+                "attempts": attempts_before(exc),
                 # H1: thread the batch run_id into failure events so SIEM
                 # queries on evidentia.run_id surface successes AND failures.
                 "run_id": run_id,

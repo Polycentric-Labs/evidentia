@@ -18,12 +18,17 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 
+from evidentia_core.audit import Result, note
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api._egress import MODEL_403, model_name
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
+from evidentia_api.errors import DAMAGED_MANIFEST_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
+from evidentia_api.server_log import log_failed_generation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -34,9 +39,10 @@ router = APIRouter()
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: "Write permission denied (``error: rbac_denied``).",
+            403: MODEL_403,
             404: ("Unknown ``framework`` or ``control_id`` (``error: not_found``)."),
-            500: ("evidentia-ai import failure (``error: feature_unavailable``)."),
+            500: f"evidentia-ai import failure (``error: feature_unavailable``). {UNREADABLE_CONFIG_500}",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -48,10 +54,14 @@ def explain(
     refresh: bool = Query(False, description="Bypass the on-disk cache and re-generate."),
     model: str | None = Query(
         None,
-        description="LLM model override; falls back to EVIDENTIA_LLM_MODEL/config.",
+        description=(
+            "LLM model override, a plain name without an address, such as ``gpt-4o`` or "
+            "``ollama/llama3.1:8b``; falls back to EVIDENTIA_LLM_MODEL/config."
+        ),
     ),
 ) -> EventSourceResponse:
     """Return a plain-English explanation of a control, streamed via SSE."""
+    model = model_name(model)
     # Defer heavy imports so /api/explain is fast to register even when
     # evidentia-ai is slow to import.
     try:
@@ -63,12 +73,14 @@ def explain(
             f"evidentia-ai unavailable: {e}",
         ) from e
 
+    from evidentia_core.catalogs.loader import resolve_framework_id_alias
     from evidentia_core.catalogs.registry import FrameworkRegistry
 
+    framework = resolve_framework_id_alias(framework)
     registry = FrameworkRegistry.get_instance()
     try:
         catalog = registry.get_catalog(framework)
-    except NewerFormatError:
+    except (NewerFormatError, UnreadableManifestError):
         raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(
@@ -89,9 +101,11 @@ def explain(
             resource_id=control_id,
         )
 
-    gen = ExplanationGenerator(model=model) if model else ExplanationGenerator()
+    resolved_model, temperature = server_llm_settings(model)
+    gen = ExplanationGenerator(model=resolved_model, temperature=temperature)
 
     async def _stream() -> AsyncIterator[dict[str, str]]:
+        note(result=Result.CANCELLED)  # the caller can leave before the end
         yield {"data": json.dumps({"phase": "start", "framework": framework, "control_id": control.id})}
         try:
             # ExplanationGenerator is sync-only + has on-disk cache, so
@@ -107,11 +121,13 @@ def explain(
                 framework_id=framework,
                 refresh=refresh,
             )
+            note(result=Result.DONE)
             payload = result.model_dump(mode="json")
             yield {"data": json.dumps({"phase": "done", "explanation": payload})}
         except Exception as e:
+            note(result=Result.FAILED, error=type(e).__name__)
             request_id = uuid.uuid4().hex[:12]
-            logger.exception("Explanation failed (request_id=%s)", request_id)
+            log_failed_generation(logger, f"Explanation failed (request_id={request_id})", e)
             # Provider error text can carry masked key suffixes, account ids or
             # endpoint names (v0.13.0 review, CWE-209): a fixed message plus a
             # correlation id goes to the client.

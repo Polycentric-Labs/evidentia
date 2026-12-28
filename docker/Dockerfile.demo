@@ -89,7 +89,7 @@ ARG BASE=ghcr.io/polycentric-labs/evidentia@sha256:00000000000000000000000000000
 # Uses the SAME SHA-pinned slim base as the main Dockerfile's builder. Everything
 # that needs a shell (vendoring pyyaml) happens here; the final stage only COPYs
 # the finished /opt/evidentia-demo tree.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS assets
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS assets
 
 # The Tier-1 runner + its argv allowlist, overlaid at the exact repo state onto
 # the runner the demo exposes. They land in a dedicated package tree on the

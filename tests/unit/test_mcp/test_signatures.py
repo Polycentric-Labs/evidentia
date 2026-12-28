@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from datetime import UTC
+from typing import Any
 
 import pytest
 from evidentia_mcp.signatures import (
@@ -115,6 +117,38 @@ class TestSignToolOutputExplicit:
         assert env.signature is None
         assert env.signing_error is not None
         assert "HSM unavailable" in env.signing_error
+
+    @pytest.mark.parametrize("nothing", [None, {}, "", "text"])
+    def test_a_signer_that_returns_no_signature_has_failed(self, nothing: Any) -> None:
+        """An empty signature would pass a check for ``signature is not None``."""
+        env = sign_tool_output({"x": 1}, signer=lambda payload: nothing)
+        assert env.signature is None
+        assert env.signing_error == "The signer returned no signature."
+
+    def test_a_failure_writes_one_audit_event(self, caplog: pytest.LogCaptureFixture) -> None:
+        def broken_signer(payload: bytes) -> dict[str, str]:
+            raise RuntimeError("HSM unavailable")
+
+        with caplog.at_level(logging.INFO, logger="evidentia.mcp.signatures"):
+            sign_tool_output({"finding": "private-text"}, signer=broken_signer, tool_name="gap_analyze")
+
+        (record,) = [item for item in caplog.records if item.name == "evidentia.mcp.signatures"]
+        assert record.levelno == logging.WARNING
+        event = record.ecs_record
+        assert event["event"]["action"] == "evidentia.sign.signing_failed"
+        assert event["event"]["outcome"] == "failure"
+        assert event["error"] == {"type": "RuntimeError", "message": "HSM unavailable"}
+        assert event["evidentia"]["tool_name"] == "gap_analyze"
+        assert "private-text" not in str(event)
+
+    def test_a_signature_and_an_unconfigured_signer_write_no_failure(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(EVIDENCE_MCP_SIGN_OUTPUTS_ENV_VAR, raising=False)
+        with caplog.at_level(logging.INFO, logger="evidentia.mcp.signatures"):
+            sign_tool_output({"x": 1}, signer=make_hmac_signer())
+            sign_tool_output({"x": 1})
+        assert [item for item in caplog.records if item.name == "evidentia.mcp.signatures"] == []
 
 
 # ── verify_tool_output ─────────────────────────────────────────────

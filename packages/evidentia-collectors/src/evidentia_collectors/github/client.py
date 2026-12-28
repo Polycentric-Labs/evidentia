@@ -177,6 +177,8 @@ class GitHubClient:
 
     def _send(self, method: str, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
         """Issue a request; translate everything but a 2xx answer into :class:`GitHubApiError`."""
+        from evidentia_core.security.egress import redirect_origin
+
         try:
             response = self._pinned_request(method, path, params=params)
         except httpx.HTTPError as e:
@@ -187,8 +189,9 @@ class GitHubClient:
             refusal = response.json()
         except ValueError:
             refusal = None
+        moved = redirect_origin(response)
         raise GitHubApiError(
-            f"{method.upper()} {path}",
+            f"{method.upper()} {path}" + (f": a redirect to {moved}, which was not followed" if moved else ""),
             status_code=response.status_code,
             body_excerpt=response.text[:200],
             api_message=str(refusal["message"]) if isinstance(refusal, dict) and refusal.get("message") else None,
@@ -262,7 +265,12 @@ class GitHubClient:
         except ValueError:
             body = None
         link = response.links.get("next", {}).get("url")
-        return body, dict(parse_qsl(urlsplit(link).query)) if link else None
+        try:
+            return body, dict(parse_qsl(urlsplit(link).query)) if link else None
+        except ValueError as e:
+            raise GitHubApiError(
+                f"GET {path}: the link to the next page cannot be read", status_code=response.status_code
+            ) from e
 
     # ── High-level operations ───────────────────────────────────────
 

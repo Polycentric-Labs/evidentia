@@ -313,7 +313,7 @@ def test_sam_entity_preserves_distinct_occurrences_and_partial_scope() -> None:
     ]
     current, pages = sam_session("sam-entity", target, [{"entityData": rows}])
     result = current.read_sam_entity(target, lambda value: value)
-    assert pages == [0] and result.collection_status == "partial" and result.lookup_outcome == "ambiguous"
+    assert pages == [0] and result.collection_status == "partial" and result.lookup_outcome == "found"
     assert len(result.observations) == 2
     assert "entityEFTIndicator" not in result.observations[0].fields
     assert result.observations[1].fields["entityEFTIndicator"] == ""

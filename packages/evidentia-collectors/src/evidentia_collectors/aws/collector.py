@@ -555,6 +555,13 @@ class AwsCollector:
                 "collector": {"id": "aws", "version": current_version()},
             },
         ):
+            if account_id != "unknown":
+                _log.info(
+                    action=EventAction.AUTH_CREDENTIAL_RESOLVED,
+                    message=f"AWS credentials belong to {credential_identity}",
+                    category=[EventCategory.IAM],
+                    types=[EventType.INFO],
+                )
             _log.info(
                 action=EventAction.COLLECT_STARTED,
                 message=(f"AWS collection starting in account {account_id} region {self._region}"),

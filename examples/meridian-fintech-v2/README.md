@@ -174,8 +174,10 @@ evidentia explain control AC-2 --framework nist-800-53-rev5-moderate --refresh
 ### 9. GitHub-Action-style workflow
 
 See `docs/github-action/README.md` at the repo root for the full
-workflow. The `snapshots/` dir in this example is what the cached
-action would carry between PR runs.
+workflow. The `snapshots/` dir in this example holds what a run for a pull
+request works with: the report of the base commit (`baseline.json`), the
+report of the pull request (`pr-branch.json`) and their comparison
+(`pr-diff.md`).
 
 ## How the PR-branch diff was engineered
 

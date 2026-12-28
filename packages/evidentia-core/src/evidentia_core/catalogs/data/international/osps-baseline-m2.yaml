@@ -16,16 +16,9 @@
 # See docs/contributing-a-catalog.md for the schema reference
 # and docs/api-stability.md "Revision history" v0.10.6 row.
 #
-# NOTE - solo-maintainer honest gaps for Evidentia v0.10.6:
-# When Evidentia (1-maintainer Polycentric Labs project) claims
-# OSPS-Baseline M2 conformance, the following requirements MUST
-# be declared as honest-gaps in OSPS-CONFORMANCE.md because the
-# controls assume >=2 maintainers / segregated CI/CD reviewers:
-#   - OSPS-AC-04.01 (CI/CD job default-permissions; M2-and-up)
-#   - OSPS-AC-04.02 (CI/CD job per-step permissions; M3 only -
-#                   carried here for visibility)
-#   - OSPS-GV-04.* (governance roles segregation)
-#   - OSPS-QA-07.* (independent code review)
+# This file holds the requirements only. How the Evidentia project
+# itself stands against them, and which ones are open, is a
+# self-assessment in docs/OSPS-CONFORMANCE.md.
 
 framework_id: osps-baseline-m2
 framework_name: OpenSSF OSPS Baseline (Maturity Level 2)

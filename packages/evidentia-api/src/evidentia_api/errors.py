@@ -50,16 +50,22 @@ Key                          Meaning (typical status)
 ``idempotency_key_conflict`` Idempotency-key reuse with a different
                              body (409)
 ``already_exists``           Duplicate creation without an explicit
-                             force/overwrite flag (400)
+                             force/overwrite flag (400), or with the
+                             ID of a stored record (409)
 ``worm_violation``           Evidence WORM version collision (409);
                              context: ``lineage_id``,
                              ``attempted_version``, ``next_version``
 ``newer_schema_version``     A later version of Evidentia wrote the
                              stored data (409) or the data in the
                              request (400)
+``catalog_manifest_invalid`` The manifest of imported catalogs is
+                             damaged (503)
+``store_locked``             Another program holds the lock of the store,
+                             or the lock cannot be taken (503)
 ``verification_failed``      Signed-artifact verification failed (400)
-``feature_unavailable``      Optional dependency/extra not installed
-                             or subsystem not configured (400/500/503)
+``feature_unavailable``      Optional dependency/extra not installed,
+                             subsystem not configured or its file
+                             damaged (400/500/503)
 ``credentials_missing``      Server-side credential env var not set
                              (503); context: ``env_var``
 ``upstream_error``           Upstream service call failed (502/503)
@@ -70,6 +76,17 @@ Key                          Meaning (typical status)
 ``authentication_required``  No accepted credential, and the caller is
                              not a local one (401, middleware)
 ``rbac_denied``              RBAC deny (403, middleware or dependency)
+``cross_origin_refused``     A page of another site sent a request that
+                             changes something with a credential that a
+                             proxy or a login adds (403)
+``not_allowed_by_operator``  The request names a host, a key file, an AWS
+                             profile or a model that the operator of the
+                             server has not allowed (403); context: ``field``,
+                             ``setting`` (the environment variable that
+                             allows it), ``example``
+``actor_mismatch``           The request names somebody else than the
+                             person who signed in (403); context:
+                             ``field``, ``identity``
 ``payload_too_large``        Body or serialised document over the
                              route's documented size cap (413);
                              context: ``limit_bytes``
@@ -106,6 +123,9 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
+from evidentia_core.evidence_store import EvidenceStoreModeError
+from evidentia_core.record_files import StoreLockError
 from evidentia_core.schema_version import newer_format_refusal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -179,6 +199,20 @@ def authentication_required(*, provider: str | None = None, reason: str | None =
     if provider is not None:
         body |= {"reason": reason, "provider": provider}
     return body
+
+
+def cross_origin_refused() -> dict[str, Any]:
+    """Build the body of the 403 for a page of another site that uses somebody's credential."""
+    return {
+        "detail": {
+            "error": "cross_origin_refused",
+            "message": (
+                "This request comes from a page of another site and would change something, so the server refused "
+                "it. A proxy in front of the server has to pass on the Host header of the browser, with its port. "
+                "A program that is no browser should send neither an Origin nor a Sec-Fetch-Site header."
+            ),
+        }
+    }
 
 
 def api_error(
@@ -272,6 +306,24 @@ NEWER_FORMAT_409 = (
 )
 """Shared ``responses`` description for the 409 of :func:`newer_format_handler`."""
 
+DAMAGED_MANIFEST_503 = (
+    "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), "
+    "and the framework is not packaged or the manifest mentions it."
+)
+"""Shared ``responses`` description for the 503 of :func:`damaged_manifest_handler`."""
+
+STORE_LOCKED_503 = (
+    "Another program holds the lock of the store, or the lock cannot be taken "
+    "(``error: store_locked``). Nothing in the store was changed."
+)
+"""Shared ``responses`` description for the 503 of :func:`store_lock_handler`."""
+
+EVIDENCE_STORE_MODE_503 = (
+    "The server cannot give new evidence the access that ``EVIDENTIA_EVIDENCE_STORE_MODE`` asks for "
+    "(``error: feature_unavailable``). Nothing was saved."
+)
+"""Shared ``responses`` description for the 503 of :func:`evidence_store_mode_handler`."""
+
 RATE_LIMITED_429 = "Per-client token-bucket throttle (``error: rate_limited``). Carries a ``Retry-After`` header."
 """Shared ``responses`` description for rate-limited paths."""
 
@@ -331,10 +383,46 @@ async def newer_format_handler(request: Request, exc: Exception) -> JSONResponse
     return JSONResponse(status_code=409, content={"detail": {"error": "newer_schema_version", "message": message}})
 
 
+async def damaged_manifest_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 503 when the damaged manifest of imported catalogs leaves open which catalog is meant.
+
+    The log names the file with its folder, the answer without it.
+    """
+    if not isinstance(exc, UnreadableManifestError):  # pragma: no cover - registration guarantees the type
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    detail = {"error": "catalog_manifest_invalid", "message": exc.public}
+    return JSONResponse(status_code=503, content={"detail": detail})
+
+
+async def store_lock_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 503 when a change could not lock its store. The log names the folder, the answer does not."""
+    if not isinstance(exc, StoreLockError):  # pragma: no cover - registration guarantees the type
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": {"error": "store_locked", "message": exc.public}})
+
+
+async def evidence_store_mode_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Answer 503 when evidence cannot be saved with the access that the operator chose. The log has the reason."""
+    if not isinstance(exc, EvidenceStoreModeError):  # pragma: no cover - registration guarantees the type
+        raise exc
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": {"error": "feature_unavailable", "message": exc.public}})
+
+
 def log_newer_format(error: BaseException) -> None:
     """Log the reason of a refusal when the answer has a closed list of codes."""
     if (refusal := newer_format_refusal(error)) is not None:
         logger.warning("%s", refusal)
+
+
+def log_manifest_refusal(error: BaseException) -> None:
+    """Log why the manifest of imported catalogs was refused, for the same kind of answer."""
+    if isinstance(error, UnreadableManifestError):
+        logger.warning("%s", error)
+    else:
+        log_newer_format(error)
 
 
 def newer_request_data(what: str, **context: Any) -> HTTPException:

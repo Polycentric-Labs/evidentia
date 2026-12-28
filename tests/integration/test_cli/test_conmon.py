@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -140,8 +141,14 @@ class TestConmonNext:
                 "2026-04-15",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown cadence slug" in result.output
+
+    @pytest.mark.parametrize("slug", ["nist-800-53-rev5-ca7", "pci-dss-11-6-1-weekly"])
+    def test_a_date_without_a_next_cycle_is_a_wrong_argument(self, runner: CliRunner, slug: str) -> None:
+        result = runner.invoke(app, ["conmon", "next", slug, "--last-completed", "9999-12-31"])
+        assert result.exit_code == 2, result.output
+        assert "the next cycle is after the year 9999" in _normalize(result.output)
 
     def test_invalid_date_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -154,7 +161,7 @@ class TestConmonNext:
                 "not-a-date",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "ISO-8601" in result.output
 
     def test_human_output(self, runner: CliRunner) -> None:
@@ -201,6 +208,44 @@ class TestConmonCheck:
         assert len(body["overdue"]) == 1
         assert body["overdue"][0]["slug"] == "nist-800-53-rev5-ca7"
         assert int(body["overdue"][0]["days_until_due"]) < 0
+
+    @pytest.mark.parametrize(
+        ("date", "reason"),
+        [
+            ("2026-02-30", "'pci-dss-11-6-1-weekly' → '2026-02-30': expected ISO-8601 date"),
+            ("2026-02-28 25:00:00", "'pci-dss-11-6-1-weekly' → '2026-02-28 25:00:00': expected ISO-8601 date"),
+            ("last tuesday", "'pci-dss-11-6-1-weekly' → 'last tuesday': expected ISO-8601 date"),
+            ("", "'pci-dss-11-6-1-weekly' → None: expected ISO-8601 date"),
+            ("!!timestamp next week", "'pci-dss-11-6-1-weekly' → 'next week': expected ISO-8601 date"),
+            ("!!int next week", "line 1, column 24"),
+            ("!!bool next week", "line 1, column 24"),
+        ],
+    )
+    def test_a_date_that_cannot_be_read_names_the_file_and_the_reason(
+        self, runner: CliRunner, tmp_path: Path, date: str, reason: str
+    ) -> None:
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text(f"pci-dss-11-6-1-weekly: {date}\n", encoding="utf-8")
+        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-05-08"])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert _normalize(reason) in _normalize(result.output) and "cycles.yaml" in _normalize(result.output)
+
+    @pytest.mark.parametrize("command", ["check", "health"])
+    @pytest.mark.parametrize("slug", ["pci-dss-11-6-1-weekly", "fedramp-conmon-poam"])
+    def test_a_date_without_a_next_cycle_names_the_file_and_the_entry(
+        self, runner: CliRunner, tmp_path: Path, caplog: pytest.LogCaptureFixture, command: str, slug: str
+    ) -> None:
+        """A weekly cadence adds days and a monthly one adds months. Both pass the year 9999."""
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text(f"nist-800-53-rev5-ca7: 2025-01-01\n{slug}: 9999-12-31\n", encoding="utf-8")
+        with caplog.at_level("INFO", logger="evidentia.cli.conmon"):
+            result = runner.invoke(app, ["conmon", command, "--state-file", str(state_file), "--today", "2026-05-08"])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit), result.output
+        assert _normalize(f"cycles.yaml: '{slug}' -> 9999-12-31: the next cycle is after the year 9999") in _normalize(
+            result.output
+        )
+        # No event says that a check took place.
+        assert [record for record in caplog.records if record.name == "evidentia.cli.conmon"] == []
 
     def test_due_soon_cycle_surfaces(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -331,7 +376,7 @@ class TestConmonCheck:
             ],
         )
         assert result.exit_code == 1
-        assert "must be a YAML mapping" in result.output
+        assert "must be a YAML mapping" in words(result.output)
 
     def test_human_output_renders_overdue_table(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -443,9 +488,10 @@ class TestConmonMarkCompleted:
                 str(state_file),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown cadence slug" in result.output
         assert "evidentia conmon list" in result.output
+        assert not state_file.exists()
 
     def test_invalid_date_errors_cleanly(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -461,8 +507,37 @@ class TestConmonMarkCompleted:
                 str(state_file),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "--when" in result.output
+
+    def test_a_broken_state_file_is_no_wrong_argument(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: not-a-date", encoding="utf-8")
+        result = runner.invoke(
+            app,
+            [
+                "conmon",
+                "mark-completed",
+                "nist-800-53-rev5-ca7",
+                "--when",
+                "2026-05-01",
+                "--state-file",
+                str(state_file),
+            ],
+        )
+        assert result.exit_code == 1
+        assert state_file.read_text(encoding="utf-8") == "nist-800-53-rev5-ca7: not-a-date"
+        assert _normalize("state.yaml: 'nist-800-53-rev5-ca7' -> 'not-a-date'") in _normalize(result.output)
+        # The cadence is known. The list of cadences does not help with its date.
+        assert "conmon list" not in _normalize(result.output)
+
+    def test_a_date_without_a_next_cycle_can_be_replaced(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("pci-dss-11-6-1-weekly: 9999-12-31", encoding="utf-8")
+        options = ["--when", "2026-05-01", "--state-file", str(state_file)]
+        result = runner.invoke(app, ["conmon", "mark-completed", "pci-dss-11-6-1-weekly", *options])
+        assert result.exit_code == 0, result.output
+        assert state_file.read_text(encoding="utf-8") == "pci-dss-11-6-1-weekly: '2026-05-01'\n"
 
 
 # ── watch alerting flag validation (v0.9.3 P1.2) ──────────────────
@@ -633,6 +708,13 @@ class TestConmonHealth:
         assert "CONMON health" in result.output
         assert "nist-800-53-rev5" in result.output
         assert "fedramp-rev5-mod" in result.output
+
+    def test_a_date_that_does_not_exist_names_the_file_and_the_entry(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text("pci-dss-11-6-1-weekly: 2026-02-30\n", encoding="utf-8")
+        result = runner.invoke(app, ["conmon", "health", "--state-file", str(state_file)])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert _normalize("cycles.yaml: 'pci-dss-11-6-1-weekly' -> '2026-02-30'") in _normalize(result.output)
 
     def test_json_output(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -943,38 +1025,75 @@ class TestConmonDedupList:
         assert result.exit_code == 0
         assert "No dedup entries" in result.output
 
+    @pytest.mark.parametrize("options", [[], ["--json"]])
+    def test_a_damaged_file_is_left_alone(self, runner: CliRunner, tmp_path: Path, options: list[str]) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text('{"cut off', encoding="utf-8")
+
+        result = runner.invoke(app, ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file), *options])
+
+        assert result.exit_code == 0
+        assert "cannot be read" in result.stderr
+        assert "left as it is" in result.stderr
+        assert "Warning" not in result.stdout
+        if options:
+            assert json.loads(result.stdout) == []
+        assert [(path.name, path.read_text(encoding="utf-8")) for path in tmp_path.iterdir()] == [
+            ("dedup.json", '{"cut off')
+        ]
+
+    def test_each_channel_has_a_line(self, runner: CliRunner, tmp_path: Path) -> None:
+        dedup_file = tmp_path / "dedup.json"
+        dedup_file.write_text(
+            json.dumps(
+                {
+                    "nist-800-53-rev5-ca7|overdue": "2026-05-17T11:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|smtp": "2026-05-17T12:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|webhook": "2026-05-17T13:00:00+00:00",
+                    "nist-800-53-rev5-ca7|due_soon": "yesterday",
+                }
+            ),
+            encoding="utf-8",
+        )
+        command = ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file)]
+
+        rows = runner.invoke(app, [*command, "--json"])
+        table = runner.invoke(app, command)
+
+        assert [row["channel"] for row in json.loads(rows.stdout)] == ["webhook", "smtp", None]
+        assert "1 entry(s) could not be read" in rows.stderr
+        lines = [line for line in table.stdout.splitlines() if "nist-800" in line]
+        assert [next(name for name in ("webhook", "smtp", "all") if name in line) for line in lines] == [
+            "webhook",
+            "smtp",
+            "all",
+        ]
+
     def test_lists_entries_table_output(self, runner: CliRunner, tmp_path: Path) -> None:
+        """A terminal of 80 columns shows every value in full. It used to cut off the name and the time."""
         import json as _json
 
         dedup_file = tmp_path / "dedup.json"
         dedup_file.write_text(
             _json.dumps(
                 {
-                    "nist-800-53-rev5-ca7|overdue": "2026-05-17T12:00:00+00:00",
-                    "fedramp-conmon-poam|due_soon": "2026-05-17T13:00:00+00:00",
+                    "nist-800-53-rev5-ca7|overdue|webhook": "2026-05-17T12:00:00+00:00",
+                    "nydfs-500-annual-certification|due_soon": "2026-05-17T15:30:00+02:00",
                 }
             )
         )
 
         result = runner.invoke(
             app,
-            [
-                "conmon",
-                "dedup-list",
-                "--alert-dedup-file",
-                str(dedup_file),
-            ],
+            ["conmon", "dedup-list", "--alert-dedup-file", str(dedup_file)],
+            env={"COLUMNS": "80"},
         )
         assert result.exit_code == 0
-        # Use _normalize since rich truncates long slugs in narrow
-        # terminals on CI runners (same fragility class as v0.9.3
-        # TestConmonWatchAlertingFlags). Check for a shorter
-        # substring that won't be truncated.
-        out = _normalize(result.output)
-        assert "nist-800-53-rev5-c" in out  # may truncate trailing "a7"
-        assert "fedramp-conmon-poam" in out
-        assert "overdue" in out
-        assert "due_soon" in out
+        shown = words(result.output)
+        for value in ("nist-800-53-rev5-ca7 overdue webhook 2026-05-17", "nydfs-500-annual-certification due_soon all"):
+            assert value in shown
+        assert "12:00:00" in shown
+        assert "13:30:00" in shown, "the column says UTC"
 
     def test_slug_filter(self, runner: CliRunner, tmp_path: Path) -> None:
         import json as _json
@@ -1118,6 +1237,83 @@ class TestConmonKsi:
         assert result.exit_code == 2
         assert "not a valid KSI status file" in _normalize(result.output)
 
+    @pytest.mark.parametrize("encoding", ["utf-16", "latin-1"])
+    def test_a_status_file_in_another_encoding_exits_2(self, runner: CliRunner, tmp_path: Path, encoding: str) -> None:
+        status_file = tmp_path / "windows.yaml"
+        status_file.write_bytes(f"# r\u00e9sum\u00e9\n{VALID_KSI_STATUS}".encode(encoding))
+        result = runner.invoke(
+            app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(tmp_path / "sdr.json")]
+        )
+        assert result.exit_code == 2, result.output
+        assert "could not parse" in _normalize(result.output)
+        assert "windows.yaml" in _normalize(result.output)
+        assert "utf-8" in _normalize(result.output)
+
+    @pytest.mark.parametrize(
+        ("broken", "reason"),
+        [
+            pytest.param(
+                VALID_KSI_STATUS.replace("2026-07-01", "2026-02-30"),
+                "line 14, column 23: | last_updated: 2026-02-30 | ^",
+                id="date-in-the-evidence",
+            ),
+            pytest.param(
+                f"{VALID_KSI_STATUS}reviewed: 2026-02-30\n",
+                "line 17, column 11: | reviewed: 2026-02-30 | ^",
+                id="date-under-an-unknown-name",
+            ),
+            # A text field would take the date as it stands, into a document that goes to FedRAMP.
+            pytest.param(
+                VALID_KSI_STATUS.replace('"1.0.0"', "2026-02-30"),
+                "line 2, column 19: | document_version: 2026-02-30 | ^",
+                id="date-as-the-version",
+            ),
+            pytest.param(
+                VALID_KSI_STATUS.replace('"Q2 training completion report"', "2026-02-30"),
+                "line 13, column 22: | description: 2026-02-30 | ^",
+                id="date-as-the-description-of-evidence",
+            ),
+            pytest.param(
+                VALID_KSI_STATUS.replace("last_updated: 2026-07-01", "text: 2026-02-28 25:00:00"),
+                "line 14, column 15: | text: 2026-02-28 25:00:00 | ^",
+                id="time-as-the-text-of-evidence",
+            ),
+            pytest.param(f"{VALID_KSI_STATUS}final: !!bool maybe\n", "line 17, column 8", id="impossible-answer"),
+            pytest.param(f"{VALID_KSI_STATUS}? [a, b]\n: x\n", "found unhashable key", id="list-as-a-name"),
+            pytest.param(f"{VALID_KSI_STATUS}size: !!int many\n", "could not parse", id="impossible-number"),
+        ],
+    )
+    def test_a_value_that_cannot_be_read_exits_2(
+        self, runner: CliRunner, tmp_path: Path, broken: str, reason: str
+    ) -> None:
+        status_file = tmp_path / "broken.yaml"
+        status_file.write_text(broken, encoding="utf-8")
+        out = tmp_path / "sdr.json"
+        result = runner.invoke(app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(out)])
+        assert result.exit_code == 2 and isinstance(result.exception, SystemExit), result.output
+        assert _normalize(reason) in _normalize(result.output) and "broken.yaml" in _normalize(result.output)
+        assert not out.exists()
+
+    def test_a_quoted_date_is_text(self, runner: CliRunner, tmp_path: Path) -> None:
+        status_file = tmp_path / "status.yaml"
+        status_file.write_text(VALID_KSI_STATUS.replace('"1.0.0"', '"2026-02-30"'), encoding="utf-8")
+        out = tmp_path / "sdr.json"
+        result = runner.invoke(app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(out)])
+        assert result.exit_code == 0, result.output
+        assert json.loads(out.read_text(encoding="utf-8"))["metadata"]["version"] == "2026-02-30"
+
+    def test_the_date_of_a_cycle_that_does_not_exist_names_the_state_file(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        status_file = tmp_path / "status.yaml"
+        status_file.write_text(VALID_KSI_STATUS, encoding="utf-8")
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: 2026-02-30\n", encoding="utf-8")
+        files = ["--status-file", str(status_file), "--state-file", str(state_file), "--out", str(tmp_path / "sdr")]
+        result = runner.invoke(app, ["conmon", "ksi", *files])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert "cycles.yaml" in _normalize(result.output) and "2026-02-30" in _normalize(result.output)
+
     def test_unknown_indicator_id_exits_2(self, runner: CliRunner, tmp_path: Path) -> None:
         status_file = tmp_path / "unknown.yaml"
         status_file.write_text(
@@ -1138,7 +1334,7 @@ class TestConmonKsi:
         assert result.exit_code == 2
         assert "unknown KSI indicator ID" in _normalize(result.output)
 
-    def test_bad_last_updated_exits_1(self, runner: CliRunner, tmp_path: Path) -> None:
+    def test_bad_last_updated_is_a_wrong_argument(self, runner: CliRunner, tmp_path: Path) -> None:
         status_file = tmp_path / "ksi-status.yaml"
         status_file.write_text(VALID_KSI_STATUS, encoding="utf-8")
         result = runner.invoke(
@@ -1154,7 +1350,7 @@ class TestConmonKsi:
                 str(tmp_path / "sdr.json"),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "--last-updated" in _normalize(result.output)
 
     def test_duplicate_indicator_key_rejected(self, runner: CliRunner, tmp_path: Path) -> None:
@@ -1412,3 +1608,61 @@ requirements:
         assert code == 0, output
         [entry] = doc["keySecurityIndicators"]
         assert "(CONMON cadence `occ-2026-13-model-risk`)" in entry["ksiImplementation"][1]
+
+
+def test_an_annual_cadence_can_be_judged_without_options(runner: CliRunner, tmp_path: Path) -> None:
+    store = tmp_path / "evidence"
+    now = datetime.now(tz=UTC)
+    for days in (30, 390):
+        _save_artifact(store, now - timedelta(days=days), slug="fedramp-conmon-annual")
+    command = ["conmon", "series", "fedramp-conmon-annual", "--evidence-store", str(store), "--json"]
+
+    result = runner.invoke(app, command)
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("continuous", "cadence")
+    assert "derived from the cadence" in body["description"]
+
+    result = runner.invoke(app, [*command, "--lookback-days", "365"])
+    assert result.exit_code == 4, result.output
+    body = json.loads(result.output)
+    assert (body["series"]["verdict"], body["series"]["window_basis"]) == ("insufficient", "lookback_days")
+    assert body["series"]["two_intervals_days"] == 743
+
+    table = runner.invoke(app, command[:-1])
+    assert table.exit_code == 0, table.output
+    assert "derived from the cadence" in " ".join(table.output.split())
+
+
+def test_an_annual_cadence_can_be_judged_for_a_past_period(runner: CliRunner, tmp_path: Path) -> None:
+    """The default length counts back from --until, so the window holds two intervals before it."""
+    store = tmp_path / "evidence"
+    for collected in (datetime(2020, 5, 5, 9, tzinfo=UTC), datetime(2021, 5, 1, 9, tzinfo=UTC)):
+        _save_artifact(store, collected, slug="fedramp-conmon-annual")
+    result = runner.invoke(
+        app,
+        [
+            "conmon",
+            "series",
+            "fedramp-conmon-annual",
+            "--evidence-store",
+            str(store),
+            "--until",
+            "2021-06-01",
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    series = json.loads(result.output)["series"]
+    assert (series["verdict"], series["window_basis"]) == ("continuous", "cadence")
+    assert (series["window_start"][:10], series["window_end"][:10]) == ("2019-05-20", "2021-06-01")
+
+
+def test_check_judges_an_annual_cadence_over_its_own_window(runner: CliRunner, tmp_path: Path) -> None:
+    store = tmp_path / "evidence"
+    for year in (2024, 2025):
+        _save_artifact(store, datetime(year, 7, 25, 9, tzinfo=UTC), slug="fedramp-conmon-annual")
+    result = runner.invoke(app, ["conmon", "check", "--evidence-store", str(store), "--today", "2026-07-20", "--json"])
+    assert result.exit_code == 0, result.output
+    (row,) = json.loads(result.output)["due_soon"]
+    assert (row["slug"], row["series"]) == ("fedramp-conmon-annual", "continuous")

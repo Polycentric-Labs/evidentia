@@ -1,104 +1,34 @@
-# Drop-in GitHub Actions workflow for Evidentia compliance checks on PRs.
+# Check every pull request with Evidentia.
 #
-# Copy this file to `.github/workflows/evidentia.yml` in your repo.
-# Requires:
-#   - `inventory.yaml` at the repo root (your control implementation state)
-#   - The `uv` tool (installed by setup-uv, no action required)
-#   - Write access to PR comments (set in permissions: below)
+# Copy this file to .github/workflows/compliance.yml in your repository. Then put
+# in the path of your control inventory, the frameworks that you want to be
+# measured against, and the newest release of the action:
+# https://github.com/Polycentric-Labs/evidentia/releases/latest
 #
-# See docs/github-action/README.md for a full explanation.
+# docs/github-action/README.md in the Evidentia repository explains the rest.
 
-name: Evidentia compliance check
+name: Compliance check
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]   # refreshes the main-branch baseline on merge
+    branches: [main]  # keeps a report of every state of the main branch
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: write  # for the comment on the pull request
 
 jobs:
   compliance:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 2  # the pull request and the commit that it starts from
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v3
+      - uses: polycentric-labs/evidentia/.github/actions/gap-analysis@v0.14.0
         with:
-          python-version: "3.12"
-
-      - name: Install Evidentia
-        run: uv tool install evidentia
-
-      # ---- Analyze head (current PR / main) ----
-      - name: Analyze head
-        run: |
-          evidentia gap analyze \
-            --inventory inventory.yaml \
-            --frameworks nist-800-53-rev5-moderate,soc2-tsc \
-            --output /tmp/head.json \
-            --format json
-
-      # ---- Restore / create main-branch baseline ----
-      - name: Restore baseline
-        id: baseline
-        uses: actions/cache@v4
-        with:
-          path: /tmp/base.json
-          key: evidentia-baseline-${{ github.base_ref || github.ref_name }}
-          restore-keys: |
-            evidentia-baseline-main
-
-      - name: Create baseline if cache miss (main-branch pushes only)
-        if: steps.baseline.outputs.cache-hit != 'true' && github.event_name == 'push'
-        run: cp /tmp/head.json /tmp/base.json
-
-      # ---- Compare (PRs only) ----
-      - name: Gap diff
-        if: github.event_name == 'pull_request'
-        run: |
-          evidentia gap diff \
-            --base /tmp/base.json \
-            --head /tmp/head.json \
-            --format markdown \
-            --output /tmp/diff.md \
-            --fail-on-regression
-        continue-on-error: true
-
-      - name: Post PR comment
-        if: always() && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            if (!fs.existsSync('/tmp/diff.md')) {
-              core.info('No diff generated; skipping PR comment.');
-              return;
-            }
-            const body = fs.readFileSync('/tmp/diff.md', 'utf8');
-            await github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body,
-            });
-
-      # ---- Fail the check if regressions were detected ----
-      # Re-running with --fail-on-regression so this step's exit code
-      # surfaces on the Checks page. Earlier step is continue-on-error
-      # so the PR-comment step still runs on regressions.
-      - name: Gate on regressions
-        if: github.event_name == 'pull_request'
-        run: |
-          evidentia gap diff \
-            --base /tmp/base.json \
-            --head /tmp/head.json \
-            --format github \
-            --fail-on-regression
+          inventory: my-controls.yaml
+          frameworks: nist-800-53-rev5-moderate,soc2-tsc
+          github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -85,6 +85,7 @@ describe("Framework currency", () => {
       status: "ok",
       version: "test",
       auth_configured: false,
+      loopback_role: "editor" as const,
     });
     mockedApi.getFramework.mockResolvedValue(legacyCatalog());
     mockedApi.listFrameworks.mockResolvedValue({
