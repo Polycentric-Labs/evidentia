@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import os
 
-from evidentia_ai.config import get_default_model
 from evidentia_core.network_guard import LOCAL_LLM_PREFIXES, is_local_endpoint, llm_endpoint_from_env
 from fastapi import APIRouter
 
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
+from evidentia_api.errors import error_responses
 from evidentia_api.schemas import LlmProviderState, LlmStatusResponse
 
 router = APIRouter()
@@ -41,7 +42,11 @@ def _local_provider(model: str) -> LlmProviderState:
     return LlmProviderState(configured=False, source=None)
 
 
-@router.get("/llm-status", response_model=LlmStatusResponse)
+@router.get(
+    "/llm-status",
+    response_model=LlmStatusResponse,
+    responses=error_responses({500: UNREADABLE_CONFIG_500}),
+)
 async def llm_status() -> LlmStatusResponse:
     """Report which LLM providers are configured and where keys come from.
 
@@ -61,7 +66,7 @@ async def llm_status() -> LlmStatusResponse:
             source=f"env:{env_var}" if configured else None,
         )
 
-    model = get_default_model()
+    model, _ = server_llm_settings()
     providers["ollama"] = _local_provider(model)
 
     return LlmStatusResponse(providers=providers, configured_model=model)

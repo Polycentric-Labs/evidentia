@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -68,8 +69,8 @@ class TestVendorAdd:
                 # Missing --type / --criticality-tier / --owner / --contract-start-date
             ],
         )
-        assert result.exit_code == 1
-        assert "Missing required field" in result.output
+        assert result.exit_code == 2
+        assert "Required without --from-yaml" in words(result.stderr)
 
     def test_invalid_date_format_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -90,8 +91,8 @@ class TestVendorAdd:
                 "not-a-date",
             ],
         )
-        assert result.exit_code == 1
-        assert "ISO-8601" in result.output
+        assert result.exit_code == 2
+        assert "ISO-8601" in words(result.stderr)
 
     def test_invalid_enum_value_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -112,7 +113,8 @@ class TestVendorAdd:
                 "2025-01-01",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --type: 'not-a-real-type'" in words(result.stderr)
 
     def test_auto_computes_next_review_due_when_last_dd_provided(self, runner: CliRunner) -> None:
         runner.invoke(
@@ -315,8 +317,8 @@ class TestVendorList:
             app,
             ["tprm", "vendor", "list", "--criticality-tier", "ultra-critical"],
         )
-        assert result.exit_code == 1
-        assert "Unknown criticality tier" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --criticality-tier: 'ultra-critical'" in words(result.stderr)
 
 
 # ── show ───────────────────────────────────────────────────────────
@@ -374,8 +376,8 @@ class TestVendorShow:
 
     def test_show_malformed_id_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["tprm", "vendor", "show", "../etc/passwd"])
-        assert result.exit_code == 1
-        assert "Invalid vendor ID" in result.output
+        assert result.exit_code == 2
+        assert "Invalid vendor ID" in words(result.stderr)
 
 
 # ── edit ───────────────────────────────────────────────────────────
@@ -427,8 +429,8 @@ class TestVendorEdit:
     def test_no_input_errors(self, runner: CliRunner) -> None:
         vid = self._add_one(runner)
         result = runner.invoke(app, ["tprm", "vendor", "edit", vid])
-        assert result.exit_code == 1
-        assert "No edit input" in result.output
+        assert result.exit_code == 2
+        assert "No edit input" in words(result.stderr)
 
     def test_mixed_modes_error(self, runner: CliRunner, tmp_path: Path) -> None:
         vid = self._add_one(runner)
@@ -456,8 +458,8 @@ contract_start_date: '2025-01-01'
                 "Conflicting",
             ],
         )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
+        assert result.exit_code == 2
+        assert "mutually exclusive" in words(result.stderr)
 
     def test_from_yaml_preserves_id_and_created_at(self, runner: CliRunner, tmp_path: Path) -> None:
         vid = self._add_one(runner)
@@ -621,16 +623,16 @@ contract_start_date: '2025-01-01'
             app,
             ["tprm", "concentration-report", "--by", "not-a-dim", "--format", "json"],
         )
-        assert result.exit_code == 1
-        assert "Unsupported dimension" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --by: 'not-a-dim'" in words(result.stderr)
 
     def test_invalid_format_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
             app,
             ["tprm", "concentration-report", "--format", "xml"],
         )
-        assert result.exit_code == 1
-        assert "html/json/csv" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --format: 'xml' is not one of 'html', 'json', 'csv'" in words(result.stderr)
 
     def test_threshold_flag_applies(self, runner: CliRunner, tmp_path: Path) -> None:
         self._seed_via_yaml(runner, tmp_path)
@@ -832,8 +834,8 @@ class TestDDQuestionnaireGenerate:
                 "not-a-format",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown questionnaire format" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --format: 'not-a-format'" in words(result.stderr)
 
     def test_sig_format_errors_with_byo_template_message(self, runner: CliRunner) -> None:
         vid = self._add_vendor(runner)
@@ -849,9 +851,10 @@ class TestDDQuestionnaireGenerate:
                 "sig",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         # Message should clearly state SIG isn't shipped + reference BYO
-        assert "Shared Assessments" in result.output
+        assert "Shared Assessments" in words(result.stderr)
+        assert "--from-template" in words(result.stderr)
 
     def test_invalid_output_format_errors(self, runner: CliRunner) -> None:
         """v0.7.9 P0.2 second slice: xlsx is now valid; an invalid
@@ -871,8 +874,8 @@ class TestDDQuestionnaireGenerate:
                 "pdf",
             ],
         )
-        assert result.exit_code == 1
-        assert "json/csv/xlsx" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --output-format: 'pdf' is not one of 'json', 'csv', 'xlsx'" in words(result.stderr)
         # xlsx without --output errors on the binary-output guard
         result_xlsx = runner.invoke(
             app,
@@ -886,8 +889,9 @@ class TestDDQuestionnaireGenerate:
                 "xlsx",
             ],
         )
-        assert result_xlsx.exit_code == 1
-        assert "binary output" in result_xlsx.output.lower()
+        assert result_xlsx.exit_code == 2
+        assert "Invalid value for --output: " in words(result_xlsx.stderr)
+        assert "binary" in words(result_xlsx.stderr)
 
     def test_unknown_vendor_id_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(

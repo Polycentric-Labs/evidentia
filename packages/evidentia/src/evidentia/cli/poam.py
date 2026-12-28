@@ -91,24 +91,29 @@ from evidentia_core.security.paths import PathTraversalError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._console_text import plain, printable, write_json
+
 app = typer.Typer(help="Plan-of-Action-and-Milestones commands (v0.9.0).")
 milestone_app = typer.Typer(help="Milestone sub-commands.")
 app.add_typer(milestone_app, name="milestone")
 
-console = Console()
+console = Console(emoji=False)
 _log = get_logger("evidentia.cli.poam")
 
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.ERROR) -> date | None:
-    """Parse an ISO-8601 date or exit cleanly. Mirrors tprm._parse_date_or_exit."""
+def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.USAGE) -> date | None:
+    """Parse an ISO-8601 date or exit cleanly."""
     if value is None:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
+        console.print(
+            f"[red]Error:[/red] {printable(flag)} must be ISO-8601 date (YYYY-MM-DD); "
+            f"got {printable(repr(value))}: {printable(exc)}"
+        )
         raise typer.Exit(code=exit_code) from exc
 
 
@@ -117,10 +122,10 @@ def _load_poam_or_exit(poam_id: str) -> ControlGap:
     try:
         loaded = load_poam_by_id(poam_id)
     except InvalidPoamIdError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+        console.print(f"[red]Error:[/red] {printable(exc)}")
+        raise typer.Exit(code=ExitCode.USAGE) from exc
     if loaded is None:
-        console.print(f"[red]Error:[/red] No POA&M with ID {poam_id!r} found in the store.")
+        console.print(f"[red]Error:[/red] No POA&M with ID {printable(repr(poam_id))} found in the store.")
         raise typer.Exit(code=1)
     return loaded
 
@@ -142,14 +147,14 @@ def _poam_to_row(poam: ControlGap) -> tuple[str, ...]:
     """Project a POA&M into the list-table columns."""
     next_open = _next_open_milestone(poam)
     return (
-        poam.id[:8],
-        poam.framework,
-        poam.control_id,
+        printable(poam.id[:8]),
+        printable(poam.framework),
+        printable(poam.control_id),
         poam.gap_severity,
-        poam.status,
+        printable(poam.status),
         next_open.target_date.isoformat() if next_open else "—",
         str(len(poam.poam_milestones)),
-        poam.assigned_to or "—",
+        printable(poam.assigned_to or "—"),
     )
 
 
@@ -171,27 +176,29 @@ def _render_poam_table(poams: list[ControlGap]) -> Table:
 
 def _render_poam_show(poam: ControlGap) -> None:
     """Render a POA&M in human-readable form for ``poam show``."""
-    console.print(f"[bold]{poam.framework}:{poam.control_id}[/bold]  [dim]({poam.id})[/dim]")
-    console.print(f"  Control title:      {poam.control_title}")
+    console.print(
+        f"[bold]{printable(poam.framework)}:{printable(poam.control_id)}[/bold]  [dim]({printable(poam.id)})[/dim]"
+    )
+    console.print(f"  Control title:      {printable(poam.control_title)}")
     console.print(f"  Severity:           [cyan]{poam.gap_severity}[/cyan]")
-    console.print(f"  Gap status:         [cyan]{poam.status}[/cyan]")
-    console.print(f"  Implementation:     {poam.implementation_status}")
+    console.print(f"  Gap status:         [cyan]{printable(poam.status)}[/cyan]")
+    console.print(f"  Implementation:     {printable(poam.implementation_status)}")
     console.print(f"  Effort:             {poam.implementation_effort}")
     console.print(f"  Priority score:     {poam.priority_score}")
     if poam.assigned_to:
-        console.print(f"  Assigned to:        {poam.assigned_to}")
-    console.print(f"  Gap description:    {poam.gap_description}")
-    console.print(f"  Remediation:        {poam.remediation_guidance}")
+        console.print(f"  Assigned to:        {printable(poam.assigned_to)}")
+    console.print(f"  Gap description:    {printable(poam.gap_description)}")
+    console.print(f"  Remediation:        {printable(poam.remediation_guidance)}")
     if poam.tags:
-        console.print(f"  Tags:               {', '.join(poam.tags)}")
+        console.print(f"  Tags:               {printable(', '.join(poam.tags))}")
     if poam.poam_milestones:
         console.print(f"  Milestones ({len(poam.poam_milestones)}):")
         for ms in poam.poam_milestones:
-            ev_tag = f" [dim](evidence: {ms.evidence_ref})[/dim]" if ms.evidence_ref else ""
+            ev_tag = f" [dim](evidence: {printable(ms.evidence_ref)})[/dim]" if ms.evidence_ref else ""
             console.print(
                 f"    - [{ms.target_date.isoformat()}] "
-                f"[cyan]{ms.status}[/cyan] {ms.description}"
-                f"{ev_tag}  [dim]({ms.id[:8]})[/dim]"
+                f"[cyan]{printable(ms.status)}[/cyan] {printable(ms.description)}"
+                f"{ev_tag}  [dim]({printable(ms.id[:8])})[/dim]"
             )
     else:
         console.print("  Milestones: [dim](none — schedule pending)[/dim]")
@@ -270,7 +277,7 @@ def poam_create(
     try:
         report = GapAnalysisReport.model_validate_json(from_gap_report.read_text(encoding="utf-8"))
     except Exception as exc:
-        console.print(f"[red]Error:[/red] could not parse gap report {from_gap_report}: {exc}")
+        console.print(f"[red]Error:[/red] could not parse gap report {printable(from_gap_report)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     materialized = 0
@@ -291,8 +298,8 @@ def poam_create(
         except InvalidPoamIdError as exc:
             console.print(
                 f"[yellow]Warning:[/yellow] skipping gap "
-                f"{gap.framework}:{gap.control_id} with malformed id "
-                f"{gap.id!r}: {exc}"
+                f"{printable(gap.framework)}:{printable(gap.control_id)} with malformed id "
+                f"{printable(repr(gap.id))}: {printable(exc)}"
             )
             skipped_malformed += 1
             continue
@@ -306,8 +313,8 @@ def poam_create(
             # surfaced this already, but the save path also validates.
             console.print(
                 f"[yellow]Warning:[/yellow] skipping gap "
-                f"{gap.framework}:{gap.control_id} with malformed id "
-                f"{gap.id!r}: {exc}"
+                f"{printable(gap.framework)}:{printable(gap.control_id)} with malformed id "
+                f"{printable(repr(gap.id))}: {printable(exc)}"
             )
             skipped_malformed += 1
             continue
@@ -388,8 +395,10 @@ def poam_list(
         valid = {s.value for s in GapSeverity}
         bad = wanted - valid
         if bad:
-            console.print(f"[red]Error:[/red] unknown severity {sorted(bad)}; valid choices: {sorted(valid)}")
-            raise typer.Exit(code=1)
+            console.print(
+                f"[red]Error:[/red] unknown severity {printable(str(sorted(bad)))}; valid choices: {sorted(valid)}"
+            )
+            raise typer.Exit(code=ExitCode.USAGE)
         poams = [p for p in poams if p.gap_severity in wanted]
 
     # v0.9.5 P3.1: owner / reviewer filtering across milestone collection
@@ -425,7 +434,7 @@ def poam_show(
     """Show a single POA&M item in detail."""
     poam = _load_poam_or_exit(poam_id)
     if output_json:
-        typer.echo(poam.model_dump_json(indent=2))
+        write_json(poam.model_dump_json(indent=2))
         return
     _render_poam_show(poam)
 
@@ -471,16 +480,21 @@ def poam_update(
     Milestone edits go through ``evidentia poam milestone update``
     (preserves the per-milestone state-machine semantics).
     """
-    poam = _load_poam_or_exit(poam_id)
-    prior_status = poam.status
-    changed: list[str] = []
-
+    new_status: GapStatus | None = None
     if status is not None:
         try:
             new_status = GapStatus(status)
         except ValueError as exc:
-            console.print(f"[red]Error:[/red] invalid --status {status!r}; valid: {[s.value for s in GapStatus]}")
-            raise typer.Exit(code=1) from exc
+            console.print(
+                f"[red]Error:[/red] invalid --status {printable(repr(status))}; valid: {[s.value for s in GapStatus]}"
+            )
+            raise typer.Exit(code=ExitCode.USAGE) from exc
+
+    poam = _load_poam_or_exit(poam_id)
+    prior_status = poam.status
+    changed: list[str] = []
+
+    if new_status is not None:
         poam.status = new_status
         if new_status == GapStatus.REMEDIATED:
             poam.remediated_at = datetime.now(tz=poam.created_at.tzinfo)
@@ -533,7 +547,7 @@ def poam_update(
                 "new_state": GapStatus.REMEDIATED.value,
             },
         )
-    console.print(f"[green]Updated[/green] POA&M {poam_id[:8]} ({', '.join(changed)})")
+    console.print(f"[green]Updated[/green] POA&M {printable(poam_id[:8])} ({', '.join(changed)})")
 
 
 # ── milestone add ──────────────────────────────────────────────────
@@ -570,8 +584,10 @@ def milestone_add(
     try:
         parsed_status = POAMState(status)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] invalid --status {status!r}; valid: {[s.value for s in POAMState]}")
-        raise typer.Exit(code=1) from exc
+        console.print(
+            f"[red]Error:[/red] invalid --status {printable(repr(status))}; valid: {[s.value for s in POAMState]}"
+        )
+        raise typer.Exit(code=ExitCode.USAGE) from exc
 
     poam = _load_poam_or_exit(poam_id)
     ms = Milestone(
@@ -594,7 +610,8 @@ def milestone_add(
         },
     )
     console.print(
-        f"[green]Added milestone[/green] {ms.id[:8]} to POA&M {poam_id[:8]} ({parsed_status.value} @ {parsed_date})"
+        f"[green]Added milestone[/green] {printable(ms.id[:8])} to POA&M {printable(poam_id[:8])} "
+        f"({parsed_status.value} @ {parsed_date})"
     )
 
 
@@ -641,14 +658,25 @@ def milestone_update(
     than one milestone is rejected with an "ambiguous" error; a prefix
     matching none is rejected as not-found.
     """
+    new_state: POAMState | None = None
+    if status is not None:
+        try:
+            new_state = POAMState(status)
+        except ValueError as exc:
+            console.print(
+                f"[red]Error:[/red] invalid --status {printable(repr(status))}; valid: {[s.value for s in POAMState]}"
+            )
+            raise typer.Exit(code=ExitCode.USAGE) from exc
+    parsed = _parse_date_or_exit(target_date, "--target-date")
+
     poam = _load_poam_or_exit(poam_id)
     try:
         resolved_id = resolve_milestone_id(poam, milestone_id)
     except AmbiguousMilestoneIdError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
     except MilestoneNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
     # Pin the local handle to the canonical full id so every downstream
     # display (`milestone_id[:8]`) + audit payload reflects the real
@@ -659,12 +687,7 @@ def milestone_update(
     prior_state = POAMState(target_ms.status)
     changed: list[str] = []
 
-    if status is not None:
-        try:
-            new_state = POAMState(status)
-        except ValueError as exc:
-            console.print(f"[red]Error:[/red] invalid --status {status!r}; valid: {[s.value for s in POAMState]}")
-            raise typer.Exit(code=1) from exc
+    if new_state is not None:
         if new_state != prior_state and not is_valid_transition(prior_state, new_state):
             console.print(
                 f"[red]Error:[/red] invalid state transition "
@@ -677,9 +700,7 @@ def milestone_update(
         target_ms.status = new_state
         changed.append("status")
 
-    if target_date is not None:
-        parsed = _parse_date_or_exit(target_date, "--target-date")
-        assert parsed is not None
+    if parsed is not None:
         target_ms.target_date = parsed
         changed.append("target_date")
 
@@ -752,7 +773,10 @@ def milestone_update(
             },
         )
 
-    console.print(f"[green]Updated[/green] milestone {milestone_id[:8]} on POA&M {poam_id[:8]} ({', '.join(changed)})")
+    console.print(
+        f"[green]Updated[/green] milestone {printable(milestone_id[:8])} on POA&M {printable(poam_id[:8])} "
+        f"({', '.join(changed)})"
+    )
 
 
 # ── delete ─────────────────────────────────────────────────────────
@@ -778,7 +802,8 @@ def poam_delete(
     poam = _load_poam_or_exit(poam_id)
     if not yes:
         confirmation = typer.confirm(
-            f"Delete POA&M {poam_id[:8]} ({poam.framework}:{poam.control_id})? This cannot be undone."
+            f"Delete POA&M {plain(poam_id[:8])} ({plain(poam.framework)}:{plain(poam.control_id)})? "
+            "This cannot be undone."
         )
         if not confirmation:
             console.print("[yellow]Cancelled.[/yellow]")
@@ -786,12 +811,15 @@ def poam_delete(
     try:
         deleted = delete_poam(poam_id)
     except (InvalidPoamIdError, PathTraversalError) as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
     if not deleted:
-        console.print(f"[red]Error:[/red] POA&M {poam_id[:8]} could not be deleted (no file on disk).")
+        console.print(f"[red]Error:[/red] POA&M {printable(poam_id[:8])} could not be deleted (no file on disk).")
         raise typer.Exit(code=1)
-    console.print(f"[green]Deleted[/green] POA&M {poam_id[:8]} ({poam.framework}:{poam.control_id})")
+    console.print(
+        f"[green]Deleted[/green] POA&M {printable(poam_id[:8])} "
+        f"({printable(poam.framework)}:{printable(poam.control_id)})"
+    )
 
 
 # ── calendar ───────────────────────────────────────────────────────
@@ -911,12 +939,12 @@ def poam_calendar(
         for ms in buckets["overdue"]:
             poam = poam_by_milestone_id[ms.id]
             table.add_row(
-                ms.id[:8],
-                poam.id[:8],
-                f"{poam.framework}:{poam.control_id}",
+                printable(ms.id[:8]),
+                printable(poam.id[:8]),
+                f"{printable(poam.framework)}:{printable(poam.control_id)}",
                 ms.target_date.isoformat(),
-                ms.status,
-                ms.description[:60],
+                printable(ms.status),
+                printable(ms.description[:60]),
             )
         console.print(table)
 
@@ -934,12 +962,12 @@ def poam_calendar(
         for ms in buckets["due_soon"]:
             poam = poam_by_milestone_id[ms.id]
             table.add_row(
-                ms.id[:8],
-                poam.id[:8],
-                f"{poam.framework}:{poam.control_id}",
+                printable(ms.id[:8]),
+                printable(poam.id[:8]),
+                f"{printable(poam.framework)}:{printable(poam.control_id)}",
                 ms.target_date.isoformat(),
-                ms.status,
-                ms.description[:60],
+                printable(ms.status),
+                printable(ms.description[:60]),
             )
         console.print(table)
 

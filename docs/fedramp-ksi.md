@@ -173,8 +173,8 @@ for a re-run of the extractor at the next deliberate re-sync.
 | Code | Meaning |
 |---|---|
 | 0 | Document written, schema-valid |
-| 1 | Bad `--last-updated`, or (defensive) emitted document failed schema validation |
-| 2 | Invalid status file, unknown KSI ID, or unknown cadence slug |
+| 1 | (Defensive) emitted document failed schema validation |
+| 2 | Invalid status file, bad `--last-updated`, unknown KSI ID, or unknown cadence slug |
 
 ## Not OSCAL — deliberately
 

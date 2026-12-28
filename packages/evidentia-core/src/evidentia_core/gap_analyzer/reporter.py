@@ -206,7 +206,8 @@ def _export_csv(report: GapAnalysisReport, path: Path) -> Path:
             ]
         )
 
-    path.write_text(output.getvalue(), encoding="utf-8")
+    # A CSV line ends with \r\n already. Text mode on Windows would turn that into \r\r\n.
+    path.write_text(output.getvalue(), encoding="utf-8", newline="")
     return path
 
 

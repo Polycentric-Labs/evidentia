@@ -3646,6 +3646,12 @@ writer, is listed for an operator allowlist in the v0.13.1 plan.
 `GET` and `PUT /api/config` return the file as written. The library keeps
 expanding `${VAR}` at load time; the API no longer discloses the expansion.
 
+Since v0.14.0 the server also takes the model of its own LLM calls from that
+file, again as written. Expanding it there would let whoever may save the
+configuration read any variable of the server in `GET /api/llm-status`, or
+have its value sent to a host that `llm.model` names. An operator who wants
+the model from the environment sets `EVIDENTIA_LLM_MODEL`.
+
 ### Evidence provenance (decision D11)
 
 The cadence series counts one observation per lineage and excludes artifacts

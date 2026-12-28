@@ -205,7 +205,7 @@ class TestPoamList:
 
     def test_severity_filter_invalid_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["poam", "list", "--severity", "not-a-real-severity"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown severity" in result.output
 
     def test_default_excludes_remediated(self, runner: CliRunner) -> None:
@@ -250,7 +250,8 @@ class TestPoamShow:
 
     def test_show_invalid_id_shape_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["poam", "show", "../bad"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid POA&M ID" in result.output
 
 
 # ── update ─────────────────────────────────────────────────────────
@@ -297,7 +298,8 @@ class TestPoamUpdate:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
         save_poam(gap)
         result = runner.invoke(app, ["poam", "update", gap.id, "--status", "not-valid"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "invalid --status 'not-valid'" in result.output
 
 
 # ── milestone add ──────────────────────────────────────────────────
@@ -343,8 +345,29 @@ class TestMilestoneAdd:
                 "x",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "ISO-8601" in result.output
+
+    def test_add_invalid_status_errors(self, runner: CliRunner) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        save_poam(gap)
+        result = runner.invoke(
+            app,
+            [
+                "poam",
+                "milestone",
+                "add",
+                gap.id,
+                "--target-date",
+                "2027-01-01",
+                "--description",
+                "x",
+                "--status",
+                "not-valid",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "invalid --status 'not-valid'" in result.output
 
 
 # ── milestone update ───────────────────────────────────────────────
@@ -377,6 +400,18 @@ class TestMilestoneUpdate:
         show = runner.invoke(app, ["poam", "show", gap.id, "--json"])
         body = json.loads(show.output)
         assert body["poam_milestones"][0]["status"] == "in_progress"
+
+    @pytest.mark.parametrize("option", ["--status", "--target-date"])
+    def test_a_wrong_value_is_a_wrong_argument(self, runner: CliRunner, option: str) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        milestone = Milestone(target_date=date(2026, 6, 30), description="phase 1")
+        gap.poam_milestones.append(milestone)
+        save_poam(gap)
+
+        result = runner.invoke(app, ["poam", "milestone", "update", gap.id, milestone.id, option, "not-valid"])
+
+        assert result.exit_code == 2
+        assert option in result.output
 
     def test_invalid_backward_transition_blocked(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)

@@ -13,8 +13,10 @@ from typing import Any
 import pytest
 from evidentia.cli.main import app as cli
 from evidentia_api.cli import serve
+from evidentia_core.security.atomic_write import atomic_write_text
 from typer.testing import CliRunner
 
+CONFIG_VARIABLE = "EVIDENTIA_API_CONFIG_FILE"
 ROLE_VARIABLE = "EVIDENTIA_API_LOOPBACK_ROLE"
 LOOPBACK_BINDS = ["127.0.0.1", "127.0.0.2", "localhost", "::1"]
 NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
@@ -22,7 +24,7 @@ NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"):
+    for name in (CONFIG_VARIABLE, ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -91,6 +93,48 @@ def test_the_token_file_reaches_the_server(spawned: list[dict[str, str]], tmp_pa
     result = CliRunner().invoke(cli, ["serve", "--no-browser", "--auth-token-file", str(token_file)])
     assert result.exit_code == 0, result.output
     assert [env["EVIDENTIA_API_AUTH_TOKEN_FILE"] for env in spawned] == [str(token_file)]
+
+
+# -- the configuration file --
+
+
+def test_the_named_configuration_reaches_the_server(
+    spawned: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("of-this-server.yaml").write_text("organization: Synthetic Co\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["--config", "of-this-server.yaml", "serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [env.get(CONFIG_VARIABLE) for env in spawned] == [str(tmp_path / "of-this-server.yaml")]
+
+
+def test_the_server_can_save_the_named_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Windows does not replace a file that the launcher still has open."""
+    named = tmp_path / "named.yaml"
+    named.write_text("organization: Named Co\n", encoding="utf-8")
+
+    class Server:
+        def __init__(self, command: list[str], *, env: dict[str, str], **_: Any) -> None:
+            atomic_write_text(Path(env[CONFIG_VARIABLE]), "organization: Saved Co\n")
+
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", Server)
+    result = CliRunner().invoke(cli, ["--config", str(named), "serve", "--no-browser"])
+    assert result.exit_code == 0, (result.exception, result.output)
+    assert named.read_text(encoding="utf-8") == "organization: Saved Co\n"
+
+
+def test_without_a_named_configuration_the_server_looks_for_it(
+    spawned: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So a file that is written after the start counts too."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "evidentia.yaml").write_text("organization: Synthetic Co\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [CONFIG_VARIABLE in env for env in spawned] == [False]
 
 
 # -- what the operator reads at startup --

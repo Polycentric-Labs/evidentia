@@ -6,12 +6,14 @@ evidentia_collectors, and evidentia_integrations libraries.
 
 from __future__ import annotations
 
+import io
 import logging
 import sys
 from pathlib import Path
 from typing import Any
 
 import typer
+import typer.core
 import yaml
 from evidentia_core.config import EvidentiaConfig, find_config_file, load_config
 from evidentia_core.exit_codes import ExitCode
@@ -19,7 +21,6 @@ from evidentia_core.rbac import Role
 from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
 from pydantic import ValidationError
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 from typer.core import TyperGroup
 
@@ -41,6 +42,7 @@ from evidentia.cli import retention as retention_cmd
 from evidentia.cli import risk as risk_cmd
 from evidentia.cli import tprm as tprm_cmd
 from evidentia.cli import traceability as traceability_cmd
+from evidentia.cli._console_text import plain, printable, without_markup
 
 
 class _RootGroup(TyperGroup):
@@ -53,6 +55,12 @@ class _RootGroup(TyperGroup):
             _keep_brackets_in_help(self)
         return super().make_context(*args, **extra)
 
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            # A pipe on Windows often has an encoding without the arrows and check marks of the messages.
+            sys.stdout.reconfigure(errors="backslashreplace")
+        return super().main(*args, **kwargs)
+
     def invoke(self, ctx: Any) -> Any:  # Typer does not export the class of this context.
         try:
             return super().invoke(ctx)
@@ -60,7 +68,7 @@ class _RootGroup(TyperGroup):
             refusal = newer_format_refusal(error)
             if refusal is None:
                 raise
-            typer.echo(f"Error: {refusal}", err=True)
+            typer.echo(f"Error: {plain(refusal)}", err=True)
             raise typer.Exit(code=ExitCode.ERROR) from None
 
 
@@ -71,7 +79,7 @@ def _keep_brackets_in_help(command: Any) -> None:
     """
     for item in (command, *command.params):
         if text := getattr(item, "help", None):
-            item.help = escape(text)
+            item.help = without_markup(text)
     for child in getattr(command, "commands", {}).values():
         _keep_brackets_in_help(child)
 
@@ -205,7 +213,7 @@ except ImportError:
 
 app.command(name="init", help="Initialize a new Evidentia project.")(init_cmd.init)
 
-console = Console()
+console = Console(emoji=False)
 
 
 def _load_config_or_exit(path: Path | None) -> EvidentiaConfig:
@@ -216,14 +224,14 @@ def _load_config_or_exit(path: Path | None) -> EvidentiaConfig:
     except NewerFormatError:
         raise
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        reason = str(exc)
+        reason = plain(exc)
         if isinstance(exc, ValidationError):
             # Without the values: ${VAR} has been replaced by then, maybe with a secret.
             reason = "\n".join(
-                f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+                plain(f"{'.'.join(map(str, error['loc']))}: {error['msg']}")
                 for error in exc.errors(include_input=False, include_url=False)
             )
-        typer.echo(f"Error: cannot read the configuration file {path}\n{reason}", err=True)
+        typer.echo(f"Error: cannot read the configuration file {plain(str(path))}\n{reason}", err=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
 
@@ -314,17 +322,27 @@ def _global_options(
     # subcommand via ctx.obj. Subcommands consult it through
     # `evidentia_core.config.get_default()` with the precedence rule
     # CLI flag > env var > yaml > built-in default.
+    config_file = None
+    if config is not None:
+        config_file = Path(config.name)
+        config.close()  # The loader opens it by its name, and on Windows nobody can replace an open file.
     config_refused = False
     try:
-        cfg = _load_config_or_exit(Path(config.name) if config is not None else None)
+        cfg = _load_config_or_exit(config_file)
     except NewerFormatError as refusal:
         # These commands can do without the file, and they help to sort out an old installation.
         if ctx.invoked_subcommand not in ("version", "doctor", "init"):
             raise
-        typer.echo(f"Warning: {refusal}", err=True)
+        typer.echo(f"Warning: {plain(refusal)}", err=True)
         cfg = EvidentiaConfig()
         config_refused = True
-    ctx.obj = {"config": cfg, "config_refused": config_refused, "offline": offline, "json_logs": json_logs}
+    ctx.obj = {
+        "config": cfg,
+        "config_file": config_file,
+        "config_refused": config_refused,
+        "offline": offline,
+        "json_logs": json_logs,
+    }
     if cfg.source_path is not None:
         logging.getLogger("evidentia.config").debug("Loaded config from %s", cfg.source_path)
 
@@ -395,7 +413,7 @@ def doctor(
             __import__(pkg)
             table.add_row(pkg, "OK", "installed")
         except ImportError as e:
-            table.add_row(pkg, "MISSING", str(e))
+            table.add_row(pkg, "MISSING", printable(e))
 
     # evidentia-api (optional extra) — show only if installed
     try:
@@ -426,7 +444,7 @@ def doctor(
             f"{len(crosswalk.available_frameworks)} frameworks mapped",
         )
     except Exception as e:
-        table.add_row("OSCAL catalogs", "FAIL", str(e))
+        table.add_row("OSCAL catalogs", "FAIL", printable(e))
 
     # LLM API key detection
     import os
@@ -451,31 +469,25 @@ def doctor(
 
     if check_air_gap:
         console.print()
-        if _render_air_gap_report(config_refused=ctx.obj["config_refused"]):
+        if _render_air_gap_report(ctx.obj["config"], config_refused=ctx.obj["config_refused"]):
             raise typer.Exit(code=ExitCode.GATE_FAILED)
 
 
-def _render_air_gap_report(config_refused: bool = False) -> list[str]:
+def _render_air_gap_report(cfg: EvidentiaConfig | None = None, config_refused: bool = False) -> list[str]:
     """Print a per-subsystem air-gap posture table; return the subsystems to review.
 
     The rows describe selected configuration, not live network behavior or
     every effective completion option. A positive row does not establish
     isolation. Raw model and endpoint values are omitted from diagnostics.
-    ``config_refused`` says that the configuration file is from a later
-    version. It may name a hosted model, so the LLM client needs a review then.
+    ``cfg`` is what the root command loaded, because the other commands use
+    that and no other file. ``config_refused`` says that the configuration
+    file is from a later version. It may name a hosted model, so the LLM
+    client needs a review then.
     """
     import os
     from importlib.util import find_spec
 
-    from evidentia_core.config import load_config
     from evidentia_core.network_guard import inspect_llm_endpoint
-
-    try:
-        cfg = None if config_refused else load_config()
-    except NewerFormatError as refusal:
-        # The report reads the file in the folder even if --config named another one.
-        typer.echo(f"Warning: {refusal}", err=True)
-        cfg, config_refused = None, True
 
     to_review: list[str] = []
     table = Table(title="Air-gap Posture Report")
@@ -491,7 +503,7 @@ def _render_air_gap_report(config_refused: bool = False) -> list[str]:
         detail = "The configuration file is from a later version, so the configured model is not known."
     if not local:
         to_review.append("LLM client")
-    table.add_row("LLM client", "CONFIG ONLY" if local else "REVIEW CONFIG", detail)
+    table.add_row("LLM client", "CONFIG ONLY" if local else "REVIEW CONFIG", printable(detail))
 
     # 2. Catalog loader — v0.4.0 only loads from bundled + user data dirs,
     # no URL-based imports yet. Reserved for v0.5.0 when --from-url lands.
@@ -637,6 +649,8 @@ def serve(
 
     # Propagate the global --offline flag into the serve subprocess env.
     offline = bool(ctx.obj.get("offline", False)) if ctx.obj else False
+    # The server reads the named file itself, because its settings page shows and saves it.
+    config_file = ctx.obj.get("config_file") if ctx.obj else None
 
     try:
         exit_code = serve_impl(
@@ -649,9 +663,10 @@ def serve(
             security_headers=security_headers,
             auth_token_file=str(auth_token_file) if auth_token_file else None,
             loopback_role=loopback_role.value if loopback_role else None,
+            config_file=str(config_file.absolute()) if config_file else None,
         )
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+        console.print(f"[bold red]Error:[/bold red] {printable(exc)}")
         raise typer.Exit(code=1) from None
     if exit_code != 0:
         raise typer.Exit(code=exit_code)

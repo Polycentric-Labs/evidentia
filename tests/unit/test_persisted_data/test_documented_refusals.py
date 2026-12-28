@@ -26,6 +26,7 @@ REQUESTS: list[tuple[str, str, str, str, Any]] = [
     ("gap_store", "*.json", "GET", "/api/gap/reports/{key}", None),
     ("metric_store", "*.json", "GET", "/api/governance/metrics/{metric_id}", None),
     ("gap_store", "*.json", "POST", "/api/integrations/powerbi/publish/{report_key}", POWER_BI),
+    ("config_file", "evidentia.yaml", "GET", "/api/llm-status", None),
     ("model_store", "*.json", "GET", "/api/model-risk/models/{model_id}", None),
     ("poam_store", "*.json", "GET", "/api/poam/items/{poam_id}", None),
     ("retention_store", "*.json", "GET", "/api/retention/{retention_id}", None),

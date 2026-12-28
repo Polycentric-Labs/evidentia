@@ -33,6 +33,8 @@ import shutil
 import typer
 from rich.console import Console
 
+from evidentia.cli._console_text import printable
+
 # Allowlist of editor binaries we permit by default. Covers the
 # common cross-platform set: terminal editors (vi/vim/nvim/nano/
 # emacs/micro/pico) + GUI editors with CLI launchers (code/subl/
@@ -64,7 +66,7 @@ _DEFAULT_EDITOR_ALLOWLIST = frozenset(
 
 _OPT_OUT_ENV = "EVIDENTIA_EDITOR_ALLOW_ANY"
 
-_console = Console()
+_console = Console(emoji=False)
 
 
 def resolve_editor_or_exit(
@@ -114,7 +116,7 @@ def resolve_editor_or_exit(
     try:
         parts = shlex.split(raw)
     except ValueError as e:
-        _console.print(f"[red]Error:[/red] $EDITOR={raw!r} could not be parsed: {e}")
+        _console.print(f"[red]Error:[/red] $EDITOR={printable(repr(raw))} could not be parsed: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     if not parts:
@@ -127,7 +129,8 @@ def resolve_editor_or_exit(
     resolved = shutil.which(head)
     if resolved is None:
         _console.print(
-            f"[red]Error:[/red] Editor {head!r} not found on $PATH. Install it or set $EDITOR to an editor that is."
+            f"[red]Error:[/red] Editor {printable(repr(head))} not found on $PATH. "
+            "Install it or set $EDITOR to an editor that is."
         )
         raise typer.Exit(code=1)
 
@@ -138,9 +141,9 @@ def resolve_editor_or_exit(
         basename = os.path.basename(resolved).lower()
         if basename not in check_set:
             _console.print(
-                f"[red]Error:[/red] Editor {head!r} (resolved to "
-                f"{resolved}) is not in Evidentia's editor allowlist. "
-                f"Allowed: {sorted(check_set)}.\n"
+                f"[red]Error:[/red] Editor {printable(repr(head))} (resolved to "
+                f"{printable(resolved)}) is not in Evidentia's editor allowlist. "
+                f"Allowed: {printable(str(sorted(check_set)))}.\n"
                 f"To use a non-standard editor, set "
                 f"{_OPT_OUT_ENV}=1 to opt out of the allowlist check "
                 f"(only do this if you trust the binary)."

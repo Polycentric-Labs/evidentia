@@ -30,7 +30,6 @@ import json
 import subprocess
 import sys
 import tempfile
-from datetime import date
 from pathlib import Path
 
 import typer
@@ -49,6 +48,7 @@ from evidentia_core.tprm.concentration import (
 )
 from evidentia_core.tprm.questionnaire import (
     QuestionnaireFormat,
+    byo_template_formats,
     generate_questionnaire,
     render_csv_questionnaire,
     shipped_formats,
@@ -60,10 +60,12 @@ from evidentia_core.vendor_store import (
     load_vendor_by_id,
     save_vendor,
 )
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from evidentia.cli._console_text import printable
+from evidentia.cli._arguments import iso_date, member, one_of, refused
+from evidentia.cli._console_text import plain, printable, write_data, write_json
 from evidentia.cli._editor import resolve_editor_or_exit
 
 app = typer.Typer(help="Third-Party Risk Management commands.")
@@ -72,19 +74,20 @@ app.add_typer(vendor_app, name="vendor")
 dd_app = typer.Typer(help="Due-diligence questionnaire commands.")
 app.add_typer(dd_app, name="dd-questionnaire")
 
-console = Console()
+console = Console(emoji=False)
 
 
 # ── helpers ────────────────────────────────────────────────────────
 
 
 def _parse_csv_enum(
-    value: str | None, enum_cls: type[CriticalityTier | VendorType | RegulatoryClassification]
+    value: str | None, enum_cls: type[CriticalityTier | VendorType | RegulatoryClassification], name: str
 ) -> list[str]:
     """Parse a comma-separated string into a validated list of enum values.
 
     Returns ``[]`` for ``None`` or empty input. Raises typer.BadParameter
     on any unknown value with the full set of valid choices in the message.
+    ``name`` is the option that the string came from.
     """
     if not value:
         return []
@@ -92,36 +95,18 @@ def _parse_csv_enum(
     valid = {e.value for e in enum_cls}
     bad = [item for item in raw if item not in valid]
     if bad:
-        raise typer.BadParameter(f"Unknown value(s) {bad!r}; valid choices: {sorted(valid)}")
+        raise typer.BadParameter(f"Unknown value(s) {bad!r}; valid choices: {sorted(valid)}", param_hint=name)
     return raw
-
-
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
-    """Parse an ISO-8601 date string or exit cleanly.
-
-    Typer doesn't accept ``datetime.date`` as a parameter type
-    natively (only ``datetime.datetime``), so date flags are
-    declared as ``str | None`` and parsed via this helper. Returns
-    ``None`` for ``None`` input; raises ``typer.Exit`` with a clear
-    message on parse failure.
-    """
-    if value is None:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {e}")
-        raise typer.Exit(code=1) from e
 
 
 def _vendor_to_table_row(v: Vendor) -> tuple[str, ...]:
     """Project a Vendor into the columns the list table renders."""
     return (
-        v.id[:8],  # short-ID for table; use `show` for full
-        v.name,
+        printable(v.id[:8]),  # short-ID for table; use `show` for full
+        printable(v.name),
         v.type,
         v.criticality_tier,
-        v.relationship_owner,
+        printable(v.relationship_owner),
         str(v.next_review_due) if v.next_review_due else "—",
         str(v.residual_risk_score),
         str(len(v.fourth_parties)),
@@ -148,47 +133,49 @@ def _render_vendor_table(vendors: list[Vendor]) -> Table:
 
 def _render_vendor_show(v: Vendor) -> None:
     """Render a Vendor in human-readable form for `vendor show` (A8)."""
-    console.print(f"[bold]{v.name}[/bold]  [dim]({v.id})[/dim]")
+    console.print(f"[bold]{printable(v.name)}[/bold]  [dim]({printable(v.id)})[/dim]")
     console.print(f"  Type:               [cyan]{v.type}[/cyan]")
     console.print(f"  Criticality tier:   [cyan]{v.criticality_tier}[/cyan]")
-    console.print(f"  Relationship owner: {v.relationship_owner}")
+    console.print(f"  Relationship owner: {printable(v.relationship_owner)}")
     console.print(f"  Contract start:     {v.contract_start_date}")
     console.print(f"  Contract end:       {v.contract_end_date or '[dim](indefinite)[/dim]'}")
     console.print(f"  Last DD review:     {v.last_due_diligence_review or '[dim](none)[/dim]'}")
     console.print(f"  Next review due:    {v.next_review_due or '[dim](unset; run compute_next_review_due)[/dim]'}")
     console.print(f"  Residual risk:      {v.residual_risk_score} / 25")
     if v.regulatory_classification:
-        flags = ", ".join(v.regulatory_classification)
+        flags = printable(", ".join(v.regulatory_classification))
         console.print(f"  Regulatory flags:   [yellow]{flags}[/yellow]")
     if v.fourth_parties:
         console.print(f"  4th parties ({len(v.fourth_parties)}):")
         for fp in v.fourth_parties:
-            console.print(f"    - {fp.name} ({fp.type}): {fp.relationship}")
+            console.print(f"    - {printable(fp.name)} ({fp.type}): {printable(fp.relationship)}")
     if v.evidence_refs:
         console.print(f"  Evidence refs ({len(v.evidence_refs)}):")
         for ref in v.evidence_refs:
             tag = f"artifact={ref.artifact_id}" if ref.artifact_id else f"file={ref.file_path}"
-            console.print(f"    - {ref.title} [dim]({tag})[/dim]")
+            console.print(f"    - {printable(ref.title)} [dim]({printable(tag)})[/dim]")
     if v.notes:
-        console.print(f"  Notes: {v.notes}")
-    console.print(f"  [dim]Created: {v.created_at}  Updated: {v.updated_at}  evidentia: {v.evidentia_version}[/dim]")
+        console.print(f"  Notes: {printable(v.notes)}")
+    console.print(
+        f"  [dim]Created: {v.created_at}  Updated: {v.updated_at}  evidentia: {printable(v.evidentia_version)}[/dim]"
+    )
 
 
-def _load_vendor_or_exit(vendor_id: str) -> Vendor:
+def _load_vendor_or_exit(vendor_id: str, name: str | None = "VENDOR_ID") -> Vendor:
     """Load a vendor by ID or exit with a clear error.
 
-    Translates :class:`InvalidVendorIdError` (shape) and ``None``
-    (well-formed-but-unknown) into typer.Exit(1) with a printed
-    message — matches the rest of the CLI's "human-first error
-    messaging" convention.
+    ``name`` is the argument that holds the ID, and a text that is no ID
+    is a wrong argument. Pass ``None`` for an ID that stands in a file.
     """
     try:
         loaded = load_vendor_by_id(vendor_id)
     except InvalidVendorIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        if name:
+            raise typer.BadParameter(plain(e), param_hint=name) from e
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
     if loaded is None:
-        console.print(f"[red]Error:[/red] No vendor with ID {vendor_id!r} found in the store.")
+        console.print(f"[red]Error:[/red] No vendor with ID {printable(repr(vendor_id))} found in the store.")
         raise typer.Exit(code=1)
     return loaded
 
@@ -287,12 +274,19 @@ def vendor_add(
     Auto-computes ``next_review_due`` when ``--last-due-diligence-review``
     is provided, using the criticality-tier cadence.
     """
-    # Pre-parse date flags up front so error messages are unified
+    # Judge the flags up front so error messages are unified
     # whether YAML or atomic-flags path runs.
-    csd = _parse_date_or_exit(contract_start_date, "--contract-start-date")
-    ced = _parse_date_or_exit(contract_end_date, "--contract-end-date")
-    lddr = _parse_date_or_exit(last_due_diligence_review, "--last-due-diligence-review")
-    nrd = _parse_date_or_exit(next_review_due, "--next-review-due")
+    csd = iso_date(contract_start_date, "--contract-start-date")
+    ced = iso_date(contract_end_date, "--contract-end-date")
+    lddr = iso_date(last_due_diligence_review, "--last-due-diligence-review")
+    nrd = iso_date(next_review_due, "--next-review-due")
+    if type_:
+        one_of(type_, [t.value for t in VendorType], "--type")
+    if criticality_tier:
+        one_of(criticality_tier, [t.value for t in CriticalityTier], "--criticality-tier")
+    classifications = _parse_csv_enum(
+        regulatory_classification, RegulatoryClassification, "--regulatory-classification"
+    )
 
     if from_yaml:
         import yaml as yaml_mod  # lazy import
@@ -321,7 +315,7 @@ def vendor_add(
         if region is not None:
             data["region"] = region
         if regulatory_classification is not None:
-            data["regulatory_classification"] = _parse_csv_enum(regulatory_classification, RegulatoryClassification)
+            data["regulatory_classification"] = classifications
         if residual_risk_score:
             data["residual_risk_score"] = residual_risk_score
         if notes:
@@ -329,7 +323,7 @@ def vendor_add(
         try:
             vendor = Vendor.model_validate(data)
         except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid vendor data: {e}")
+            console.print(f"[red]Error:[/red] Invalid vendor data: {printable(e)}")
             raise typer.Exit(code=1) from e
     else:
         # Atomic-flag-only path. Required-field validation surfaced
@@ -346,8 +340,7 @@ def vendor_add(
             if not val
         ]
         if missing:
-            console.print(f"[red]Error:[/red] Missing required field(s): {', '.join(missing)}. (Or pass --from-yaml.)")
-            raise typer.Exit(code=1)
+            raise typer.BadParameter("Required without --from-yaml.", param_hint=missing)
         # Build via Pydantic validation so each field's enum/range/etc.
         # validators run with proper error messages.
         try:
@@ -362,21 +355,22 @@ def vendor_add(
                     "last_due_diligence_review": (lddr.isoformat() if lddr else None),
                     "next_review_due": (nrd.isoformat() if nrd else None),
                     "region": region,
-                    "regulatory_classification": _parse_csv_enum(regulatory_classification, RegulatoryClassification),
+                    "regulatory_classification": classifications,
                     "residual_risk_score": residual_risk_score,
                     "notes": notes,
                 }
             )
-        except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid vendor data: {e}")
-            raise typer.Exit(code=1) from e
+        except ValidationError as e:
+            raise refused(e, {"relationship_owner": "--owner"}) from e
 
     # Auto-compute next_review_due from the cadence helper.
     if vendor.last_due_diligence_review and vendor.next_review_due is None:
         vendor.next_review_due = vendor.compute_next_review_due()
 
     save_vendor(vendor)
-    console.print(f"[green]✓[/green] Added vendor [bold]{vendor.name}[/bold] (id: [dim]{vendor.id}[/dim])")
+    console.print(
+        f"[green]✓[/green] Added vendor [bold]{printable(vendor.name)}[/bold] (id: [dim]{printable(vendor.id)}[/dim])"
+    )
 
 
 # ── list ───────────────────────────────────────────────────────────
@@ -414,17 +408,10 @@ def vendor_list(
     that consumers need to know exist on the wire. Closes v0.7.9
     P0.1 Continuous-review H-2 by documenting the contract.
     """
-    if criticality_tier and criticality_tier not in {e.value for e in CriticalityTier}:
-        console.print(
-            f"[red]Error:[/red] Unknown criticality tier {criticality_tier!r}; "
-            f"choices: {sorted(e.value for e in CriticalityTier)}"
-        )
-        raise typer.Exit(code=1)
-    if type_ and type_ not in {e.value for e in VendorType}:
-        console.print(
-            f"[red]Error:[/red] Unknown vendor type {type_!r}; choices: {sorted(e.value for e in VendorType)}"
-        )
-        raise typer.Exit(code=1)
+    if criticality_tier:
+        one_of(criticality_tier, [t.value for t in CriticalityTier], "--criticality-tier")
+    if type_:
+        one_of(type_, [t.value for t in VendorType], "--type")
 
     vendors = list_vendors()
     if criticality_tier:
@@ -435,7 +422,7 @@ def vendor_list(
     if json_output:
         # Use mode='json' so dates/datetimes serialize cleanly.
         payload = [v.model_dump(mode="json") for v in vendors]
-        console.print_json(json.dumps(payload))
+        write_json(json.dumps(payload, indent=2))
         return
 
     if not vendors:
@@ -455,7 +442,7 @@ def vendor_show(
     """Show a single vendor's full details."""
     vendor = _load_vendor_or_exit(vendor_id)
     if json_output:
-        console.print_json(json.dumps(vendor.model_dump(mode="json")))
+        write_json(vendor.model_dump_json(indent=2))
         return
     _render_vendor_show(vendor)
 
@@ -519,9 +506,7 @@ def vendor_edit(
       - --from-yaml <path> for scripted full-replace
       - --editor to open $EDITOR with the current YAML
     """
-    vendor = _load_vendor_or_exit(vendor_id)
-
-    # Detect mode — at most one of (yaml, editor, atomic-flags) per call.
+    # Detect mode: exactly one of (yaml, editor, atomic-flags) per call.
     has_atomic = any(
         v is not None
         for v in (
@@ -539,17 +524,25 @@ def vendor_edit(
         )
     )
     modes_chosen = sum([bool(from_yaml), bool(editor), has_atomic])
-    if modes_chosen == 0:
-        console.print(
-            "[red]Error:[/red] No edit input provided. Pass either "
-            "--from-yaml, --editor, or one or more --<field> flags."
+    if modes_chosen != 1:
+        raise typer.BadParameter(
+            "Modes are mutually exclusive: pick one of these or the options of single fields."
+            if modes_chosen
+            else "No edit input provided. Pass one of these, or the option of a field to change.",
+            param_hint=["--from-yaml", "--editor"],
         )
-        raise typer.Exit(code=1)
-    if modes_chosen > 1:
-        console.print(
-            "[red]Error:[/red] Modes are mutually exclusive: pick one of --from-yaml / --editor / atomic flags."
-        )
-        raise typer.Exit(code=1)
+    if type_ is not None:
+        one_of(type_, [t.value for t in VendorType], "--type")
+    if criticality_tier is not None:
+        one_of(criticality_tier, [t.value for t in CriticalityTier], "--criticality-tier")
+    ced = iso_date(contract_end_date, "--contract-end-date")
+    lddr = iso_date(last_due_diligence_review, "--last-due-diligence-review")
+    nrd = iso_date(next_review_due, "--next-review-due")
+    classifications = _parse_csv_enum(
+        regulatory_classification, RegulatoryClassification, "--regulatory-classification"
+    )
+
+    vendor = _load_vendor_or_exit(vendor_id)
 
     if from_yaml:
         import yaml as yaml_mod
@@ -561,7 +554,7 @@ def vendor_edit(
         try:
             vendor = Vendor.model_validate(data)
         except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid vendor data: {e}")
+            console.print(f"[red]Error:[/red] Invalid vendor data: {printable(e)}")
             raise typer.Exit(code=1) from e
     elif editor:
         import yaml as yaml_mod
@@ -600,31 +593,21 @@ def vendor_edit(
         if name is not None:
             vendor.name = name
         if type_ is not None:
-            if type_ not in {e.value for e in VendorType}:
-                console.print(f"[red]Error:[/red] Unknown type {type_!r}.")
-                raise typer.Exit(code=1)
             vendor.type = type_  # type: ignore[assignment]
         if criticality_tier is not None:
-            if criticality_tier not in {e.value for e in CriticalityTier}:
-                console.print(f"[red]Error:[/red] Unknown criticality_tier {criticality_tier!r}.")
-                raise typer.Exit(code=1)
             vendor.criticality_tier = criticality_tier  # type: ignore[assignment]
         if owner is not None:
             vendor.relationship_owner = owner
-        if contract_end_date is not None:
-            vendor.contract_end_date = _parse_date_or_exit(contract_end_date, "--contract-end-date")
-        if last_due_diligence_review is not None:
-            vendor.last_due_diligence_review = _parse_date_or_exit(
-                last_due_diligence_review, "--last-due-diligence-review"
-            )
-        if next_review_due is not None:
-            vendor.next_review_due = _parse_date_or_exit(next_review_due, "--next-review-due")
+        if ced is not None:
+            vendor.contract_end_date = ced
+        if lddr is not None:
+            vendor.last_due_diligence_review = lddr
+        if nrd is not None:
+            vendor.next_review_due = nrd
         if region is not None:
             vendor.region = region
         if regulatory_classification is not None:
-            vendor.regulatory_classification = _parse_csv_enum(  # type: ignore[assignment]
-                regulatory_classification, RegulatoryClassification
-            )
+            vendor.regulatory_classification = classifications  # type: ignore[assignment]
         if residual_risk_score is not None:
             vendor.residual_risk_score = residual_risk_score
         if notes is not None:
@@ -638,7 +621,9 @@ def vendor_edit(
         vendor.next_review_due = vendor.compute_next_review_due()
 
     save_vendor(vendor)
-    console.print(f"[green]✓[/green] Updated vendor [bold]{vendor.name}[/bold] (id: [dim]{vendor.id}[/dim])")
+    console.print(
+        f"[green]✓[/green] Updated vendor [bold]{printable(vendor.name)}[/bold] (id: [dim]{printable(vendor.id)}[/dim])"
+    )
 
 
 # ── delete ─────────────────────────────────────────────────────────
@@ -661,7 +646,7 @@ def vendor_delete(
     vendor = _load_vendor_or_exit(vendor_id)
     if not yes:
         confirm = typer.confirm(
-            f"Delete vendor {vendor.name!r} (id: {vendor.id})?",
+            f"Delete vendor {vendor.name!r} (id: {plain(vendor.id)})?",
             default=False,
         )
         if not confirm:
@@ -670,14 +655,16 @@ def vendor_delete(
     try:
         removed = delete_vendor(vendor.id)
     except InvalidVendorIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
     if removed:
-        console.print(f"[green]✓[/green] Deleted vendor [bold]{vendor.name}[/bold].")
+        console.print(f"[green]✓[/green] Deleted vendor [bold]{printable(vendor.name)}[/bold].")
     else:
         # Race condition — vendor existed at load time but was removed
         # before delete fired. Surface as a soft warning.
-        console.print(f"[yellow]Warning:[/yellow] Vendor {vendor.id} was already removed by another process.")
+        console.print(
+            f"[yellow]Warning:[/yellow] Vendor {printable(vendor.id)} was already removed by another process."
+        )
         sys.exit(1)
 
 
@@ -733,18 +720,13 @@ def concentration_report(
         # third-party scrutiny territory)
         evidentia tprm concentration-report --by 4th-party --threshold 15
     """
-    if format_ not in {"html", "json", "csv"}:
-        console.print(f"[red]Error:[/red] --format must be one of html/json/csv; got {format_!r}.")
-        raise typer.Exit(code=1)
+    one_of(format_, ("html", "json", "csv"), "--format")
 
     dimensions = [d.strip() for d in by.split(",") if d.strip()]
     if not dimensions:
-        console.print("[red]Error:[/red] --by must list at least one dimension.")
-        raise typer.Exit(code=1)
-    bad = [d for d in dimensions if d not in SUPPORTED_DIMENSIONS]
-    if bad:
-        console.print(f"[red]Error:[/red] Unsupported dimension(s) {bad!r}; valid: {sorted(SUPPORTED_DIMENSIONS)}")
-        raise typer.Exit(code=1)
+        raise typer.BadParameter("Name at least one dimension.", param_hint="--by")
+    for dimension in dimensions:
+        one_of(dimension, sorted(SUPPORTED_DIMENSIONS), "--by")
 
     vendors = list_vendors()
     report = compute_concentration(vendors, dimensions, threshold=threshold)
@@ -757,23 +739,16 @@ def concentration_report(
         rendered = render_html_report(report)
 
     if output:
-        output.write_text(rendered, encoding="utf-8")
+        # A CSV line ends with \r\n already. Text mode on Windows would turn that into \r\r\n.
+        output.write_text(rendered, encoding="utf-8", newline="")
         console.print(
-            f"[green]✓[/green] Wrote {format_.upper()} report to "
-            f"[bold]{output}[/bold]  "
+            f"[green]✓[/green] Wrote {printable(format_.upper())} report to "
+            f"[bold]{printable(output)}[/bold]  "
             f"([dim]{len(vendors)} vendor(s); "
             f"{len(dimensions)} dimension(s)[/dim])"
         )
     else:
-        # JSON + CSV are dumb-pipe friendly via console.print;
-        # html through console.print also works (no Rich markup
-        # interpretation since we set no_wrap-style behavior via
-        # plain print).
-        # Use sys.stdout.write to avoid any Rich-markup parsing on
-        # the rendered HTML.
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
 
 
 # ── dd-questionnaire generate ──────────────────────────────────────
@@ -874,35 +849,30 @@ def dd_questionnaire_generate(
           --from-template path/to/SIG-2026.xlsx \\
           --output sig-prefilled.xlsx
     """
-    if output_format not in {"json", "csv", "xlsx"}:
-        console.print(f"[red]Error:[/red] --output-format must be one of json/csv/xlsx; got {output_format!r}.")
-        raise typer.Exit(code=1)
-
-    try:
-        fmt = QuestionnaireFormat(format_)
-    except ValueError:
-        console.print(
-            f"[red]Error:[/red] Unknown questionnaire format "
-            f"{format_!r}. Choices: "
-            f"{', '.join(f.value for f in QuestionnaireFormat)}."
+    one_of(output_format, ("json", "csv", "xlsx"), "--output-format")
+    fmt = member(QuestionnaireFormat, format_, "--format")
+    if from_template is None and fmt in byo_template_formats():
+        raise typer.BadParameter(
+            f"{fmt.value!r} needs --from-template, because its questions are licensed by Shared Assessments.",
+            param_hint="--format",
         )
-        raise typer.Exit(code=1) from None
+    if from_template is not None and fmt not in byo_template_formats():
+        raise typer.BadParameter(
+            f"Only --format sig and sig-lite use a template, not {fmt.value!r}.", param_hint="--from-template"
+        )
+    if output is None and (from_template is not None or output_format == "xlsx"):
+        raise typer.BadParameter("Required, because an XLSX file is binary.", param_hint="--output")
 
-    vendor = _load_vendor_or_exit(vendor_id)
+    vendor = _load_vendor_or_exit(vendor_id, "--vendor-id")
 
     # SIG / SIG-Lite BYO-template path: bypass packaged content,
     # write the operator's licensed XLSX with vendor metadata
     # pre-filled directly to the output path.
-    if from_template is not None:
+    if from_template is not None and output is not None:
         from evidentia_core.tprm.questionnaire import (
             generate_from_byo_template,
         )
 
-        if not output:
-            console.print(
-                "[red]Error:[/red] --output is required when --from-template is supplied (binary XLSX output)."
-            )
-            raise typer.Exit(code=1)
         try:
             xlsx_bytes = generate_from_byo_template(vendor, template_path=from_template, fmt=fmt)
         except (
@@ -916,17 +886,13 @@ def dd_questionnaire_generate(
         output.write_bytes(xlsx_bytes)
         console.print(
             f"[green]✓[/green] Wrote BYO-template pre-filled XLSX to "
-            f"[bold]{output}[/bold]  "
+            f"[bold]{printable(output)}[/bold]  "
             f"([dim]format={fmt.value}; "
-            f"vendor={vendor.name}; template={from_template.name}[/dim])"
+            f"vendor={printable(vendor.name)}; template={printable(from_template.name)}[/dim])"
         )
         return
 
-    try:
-        questionnaire = generate_questionnaire(vendor, fmt)
-    except NotImplementedError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
+    questionnaire = generate_questionnaire(vendor, fmt)
 
     if output_format == "json":
         rendered: str | bytes = json.dumps(questionnaire.model_dump(mode="json"), indent=2)
@@ -938,9 +904,6 @@ def dd_questionnaire_generate(
             render_xlsx_questionnaire,
         )
 
-        if not output:
-            console.print("[red]Error:[/red] --output is required when --output-format is xlsx (binary output).")
-            raise typer.Exit(code=1)
         try:
             rendered = render_xlsx_questionnaire(questionnaire)
         except ImportError as e:
@@ -951,21 +914,16 @@ def dd_questionnaire_generate(
         if isinstance(rendered, bytes):
             output.write_bytes(rendered)
         else:
-            output.write_text(rendered, encoding="utf-8")
+            output.write_text(rendered, encoding="utf-8", newline="")  # see concentration_report
         console.print(
-            f"[green]✓[/green] Wrote {output_format.upper()} "
-            f"questionnaire to [bold]{output}[/bold]  "
+            f"[green]✓[/green] Wrote {printable(output_format.upper())} "
+            f"questionnaire to [bold]{printable(output)}[/bold]  "
             f"([dim]{len(questionnaire.questions)} question(s); "
             f"format={fmt.value}; "
-            f"vendor={questionnaire.vendor.vendor_name}[/dim])"
+            f"vendor={printable(questionnaire.vendor.vendor_name)}[/dim])"
         )
     else:
-        if isinstance(rendered, bytes):
-            console.print("[red]Error:[/red] xlsx output requires --output (binary).")
-            raise typer.Exit(code=1)
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
 
 
 @dd_app.command("ingest")
@@ -1027,9 +985,8 @@ def dd_questionnaire_ingest(
         parse_completed_questionnaire,
     )
 
-    if output_format not in {"table", "json"}:
-        console.print(f"[red]Error:[/red] --output-format must be one of table/json; got {output_format!r}.")
-        raise typer.Exit(code=1)
+    one_of(output_format, ("table", "json"), "--output-format")
+    vendor = _load_vendor_or_exit(vendor_id_override, "--vendor-id") if vendor_id_override else None
 
     try:
         completed = parse_completed_questionnaire(questionnaire_path)
@@ -1037,21 +994,20 @@ def dd_questionnaire_ingest(
         console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    resolved_vendor_id = vendor_id_override or completed.vendor_id
-    if not resolved_vendor_id:
-        console.print(
-            "[red]Error:[/red] Could not resolve a vendor ID for the "
-            "ingested questionnaire. The file's prefill block did not "
-            "carry a vendor_id, and --vendor-id was not supplied. "
-            "Pass --vendor-id <uuid> to record this response against "
-            "a specific vendor."
-        )
-        raise typer.Exit(code=1)
-
-    vendor = _load_vendor_or_exit(resolved_vendor_id)
+    if vendor is None:
+        if not completed.vendor_id:
+            console.print(
+                "[red]Error:[/red] Could not resolve a vendor ID for the "
+                "ingested questionnaire. The file's prefill block did not "
+                "carry a vendor_id, and --vendor-id was not supplied. "
+                "Pass --vendor-id <uuid> to record this response against "
+                "a specific vendor."
+            )
+            raise typer.Exit(code=1)
+        vendor = _load_vendor_or_exit(completed.vendor_id, None)
 
     if output_format == "json":
-        sys.stdout.write(
+        write_json(
             json.dumps(
                 {
                     "vendor": {
@@ -1067,17 +1023,14 @@ def dd_questionnaire_ingest(
                 indent=2,
             )
         )
-        sys.stdout.write("\n")
         return
 
     # Table output
-    from rich.table import Table as _Table
-
-    console.print(f"[green]✓[/green] Ingested questionnaire from [bold]{questionnaire_path}[/bold]")
+    console.print(f"[green]✓[/green] Ingested questionnaire from [bold]{printable(questionnaire_path)}[/bold]")
     console.print(
-        f"[dim]Vendor:[/dim] {vendor.name} ([dim]id={vendor.id}[/dim])  "
+        f"[dim]Vendor:[/dim] {printable(vendor.name)} ([dim]id={printable(vendor.id)}[/dim])  "
         f"[dim]Questionnaire ID:[/dim] "
-        f"{completed.questionnaire_id or '(none)'}  "
+        f"{printable(completed.questionnaire_id or '(none)')}  "
         f"[dim]Format:[/dim] "
         f"{_enum_value(completed.format) or '(unknown)'}"
     )
@@ -1086,9 +1039,9 @@ def dd_questionnaire_ingest(
         f"(answered: "
         f"{sum(1 for v in completed.responses.values() if v)})"
     )
-    table = _Table(title="Vendor responses (first 25)")
+    table = Table(title="Vendor responses (first 25)")
     table.add_column("Question ID")
     table.add_column("Response", overflow="fold")
     for qid, resp in list(completed.responses.items())[:25]:
-        table.add_row(qid, resp or "[dim](blank)[/dim]")
+        table.add_row(printable(qid), printable(resp) if resp else "[dim](blank)[/dim]")
     console.print(table)

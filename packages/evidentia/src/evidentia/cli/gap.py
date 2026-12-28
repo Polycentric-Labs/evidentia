@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import csv
-import json
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -16,60 +14,45 @@ from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.ocsf import OCSFMappingError
 from evidentia_core.schema_version import NewerFormatError, newer_format_refusal
+from pydantic import BaseModel
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
-from evidentia.cli._console_text import printable
+from evidentia.cli._arguments import one_of
+from evidentia.cli._collection_io import InputError, read_records, read_run_record, read_sibling_record
+from evidentia.cli._configuration import loaded_config
+from evidentia.cli._console_text import plain, printable, write_data, write_json
 
 if TYPE_CHECKING:
-    from evidentia_core.audit.provenance import CollectionManifest
     from evidentia_core.models.finding import SecurityFinding
     from evidentia_core.oscal.collection_runs import CollectionRun
 
 app = typer.Typer(help="Gap analysis commands.")
-console = Console()
+console = Console(emoji=False)
 
 
 def _load_collection_runs(
     findings_path: Path | None, findings: list[SecurityFinding], extra_records: list[Path]
 ) -> list[CollectionRun]:
-    """Read the run records of the findings, or stop when one does not fit.
-
-    ``evidentia collect`` writes the record of FINDINGS.json to
-    FINDINGS.json.manifest.json. A record in that place that belongs to other
-    findings is an error and not a reason to go on without it: the report would
-    then hide that the evidence may be incomplete.
-    """
+    """Read the run records of the findings, or stop when one does not fit."""
     from evidentia_core.oscal.collection_runs import CollectionManifestError, match_collection_runs
 
-    manifests = [_read_run_record(path) for path in extra_records]
-    sibling = Path(f"{findings_path}.manifest.json") if findings_path else None
-    if sibling and sibling.exists():
-        manifest = _read_run_record(sibling)
-        if findings and manifest.run_id not in {finding.collection_context.run_id for finding in findings}:
-            _stop(
-                f"{sibling} is the record of run {manifest.run_id}, but no finding in {findings_path} comes from "
-                "that run. Collect again, or remove the record if it is left over from an earlier collection."
-            )
-        manifests.insert(0, manifest)
-
     try:
+        manifests = [read_run_record(path) for path in extra_records]
+        if findings_path and (sibling := read_sibling_record(findings_path, findings)):
+            manifests.insert(0, sibling)
         runs = list(match_collection_runs(findings, manifests).values())
-    except CollectionManifestError as exc:
+    except (InputError, CollectionManifestError) as exc:
         _stop(str(exc))
 
     for run in runs:
-        name = printable(f"{run.manifest.collector_id} run {run.manifest.run_id}", console)
+        name = printable(f"{run.manifest.collector_id} run {run.manifest.run_id}")
         if run.shortfall:
-            console.print(f"[yellow]{name}: incomplete.[/yellow] {printable(run.shortfall, console)}", emoji=False)
+            console.print(f"[yellow]{name}: incomplete.[/yellow] {printable(run.shortfall)}")
         elif run.open_question:
-            console.print(
-                f"[yellow]{name}: completeness not recorded.[/yellow] {printable(run.open_question, console)}",
-                emoji=False,
-            )
+            console.print(f"[yellow]{name}: completeness not recorded.[/yellow] {printable(run.open_question)}")
         else:
-            console.print(f"[dim]{name}: complete, {run.embedded_findings} finding(s).[/dim]", emoji=False)
+            console.print(f"[dim]{name}: complete, {run.embedded_findings} finding(s).[/dim]")
     unrecorded = len(findings) - sum(len(run.findings) for run in runs)
     if unrecorded:
         console.print(
@@ -79,22 +62,15 @@ def _load_collection_runs(
     return runs
 
 
-def _read_run_record(path: Path) -> CollectionManifest:
-    from evidentia_core.audit.provenance import CollectionManifest
-    from pydantic import ValidationError
-
+def _read_records_or_exit[RecordT: BaseModel](path: Path, model: type[RecordT], written_by: str) -> list[RecordT]:
     try:
-        return CollectionManifest.model_validate_json(path.read_bytes())
-    except ValidationError as exc:
-        first = exc.errors()[0]
-        where = ".".join(str(part) for part in first["loc"])
-        _stop(f"{path} is not a run record: {f'{where}: ' if where else ''}{first['msg']}")
-    except OSError as exc:
-        _stop(f"cannot read the run record {path}: {exc.strerror or exc}")
+        return read_records(path, model, written_by)
+    except InputError as exc:
+        _stop(str(exc))
 
 
 def _stop(problem: str) -> NoReturn:
-    console.print(f"[red]Error:[/red] {printable(problem, console)}", emoji=False)
+    console.print(f"[red]Error:[/red] {printable(problem)}")
     raise typer.Exit(code=ExitCode.ERROR)
 
 
@@ -105,8 +81,8 @@ def _load_inventory_or_exit(path: Path) -> ControlInventory:
     except NewerFormatError:
         raise
     except (OSError, ValueError, yaml.YAMLError, csv.Error) as exc:
-        console.print(f"[red]Error: cannot read the inventory {escape(str(path))}[/red]")
-        console.print(escape(str(exc)))
+        console.print(f"[red]Error: cannot read the inventory {printable(path)}[/red]")
+        console.print(printable(exc))
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
 
@@ -299,6 +275,11 @@ def analyze(
     ),
 ) -> None:
     """Run gap analysis against one or more frameworks."""
+    one_of(
+        format,
+        ("json", "csv", "markdown", "oscal-ar", "sarif", "ocsf", "ocsf-detection", "cyclonedx-vex"),
+        "--format",
+    )
     if vex_spec_version is not None:
         if vex_spec_version not in ("1.6", "1.7"):
             raise typer.BadParameter("Expected exactly 1.6 or 1.7.", param_hint="--vex-spec-version")
@@ -307,26 +288,43 @@ def analyze(
     if collection_manifest and format != "oscal-ar":
         raise typer.BadParameter("Only valid with --format oscal-ar.", param_hint="--collection-manifest")
 
+    # v0.13.0 review (CWE-636): a signing flag with a format that cannot be
+    # signed used to be dropped with a note and exit 0, so a pipeline that
+    # treats exit 0 as signed published an unsigned report. Usage error now.
+    if format != "oscal-ar":
+        requested = [
+            name
+            for name, enabled in (
+                ("--sign-with-gpg", bool(sign_with_gpg)),
+                ("--sign-with-sigstore", bool(sign_with_sigstore)),
+                ("--sign-with-key", bool(sign_with_key)),
+            )
+            if enabled
+        ]
+        if requested:
+            raise typer.BadParameter(
+                f"{', '.join(requested)} only applies to --format oscal-ar; got --format {plain(format)}.",
+                param_hint=requested[0],
+            )
+
     # v0.2.1: resolve inputs via the config-aware precedence chain:
     # CLI flag > evidentia.yaml > required-or-error.
-    from evidentia_core.config import EvidentiaConfig, get_default
+    from evidentia_core.config import get_default
 
-    cfg_obj = ctx.obj.get("config") if ctx.obj else None
-    cfg: EvidentiaConfig = cfg_obj if cfg_obj is not None else EvidentiaConfig()
+    cfg = loaded_config(ctx)
 
     resolved_frameworks = get_default(cfg, frameworks, "frameworks", builtin_default=[])
     if isinstance(resolved_frameworks, str):
         resolved_frameworks = resolved_frameworks.split(",")
     framework_list = [f.strip() for f in resolved_frameworks if isinstance(f, str) and f.strip()]
     if not framework_list:
-        console.print(
-            "[red]Error: no frameworks specified.[/red] "
-            "Pass --frameworks on the command line or add a `frameworks: [...]` "
-            "list to your evidentia.yaml."
+        raise typer.BadParameter(
+            "No frameworks specified. Pass --frameworks on the command line or add a "
+            "`frameworks: [...]` list to your evidentia.yaml.",
+            param_hint="--frameworks",
         )
-        raise typer.Exit(code=1)
 
-    console.print(f"[cyan]Loading inventory from[/cyan] [bold]{inventory}[/bold]...")
+    console.print(f"[cyan]Loading inventory from[/cyan] [bold]{printable(inventory)}[/bold]...")
     inv = _load_inventory_or_exit(inventory)
 
     # v0.2.1: apply organization/system_name overrides via model_copy.
@@ -341,12 +339,12 @@ def analyze(
     if overrides:
         inv = inv.model_copy(update=overrides)
 
-    header = f"[bold]{inv.organization}[/bold]"
+    header = f"[bold]{printable(inv.organization)}[/bold]"
     if inv.system_name:
-        header += f" / [bold]{inv.system_name}[/bold]"
+        header += f" / [bold]{printable(inv.system_name)}[/bold]"
     console.print(f"[green]Loaded[/green] {len(inv.controls)} controls for {header}")
 
-    console.print(f"[cyan]Analyzing against[/cyan] {escape(', '.join(framework_list))}...")
+    console.print(f"[cyan]Analyzing against[/cyan] {printable(', '.join(framework_list))}...")
     analyzer = GapAnalyzer()
     try:
         report = analyzer.analyze(
@@ -356,13 +354,13 @@ def analyze(
             min_efficiency_frameworks=min_efficiency_frameworks,
         )
     except UnusableFrameworkError as exc:
-        console.print(f"[red]Error: {escape(str(exc))}[/red]")
-        if not frameworks:
-            console.print(f"It is named under `frameworks:` in {escape(str(cfg.source_path))}.")
+        console.print(f"[red]Error: {printable(exc)}[/red]")
+        if not frameworks and cfg.source_path:
+            console.print(f"It is named under `frameworks:` in {printable(cfg.source_path)}.")
         help_text = "`evidentia catalog list --category control` lists the frameworks that work here."
         if exc.category is not None:
             help_text += f" `evidentia catalog where {exc.framework_id}` shows the file with the entries of this one."
-        console.print(escape(help_text))
+        console.print(printable(help_text))
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Print summary
@@ -391,8 +389,8 @@ def analyze(
         for i, gap in enumerate(report.gaps[:5], 1):
             top_table.add_row(
                 str(i),
-                gap.framework,
-                f"{gap.control_id} - {gap.control_title}",
+                printable(gap.framework),
+                f"{printable(gap.control_id)} - {printable(gap.control_title)}",
                 str(gap.gap_severity),
                 str(gap.implementation_effort),
                 f"{gap.priority_score:.2f}",
@@ -406,22 +404,15 @@ def analyze(
             console.print(
                 "[yellow]Note:[/yellow] --findings is only used by "
                 "--format oscal-ar. Ignoring for format=[bold]"
-                f"{format}[/bold]."
+                f"{printable(format)}[/bold]."
             )
         else:
             from evidentia_core.models.finding import SecurityFinding
 
-            raw = json.loads(findings.read_text(encoding="utf-8"))
-            if not isinstance(raw, list):
-                console.print(
-                    "[red]Error:[/red] --findings file must be a JSON array "
-                    "of SecurityFinding objects (as produced by "
-                    "`evidentia collect`)."
-                )
-                raise typer.Exit(code=1)
-            findings_list = [SecurityFinding.model_validate(item) for item in raw]
+            findings_list = _read_records_or_exit(findings, SecurityFinding, "evidentia collect")
             console.print(
-                f"[dim]Loaded {len(findings_list)} finding(s) from {findings} for AR evidence embedding.[/dim]"
+                f"[dim]Loaded {len(findings_list)} finding(s) from {printable(findings)} "
+                "for AR evidence embedding.[/dim]"
             )
 
     runs: list[CollectionRun] = []
@@ -436,41 +427,15 @@ def analyze(
             console.print(
                 "[yellow]Note:[/yellow] --vendor-inventory is only "
                 "used by --format oscal-ar. Ignoring for format=[bold]"
-                f"{format}[/bold]."
+                f"{printable(format)}[/bold]."
             )
         else:
             from evidentia_core.models.tprm import Vendor
 
-            raw_vendors = json.loads(vendor_inventory.read_text(encoding="utf-8"))
-            if not isinstance(raw_vendors, list):
-                console.print(
-                    "[red]Error:[/red] --vendor-inventory file must "
-                    "be a JSON array of Vendor objects (as produced "
-                    "by `evidentia tprm vendor list --json`)."
-                )
-                raise typer.Exit(code=1)
-            vendor_list = [Vendor.model_validate(item) for item in raw_vendors]
+            vendor_list = _read_records_or_exit(vendor_inventory, Vendor, "evidentia tprm vendor list --json")
             console.print(
-                f"[dim]Loaded {len(vendor_list)} vendor(s) from {vendor_inventory} for AR back-matter embedding.[/dim]"
-            )
-
-    # v0.13.0 review (CWE-636): a signing flag with a format that cannot be
-    # signed used to be dropped with a note and exit 0, so a pipeline that
-    # treats exit 0 as signed published an unsigned report. Usage error now.
-    if format != "oscal-ar":
-        requested = [
-            name
-            for name, enabled in (
-                ("--sign-with-gpg", bool(sign_with_gpg)),
-                ("--sign-with-sigstore", bool(sign_with_sigstore)),
-                ("--sign-with-key", bool(sign_with_key)),
-            )
-            if enabled
-        ]
-        if requested:
-            raise typer.BadParameter(
-                f"{', '.join(requested)} only applies to --format oscal-ar; got --format {format}.",
-                param_hint=requested[0],
+                f"[dim]Loaded {len(vendor_list)} vendor(s) from {printable(vendor_inventory)} "
+                "for AR back-matter embedding.[/dim]"
             )
 
     # Export
@@ -493,20 +458,22 @@ def analyze(
             **vex_options,
         )
     except OCSFMappingError as exc:
-        # Without escape() Rich takes the name of the extra, [ocsf], for markup and drops it.
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=ExitCode.ERROR) from exc
-    console.print(f"[green]Report exported:[/green] [bold]{out_path}[/bold] ({format})")
+    console.print(f"[green]Report exported:[/green] [bold]{printable(out_path)}[/bold] ({printable(format)})")
     if sign_with_gpg:
         sig_path = out_path.with_suffix(out_path.suffix + ".asc")
-        console.print(f"[green]Detached signature written:[/green] [bold]{sig_path}[/bold] (key={sign_with_gpg})")
+        console.print(
+            f"[green]Detached signature written:[/green] [bold]{printable(sig_path)}[/bold] "
+            f"(key={printable(sign_with_gpg)})"
+        )
     if sign_with_sigstore:
         bundle_path = sigstore_bundle or out_path.with_suffix(out_path.suffix + ".sigstore.json")
-        console.print(f"[green]Sigstore bundle written:[/green] [bold]{bundle_path}[/bold]")
+        console.print(f"[green]Sigstore bundle written:[/green] [bold]{printable(bundle_path)}[/bold]")
     if sign_with_key:
         from evidentia_core.oscal.keysign import default_dsse_path
 
-        console.print(f"[green]DSSE envelope written:[/green] [bold]{default_dsse_path(out_path)}[/bold]")
+        console.print(f"[green]DSSE envelope written:[/green] [bold]{printable(default_dsse_path(out_path))}[/bold]")
 
     # v0.2.1: save a canonical copy to the user-dir gap store so
     # `evidentia risk generate --gap-id GAP-…` can find the latest
@@ -516,9 +483,9 @@ def analyze(
         from evidentia_core.gap_store import save_report
 
         store_path = save_report(report)
-        console.print(f"[dim]Gap store snapshot: {store_path} (used by `risk generate --gap-id`)[/dim]")
+        console.print(f"[dim]Gap store snapshot: {printable(store_path)} (used by `risk generate --gap-id`)[/dim]")
     except Exception as exc:
-        console.print(f"[yellow]Note: could not write gap store snapshot: {exc}[/yellow]")
+        console.print(f"[yellow]Note: could not write gap store snapshot: {printable(exc)}[/yellow]")
 
     if any(run.shortfall for run in runs) and not allow_incomplete:
         console.print(
@@ -540,8 +507,8 @@ def _load_report_or_exit(path: Path) -> GapAnalysisReport:
     except (OSError, ValueError) as exc:
         if newer_format_refusal(exc):
             raise
-        console.print(f"[red]Error: cannot read the gap report {escape(str(path))}[/red]")
-        console.print(escape(str(exc)))
+        console.print(f"[red]Error: cannot read the gap report {printable(path)}[/red]")
+        console.print(printable(exc))
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
 
@@ -618,7 +585,7 @@ def diff(
     )
 
     if format not in ("console", "json", "markdown", "github"):
-        console.print(f"[red]Unknown --format: {format!r}[/red]")
+        console.print(f"[red]Unknown --format: {printable(repr(format))}[/red]")
         raise typer.Exit(code=ExitCode.USAGE)
 
     # Resolve base and head — explicit files > gap store auto-pick.
@@ -639,7 +606,7 @@ def diff(
             head = reports[0]
         if base is None:
             base = reports[1 if reports[0] == head else 0]
-        console.print(f"[dim]Auto-picked from gap store — base: {base.name}, head: {head.name}[/dim]")
+        typer.echo(f"Auto-picked from gap store, base: {plain(base.name)}, head: {plain(head.name)}", err=True)
 
     diff_result = compute_gap_diff(_load_report_or_exit(base), _load_report_or_exit(head))
 
@@ -657,29 +624,29 @@ def diff(
     if format != "console":
         if output is not None:
             output.write_text(text, encoding="utf-8")
-            console.print(f"[green]Diff written:[/green] {output}")
+            console.print(f"[green]Diff written:[/green] {printable(output)}")
+        elif format == "json":
+            write_json(text)
         else:
-            # sys.stdout for json/markdown/github — bypass Rich so output
-            # is byte-for-byte what downstream tooling expects.
-            sys.stdout.write(text)
-            sys.stdout.write("\n")
+            write_data(text)
 
-    # Exit code for CI gating
+    # Exit code for CI gating. The sentence goes to standard error, because the data ends with the report.
     if not fail_on_regression:
         return
     if diff_result.summary.is_regression:
-        console.print(
-            f"\n[red]Compliance regression detected:[/red] "
-            f"{diff_result.summary.opened} new gap(s), "
-            f"{diff_result.summary.severity_increased} severity increase(s). "
-            f"Exiting with code {ExitCode.GATE_FAILED:d} (--fail-on-regression)."
+        typer.echo(
+            f"Compliance regression detected: {diff_result.summary.opened:d} new gap(s), "
+            f"{diff_result.summary.severity_increased:d} severity increase(s). "
+            f"Exiting with code {ExitCode.GATE_FAILED:d} (--fail-on-regression).",
+            err=True,
         )
         raise typer.Exit(code=ExitCode.GATE_FAILED)
     if diff_result.frameworks_missing_from_head:
-        console.print(
-            f"\n[yellow]Comparison incomplete:[/yellow] the head report leaves out "
-            f"{escape(', '.join(diff_result.frameworks_missing_from_head))}. "
-            f"Exiting with code {ExitCode.INCOMPLETE:d} (--fail-on-regression)."
+        typer.echo(
+            f"Comparison incomplete: the head report leaves out "
+            f"{plain(', '.join(diff_result.frameworks_missing_from_head))}. "
+            f"Exiting with code {ExitCode.INCOMPLETE:d} (--fail-on-regression).",
+            err=True,
         )
         raise typer.Exit(code=ExitCode.INCOMPLETE)
 
@@ -693,7 +660,7 @@ def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
     renderer, which target UTF-8-clean surfaces.
     """
     s = diff.summary
-    missing = escape(", ".join(diff.frameworks_missing_from_head))
+    missing = printable(", ".join(diff.frameworks_missing_from_head))
     if s.is_regression:
         title = "[red]FAIL - Compliance regression[/red]"
     elif missing:
@@ -722,8 +689,8 @@ def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
         t.add_column("Severity")
         for e in diff.opened_entries[:20]:
             t.add_row(
-                e.framework,
-                f"{e.control_id} - {e.control_title or ''}",
+                printable(e.framework),
+                f"{printable(e.control_id)} - {printable(e.control_title or '')}",
                 str(e.head_severity),
             )
         console.print(t)
@@ -735,8 +702,8 @@ def _render_diff_console(diff) -> None:  # type: ignore[no-untyped-def]
         t.add_column("Base -> Head")
         for e in diff.severity_increased_entries[:20]:
             t.add_row(
-                e.framework,
-                f"{e.control_id} - {e.control_title or ''}",
+                printable(e.framework),
+                f"{printable(e.control_id)} - {printable(e.control_title or '')}",
                 f"{e.base_severity} -> {e.head_severity}",
             )
         console.print(t)

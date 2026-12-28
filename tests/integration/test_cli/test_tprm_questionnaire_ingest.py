@@ -134,3 +134,15 @@ class TestDdQuestionnaireIngestRender:
         assert result.exit_code == 0, result.output
         payload = json.loads(result.output)
         assert payload["format"] == "evidentia-generic"
+
+    def test_a_wrong_vendor_id_in_the_file_is_no_wrong_argument(self, runner: CliRunner, tmp_path: Path) -> None:
+        qfile = tmp_path / "completed.json"
+        _generate(runner, _add_vendor(runner), qfile)
+        document = json.loads(qfile.read_text(encoding="utf-8"))
+        document["vendor"]["vendor_id"] = "not-an-id"
+        qfile.write_text(json.dumps(document), encoding="utf-8")
+
+        result = runner.invoke(app, ["tprm", "dd-questionnaire", "ingest", "--questionnaire", str(qfile)])
+
+        assert result.exit_code == 1
+        assert "Error: Invalid vendor ID" in result.output

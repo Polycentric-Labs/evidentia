@@ -6,6 +6,7 @@ the persistent fixture inventory files in tests/fixtures/.
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 from pathlib import Path
@@ -144,6 +145,15 @@ def test_cross_framework_value_populated():
     assert any(len(g.cross_framework_value) > 0 for g in report.gaps), (
         "Expected at least one gap to have cross-framework mappings from the bundled crosswalk"
     )
+
+
+def test_a_csv_report_has_one_line_for_every_gap(tmp_path):
+    inv = load_inventory(FIXTURES / "sample-inventory.yaml")
+    report = GapAnalyzer().analyze(inventory=inv, frameworks=["soc2-tsc"])
+    path = export_report(report, tmp_path / "report.csv", format="csv")
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.reader(file))
+    assert [row[:1] for row in rows] == [["gap_id"], *([gap.id] for gap in report.gaps)]
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -164,7 +165,8 @@ class TestCategorizeFips:
                 "low",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --confidentiality" in words(result.stderr)
 
     def test_persists_through_show(
         self,
@@ -268,7 +270,8 @@ class TestSetOMBImpact:
                 "highly_impacting",  # not a valid category
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --category" in words(result.stderr)
 
     def test_unknown_system_errors(
         self,
@@ -368,7 +371,8 @@ class TestSetHighImpact:
                 "very_high",  # not valid
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --determination" in words(result.stderr)
 
     def test_unknown_basis_errors(
         self,
@@ -387,7 +391,8 @@ class TestSetHighImpact:
                 "national_pride",  # not a valid basis
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
+        assert "Invalid value for --basis" in words(result.stderr)
 
     def test_unknown_system_errors(
         self,
@@ -625,7 +630,7 @@ class TestSetPractice:
         assert result.exit_code == 0, result.output
         assert "waived" in result.output
 
-    def test_waived_without_waiver_flags_exits_1(
+    def test_waived_without_waiver_flags_is_a_wrong_argument(
         self,
         runner: CliRunner,
         registered_system_id: str,
@@ -644,10 +649,10 @@ class TestSetPractice:
                 "waived",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         # No waiver flags at all -> the domain model's validator fires
         # (the CLI pre-check covers the partial-flags case separately).
-        assert "requires a waiver" in result.output
+        assert "requires a waiver" in words(result.stderr)
 
     def test_set_practice_without_assessment_exits_1(
         self,
@@ -670,7 +675,7 @@ class TestSetPractice:
         assert result.exit_code == 1
         assert "set-high-impact" in result.output
 
-    def test_unknown_practice_exits_1(
+    def test_unknown_practice_is_a_wrong_argument(
         self,
         runner: CliRunner,
         registered_system_id: str,
@@ -689,8 +694,8 @@ class TestSetPractice:
                 "implemented",
             ],
         )
-        assert result.exit_code == 1
-        assert "unknown practice" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --practice: 'vibes_check'" in words(result.stderr)
 
     def test_practices_persist_on_the_entry(
         self,
@@ -861,7 +866,7 @@ class TestAcquisition:
         assert result.exit_code == 0, result.output
         assert "1/6 recorded" in _normalize(result.output)
 
-    def test_unknown_phase_exits_1(self, runner: CliRunner, isolated_acquisitions: Path) -> None:
+    def test_unknown_phase_is_a_wrong_argument(self, runner: CliRunner, isolated_acquisitions: Path) -> None:
         acquisition_id = self._register(runner)
         result = runner.invoke(
             app,
@@ -876,8 +881,8 @@ class TestAcquisition:
                 "complete",
             ],
         )
-        assert result.exit_code == 1
-        assert "unknown phase" in _normalize(result.output)
+        assert result.exit_code == 2
+        assert "Invalid value for --phase: 'vibes_alignment'" in words(result.stderr)
 
     def test_unknown_id_exits_1(self, runner: CliRunner, isolated_acquisitions: Path) -> None:
         result = runner.invoke(

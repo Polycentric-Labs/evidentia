@@ -11,18 +11,19 @@ been updated to the canonical location.
 
 Honored schema (unchanged from v0.2.1):
 
-- ``organization`` / ``system_name`` — override inventory metadata
+- ``organization`` / ``system_name``: override inventory metadata
   (matches ``gap analyze --organization`` / ``--system-name``)
-- ``frameworks`` (list) — default framework set for ``gap analyze``
+- ``frameworks`` (list): default framework set for ``gap analyze``
   when ``--frameworks`` is omitted
-- ``llm.model`` / ``llm.temperature`` — default LLM settings for
-  ``risk generate`` (flag > ``EVIDENTIA_LLM_*`` env vars > yaml > built-in)
+- ``llm.model`` / ``llm.temperature``: default LLM settings for every
+  command and REST route that calls a model (:func:`llm_settings`)
 
 Precedence for every honored value: **CLI flag > env var (where applicable)
 > yaml > built-in default**.
 
 Values support ``${ENV_VAR}`` interpolation so users can reference
-``.env``-supplied secrets without committing plaintext.
+``.env``-supplied secrets without committing plaintext. The web server
+does not expand them (:func:`load_config_raw`).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import logging
 import os
 import re
 from collections.abc import Iterable
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -49,7 +51,7 @@ _ENV_VAR_PATTERN = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 
 
 class LLMConfig(BaseModel):
-    """LLM defaults honored by ``evidentia risk generate``."""
+    """LLM defaults of every command and REST route that calls a model."""
 
     model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
 
@@ -205,8 +207,8 @@ def _load_config_cached(path: Path) -> EvidentiaConfig:
 def load_config_raw(path: Path) -> EvidentiaConfig:
     """Load ``path`` as written, without ``${VAR}`` expansion and without caching.
 
-    For surfaces that display or edit the file (the REST config routes and
-    the console settings page). A value stored as ``${SOME_TOKEN}`` comes
+    For the web server, which displays and edits the file and takes the
+    model of its own calls from it. A value stored as ``${SOME_TOKEN}`` comes
     back as that placeholder text, never as the live environment value;
     :func:`load_config` keeps expanding for the CLI and library callers.
     """
@@ -258,3 +260,18 @@ def get_default(
     if cursor:
         return cursor
     return builtin_default
+
+
+def llm_settings(
+    config: EvidentiaConfig, model: str | None = None, temperature: float | None = None
+) -> tuple[str | None, float | None]:
+    """Return the model and the temperature: what the caller chose, else the environment, else ``config``.
+
+    None means that no source has a value, so the generator uses its default.
+    """
+    if temperature is None and (variable := os.environ.get("EVIDENTIA_LLM_TEMPERATURE")) is not None:
+        with suppress(ValueError):
+            temperature = float(variable)
+    if temperature is None:
+        temperature = config.llm.temperature  # not through get_default(), which skips 0.0
+    return get_default(config, model, "llm.model", env_var="EVIDENTIA_LLM_MODEL"), temperature

@@ -19,12 +19,17 @@ import os
 from pathlib import Path
 
 import typer
+from evidentia_core.config import llm_settings
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
+from evidentia.cli._arguments import one_of
+from evidentia.cli._configuration import loaded_config
+from evidentia.cli._console_text import plain, printable, write_data, write_json
+
 app = typer.Typer(help="Plain-English control explanation commands.")
-console = Console()
+console = Console(emoji=False)
 
 
 @app.command("control")
@@ -73,59 +78,43 @@ def explain_control(
     tuple hits the LLM and caches the result. Subsequent calls return
     the cached explanation instantly.
     """
-    from evidentia_core.catalogs.registry import FrameworkRegistry
-    from evidentia_core.config import EvidentiaConfig, get_default
+    # Checked first, because every answer that is not cached costs a call to the model.
+    one_of(format, ("panel", "markdown", "json"), "--format")
 
-    cfg_obj = ctx.obj.get("config") if ctx.obj else None
-    cfg: EvidentiaConfig = cfg_obj if cfg_obj is not None else EvidentiaConfig()
+    from evidentia_core.catalogs.registry import FrameworkRegistry
+
+    cfg = loaded_config(ctx)
 
     # Resolve framework: --framework > only entry in cfg.frameworks > error
     resolved_fw = framework
     if not resolved_fw:
-        fws = cfg.frameworks
-        if len(fws) == 1:
-            resolved_fw = fws[0]
-        elif len(fws) > 1:
-            console.print(
-                f"[red]Multiple frameworks in evidentia.yaml ({len(fws)}); specify --framework to pick one.[/red]"
+        if len(cfg.frameworks) != 1:
+            raise typer.BadParameter(
+                "Required, unless evidentia.yaml names exactly one framework.", param_hint="--framework"
             )
-            raise typer.Exit(code=1)
-        else:
-            console.print("[red]--framework is required (or set a single framework in evidentia.yaml).[/red]")
-            raise typer.Exit(code=1)
+        resolved_fw = cfg.frameworks[0]
 
-    # Resolve LLM model
-    resolved_model = get_default(cfg, model, "llm.model", env_var="EVIDENTIA_LLM_MODEL")
+    # Resolve the LLM model and temperature
+    resolved_model, resolved_temperature = llm_settings(cfg, model)
     # Fall back to the AI client's default (reads env + hardcoded default)
     if not resolved_model:
         from evidentia_ai.client import get_default_model
 
         resolved_model = get_default_model()
 
-    # Temperature (same precedence pattern as `risk generate`)
-    import contextlib
-
-    resolved_temperature: float | None = None
-    env_temp = os.environ.get("EVIDENTIA_LLM_TEMPERATURE")
-    if env_temp is not None:
-        with contextlib.suppress(ValueError):
-            resolved_temperature = float(env_temp)
-    if resolved_temperature is None and cfg.llm.temperature is not None:
-        resolved_temperature = cfg.llm.temperature
-
     # Look up the control
     registry = FrameworkRegistry.get_instance()
     try:
         control = registry.get_control(resolved_fw, control_id)
     except Exception as exc:
-        console.print(f"[red]Could not load framework '{resolved_fw}': {exc}[/red]")
+        console.print(f"[red]Could not load framework '{printable(resolved_fw)}': {printable(exc)}[/red]")
         raise typer.Exit(code=1) from exc
 
     if control is None:
         console.print(
-            f"[red]Control '{control_id}' not found in framework "
-            f"'{resolved_fw}'.[/red]\n"
-            f"[dim]Run `evidentia catalog show {resolved_fw}` to see "
+            f"[red]Control '{printable(control_id)}' not found in framework "
+            f"'{printable(resolved_fw)}'.[/red]\n"
+            f"[dim]Run `evidentia catalog show {printable(resolved_fw)}` to see "
             f"available control IDs.[/dim]"
         )
         raise typer.Exit(code=1)
@@ -141,15 +130,14 @@ def explain_control(
         model=resolved_model,
         temperature=resolved_temperature,
     )
-    console.print(
-        f"[cyan]Generating explanation for[/cyan] "
-        f"[bold]{resolved_fw}:{control.id}[/bold] "
-        f"using [bold]{resolved_model}[/bold]..."
+    typer.echo(
+        f"Generating explanation for {plain(resolved_fw)}:{plain(control.id)} using {plain(resolved_model)}...",
+        err=True,
     )
     try:
         explanation = gen.generate(control, framework_id=resolved_fw, refresh=refresh)
     except Exception as exc:
-        console.print(f"[red]LLM call failed: {exc}[/red]")
+        console.print(f"[red]LLM call failed: {printable(exc)}[/red]")
         raise typer.Exit(code=1) from exc
 
     # Render. Non-panel branches populate `text` (str); panel renders
@@ -157,22 +145,15 @@ def explain_control(
     if format == "panel":
         _render_panel(explanation)
         return
-    if format == "json":
-        text = explanation.model_dump_json(indent=2)
-    elif format == "markdown":
-        text = _render_markdown(explanation)
-    else:
-        console.print(f"[red]Unknown --format: {format!r}[/red]")
-        raise typer.Exit(code=1)
+    text = explanation.model_dump_json(indent=2) if format == "json" else _render_markdown(explanation)
 
     if output is not None:
         output.write_text(text, encoding="utf-8")
-        console.print(f"[green]Wrote:[/green] {output}")
+        console.print(f"[green]Wrote:[/green] {printable(output)}")
+    elif format == "json":
+        write_json(text)
     else:
-        import sys
-
-        sys.stdout.write(text)
-        sys.stdout.write("\n")
+        write_data(text)
 
 
 def _preflight_llm_auth(model: str) -> None:
@@ -191,10 +172,10 @@ def _preflight_llm_auth(model: str) -> None:
     }
     for prefix, env_var in hints.items():
         if prefix in model.lower() and not os.environ.get(env_var):
-            console.print(
-                f"[yellow]Note: ${env_var} is not set. The '{model}' call "
-                f"will likely fail unless you're using an OpenAI-compatible "
-                f"endpoint or LiteLLM fallback.[/yellow]"
+            typer.echo(
+                f"Note: ${env_var} is not set. The '{plain(model)}' call will likely fail unless "
+                "you're using an OpenAI-compatible endpoint or LiteLLM fallback.",
+                err=True,
             )
             return
 
@@ -221,11 +202,11 @@ def _render_markdown(exp) -> str:  # type: ignore[no-untyped-def]
 
 
 def _render_panel(exp) -> None:  # type: ignore[no-untyped-def]
-    body_md = _render_markdown(exp)
+    body_md = "\n".join(plain(line.expandtabs(4)) for line in _render_markdown(exp).splitlines())
     console.print(
         Panel(
             Markdown(body_md),
-            title=f"{exp.framework_id} / {exp.control_id}",
+            title=printable(f"{exp.framework_id} / {exp.control_id}"),
             border_style="cyan",
         )
     )
@@ -248,12 +229,12 @@ def clear(
 
     path = get_cache_dir()
     if not yes:
-        confirm = typer.confirm(f"Delete all cached explanations in {path}?")
+        confirm = typer.confirm(f"Delete all cached explanations in {plain(path)}?")
         if not confirm:
             console.print("[yellow]Cancelled.[/yellow]")
             raise typer.Exit(code=0)
     n = clear_cache()
-    console.print(f"[green]Cleared {n} cached explanation(s).[/green]")
+    console.print(f"[green]Cleared {printable(n)} cached explanation(s).[/green]")
 
 
 @cache_app.command("where")
@@ -261,6 +242,5 @@ def where() -> None:
     """Show the cache directory location."""
     from evidentia_ai.explain.cache import get_cache_dir
 
-    path = get_cache_dir()
-    console.print(str(path))
-    console.print("[dim]Override via $EVIDENTIA_EXPLAIN_CACHE_DIR[/dim]")
+    write_data(str(get_cache_dir()))
+    typer.echo("Override via $EVIDENTIA_EXPLAIN_CACHE_DIR", err=True)

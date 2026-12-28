@@ -114,7 +114,7 @@ def test_a_message_escapes_the_name_of_an_extra() -> None:
 def test_an_error_keeps_its_brackets_and_its_lines() -> None:
     error = ValueError("2 problems\n  [name] is missing\n  [id] is no number\x1b[2J")
     shown = Text.from_markup(printable(error)).plain
-    assert shown == "2 problems\n  [name] is missing\n  [id] is no number [2J"
+    assert shown == "2 problems\n  |   [name] is missing\n  |   [id] is no number [2J"
 
 
 @pytest.fixture()

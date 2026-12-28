@@ -48,6 +48,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import RiskGenerateRequest
@@ -116,7 +117,8 @@ def _pick_gaps(
 async def _stream_risk_generation(
     report: GapAnalysisReport,
     selected_gaps: list[ControlGap],
-    model: str | None,
+    model: str,
+    temperature: float | None,
     context_path: Path | None,
 ) -> AsyncIterator[str]:
     """Produce SSE-compatible JSON strings for each generation phase."""
@@ -140,7 +142,7 @@ async def _stream_risk_generation(
         yield json.dumps({"phase": "done", "generated": 0, "failed": 0})
         return
 
-    generator = RiskStatementGenerator(model=model) if model else RiskStatementGenerator()
+    generator = RiskStatementGenerator(model=model, temperature=temperature)
 
     # Load context. RiskStatementGenerator requires a typed SystemContext;
     # there's no raw-dict overload. If no path given or the file can't be
@@ -256,6 +258,7 @@ async def _stream_risk_generation(
                 "(``error: invalid_body``); raised before the SSE stream starts."
             ),
             404: ("No such stored report (``error: not_found``); raised before the SSE stream starts."),
+            500: f"{UNREADABLE_CONFIG_500} Raised before the SSE stream starts.",
         }
     ),
 )
@@ -263,10 +266,10 @@ async def _stream_risk_generation(
 def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
     """Generate risk statements for selected gaps, streaming progress via SSE.
 
-    The 400 / 404 documented above are raised by the ``context_path``
-    containment check and the ``_load_report`` lookup BEFORE the stream
-    starts; mid-stream failures ride inside the event stream as
-    ``phase: error`` messages instead.
+    The 400 / 404 / 500 documented above are raised by the ``context_path``
+    containment check, the ``_load_report`` lookup and the reading of the
+    configuration file BEFORE the stream starts; mid-stream failures ride
+    inside the event stream as ``phase: error`` messages instead.
     """
     # v0.13.0 review H2 (CWE-22): context_path is a server filesystem path
     # taken from the body. Confine it to the working directory, as
@@ -286,12 +289,14 @@ def generate(payload: RiskGenerateRequest) -> EventSourceResponse:
             ) from exc
     report = _load_report(payload.report_key)
     selected = _pick_gaps(report, payload.gap_ids, payload.top_n)
+    model, temperature = server_llm_settings(payload.model)
 
     async def _event_stream() -> AsyncIterator[dict[str, str]]:
         async for chunk in _stream_risk_generation(
             report=report,
             selected_gaps=selected,
-            model=payload.model,
+            model=model,
+            temperature=temperature,
             context_path=context_path,
         ):
             yield {"data": chunk}

@@ -36,6 +36,7 @@ from LiteLLM env vars by the underlying generator.
 from __future__ import annotations
 
 import os
+from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
@@ -44,9 +45,13 @@ from evidentia_core.audit.provenance import (
     GenerationContext,
     compute_prompt_hash,
 )
+from evidentia_core.config import llm_settings
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.schema_version import without_format_number
 from evidentia_eval import DFAHarness, EvalResult, EvalSample
+
+from evidentia.cli._configuration import loaded_config
+from evidentia.cli._console_text import plain
 
 
 def _resolve_sign(sign_flag: bool | None, output: Path | None) -> bool:
@@ -152,7 +157,7 @@ def _exit_with_verdict(
     if unscored:
         typer.echo(
             f"Faithfulness was not checked for {len(unscored)} of {len(result.samples)} prompt(s), "
-            f"because no claim could be scored: {', '.join(unscored)}. "
+            f"because no claim could be scored: {plain(', '.join(unscored))}. "
             "Compare these ids with the keys in --source-clauses-file.",
             err=True,
         )
@@ -167,7 +172,7 @@ def _exit_with_verdict(
     if failures:
         typer.echo("Eval gate FAILED: " + "; ".join(failures), err=True)
         if output_path is not None:
-            typer.echo(f"Full per-prompt report: {output_path}", err=True)
+            typer.echo(f"Full per-prompt report: {plain(output_path)}", err=True)
         raise typer.Exit(code=ExitCode.GATE_FAILED)
 
     if unscored:
@@ -282,14 +287,14 @@ def stub_smoke(
             from evidentia_eval.signing import sign_eval_result
 
             _, bundle_path = sign_eval_result(result, output)
-            typer.echo(f"Eval output signed → {bundle_path.name}")
+            typer.echo(f"Eval output signed → {plain(bundle_path.name)}")
         else:
             output.write_text(
                 result.model_dump_json(indent=2),
                 encoding="utf-8",
             )
 
-    typer.echo(f"Eval run {result.run_id} — {len(samples)} prompt(s), {samples_per_prompt} sample(s) per prompt")
+    typer.echo(f"Eval run {plain(result.run_id)} — {len(samples)} prompt(s), {samples_per_prompt} sample(s) per prompt")
     typer.echo(f"  • overall determinism rate: {result.overall_determinism_rate:.4f}")
     typer.echo(f"  • determinism violations: {len(result.determinism_violations)}")
     typer.echo(f"  • replay violations: {len(result.replay_violations)}")
@@ -298,6 +303,7 @@ def stub_smoke(
 
 @app.command("risk-determinism")
 def risk_determinism(
+    ctx: typer.Context,
     context: Path = typer.Option(
         ...,
         "--context",
@@ -545,7 +551,7 @@ def risk_determinism(
                 source_clauses_by_prompt[str(prompt_id_key)] = list(clauses)
         except Exception as exc:
             typer.echo(
-                f"Error loading --source-clauses-file at {source_clauses_file}: {exc}",
+                f"Error loading --source-clauses-file at {plain(source_clauses_file)}: {plain(exc)}",
                 err=True,
             )
             raise typer.Exit(code=ExitCode.ERROR) from exc
@@ -554,7 +560,7 @@ def risk_determinism(
     try:
         report = GapAnalysisReport.model_validate(_json.loads(gaps.read_text(encoding="utf-8")))
     except Exception as exc:
-        typer.echo(f"Error loading gap report at {gaps}: {exc}", err=True)
+        typer.echo(f"Error loading gap report at {plain(gaps)}: {plain(exc)}", err=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # Load the system context.
@@ -562,7 +568,7 @@ def risk_determinism(
         sys_ctx = SystemContext.from_yaml(context)
     except Exception as exc:
         typer.echo(
-            f"Error loading system context at {context}: {exc}",
+            f"Error loading system context at {plain(context)}: {plain(exc)}",
             err=True,
         )
         raise typer.Exit(code=ExitCode.ERROR) from exc
@@ -572,7 +578,7 @@ def risk_determinism(
     if gap_id:
         target_gaps = [g for g in target_gaps if g.id == gap_id]
         if not target_gaps:
-            typer.echo(f"No gap found with id={gap_id}", err=True)
+            typer.echo(f"No gap found with id={plain(gap_id)}", err=True)
             raise typer.Exit(code=2)
     if limit:
         target_gaps = target_gaps[:limit]
@@ -608,16 +614,15 @@ def risk_determinism(
             )
         )
 
-    # Build the live generator. RiskStatementGenerator() reads
-    # model + temperature from EVIDENTIA_LLM_MODEL /
-    # EVIDENTIA_LLM_TEMPERATURE env vars + evidentia.yaml when
-    # the constructor args are None — match `evidentia risk
-    # generate` precedence.
+    # Build the live generator, with the same settings as
+    # `evidentia risk generate`.
+    config = loaded_config(ctx)
+    model, temperature = llm_settings(config, model, temperature)
     try:
         generator = RiskStatementGenerator(model=model, temperature=temperature)
     except Exception as exc:
         typer.echo(
-            f"RiskStatementGenerator construction failed: {type(exc).__name__}: {exc}",
+            f"RiskStatementGenerator construction failed: {type(exc).__name__}: {plain(exc)}",
             err=True,
         )
         raise typer.Exit(code=ExitCode.ERROR) from exc
@@ -690,8 +695,13 @@ def risk_determinism(
         threshold_source = f"fixed ({faithfulness_method} default)"
 
     if check_faithfulness:
-        typer.echo(f"  • faithfulness threshold: {resolved_threshold:.2f} ({threshold_source})")
+        typer.echo(f"  • faithfulness threshold: {resolved_threshold:.2f} ({plain(threshold_source)})")
 
+    # --model names the model under test. The claims are extracted by the
+    # configured one, and the harness does not know evidentia.yaml.
+    from evidentia_eval.claim_extraction import extract_claims
+
+    claim_model, _ = llm_settings(config)
     result = harness.run(
         samples=eval_samples,
         context_factory=_make_ctx,
@@ -699,6 +709,7 @@ def risk_determinism(
         check_faithfulness=check_faithfulness,
         faithfulness_threshold=resolved_threshold,
         faithfulness_method=faithfulness_method,
+        claim_extraction_fn=partial(extract_claims, model=claim_model),
     )
 
     if output is not None:
@@ -706,14 +717,14 @@ def risk_determinism(
             from evidentia_eval.signing import sign_eval_result
 
             _, bundle_path = sign_eval_result(result, output)
-            typer.echo(f"Eval output signed → {bundle_path.name}")
+            typer.echo(f"Eval output signed → {plain(bundle_path.name)}")
         else:
             output.write_text(
                 result.model_dump_json(indent=2),
                 encoding="utf-8",
             )
 
-    typer.echo(f"Eval run {result.run_id} — {len(eval_samples)} gap(s)")
+    typer.echo(f"Eval run {plain(result.run_id)} — {len(eval_samples)} gap(s)")
     typer.echo(f"  • overall determinism rate: {result.overall_determinism_rate:.4f}")
     typer.echo(f"  • determinism violations: {len(result.determinism_violations)}")
     if check_replay:
@@ -725,7 +736,7 @@ def risk_determinism(
         total_claims = sum(len(pfr.claims) for pfr in result.faithfulness_results)
         total_failed = sum(pfr.failed_count for pfr in result.faithfulness_results)
         prompts_with_violations = sum(1 for pfr in result.faithfulness_results if pfr.failed_count > 0)
-        typer.echo(f"  • faithfulness method: {faithfulness_method} (threshold {resolved_threshold:.2f})")
+        typer.echo(f"  • faithfulness method: {plain(faithfulness_method)} (threshold {resolved_threshold:.2f})")
         typer.echo(
             f"  • faithfulness claims scored: {total_claims} across {len(result.faithfulness_results)} prompt(s)"
         )
@@ -823,7 +834,7 @@ def verify(
             f"Verification unavailable: sigstore-python not "
             f"installed. Install via "
             f"`pip install evidentia-core[sigstore]`. "
-            f"Underlying: {exc}",
+            f"Underlying: {plain(exc)}",
             err=True,
         )
         raise typer.Exit(code=ExitCode.ERROR) from exc
@@ -831,12 +842,12 @@ def verify(
         typer.echo(
             f"Nothing was checked: Sigstore requires network "
             f"(Fulcio + Rekor). Use GPG signing for air-gapped "
-            f"deployments. Underlying: {exc}",
+            f"deployments. Underlying: {plain(exc)}",
             err=True,
         )
         raise typer.Exit(code=ExitCode.NOT_VERIFIED) from exc
     except SigstoreVerifyError as exc:
-        typer.echo(f"Verification could not run: {exc}", err=True)
+        typer.echo(f"Verification could not run: {plain(exc)}", err=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
     except ValueError as exc:
         # F-V109-1: exactly one of --expected-identity /
@@ -844,11 +855,11 @@ def verify(
         # pinning is both-or-neither, the cosign model) rather than
         # silently verifying under the any-signer policy. Surface as
         # a Click usage error (exit 2, the CLI usage-error code).
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(plain(exc)) from exc
     except (FileNotFoundError, OSError) as exc:
         # File-system errors (output_path missing, bundle_path
         # missing) — the CLI's own filesystem issues, not Sigstore's.
-        typer.echo(f"Verification could not run: {exc}", err=True)
+        typer.echo(f"Verification could not run: {plain(exc)}", err=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
 
     # F-V109-2: flagless verify checks the signature + transparency-
@@ -865,16 +876,16 @@ def verify(
         )
 
     if verify_result.valid:
-        typer.echo(f"VALID — {output_path.name}")
+        typer.echo(f"VALID — {plain(output_path.name)}")
         if verify_result.signer_identity:
-            typer.echo(f"  • signer: {verify_result.signer_identity}")
+            typer.echo(f"  • signer: {plain(verify_result.signer_identity)}")
         if verify_result.signer_issuer:
-            typer.echo(f"  • issuer: {verify_result.signer_issuer}")
+            typer.echo(f"  • issuer: {plain(verify_result.signer_issuer)}")
         if verify_result.rekor_log_index is not None:
-            typer.echo(f"  • rekor log index: {verify_result.rekor_log_index}")
+            typer.echo(f"  • rekor log index: {verify_result.rekor_log_index:d}")
         return
     typer.echo(
-        f"INVALID — {output_path.name}: {verify_result.details or 'verification returned valid=False'}",
+        f"INVALID — {plain(output_path.name)}: {plain(verify_result.details or 'verification returned valid=False')}",
         err=True,
     )
     raise typer.Exit(code=ExitCode.GATE_FAILED)

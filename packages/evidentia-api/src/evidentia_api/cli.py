@@ -24,6 +24,7 @@ from typing import Any
 from evidentia_core.rbac import Role, TenantRBACPolicy, load_rbac_policy_auto
 
 from evidentia_api.caller import is_loopback_address
+from evidentia_api.config_file import CONFIG_FILE_ENV
 from evidentia_api.roles import LOOPBACK_ROLE_ENV, resolve_loopback_role, role_without_identity
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,7 @@ def serve(
     security_headers: bool | None = None,
     auth_token_file: str | None = None,
     loopback_role: str | None = None,
+    config_file: str | None = None,
 ) -> int:
     """Spawn uvicorn serving the Evidentia API + web UI.
 
@@ -136,8 +138,8 @@ def serve(
             )
 
     # Environment plumbing: offline flag + dev mode + security-headers
-    # flag + auth-token-file + loopback role are read by evidentia_api.app
-    # from env vars so they survive the subprocess boundary.
+    # flag + auth-token-file + loopback role + configuration file are read
+    # by the server from env vars so they survive the subprocess boundary.
     env = os.environ.copy()
     if offline:
         env["EVIDENTIA_API_OFFLINE"] = "1"
@@ -147,6 +149,8 @@ def serve(
         env["EVIDENTIA_API_SECURITY_HEADERS"] = "1"
     if auth_token_file:
         env["EVIDENTIA_API_AUTH_TOKEN_FILE"] = auth_token_file
+    if config_file:
+        env[CONFIG_FILE_ENV] = config_file
     env[LOOPBACK_ROLE_ENV] = role.value
 
     # Read back from the child's environment, because both files can come from an inherited variable.

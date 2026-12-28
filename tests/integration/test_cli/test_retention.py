@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from evidentia.cli.main import app
 from evidentia_core.retention_metadata_store import RETENTION_STORE_ENV_VAR
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -58,8 +59,8 @@ class TestRetentionSet:
             app,
             ["retention", "set", "--classification", "weird-class"],
         )
-        assert result.exit_code == 1
-        assert "Unknown classification" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --classification: 'weird-class'" in words(result.stderr)
 
     def test_with_legal_hold(self, runner: CliRunner) -> None:
         rid = _add_record(runner, legal_hold=True)
@@ -184,8 +185,8 @@ class TestRetentionTransition:
                 "weird-stage",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown stage" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --new-stage: 'weird-stage'" in words(result.stderr)
 
     def test_active_to_expired_rejected_inside_window(self, runner: CliRunner) -> None:
         rid = _add_record(runner)

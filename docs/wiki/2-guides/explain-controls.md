@@ -30,6 +30,11 @@ path.
   the provider config at it; a control with no reachable model surfaces the
   failure inline rather than hanging.
 
+- **A model.** The server uses the one in `EVIDENTIA_LLM_MODEL`, else `llm.model`
+  in the configuration file, else `gpt-4o`. The configuration file is the one that
+  `evidentia --config FILE serve` names. Without `--config` it is the first
+  `evidentia.yaml` in the working directory of the server or above it.
+
 You can confirm a provider is wired up from a second terminal:
 
 **Bash / Linux / macOS**

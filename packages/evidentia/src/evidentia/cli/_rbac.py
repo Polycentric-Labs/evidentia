@@ -39,6 +39,7 @@ from evidentia_core.rbac import (
 )
 from rich.console import Console
 
+from evidentia.cli._console_text import printable
 from evidentia.cli._rbac_lifecycle import (
     get_rbac_identity,
     get_rbac_identity_with_tenant_claim,
@@ -51,7 +52,7 @@ EXIT_CODE_RBAC_DENIED = 77
 """BSD ``EX_NOPERM``. CI jobs distinguish RBAC denial (77) from
 generic failure (1) and from CLI usage errors (2 — Click's default)."""
 
-_stderr_console = Console(stderr=True)
+_stderr_console = Console(stderr=True, emoji=False)
 
 
 def require_role_cli(action: str) -> Callable[[F], F]:
@@ -109,7 +110,7 @@ def require_role_cli(action: str) -> Callable[[F], F]:
                 try:
                     identity = get_rbac_identity_with_tenant_claim()
                 except ValueError as exc:
-                    _stderr_console.print(f"[bold red]RBAC config error[/bold red] {exc}")
+                    _stderr_console.print(f"[bold red]RBAC config error[/bold red] {printable(exc)}")
                     sys.stderr.flush()
                     raise typer.Exit(code=EXIT_CODE_RBAC_DENIED) from exc
                 granted = check_permission_multi_tenant(identity, action, policy=policy)
@@ -119,8 +120,8 @@ def require_role_cli(action: str) -> Callable[[F], F]:
             if not granted:
                 _stderr_console.print(
                     f"[bold red]Permission denied[/bold red] "
-                    f"(action=[cyan]{action}[/cyan], "
-                    f"identity=[yellow]{identity or 'anonymous'}[/yellow])"
+                    f"(action=[cyan]{printable(action)}[/cyan], "
+                    f"identity=[yellow]{printable(identity or 'anonymous')}[/yellow])"
                 )
                 _stderr_console.print(
                     "[dim]Configure RBAC via "

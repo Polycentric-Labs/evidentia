@@ -99,7 +99,7 @@ def test_only_areas_that_never_answer_the_409_leave_it_out(guarded: Operations) 
     """Their operations read no stored data, or they answer with a closed list of codes."""
     without = {name: operation for name, operation in guarded.items() if "409" not in operation["responses"]}
     areas = {tag for operation in without.values() for tag in operation["tags"]}
-    assert areas == {"collectors", "init", "llm", "metrics", "oscal", "release-cadence", "traceability"}
+    assert areas == {"collectors", "init", "metrics", "oscal", "release-cadence", "traceability"}
 
     # The one collector that reads a file with every request.
     assert [name for name, operation in guarded.items() if name not in without and areas & set(operation["tags"])] == [

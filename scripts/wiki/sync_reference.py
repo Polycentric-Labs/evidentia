@@ -525,7 +525,7 @@ def render_configuration(
     out.append(
         "An optional project config file discovered by walking the current "
         "directory up to the filesystem root for the first `evidentia.yaml`. "
-        "String values support `${ENV_VAR}` interpolation. Honored keys "
+        "String values support `${ENV_VAR}` interpolation, except in the web server. Honored keys "
         "(schema: `evidentia_core.config.EvidentiaConfig`):\n\n"
     )
     out.append("| Key | Type | Description |\n| --- | --- | --- |\n")

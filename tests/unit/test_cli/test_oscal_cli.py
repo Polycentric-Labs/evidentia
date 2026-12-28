@@ -86,6 +86,20 @@ def test_an_object_beside_the_model_is_named(tmp_path, monkeypatch):
     assert "()" not in line
 
 
+def test_a_title_outside_the_code_page_does_not_stop_the_command(tmp_path, monkeypatch):
+    """A pipe on Windows is often cp1252, which does not have every letter of a title."""
+    monkeypatch.setenv("COLUMNS", "200")
+    path = _links(tmp_path, "Gdańsk [scan]")
+    document = _json.loads(path.read_text(encoding="utf-8"))
+    resource = {"uuid": "9", "title": "東京 [scan]", "base64": {"value": "e30="}}
+    document["assessment-results"]["back-matter"]["resources"].append(resource)
+    path.write_text(_json.dumps(document), encoding="utf-8")
+    res = CliRunner(charset="cp1252").invoke(app, ["oscal", "verify", str(path)])
+    assert res.exit_code == 3, res.exception
+    assert r"Digest of Gda\u0144sk [scan]" in res.output
+    assert r"\u6771\u4eac [scan]" in res.output
+
+
 def test_a_long_list_of_skipped_checks_is_cut_in_the_text_only(tmp_path):
     path = _links(tmp_path, *(f"Scan {n:03}" for n in range(30)))
     res = runner.invoke(app, ["oscal", "verify", str(path)])

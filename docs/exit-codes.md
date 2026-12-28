@@ -52,9 +52,10 @@ means that the command never exits with that code.
 All other commands exit 0 when they finished, and 1 or 2 when they did not. That
 includes `collect ocsf` and `collect convert`, which change the format of
 existing findings and collect nothing themselves, and the commands that show
-dates without judging them, such as `conmon next` and `retention report`. Some
-of these commands answer a wrong value, a malformed date for example, with 1 and
-not with 2.
+dates without judging them, such as `conmon next` and `retention report`.
+
+An ID that is not a UUID is a wrong argument (2). An ID that no record has is
+an answer that the command had to look for (1).
 
 ### Commands that can exit 77
 
@@ -165,7 +166,8 @@ several commands exited 0 whatever they found.
 | `gap diff --fail-on-regression` | A regression | 1 | 3 |
 | `gap diff --fail-on-regression` | A head report that leaves out a framework of the base report | 0 | 4 |
 | `gap diff` | A report that does not exist | 2 | 1 |
-| `gap analyze` | A framework whose catalog has no controls in force, or only blank framework names | 0 | 1 |
+| `gap analyze` | A framework whose catalog has no controls in force | 0 | 1 |
+| `gap analyze` | Only blank framework names, such as `--frameworks ,` | 0 | 2 |
 | `gap analyze` | An inventory whose `controls` is empty but not a list, such as `{}` | 0 | 1 |
 | `gap analyze` | An OSCAL component definition or a CISO Assistant export with `{}` or an empty text where a list belongs | 0 | 1 |
 | `gap analyze` | A CSV inventory with a line that ends before the control ID, such as a total | 1 | 0 |
@@ -198,9 +200,33 @@ several commands exited 0 whatever they found.
 | `conmon series` | No gap, but a record that may belong to the series cannot be read | 0 | 4 |
 | `conmon watch` | Alerts without `--alert-dedup-file` | 1 | 2 |
 | `doctor --check-air-gap` | A row to review | 0 | 3 |
+| `doctor --check-air-gap` | `--config FILE`, and the model in FILE needs a review, but not the one in the `evidentia.yaml` of the working directory | 0 | 3 |
+| `doctor --check-air-gap` | `--config FILE`, and only the model in the `evidentia.yaml` of the working directory needs a review | 3 | 0 |
 | `mcp doctor` | A missing tool, or no framework | 1 | 3 |
 | `collect` | An incomplete result | 1, or 0 without a word | 4 |
 | `gap analyze --format oscal-ar` | A run record that says the embedded evidence is incomplete | 0 | 4 |
+| `collect github` | A `--repo` that is not in the form `owner/repo` | 1 | 2 |
+| `collect github`, `collect google-workspace` | A `--base-url` without `https://` or `http://`, or without a host | 1 | 2 |
+| `collect bitsight`, `collect drata`, `collect securityscorecard`, `collect vanta` | A `--base-url` without `https://` or `http://`, or without a host | 0 or 1 | 2 |
+| `collect okta`, `integrations tableau publish` | An `--org-url` or a `--server-url` without `https://`, or without a host | 1 | 2 |
+| `collect databricks` | A `--workspace-url` without a host, such as `https://`. A host name without `https://` is still accepted. | 1 | 2 |
+| `collect ocsf` | An `http://` address as `--input`, or one without a host | 1 | 2 |
+| `collect google-workspace` | A blank `--customer` | 1 | 2 |
+| `collect securityscorecard` | A malformed `--portfolio-id` | 1 | 2 |
+| `collect sql` | An unknown `--adapter`, or a `--connection-uri` that the adapter refuses | 1 | 2 |
+| `collect greenbone`, `collect nessus` | An unknown `--cadence-slug` | 1 | 2 |
+| `ai-gov`, `governance`, `model-risk`, `poam`, `retention`, `tprm` | A value the option does not know, a malformed date, an ID that is not a UUID, or a missing option | 1 | 2 |
+| `model-risk model list` | An unknown `--tier` or `--methodology`, which listed no models | 0 | 2 |
+| `conmon next`, `conmon mark-completed` | An unknown cadence or a malformed date | 1 | 2 |
+| `conmon ksi` | A malformed `--last-updated` | 1 | 2 |
+| `catalog import` | No source, an unknown `--tier`, or `--native-profile` together with an option that it does not take | 1 | 2 |
+| `explain control` | An unknown `--format`, or no `--framework` where `evidentia.yaml` does not name exactly one | 1 | 2 |
+| `gap analyze` | An unknown `--format`, or no framework from `--frameworks` or `evidentia.yaml` | 1 | 2 |
+| `init` | An unknown `--preset` | 1 | 2 |
+| `risk generate` | Neither `--gaps` nor `--gap-id` | 1 | 2 |
+| `risk quantify` | An unknown `--method`, or `--iterations` below 1 | 1 | 2 |
+| `integrations jira push` | A `--severity` that holds an unknown name, which was passed over, or no name, such as `,` | 0 | 2 |
+| `integrations jira status-map` | An unknown `--format`, which printed the tables | 0 | 2 |
 
 Three things follow from that:
 
@@ -208,5 +234,8 @@ Three things follow from that:
   for 3. One that tests for any code other than 0 keeps working there.
 - A job that runs a command which used to exit 0 can fail now. If it only wants
   the report, accept 3 as shown above.
-- In the commands of this table, a malformed date such as `--today` and an
-  unknown `--format` of `gap diff` exit 2. They used to exit 1.
+- A script that tests for 1 to notice a wrong argument has to test for 2. That
+  includes a malformed `--today` and an unknown `--format` of `gap diff`. Most of
+  these messages moved to standard error, in the form
+  `Invalid value for --option: reason`. Some commands ignored a wrong value and
+  exited 0. They exit 2 now, and the table has 0 in its `Before` column.

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from evidentia.cli.main import app
 from evidentia_core.metric_store import METRIC_STORE_ENV_VAR
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -86,8 +87,8 @@ class TestMetricsAdd:
                 "x",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown kind" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --kind: 'not-a-kind'" in words(result.stderr)
 
     def test_invalid_direction_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -108,8 +109,8 @@ class TestMetricsAdd:
                 "x",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown direction" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --direction: 'weird-direction'" in words(result.stderr)
 
 
 # ── observe ────────────────────────────────────────────────────────

@@ -180,13 +180,16 @@ def test_an_incomplete_run_can_be_accepted_as_in_the_collect_commands(tmp_path: 
     assert f"okta run {RUN_A}: incomplete" in _plain(result)
 
 
-def test_accepting_an_incomplete_run_does_not_accept_a_wrong_record(tmp_path: Path) -> None:
+@pytest.mark.parametrize("found", [1, 0])
+def test_accepting_an_incomplete_run_does_not_accept_a_wrong_record(tmp_path: Path, found: int) -> None:
     findings = _write(tmp_path / "findings.json", [_finding(RUN_A)])
-    _write(tmp_path / "findings.json.manifest.json", _manifest(RUN_B, **_CUT_SHORT))
+    _write(tmp_path / "findings.json.manifest.json", _manifest(RUN_B, total_findings=found, **_CUT_SHORT))
 
     result, output = _analyze(tmp_path, "--findings", str(findings), "--allow-incomplete")
 
     assert result.exit_code == ExitCode.ERROR, result.output
+    assert f"is the record of run {RUN_B}, but no finding in " in _plain(result)
+    assert "comes from that run. Collect again, or remove the record" in _plain(result)
     _assert_nothing_written(tmp_path, output)
 
 

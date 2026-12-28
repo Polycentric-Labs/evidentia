@@ -131,6 +131,55 @@ class TestConfigRBAC:
         assert not (tmp_path / "evidentia.yaml").exists()
 
 
+class TestNamedConfigurationFile:
+    """``evidentia --config FILE serve`` works with FILE, whatever lies in the folder of the server."""
+
+    @pytest.fixture
+    def named(self, api_environment: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        path = tmp_path / "named.yaml"
+        path.write_text("organization: Named Co\n", encoding="utf-8")
+        (tmp_path / "evidentia.yaml").write_text("organization: Folder Co\n", encoding="utf-8")
+        monkeypatch.setenv("EVIDENTIA_API_CONFIG_FILE", str(path))
+        return path
+
+    def test_get_shows_it(self, api_client: TestClient, named: Path) -> None:
+        r = api_client.get("/api/config")
+        assert r.status_code == 200, r.text
+        assert r.json()["organization"] == "Named Co"
+
+    def test_put_replaces_it_and_nothing_else(self, admin_client: TestClient, named: Path, tmp_path: Path) -> None:
+        r = admin_client.put("/api/config", json={"organization": "Saved Co", "frameworks": []})
+        assert r.status_code == 200, r.text
+        assert r.json()["organization"] == "Saved Co"
+        assert "Saved Co" in named.read_text(encoding="utf-8")
+        assert (tmp_path / "evidentia.yaml").read_text(encoding="utf-8") == "organization: Folder Co\n"
+
+    @pytest.mark.parametrize(
+        ("model", "in_the_folder", "air_gapped"),
+        [
+            pytest.param("ollama/synthetic", "openai/synthetic", True, id="named-local"),
+            pytest.param("openai/synthetic", "ollama/synthetic", False, id="named-hosted"),
+        ],
+    )
+    def test_the_air_gap_check_judges_it(
+        self,
+        api_client: TestClient,
+        named: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        model: str,
+        in_the_folder: str,
+        air_gapped: bool,
+    ) -> None:
+        for name in ("EVIDENTIA_LLM_MODEL", "OLLAMA_API_BASE", "OPENAI_API_BASE", "OPENAI_BASE_URL"):
+            monkeypatch.delenv(name, raising=False)
+        named.write_text(f"llm:\n  model: {model}\n", encoding="utf-8")
+        (tmp_path / "evidentia.yaml").write_text(f"llm:\n  model: {in_the_folder}\n", encoding="utf-8")
+        r = api_client.post("/api/doctor/check-air-gap")
+        assert r.status_code == 200, r.text
+        assert r.json()["air_gapped"] is air_gapped
+
+
 class TestInitWizard:
     def test_returns_three_yamls_and_framework_recommendations(self, api_client: TestClient) -> None:
         r = api_client.post(

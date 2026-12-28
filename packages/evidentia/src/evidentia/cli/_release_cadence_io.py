@@ -33,6 +33,7 @@ from pydantic import ValidationError
 
 from evidentia.cli import _rbac_lifecycle
 from evidentia.cli._collection_io import exit_incomplete, say_incomplete
+from evidentia.cli._console_text import plain
 
 # "conflict" and "unavailable" are errors: the records do not support any
 # verdict, so there is no answer a job could gate on.
@@ -44,7 +45,7 @@ _SERIES_EXIT_CODES = {
 
 
 def _exit(message: str, code: int) -> Never:
-    typer.echo(message, err=True)
+    typer.echo(plain(message), err=True)
     raise typer.Exit(code)
 
 

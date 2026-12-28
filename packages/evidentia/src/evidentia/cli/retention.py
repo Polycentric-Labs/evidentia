@@ -22,7 +22,6 @@ documenting the contract.
 from __future__ import annotations
 
 import json
-import sys
 from datetime import date
 from pathlib import Path
 
@@ -50,18 +49,20 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._arguments import iso_date, member, one_of, refused, wrong_argument
+from evidentia.cli._console_text import plain, printable, write_data, write_json
+
 app = typer.Typer(help="Audit chain-of-custody — retention metadata + WORM.")
-console = Console()
+console = Console(emoji=False)
 
 
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
-    if value is None:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {e}")
-        raise typer.Exit(code=1) from e
+def _load_retention_or_exit(retention_id: str) -> RetentionMetadata:
+    with wrong_argument(InvalidRetentionIdError, "RETENTION_ID"):
+        metadata = load_retention_by_id(retention_id)
+    if metadata is None:
+        console.print(f"[red]Error:[/red] No retention record with ID {printable(repr(retention_id))} found.")
+        raise typer.Exit(code=1)
+    return metadata
 
 
 @app.command("set")
@@ -102,32 +103,24 @@ def retention_set(
     ),
 ) -> None:
     """Add a new retention metadata record."""
-    try:
-        cls_enum = RetentionClassification(classification)
-    except ValueError as e:
-        console.print(
-            f"[red]Error:[/red] Unknown classification {classification!r}; "
-            f"valid: {[c.value for c in RetentionClassification]}"
-        )
-        raise typer.Exit(code=1) from e
-
+    cls_enum = member(RetentionClassification, classification, "--classification")
     days = retention_period_days if retention_period_days is not None else default_retention_days(cls_enum)
     try:
-        metadata = RetentionMetadata(
-            classification=cls_enum,
-            retention_period_days=days,
-            legal_hold=legal_hold,
-            record_pointer=record_pointer,
-            policy_name=policy_name,
-            notes=notes,
-        )
+        with wrong_argument(OverflowError, "--retention-period-days"):
+            metadata = RetentionMetadata(
+                classification=cls_enum,
+                retention_period_days=days,
+                legal_hold=legal_hold,
+                record_pointer=record_pointer,
+                policy_name=policy_name,
+                notes=notes,
+            )
     except ValidationError as e:
-        console.print(f"[red]Invalid retention metadata:[/red] {e}")
-        raise typer.Exit(code=1) from e
+        raise refused(e) from e
 
     save_retention(metadata)
     console.print(
-        f"[green]Tracked[/green] retention record (id: {metadata.id}); "
+        f"[green]Tracked[/green] retention record (id: {printable(metadata.id)}); "
         f"classification: [cyan]{cls_enum.value}[/cyan]; "
         f"lock_until: [cyan]{metadata.lock_until}[/cyan]"
     )
@@ -148,21 +141,19 @@ def retention_list(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON array."),
 ) -> None:
     """List retention records."""
+    if classification:
+        one_of(classification, [c.value for c in RetentionClassification], "--classification")
+    if lifecycle:
+        one_of(lifecycle, [s.value for s in RetentionLifecycleStage], "--lifecycle")
+
     items = list_retention()
     if classification:
-        if classification not in {c.value for c in RetentionClassification}:
-            console.print(f"[red]Error:[/red] Unknown classification {classification!r}")
-            raise typer.Exit(code=1)
         items = [m for m in items if m.classification == classification]
     if lifecycle:
-        if lifecycle not in {s.value for s in RetentionLifecycleStage}:
-            console.print(f"[red]Error:[/red] Unknown lifecycle {lifecycle!r}")
-            raise typer.Exit(code=1)
         items = [m for m in items if m.lifecycle_stage == lifecycle]
 
     if json_out:
-        sys.stdout.write(json.dumps([m.model_dump(mode="json") for m in items], indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps([m.model_dump(mode="json") for m in items], indent=2))
         return
 
     if not items:
@@ -180,13 +171,13 @@ def retention_list(
     today = date.today()
     for m in items:
         table.add_row(
-            m.id[:8],
-            m.classification,
+            printable(m.id[:8]),
+            printable(m.classification),
             m.lifecycle_stage,
             str(m.lock_until) if m.lock_until else "—",
             "✓" if is_locked(m, today=today) else "—",
             "✓" if m.legal_hold else "—",
-            m.record_pointer or "—",
+            printable(m.record_pointer or "—"),
         )
     console.print(table)
 
@@ -197,34 +188,26 @@ def retention_show(
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
     """Show a retention record's full details."""
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metadata is None:
-        console.print(f"[red]Error:[/red] No retention record with ID {retention_id!r} found.")
-        raise typer.Exit(code=1)
+    metadata = _load_retention_or_exit(retention_id)
 
     if json_out:
-        sys.stdout.write(metadata.model_dump_json(indent=2))
-        sys.stdout.write("\n")
+        write_json(metadata.model_dump_json(indent=2))
         return
 
     today = date.today()
-    console.print(f"[bold]Retention record[/bold]  [dim]({metadata.id})[/dim]")
-    console.print(f"  Classification:     [cyan]{metadata.classification}[/cyan]")
+    console.print(f"[bold]Retention record[/bold]  [dim]({printable(metadata.id)})[/dim]")
+    console.print(f"  Classification:     [cyan]{printable(metadata.classification)}[/cyan]")
     console.print(f"  Lifecycle stage:    [cyan]{metadata.lifecycle_stage}[/cyan]")
     console.print(f"  Retention period:   {metadata.retention_period_days} days")
     console.print(f"  Lock-until:         {metadata.lock_until or '—'}")
     console.print(f"  Currently locked:   {'[red]YES[/red]' if is_locked(metadata, today=today) else 'no'}")
     console.print(f"  Legal hold:         {'[red]YES[/red]' if metadata.legal_hold else 'no'}")
     if metadata.policy_name:
-        console.print(f"  Policy:             {metadata.policy_name}")
+        console.print(f"  Policy:             {printable(metadata.policy_name)}")
     if metadata.record_pointer:
-        console.print(f"  Record pointer:     {metadata.record_pointer}")
+        console.print(f"  Record pointer:     {printable(metadata.record_pointer)}")
     if metadata.notes:
-        console.print(f"  Notes:              {metadata.notes}")
+        console.print(f"  Notes:              {printable(metadata.notes)}")
     console.print(f"  [dim]Created: {metadata.created_at}  Updated: {metadata.updated_at}[/dim]")
 
 
@@ -241,22 +224,13 @@ def retention_extend(
 
     WORM-style retention only allows extending — never shortening.
     """
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metadata is None:
-        console.print(f"[red]Error:[/red] No retention record with ID {retention_id!r} found.")
-        raise typer.Exit(code=1)
-    new_date = _parse_date_or_exit(new_lock_until, "--new-lock-until")
-    if new_date is None:
-        raise typer.Exit(code=1)
+    new_date = iso_date(new_lock_until, "--new-lock-until")
+    metadata = _load_retention_or_exit(retention_id)
     if metadata.lock_until is not None and new_date < metadata.lock_until:
         console.print(
             f"[red]Error:[/red] WORM forbids shortening retention "
             f"(current lock_until={metadata.lock_until}; "
-            f"requested={new_date})."
+            f"requested={new_date.isoformat()})."
         )
         raise typer.Exit(code=1)
     from evidentia_core.models.common import utc_now
@@ -264,8 +238,8 @@ def retention_extend(
     new_metadata = metadata.model_copy(update={"lock_until": new_date, "updated_at": utc_now()})
     save_retention(new_metadata)
     console.print(
-        f"[green]Extended[/green] retention id={metadata.id[:8]}; "
-        f"lock_until: {metadata.lock_until} → [cyan]{new_date}[/cyan]"
+        f"[green]Extended[/green] retention id={printable(metadata.id[:8])}; "
+        f"lock_until: {metadata.lock_until} → [cyan]{new_date.isoformat()}[/cyan]"
     )
 
 
@@ -279,30 +253,17 @@ def retention_transition(
     ),
 ) -> None:
     """Transition a record's lifecycle stage."""
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metadata is None:
-        console.print(f"[red]Error:[/red] No retention record with ID {retention_id!r} found.")
-        raise typer.Exit(code=1)
-    try:
-        stage_enum = RetentionLifecycleStage(new_stage)
-    except ValueError as e:
-        console.print(
-            f"[red]Error:[/red] Unknown stage {new_stage!r}; valid: {[s.value for s in RetentionLifecycleStage]}"
-        )
-        raise typer.Exit(code=1) from e
+    stage_enum = member(RetentionLifecycleStage, new_stage, "--new-stage")
+    metadata = _load_retention_or_exit(retention_id)
     try:
         new_metadata = transition_lifecycle(metadata, stage_enum)
     except RetentionTransitionError as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
     save_retention(new_metadata)
     console.print(
-        f"[green]Transitioned[/green] retention id={metadata.id[:8]}: "
-        f"{metadata.lifecycle_stage} → [cyan]{new_stage}[/cyan]"
+        f"[green]Transitioned[/green] retention id={printable(metadata.id[:8])}: "
+        f"{metadata.lifecycle_stage} → [cyan]{printable(new_stage)}[/cyan]"
     )
 
 
@@ -318,24 +279,17 @@ def retention_delete(
     deleted by other means; for actual evidence purge, transition
     the lifecycle to PURGED first.
     """
-    try:
-        metadata = load_retention_by_id(retention_id)
-    except InvalidRetentionIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
-    if metadata is None:
-        console.print(f"[red]Error:[/red] No retention record with ID {retention_id!r} found.")
-        raise typer.Exit(code=1)
+    metadata = _load_retention_or_exit(retention_id)
     if not yes:
         confirmed = typer.confirm(
-            f"Delete retention record {metadata.id} ({metadata.classification})?",
+            f"Delete retention record {plain(metadata.id)} ({plain(metadata.classification)})?",
             default=False,
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
             raise typer.Exit(code=0)
     delete_retention(retention_id)
-    console.print(f"[green]Deleted[/green] retention record [bold]{metadata.id[:8]}[/bold].")
+    console.print(f"[green]Deleted[/green] retention record [bold]{printable(metadata.id[:8])}[/bold].")
 
 
 @app.command("report")
@@ -356,14 +310,14 @@ def retention_report(
     items = list_retention()
     rendered = generate_retention_report(items)
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force.")
         raise typer.Exit(code=1)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
-    console.print(f"[green]Wrote[/green] retention report to [bold]{output}[/bold] ({len(items)} record(s)).")
+    console.print(
+        f"[green]Wrote[/green] retention report to [bold]{printable(output)}[/bold] ({len(items)} record(s))."
+    )

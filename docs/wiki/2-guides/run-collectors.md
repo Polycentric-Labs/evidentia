@@ -809,8 +809,9 @@ whole run record.
   manifest inside the result says `is_complete: true` even then, because the whole
   file was read. The reason is on stderr and in the diagnostics.
 - `convert` does not carry the record over to a new file. Keep the one that belongs
-  to the findings you converted. After a conversion in place the record stays,
-  because it still describes the same run.
+  to the findings you converted. If that record says that something is missing, the
+  command repeats the reason on stderr and still exits with 0. After a conversion in
+  place the record stays, because it still describes the same run.
 - If `--output` is a pipe or a device, there is no place for a second file. The
   command says so on stderr.
 

@@ -376,7 +376,7 @@ Key flags (confirm the full set with `evidentia risk generate --help`):
 | `--emit-trace` | Attach a Policy Reasoning Trace (PRT) to each statement; the trace flows through OSCAL emit and Sigstore signing. |
 
 You must supply either `--gaps` or `--gap-id`; with neither, the command exits
-with `Error: must provide either --gaps or --gap-id.`
+with code 2 and names both options.
 
 ### What you'll see without a key configured
 
@@ -424,6 +424,6 @@ written to `--output`.
 - **`risk generate` reports `Generated 0/N risk statements`** — almost always a
   missing or invalid LLM API key (see the auth-error transcript above). Export
   the provider key for your `--model` and re-run.
-- **`Error: must provide either --gaps or --gap-id.`** — `risk generate` needs a
+- **`Invalid value for '--gaps' / '--gap-id': Pass one of them.`**: `risk generate` needs a
   gap source. Pass `--gaps <report.json>`, or run a `gap analyze` first so the
   per-user gap store has a latest report to fall back on.

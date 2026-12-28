@@ -1,4 +1,4 @@
-"""Write findings together with their run record, and report what a run missed.
+"""Read and write findings together with their run record, and report what a run missed.
 
 ``evidentia collect ... --output PATH`` leaves two files: the findings in
 ``PATH`` and the ``CollectionManifest`` of the same run in
@@ -15,11 +15,18 @@ import secrets
 import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.exit_codes import ExitCode
+from evidentia_core.schema_version import newer_format_refusal
+from pydantic import BaseModel, ValidationError
+
+from evidentia.cli._console_text import plain
+
+if TYPE_CHECKING:
+    from evidentia_core.models.finding import SecurityFinding
 
 ALLOW_INCOMPLETE_OPTION = typer.Option(
     False,
@@ -35,9 +42,73 @@ class OutputError(Exception):
     """A file could not be written. What was there before still is, unless the message says otherwise."""
 
 
+class InputError(Exception):
+    """A file does not hold what the command needs. The message names the file and its first problem."""
+
+
 def manifest_path(output: Path) -> Path:
     """Return the path of the run record that belongs to the findings in ``output``."""
     return Path(f"{output}.manifest.json")
+
+
+def read_records[RecordT: BaseModel](path: Path, model: type[RecordT], written_by: str) -> list[RecordT]:
+    """Read a JSON array of records, such as the findings that ``evidentia collect`` wrote.
+
+    Raises :class:`InputError` for any other content. A record of a later
+    version of Evidentia keeps its own error, which the root command answers.
+    """
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise InputError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, list):
+        raise InputError(f"{path} must be a JSON array of {model.__name__} objects, as `{written_by}` writes it")
+    records = []
+    for number, item in enumerate(raw, 1):
+        try:
+            records.append(model.model_validate(item))
+        except ValidationError as exc:
+            if newer_format_refusal(exc):
+                raise
+            raise InputError(f"{path}: entry {number}: {_first_problem(exc)}") from exc
+    return records
+
+
+def read_run_record(path: Path) -> CollectionManifest:
+    """Read the record of a collection run. Raises :class:`InputError` when it is none."""
+    try:
+        return CollectionManifest.model_validate_json(path.read_bytes())
+    except ValidationError as exc:
+        raise InputError(f"{path} is not a run record: {_first_problem(exc)}") from exc
+    except OSError as exc:
+        raise InputError(f"cannot read the run record {path}: {exc.strerror or exc}") from exc
+
+
+def read_sibling_record(path: Path, findings: Sequence[SecurityFinding]) -> CollectionManifest | None:
+    """Read the run record next to the findings in ``path``, if there is one.
+
+    A record of other findings raises :class:`InputError` too. It is no reason
+    to go on without a record: the result would then hide that the evidence may
+    be incomplete.
+    """
+    record = manifest_path(path)
+    if not record.exists():
+        return None
+    manifest = read_run_record(record)
+    if findings and manifest.run_id not in {finding.collection_context.run_id for finding in findings}:
+        raise InputError(
+            f"{record} is the record of run {manifest.run_id}, but no finding in {path} comes from that run. "
+            "Collect again, or remove the record if it is left over from an earlier collection."
+        )
+    return manifest
+
+
+def _first_problem(error: ValidationError) -> str:
+    first = error.errors()[0]
+    where = ".".join(str(part) for part in first["loc"])
+    return f"{f'{where}: ' if where else ''}{first['msg']}"
 
 
 def write_findings(
@@ -148,7 +219,7 @@ def report_warnings(manifest: CollectionManifest, options: Mapping[str, str]) ->
     """
     for warning in manifest.warnings:
         named = re.sub(r"\b\w+(?==\d)", lambda limit: options.get(limit[0], limit[0]), warning)
-        typer.echo(f"Warning: {_printable(named)}", err=True)
+        typer.echo(f"Warning: {plain(named)}", err=True)
 
 
 def report_incomplete(manifest: CollectionManifest, options: Mapping[str, str]) -> None:
@@ -161,15 +232,36 @@ def report_incomplete(manifest: CollectionManifest, options: Mapping[str, str]) 
     say_raisable([options[limit] for limit in manifest.truncated_by if limit in options])
 
 
-def say_incomplete(reason: str) -> None:
+def report_incomplete_source(path: Path, findings: Sequence[SecurityFinding]) -> None:
+    """Say on stderr what the run behind the findings in ``path`` missed, if its record is there and says so.
+
+    For a command that changes the format of findings. Its own work is complete,
+    but whoever reads the result does not have the record. The rule is the one
+    of ``evidentia gap analyze``.
+    """
+    from evidentia_core.oscal.collection_runs import CollectionManifestError, match_collection_runs
+
+    try:
+        record = read_sibling_record(path, findings)
+        runs = match_collection_runs(findings, [record]) if record else {}
+    except (InputError, CollectionManifestError) as exc:
+        unknown = f"Warning: it is not known whether the findings in {path} are complete: {exc}"
+        typer.echo(plain(unknown), err=True)
+        return
+    for run in runs.values():
+        if run.shortfall:
+            say_incomplete(run.shortfall, f"The collection behind {path}")
+
+
+def say_incomplete(reason: str, what: str = "This collection") -> None:
     """Print on stderr why a result is incomplete, on one line."""
-    typer.echo(f"This collection is incomplete: {_printable(reason)}", err=True)
+    typer.echo(plain(f"{what} is incomplete: {reason}"), err=True)
 
 
 def say_raisable(options: Sequence[str]) -> None:
     """Print on stderr which options of the running command let it read more, if there are any."""
     if options:
-        typer.echo(f"Raise {' and '.join(options)} to read more.", err=True)
+        typer.echo(f"Raise {plain(' and '.join(options))} to read more.", err=True)
 
 
 def exit_incomplete(allowed: bool) -> NoReturn:
@@ -181,11 +273,6 @@ def exit_incomplete(allowed: bool) -> NoReturn:
         raise typer.Exit(ExitCode.OK)
     typer.echo("Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead.", err=True)
     raise typer.Exit(ExitCode.INCOMPLETE)
-
-
-def _printable(text: str) -> str:
-    # The text can quote the source system, so it must not control the terminal.
-    return "".join(char if char.isprintable() else " " for char in text)
 
 
 def _to_json(manifest: CollectionManifest) -> str:

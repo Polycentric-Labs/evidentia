@@ -10,13 +10,14 @@ from typing import Never
 import typer
 
 from evidentia.cli._collection_io import OutputError, without_earlier_record
+from evidentia.cli._console_text import plain
 
 # The diagnostics of an assessment that holds no evaluated outcome.
 _NO_EVIDENCE = {"no_selected_outcome_evidence", "selected_outcomes_not_evaluated"}
 
 
 def _exit(message: str, code: int) -> Never:
-    typer.echo(message, err=True)
+    typer.echo(plain(message), err=True)
     raise typer.Exit(code)
 
 

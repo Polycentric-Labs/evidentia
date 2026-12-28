@@ -3245,10 +3245,10 @@ export interface paths {
          * Generate
          * @description Generate risk statements for selected gaps, streaming progress via SSE.
          *
-         *     The 400 / 404 documented above are raised by the ``context_path``
-         *     containment check and the ``_load_report`` lookup BEFORE the stream
-         *     starts; mid-stream failures ride inside the event stream as
-         *     ``phase: error`` messages instead.
+         *     The 400 / 404 / 500 documented above are raised by the ``context_path``
+         *     containment check, the ``_load_report`` lookup and the reading of the
+         *     configuration file BEFORE the stream starts; mid-stream failures ride
+         *     inside the event stream as ``phase: error`` messages instead.
          */
         post: operations["generate_api_risk_generate_post"];
         delete?: never;
@@ -7770,7 +7770,7 @@ export interface components {
         };
         /**
          * LLMConfig
-         * @description LLM defaults honored by ``evidentia risk generate``.
+         * @description LLM defaults of every command and REST route that calls a model.
          */
         LLMConfig: {
             /**
@@ -16830,7 +16830,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Config file is not a YAML mapping (``error: internal_error``). */
+            /** @description The configuration file cannot be read (``error: internal_error``). */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -17803,6 +17803,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The configuration file cannot be read (``error: internal_error``). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     save_evidence_artifact_api_evidence_post: {
@@ -18085,7 +18094,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description evidentia-ai import failure (``error: feature_unavailable``). */
+            /** @description evidentia-ai import failure (``error: feature_unavailable``). The configuration file cannot be read (``error: internal_error``). */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -20579,6 +20588,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The configuration file cannot be read (``error: internal_error``). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     metrics_api_metrics_get: {
@@ -22339,6 +22366,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The configuration file cannot be read (``error: internal_error``). Raised before the SSE stream starts. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

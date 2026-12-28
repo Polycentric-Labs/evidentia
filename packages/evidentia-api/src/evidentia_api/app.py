@@ -135,7 +135,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 # Operations with these tags read no stored data, or their answers have a closed list of codes. A route that is an
 # exception describes the 409 itself.
 _TAGS_WITHOUT_NEWER_FORMAT_409 = frozenset(
-    {"collectors", "init", "llm", "metrics", "oscal", "release-cadence", "traceability"}
+    {"collectors", "init", "metrics", "oscal", "release-cadence", "traceability"}
 )
 
 

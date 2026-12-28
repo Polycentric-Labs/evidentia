@@ -155,7 +155,7 @@ bundled sample) so the Analyze consoles have something to work against.
 
 | Console | Route | Purpose |
 | --- | --- | --- |
-| **Settings** | `/settings` | The project configuration, which you can edit here (saving needs the `admin` role, see [Auth posture](#auth-posture)), per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
+| **Settings** | `/settings` | The project configuration, which you can edit here (saving needs the `admin` role, see [Auth posture](#auth-posture)). It is the file that `evidentia --config FILE serve` names, else the first `evidentia.yaml` in the working directory of the server or above it. Explanations and risk statements use the model and the temperature in it, unless `EVIDENTIA_LLM_MODEL` or `EVIDENTIA_LLM_TEMPERATURE` is set. Also here: per-provider LLM presence badges (booleans and source identifiers only; **the browser never sees a key value**), and the per-subsystem air-gap posture matching `evidentia doctor --check-air-gap`. |
 
 ## Auth posture
 
@@ -336,5 +336,6 @@ that plain HTTP sends the token in clear text: put a proxy with TLS in front.
   matrices that only test Python code.
 - Set `EVIDENTIA_API_OFFLINE=1` / `EVIDENTIA_API_DEV=1` to control the
   subprocess-launched server's mode (used internally by `evidentia serve`).
+  `EVIDENTIA_API_CONFIG_FILE` names its configuration file in the same way.
 - The console renders its version from the API (`/api/health`) — never hardcode
   a version literal in a `.tsx` file (the frontend guard hard-fails on one).

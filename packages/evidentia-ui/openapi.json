@@ -9652,7 +9652,7 @@
       },
       "LLMConfig": {
         "additionalProperties": true,
-        "description": "LLM defaults honored by ``evidentia risk generate``.",
+        "description": "LLM defaults of every command and REST route that calls a model.",
         "properties": {
           "model": {
             "anyOf": [
@@ -28222,7 +28222,7 @@
                 }
               }
             },
-            "description": "Config file is not a YAML mapping (``error: internal_error``)."
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Get Config",
@@ -29457,6 +29457,16 @@
               }
             },
             "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Check Air Gap",
@@ -29850,7 +29860,7 @@
                 }
               }
             },
-            "description": "evidentia-ai import failure (``error: feature_unavailable``)."
+            "description": "evidentia-ai import failure (``error: feature_unavailable``). The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Explain",
@@ -33015,6 +33025,26 @@
               }
             },
             "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``)."
           }
         },
         "summary": "Llm Status",
@@ -35306,7 +35336,7 @@
     },
     "/api/risk/generate": {
       "post": {
-        "description": "Generate risk statements for selected gaps, streaming progress via SSE.\n\nThe 400 / 404 documented above are raised by the ``context_path``\ncontainment check and the ``_load_report`` lookup BEFORE the stream\nstarts; mid-stream failures ride inside the event stream as\n``phase: error`` messages instead.",
+        "description": "Generate risk statements for selected gaps, streaming progress via SSE.\n\nThe 400 / 404 / 500 documented above are raised by the ``context_path``\ncontainment check, the ``_load_report`` lookup and the reading of the\nconfiguration file BEFORE the stream starts; mid-stream failures ride\ninside the event stream as ``phase: error`` messages instead.",
         "operationId": "generate_api_risk_generate_post",
         "requestBody": {
           "content": {
@@ -35386,6 +35416,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The configuration file cannot be read (``error: internal_error``). Raised before the SSE stream starts."
           }
         },
         "summary": "Generate",

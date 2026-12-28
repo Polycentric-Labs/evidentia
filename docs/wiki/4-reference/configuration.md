@@ -7,7 +7,7 @@ Evidentia is configured through three layers, in precedence order: **CLI flag > 
 
 ## `evidentia.yaml`
 
-An optional project config file discovered by walking the current directory up to the filesystem root for the first `evidentia.yaml`. String values support `${ENV_VAR}` interpolation. Honored keys (schema: `evidentia_core.config.EvidentiaConfig`):
+An optional project config file discovered by walking the current directory up to the filesystem root for the first `evidentia.yaml`. String values support `${ENV_VAR}` interpolation, except in the web server. Honored keys (schema: `evidentia_core.config.EvidentiaConfig`):
 
 | Key | Type | Description |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ An optional project config file discovered by walking the current directory up t
 
 ## Environment variables
 
-Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
+Evidentia reads the following **55** `EVIDENTIA_*` environment variables. Variables whose name ends in `_PASSWORD`, `_SECRET`, or `_TOKEN_FILE` carry credential material. Set them in your shell/secret store, never commit their values.
 
 | Environment variable |
 | --- |
@@ -27,6 +27,7 @@ Evidentia reads the following **54** `EVIDENTIA_*` environment variables. Variab
 | `EVIDENTIA_AI_OPERATOR` |
 | `EVIDENTIA_AI_REGISTRY_DIR` |
 | `EVIDENTIA_API_AUTH_TOKEN_FILE` |
+| `EVIDENTIA_API_CONFIG_FILE` |
 | `EVIDENTIA_API_DEV` |
 | `EVIDENTIA_API_LOOPBACK_ROLE` |
 | `EVIDENTIA_API_OFFLINE` |

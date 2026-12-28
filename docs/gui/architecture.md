@@ -42,8 +42,13 @@ All endpoints live under `/api/*`. Interactive docs at `/api/docs`.
 
 | Method | Path | Response | Purpose |
 |---|---|---|---|
-| GET | `/api/config` | `EvidentiaConfig` | Current `evidentia.yaml` contents (walks CWD → parents) |
-| PUT | `/api/config` | `EvidentiaConfig` | Write validated config to the discovered path (or `./evidentia.yaml`) |
+| GET | `/api/config` | `EvidentiaConfig` | Current contents of the configuration file: the one that `evidentia --config FILE serve` names, else the first `evidentia.yaml` in the working directory or above it |
+| PUT | `/api/config` | `EvidentiaConfig` | Write validated config to the same file (or to `./evidentia.yaml` if there is none) |
+
+The server looks for the model of an LLM call in the request, then in `EVIDENTIA_LLM_MODEL`, then in this file. For the temperature it looks in `EVIDENTIA_LLM_TEMPERATURE` and then in this file. `GET /api/llm-status` and `POST /api/doctor/check-air-gap` report on the model that a request without one would use.
+
+- A `${VARIABLE}` in the file stays as written, in the answers and in the calls. An operator who wants the model from the environment sets `EVIDENTIA_LLM_MODEL`.
+- If the file cannot be read, the routes that call, show or judge the model answer 500, or 409 if a later version of Evidentia wrote it. No model is asked then.
 
 ### Diagnostics + air-gap
 

@@ -412,7 +412,7 @@ Like `doc generate`, this verb accepts `--output, -o` (atomic write) and
 
 ## Got stuck?
 
-- **`Error: Invalid model ID format (expected UUID string): 'not-a-uuid'`** —
+- **`Invalid value for MODEL_ID: Invalid model ID format (expected UUID string): 'not-a-uuid'`**:
   the ID argument must be the model's full UUID. Copy it from the first column
   of `evidentia model-risk model list` (or the `id` field of `list --json`).
 
@@ -421,20 +421,20 @@ Like `doc generate`, this verb accepts `--output, -o` (atomic write) and
   pointing at the right inventory: if you set `EVIDENTIA_MODEL_STORE_DIR` for the
   add, the same variable must be set for every subsequent command.
 
-- **`Error: Missing required field(s): --purpose, --owner. (Or pass
-  --from-yaml.)`** — the atomic-flag add path requires `--purpose` and `--owner`
+- **`Invalid value for '--purpose' / '--owner': Required without --from-yaml.`**:
+  the atomic-flag add path requires `--purpose` and `--owner`
   in addition to the other fields. Supply them, or load a complete record from a
   YAML file with `--from-yaml`.
 
-- **`Error: Invalid model data: … vendor-provenance models must set vendor_id
-  …`** — a `--vendor-or-internal vendor` model must cross-link a TPRM vendor via
+- **`Invalid value for --vendor-id: vendor-provenance models must set vendor_id
+  …`**: a `--vendor-or-internal vendor` model must cross-link a TPRM vendor via
   `--vendor-id`. The inverse also holds: an `internal` model that passes
   `--vendor-id` is rejected with *"internal-provenance models must not set
   `vendor_id`"*.
 
-- **`Error: Invalid model data: … Input should be 'tier_1', 'tier_2' or
-  'tier_3'`** (or the analogous methodology message listing `statistical`, `ml`,
-  `rules_based`, `llm`, `expert_judgment`, `hybrid`) — `--tier` and
+- **`Invalid value for --tier: 'high' is not one of 'tier_1', 'tier_2', 'tier_3'.`**
+  (or the analogous methodology message listing `statistical`, `ml`,
+  `rules_based`, `llm`, `expert_judgment`, `hybrid`): `--tier` and
   `--methodology` are closed enums; pass exactly one listed value.
 
 - **`Error: … already exists; pass --force to overwrite.`** — `doc generate` and

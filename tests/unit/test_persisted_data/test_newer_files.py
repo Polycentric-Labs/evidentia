@@ -170,6 +170,10 @@ def test_a_newer_configuration_file_is_named_over_rest(tmp_path: Path, monkeypat
     add_field(data / "evidentia.yaml", "schema_version", 2)
 
     _assert_named(client.get("/api/config"), tmp_path)
+    # The file may name another model than the default, so nothing is judged or asked instead of it.
+    _assert_named(client.get("/api/llm-status"), tmp_path)
+    _assert_named(client.post("/api/doctor/check-air-gap"), tmp_path)
+    _assert_named(client.post("/api/explain/nist-csf-2.0/GV.OC-01"), tmp_path)
 
 
 def test_newer_data_in_a_request_is_a_mistake_of_the_sender(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -340,7 +344,7 @@ def test_commands_that_need_no_configuration_still_run(
     _assert_one_warning(result)
 
 
-@pytest.mark.parametrize("place", ["found in the folder", "named with --config", "beside a named file"])
+@pytest.mark.parametrize("place", ["found in the folder", "named with --config"])
 def test_the_air_gap_report_asks_for_a_review_of_a_model_that_it_could_not_read(
     place: str, newer_configuration: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -351,9 +355,6 @@ def test_the_air_gap_report_asks_for_a_review_of_a_model_that_it_could_not_read(
     if place == "named with --config":
         global_options = ("--config", newer_configuration / "evidentia.yaml")
         monkeypatch.chdir(tmp_path)
-    elif place == "beside a named file":
-        global_options = ("--config", tmp_path / "named.yaml")
-        (tmp_path / "named.yaml").write_text("llm: {model: ollama/example}", encoding="utf-8")
 
     def posture() -> str:
         result = _run(*global_options, "doctor", "--check-air-gap")
@@ -368,6 +369,22 @@ def test_the_air_gap_report_asks_for_a_review_of_a_model_that_it_could_not_read(
 
     assert "REVIEW CONFIG" in unknown and "later version" in unknown
     assert "CONFIG ONLY" in known
+
+
+@pytest.mark.usefixtures("newer_configuration")
+def test_a_newer_file_beside_the_named_one_does_not_matter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No command would use the file in the folder, so the report neither judges it nor warns about it."""
+    monkeypatch.setenv("COLUMNS", "200")
+    for name in ("EVIDENTIA_LLM_MODEL", "OLLAMA_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    named = tmp_path / "named.yaml"
+    named.write_text("llm: {model: ollama/example}", encoding="utf-8")
+
+    result = _run("--config", named, "doctor", "--check-air-gap")
+
+    assert result.exit_code == ExitCode.OK and result.stderr == ""
+    row = next(line for line in result.stdout.splitlines() if "LLM client" in line)
+    assert "CONFIG ONLY" in row and "later version" not in result.stdout
 
 
 CATALOG_ROUTES = [

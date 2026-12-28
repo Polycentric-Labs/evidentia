@@ -7,6 +7,7 @@ from textwrap import dedent
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -95,8 +96,10 @@ class TestQuantify:
                 str(scenarios),
             ],
         )
-        assert result.exit_code == 1
-        assert "must be 'open-fair' or 'fair-mc'" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --method: 'monte-carlo-old-name' is not one of 'open-fair', 'fair-mc'" in words(
+            result.stderr
+        )
 
     def test_fair_mc_method_runs_simulation(self, runner: CliRunner, tmp_path: Path) -> None:
         """v0.7.12 P1.5 G4.1: --method fair-mc runs Monte Carlo +

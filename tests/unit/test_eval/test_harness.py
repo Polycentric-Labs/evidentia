@@ -722,7 +722,7 @@ class TestRiskDeterminismFaithfulnessCLI:
             treatment=RiskTreatment.MITIGATE,
         )
 
-        def _mock_extract(text: str) -> list[str]:
+        def _mock_extract(text: str, **_: object) -> list[str]:
             # 2 atomic claims that should match the source clauses.
             return [
                 "The information system enforces approved authorizations.",
@@ -935,7 +935,7 @@ class TestFaithfulnessThresholdMode:
             treatment=RiskTreatment.MITIGATE,
         )
 
-        def _mock_extract(text: str) -> list[str]:
+        def _mock_extract(text: str, **_: object) -> list[str]:
             return ["Account management procedures."]
 
         def _mock_score(

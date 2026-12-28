@@ -13,6 +13,7 @@ from evidentia.config import (
     get_default,
     load_config,
 )
+from evidentia_core.config import llm_settings
 from pydantic import ValidationError
 
 
@@ -239,3 +240,35 @@ def test_get_default_dotted_yaml_path() -> None:
 def test_get_default_nonexistent_path_returns_builtin() -> None:
     cfg = EvidentiaConfig()
     assert get_default(cfg, None, "nonexistent.key", builtin_default="fallback") == "fallback"
+
+
+# -----------------------------------------------------------------------------
+# llm_settings: the model and the temperature of a call
+# -----------------------------------------------------------------------------
+
+FILE = {"model": "ollama/file", "temperature": 0.3}
+VARIABLES = {"EVIDENTIA_LLM_MODEL": "ollama/variable", "EVIDENTIA_LLM_TEMPERATURE": "0.4"}
+
+
+@pytest.mark.parametrize(
+    ("chosen", "variables", "in_the_file", "expected"),
+    [
+        pytest.param({}, {}, {}, (None, None), id="nothing"),
+        pytest.param({}, {}, FILE, ("ollama/file", 0.3), id="file"),
+        pytest.param({}, VARIABLES, FILE, ("ollama/variable", 0.4), id="variables"),
+        pytest.param({"model": "ollama/chosen", "temperature": 0.5}, VARIABLES, FILE, ("ollama/chosen", 0.5), id="all"),
+        pytest.param({"model": "ollama/chosen"}, {}, FILE, ("ollama/chosen", 0.3), id="each-on-its-own"),
+        pytest.param({"temperature": 0.0}, VARIABLES, FILE, ("ollama/variable", 0.0), id="zero-chosen"),
+        pytest.param({}, {}, {"temperature": 0.0}, (None, 0.0), id="zero-in-the-file"),
+        pytest.param({}, dict.fromkeys(VARIABLES, ""), FILE, ("ollama/file", 0.3), id="empty-variables"),
+        pytest.param({}, {"EVIDENTIA_LLM_TEMPERATURE": "warm"}, FILE, ("ollama/file", 0.3), id="no-number"),
+    ],
+)
+def test_llm_settings_take_the_nearest_source(
+    monkeypatch, chosen: dict, variables: dict, in_the_file: dict, expected: tuple[str | None, float | None]
+) -> None:
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    assert llm_settings(EvidentiaConfig(llm=in_the_file), **chosen) == expected

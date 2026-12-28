@@ -566,7 +566,9 @@
         "evidentia_api/routers/config.py"
       ],
       "format": "YAML mapping",
-      "environment": [],
+      "environment": [
+        "EVIDENTIA_API_CONFIG_FILE"
+      ],
       "files": {
         "**/evidentia.yaml": {
           "version_field": null,

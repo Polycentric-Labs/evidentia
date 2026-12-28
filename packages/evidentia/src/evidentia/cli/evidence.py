@@ -48,10 +48,11 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._console_text import printable, write_json
 from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Evidence-artifact lineage commands (v0.9.6 P2).")
-console = Console()
+console = Console(emoji=False)
 _log = get_logger("evidentia.cli.evidence")
 
 
@@ -66,20 +67,24 @@ def _load_yaml_artifact_or_exit(path: Path) -> EvidenceArtifact:
     "evidentia itself failed" (exit 1).
     """
     if not path.exists():
-        console.print(f"[red]Error:[/red] artifact file not found: {path}")
+        console.print(f"[red]Error:[/red] artifact file not found: {printable(path)}")
         raise typer.Exit(code=2)
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml_mod.YAMLError as exc:
-        console.print(f"[red]Error:[/red] could not parse {path}: {exc}")
+        console.print(f"[red]Error:[/red] could not parse {printable(path)}: {printable(exc)}")
         raise typer.Exit(code=2) from exc
     if not isinstance(raw, dict):
-        console.print(f"[red]Error:[/red] {path} must contain a mapping at the top level; got {type(raw).__name__}")
+        console.print(
+            f"[red]Error:[/red] {printable(path)} must contain a mapping at the top level; got {type(raw).__name__}"
+        )
         raise typer.Exit(code=2)
     try:
         return EvidenceArtifact.model_validate(raw)
     except ValidationError as exc:
-        console.print(f"[red]Error:[/red] {path} does not match the EvidenceArtifact schema:\n{exc}")
+        console.print(
+            f"[red]Error:[/red] {printable(path)} does not match the EvidenceArtifact schema:\n{printable(exc)}"
+        )
         raise typer.Exit(code=2) from exc
 
 
@@ -137,10 +142,10 @@ def evidence_save(
                 "source_file": str(yaml_file),
             },
         )
-        console.print(f"[red]WORM violation:[/red] {exc}")
+        console.print(f"[red]WORM violation:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
     except InvalidEvidenceIdError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     _log.info(
@@ -157,7 +162,7 @@ def evidence_save(
     )
 
     if output_json:
-        console.print_json(
+        write_json(
             json.dumps(
                 {
                     "artifact_id": artifact.id,
@@ -165,13 +170,14 @@ def evidence_save(
                     "version": artifact.version,
                     "predecessor_id": artifact.predecessor_id,
                     "path": str(path),
-                }
+                },
+                indent=2,
             )
         )
     else:
         console.print(
             f"[green]Saved[/green] v{artifact.version} for lineage "
-            f"[cyan]{artifact.effective_lineage_id}[/cyan] → {path}"
+            f"[cyan]{printable(artifact.effective_lineage_id)}[/cyan] → {printable(path)}"
         )
 
 
@@ -200,7 +206,7 @@ def evidence_history(
     try:
         artifacts = list_lineage(lineage_id, evidence_store_dir=store_dir)
     except InvalidEvidenceIdError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     _log.info(
@@ -214,7 +220,7 @@ def evidence_history(
     )
 
     if output_json:
-        console.print_json(
+        write_json(
             json.dumps(
                 [
                     {
@@ -226,16 +232,17 @@ def evidence_history(
                         "collected_by": a.collected_by,
                     }
                     for a in artifacts
-                ]
+                ],
+                indent=2,
             )
         )
         return
 
     if not artifacts:
-        console.print(f"[yellow]No versions found for lineage {lineage_id}.[/yellow]")
+        console.print(f"[yellow]No versions found for lineage {printable(lineage_id)}.[/yellow]")
         return
 
-    table = Table(title=f"Lineage {lineage_id} — {len(artifacts)} version(s)")
+    table = Table(title=f"Lineage {printable(lineage_id)} — {len(artifacts)} version(s)")
     table.add_column("v", justify="right")
     table.add_column("Artifact ID", style="dim")
     table.add_column("Title")
@@ -244,10 +251,10 @@ def evidence_history(
     for a in artifacts:
         table.add_row(
             str(a.version),
-            a.id[:8],
-            a.title,
+            printable(a.id[:8]),
+            printable(a.title),
             a.collected_at.isoformat(),
-            a.collected_by,
+            printable(a.collected_by),
         )
     console.print(table)
 
@@ -284,11 +291,11 @@ def evidence_show(
     try:
         artifact = load_evidence_version(lineage_id, version, evidence_store_dir=store_dir)
     except InvalidEvidenceIdError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     if artifact is None:
-        console.print(f"[red]Error:[/red] no v{version} found for lineage {lineage_id}.")
+        console.print(f"[red]Error:[/red] no v{version} found for lineage {printable(lineage_id)}.")
         raise typer.Exit(code=1)
 
     _log.info(
@@ -303,20 +310,21 @@ def evidence_show(
     )
 
     if output_json:
-        console.print_json(artifact.model_dump_json())
+        write_json(artifact.model_dump_json(indent=2))
         return
 
-    console.print(f"[bold]{artifact.title}[/bold]  [dim]({artifact.id})[/dim]")
-    console.print(f"  Lineage:        [cyan]{artifact.effective_lineage_id}[/cyan]")
+    console.print(f"[bold]{printable(artifact.title)}[/bold]  [dim]({printable(artifact.id)})[/dim]")
+    console.print(f"  Lineage:        [cyan]{printable(artifact.effective_lineage_id)}[/cyan]")
     console.print(f"  Version:        {artifact.version}")
     if artifact.predecessor_id:
-        console.print(f"  Predecessor:    {artifact.predecessor_id}")
+        console.print(f"  Predecessor:    {printable(artifact.predecessor_id)}")
     console.print(f"  Type:           {artifact.evidence_type}")
-    console.print(f"  Source system:  {artifact.source_system}")
+    console.print(f"  Source system:  {printable(artifact.source_system)}")
     console.print(f"  Collected at:   {artifact.collected_at.isoformat()}")
-    console.print(f"  Collected by:   {artifact.collected_by}")
+    console.print(f"  Collected by:   {printable(artifact.collected_by)}")
     if artifact.description:
-        console.print(f"  Description:    {artifact.description}")
+        console.print(f"  Description:    {printable(artifact.description)}")
     if artifact.content is not None:
         console.print("  [bold]Content:[/bold]")
-        console.print_json(json.dumps(artifact.content, default=str))
+        for line in json.dumps(artifact.content, indent=2, ensure_ascii=False, default=str).split("\n"):
+            console.print(printable(line), soft_wrap=True)

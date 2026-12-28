@@ -23,9 +23,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 import tempfile
-from datetime import date
 from pathlib import Path
 
 import typer
@@ -46,9 +44,12 @@ from evidentia_core.models.model_risk import (
     Provenance,
     Tier,
 )
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._arguments import iso_date, one_of, refused, wrong_argument
+from evidentia.cli._console_text import plain, printable, write_data, write_json
 from evidentia.cli._editor import resolve_editor_or_exit
 
 app = typer.Typer(help="Model Risk Management commands (SR 11-7 / SR 26-02).")
@@ -59,38 +60,21 @@ app.add_typer(model_app, name="model")
 app.add_typer(doc_app, name="doc")
 app.add_typer(validation_app, name="validation-report")
 
-console = Console()
+console = Console(emoji=False)
 
 
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str) -> date | None:
-    """Parse an ISO-8601 date string or exit cleanly.
-
-    Typer doesn't accept ``datetime.date`` as a parameter type
-    natively; date flags are declared as ``str | None`` and parsed
-    via this helper. Returns ``None`` for ``None`` input; raises
-    ``typer.Exit`` with a clear message on parse failure.
-    """
-    if value is None:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {e}")
-        raise typer.Exit(code=1) from e
-
-
 def _model_to_table_row(m: ModelInventory) -> tuple[str, ...]:
     """Project a ModelInventory into list-table columns."""
     return (
-        m.id[:8],  # short-ID for table; use `show` for full
-        m.name,
+        printable(m.id[:8]),  # short-ID for table; use `show` for full
+        printable(m.name),
         m.tier,
         m.methodology,
         m.vendor_or_internal,
-        m.owner,
+        printable(m.owner),
         str(m.next_validation_due) if m.next_validation_due else "—",
         str(len(m.validation_findings)),
         str(len(m.evidence_refs)),
@@ -116,14 +100,14 @@ def _render_model_table(models: list[ModelInventory]) -> Table:
 
 def _render_model_show(m: ModelInventory) -> None:
     """Render a ModelInventory in human-readable form."""
-    console.print(f"[bold]{m.name}[/bold]  [dim]({m.id})[/dim]")
-    console.print(f"  Purpose:            {m.purpose}")
+    console.print(f"[bold]{printable(m.name)}[/bold]  [dim]({printable(m.id)})[/dim]")
+    console.print(f"  Purpose:            {printable(m.purpose)}")
     console.print(f"  Methodology:        [cyan]{m.methodology}[/cyan]")
     console.print(f"  Tier:               [cyan]{m.tier}[/cyan]")
     console.print(f"  Provenance:         [cyan]{m.vendor_or_internal}[/cyan]")
     if m.vendor_id:
-        console.print(f"  Vendor cross-link:  [yellow]{m.vendor_id}[/yellow]")
-    console.print(f"  Owner:              {m.owner}")
+        console.print(f"  Vendor cross-link:  [yellow]{printable(m.vendor_id)}[/yellow]")
+    console.print(f"  Owner:              {printable(m.owner)}")
     console.print(f"  Last validation:    {m.last_validation_date or '[dim](none)[/dim]'}")
     console.print(f"  Next validation:    {m.next_validation_due or '[dim](unset)[/dim]'}")
     if m.inputs:
@@ -134,38 +118,40 @@ def _render_model_show(m: ModelInventory) -> None:
                 extras.append(f"transform={inp.transformation}")
             if inp.data_classification:
                 extras.append(f"class={inp.data_classification}")
-            extra_str = f" [dim]({'; '.join(extras)})[/dim]" if extras else ""
-            console.print(f"    - {inp.name} from {inp.source_system}{extra_str}")
+            extra_str = f" [dim]({printable('; '.join(extras))})[/dim]" if extras else ""
+            console.print(f"    - {printable(inp.name)} from {printable(inp.source_system)}{extra_str}")
     if m.outputs:
         console.print(f"  Outputs ({len(m.outputs)}):")
         for out in m.outputs:
             consumers = f" → {', '.join(out.downstream_consumers)}" if out.downstream_consumers else ""
-            console.print(f"    - {out.name} ({out.decision_type}){consumers}")
+            console.print(f"    - {printable(out.name)} ({printable(out.decision_type)}){printable(consumers)}")
     if m.validation_findings:
         console.print(f"  Validation findings ({len(m.validation_findings)}):")
         for f in m.validation_findings:
-            console.print(f"    - [{f.severity}] {f.title} [dim]({f.status}; detected {f.detected_at})[/dim]")
+            console.print(
+                f"    - \\[{f.severity}] {printable(f.title)} "
+                f"[dim]({printable(f.status)}; detected {f.detected_at})[/dim]"
+            )
     if m.retirement_plan:
-        console.print(f"  Retirement plan:    {m.retirement_plan}")
+        console.print(f"  Retirement plan:    {printable(m.retirement_plan)}")
     if m.evidence_refs:
         console.print(f"  Evidence refs ({len(m.evidence_refs)}):")
         for ref in m.evidence_refs:
             tag = f"artifact={ref.artifact_id}" if ref.artifact_id else f"file={ref.file_path}"
-            console.print(f"    - {ref.title} [dim]({tag})[/dim]")
+            console.print(f"    - {printable(ref.title)} [dim]({printable(tag)})[/dim]")
     if m.notes:
-        console.print(f"  Notes: {m.notes}")
-    console.print(f"  [dim]Created: {m.created_at}  Updated: {m.updated_at}  evidentia: {m.evidentia_version}[/dim]")
+        console.print(f"  Notes: {printable(m.notes)}")
+    console.print(
+        f"  [dim]Created: {m.created_at}  Updated: {m.updated_at}  evidentia: {printable(m.evidentia_version)}[/dim]"
+    )
 
 
 def _load_model_or_exit(model_id: str) -> ModelInventory:
     """Load a model by ID or exit with a clear error."""
-    try:
+    with wrong_argument(InvalidModelIdError, "MODEL_ID"):
         loaded = load_model_by_id(model_id)
-    except InvalidModelIdError as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1) from e
     if loaded is None:
-        console.print(f"[red]Error:[/red] No model with ID {model_id!r} found in the store.")
+        console.print(f"[red]Error:[/red] No model with ID {printable(repr(model_id))} found in the store.")
         raise typer.Exit(code=1)
     return loaded
 
@@ -264,8 +250,14 @@ def model_add(
     Auto-computes ``next_validation_due`` when
     ``--last-validation-date`` is provided, using the tier cadence.
     """
-    lvd = _parse_date_or_exit(last_validation_date, "--last-validation-date")
-    nvd = _parse_date_or_exit(next_validation_due, "--next-validation-due")
+    lvd = iso_date(last_validation_date, "--last-validation-date")
+    nvd = iso_date(next_validation_due, "--next-validation-due")
+    if methodology:
+        one_of(methodology, [m.value for m in Methodology], "--methodology")
+    if vendor_or_internal:
+        one_of(vendor_or_internal, [p.value for p in Provenance], "--vendor-or-internal")
+    if tier:
+        one_of(tier, [t.value for t in Tier], "--tier")
 
     if from_yaml:
         import yaml as yaml_mod  # lazy import
@@ -300,7 +292,7 @@ def model_add(
         try:
             model = ModelInventory.model_validate(data)
         except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid model data: {e}")
+            console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
             raise typer.Exit(code=1) from e
     else:
         # Atomic-flag-only path. Required-field validation surfaced
@@ -318,8 +310,7 @@ def model_add(
             if not val
         ]
         if missing:
-            console.print(f"[red]Error:[/red] Missing required field(s): {', '.join(missing)}. (Or pass --from-yaml.)")
-            raise typer.Exit(code=1)
+            raise typer.BadParameter("Required without --from-yaml.", param_hint=missing)
         try:
             model = ModelInventory.model_validate(
                 {
@@ -336,9 +327,9 @@ def model_add(
                     "notes": notes,
                 }
             )
-        except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid model data: {e}")
-            raise typer.Exit(code=1) from e
+        except ValidationError as e:
+            # The rule about the whole record ties the vendor ID to the provenance.
+            raise refused(e, {"": "--vendor-id"}) from e
 
     # Auto-compute next_validation_due from the cadence helper if not
     # already explicitly set.
@@ -346,7 +337,9 @@ def model_add(
         model.next_validation_due = model.compute_next_validation_due()
 
     save_model(model)
-    console.print(f"[green]Added[/green] model [bold]{model.name}[/bold] (id: [dim]{model.id}[/dim])")
+    console.print(
+        f"[green]Added[/green] model [bold]{printable(model.name)}[/bold] (id: [dim]{printable(model.id)}[/dim])"
+    )
 
 
 # ── list ───────────────────────────────────────────────────────────
@@ -379,6 +372,10 @@ def model_list(
     work cleanly. The REST endpoint emits a paginated envelope —
     intentional shape divergence per the v0.7.9 H-2 doc fix.
     """
+    if tier_filter:
+        one_of(tier_filter, [t.value for t in Tier], "--tier")
+    if methodology_filter:
+        one_of(methodology_filter, [m.value for m in Methodology], "--methodology")
     models = list_models()
     if tier_filter:
         models = [m for m in models if m.tier == tier_filter]
@@ -386,8 +383,7 @@ def model_list(
         models = [m for m in models if m.methodology == methodology_filter]
 
     if json_output:
-        sys.stdout.write(json.dumps([m.model_dump(mode="json") for m in models], indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps([m.model_dump(mode="json") for m in models], indent=2))
         return
     console.print(_render_model_table(models))
 
@@ -403,8 +399,7 @@ def model_show(
     """Show a single model record."""
     m = _load_model_or_exit(model_id)
     if json_output:
-        sys.stdout.write(json.dumps(m.model_dump(mode="json"), indent=2))
-        sys.stdout.write("\n")
+        write_json(json.dumps(m.model_dump(mode="json"), indent=2))
         return
     _render_model_show(m)
 
@@ -458,8 +453,6 @@ def model_edit(
       - --from-yaml <path> for scripted full-replace
       - --editor to open $EDITOR with the current YAML
     """
-    model = _load_model_or_exit(model_id)
-
     has_atomic = any(
         v is not None
         for v in (
@@ -475,17 +468,21 @@ def model_edit(
         )
     )
     modes_chosen = sum([bool(from_yaml), bool(editor), has_atomic])
-    if modes_chosen == 0:
-        console.print(
-            "[red]Error:[/red] No edit input provided. Pass either "
-            "--from-yaml, --editor, or one or more --<field> flags."
+    if modes_chosen != 1:
+        raise typer.BadParameter(
+            "Modes are mutually exclusive: pick one of these or the options of single fields."
+            if modes_chosen
+            else "No edit input provided. Pass one of these, or the option of a field to change.",
+            param_hint=["--from-yaml", "--editor"],
         )
-        raise typer.Exit(code=1)
-    if modes_chosen > 1:
-        console.print(
-            "[red]Error:[/red] Modes are mutually exclusive: pick one of --from-yaml / --editor / atomic flags."
-        )
-        raise typer.Exit(code=1)
+    if methodology is not None:
+        one_of(methodology, [m.value for m in Methodology], "--methodology")
+    if tier is not None:
+        one_of(tier, [t.value for t in Tier], "--tier")
+    lvd = iso_date(last_validation_date, "--last-validation-date")
+    nvd = iso_date(next_validation_due, "--next-validation-due")
+
+    model = _load_model_or_exit(model_id)
 
     if from_yaml:
         import yaml as yaml_mod
@@ -497,7 +494,7 @@ def model_edit(
         try:
             model = ModelInventory.model_validate(data)
         except Exception as e:
-            console.print(f"[red]Error:[/red] Invalid model data: {e}")
+            console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
             raise typer.Exit(code=1) from e
     elif editor:
         import yaml as yaml_mod
@@ -530,7 +527,7 @@ def model_edit(
             try:
                 model = ModelInventory.model_validate(data)
             except Exception as e:
-                console.print(f"[red]Error:[/red] Invalid model data: {e}")
+                console.print(f"[red]Error:[/red] Invalid model data: {printable(e)}")
                 raise typer.Exit(code=1) from e
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -541,21 +538,15 @@ def model_edit(
         if purpose is not None:
             model.purpose = purpose
         if methodology is not None:
-            if methodology not in {e.value for e in Methodology}:
-                console.print(f"[red]Error:[/red] Unknown methodology {methodology!r}.")
-                raise typer.Exit(code=1)
             model.methodology = methodology  # type: ignore[assignment]
         if tier is not None:
-            if tier not in {e.value for e in Tier}:
-                console.print(f"[red]Error:[/red] Unknown tier {tier!r}.")
-                raise typer.Exit(code=1)
             model.tier = tier  # type: ignore[assignment]
         if owner is not None:
             model.owner = owner
-        if last_validation_date is not None:
-            model.last_validation_date = _parse_date_or_exit(last_validation_date, "--last-validation-date")
-        if next_validation_due is not None:
-            model.next_validation_due = _parse_date_or_exit(next_validation_due, "--next-validation-due")
+        if lvd is not None:
+            model.last_validation_date = lvd
+        if nvd is not None:
+            model.next_validation_due = nvd
         if retirement_plan is not None:
             model.retirement_plan = retirement_plan
         if notes is not None:
@@ -567,7 +558,9 @@ def model_edit(
         model.next_validation_due = model.compute_next_validation_due()
 
     save_model(model)
-    console.print(f"[green]Updated[/green] model [bold]{model.name}[/bold] (id: [dim]{model.id}[/dim])")
+    console.print(
+        f"[green]Updated[/green] model [bold]{printable(model.name)}[/bold] (id: [dim]{printable(model.id)}[/dim])"
+    )
 
 
 # ── delete ─────────────────────────────────────────────────────────
@@ -591,7 +584,7 @@ def model_delete(
     model = _load_model_or_exit(model_id)
     if not yes:
         confirmed = typer.confirm(
-            f"Delete model '{model.name}' (id: {model.id})?",
+            f"Delete model '{plain(model.name)}' (id: {plain(model.id)})?",
             default=False,
         )
         if not confirmed:
@@ -599,11 +592,11 @@ def model_delete(
             raise typer.Exit(code=0)
     deleted = delete_model(model_id)
     if deleted:
-        console.print(f"[green]Deleted[/green] model [bold]{model.name}[/bold].")
+        console.print(f"[green]Deleted[/green] model [bold]{printable(model.name)}[/bold].")
     else:
         # Should never happen — _load_model_or_exit confirmed it
         # exists. Defensive.
-        console.print(f"[yellow]No record removed for ID {model_id!r}.[/yellow]")
+        console.print(f"[yellow]No record removed for ID {printable(repr(model_id))}.[/yellow]")
 
 
 # ── doc generate (v0.7.10 P0.6.2) ──────────────────────────────────
@@ -641,18 +634,18 @@ def doc_generate(
     if output is None:
         # stdout — pipe-friendly; no rich formatting to keep the
         # Markdown clean for downstream tools (pandoc, etc.).
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force to overwrite.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force to overwrite.")
         raise typer.Exit(code=1)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
-    console.print(f"[green]Wrote[/green] model documentation to [bold]{output}[/bold] ({len(rendered)} chars).")
+    console.print(
+        f"[green]Wrote[/green] model documentation to [bold]{printable(output)}[/bold] ({len(rendered)} chars)."
+    )
 
 
 # ── validation-report generate (v0.7.10 P0.6.3) ────────────────────
@@ -688,15 +681,15 @@ def validation_report_generate(
     rendered = generate_validation_report(model)
 
     if output is None:
-        sys.stdout.write(rendered)
-        if not rendered.endswith("\n"):
-            sys.stdout.write("\n")
+        write_data(rendered)
         return
 
     if output.exists() and not force:
-        console.print(f"[red]Error:[/red] {output} already exists; pass --force to overwrite.")
+        console.print(f"[red]Error:[/red] {printable(output)} already exists; pass --force to overwrite.")
         raise typer.Exit(code=1)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(rendered, encoding="utf-8")
-    console.print(f"[green]Wrote[/green] validation report to [bold]{output}[/bold] ({len(rendered)} chars).")
+    console.print(
+        f"[green]Wrote[/green] validation report to [bold]{printable(output)}[/bold] ({len(rendered)} chars)."
+    )

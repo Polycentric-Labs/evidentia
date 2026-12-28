@@ -22,6 +22,7 @@ from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
+from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
@@ -36,7 +37,7 @@ router = APIRouter()
         {
             403: "Write permission denied (``error: rbac_denied``).",
             404: ("Unknown ``framework`` or ``control_id`` (``error: not_found``)."),
-            500: ("evidentia-ai import failure (``error: feature_unavailable``)."),
+            500: f"evidentia-ai import failure (``error: feature_unavailable``). {UNREADABLE_CONFIG_500}",
         }
     ),
 )
@@ -89,7 +90,8 @@ def explain(
             resource_id=control_id,
         )
 
-    gen = ExplanationGenerator(model=model) if model else ExplanationGenerator()
+    resolved_model, temperature = server_llm_settings(model)
+    gen = ExplanationGenerator(model=resolved_model, temperature=temperature)
 
     async def _stream() -> AsyncIterator[dict[str, str]]:
         yield {"data": json.dumps({"phase": "start", "framework": framework, "control_id": control.id})}

@@ -140,7 +140,7 @@ class TestConmonNext:
                 "2026-04-15",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown cadence slug" in result.output
 
     def test_invalid_date_errors(self, runner: CliRunner) -> None:
@@ -154,7 +154,7 @@ class TestConmonNext:
                 "not-a-date",
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "ISO-8601" in result.output
 
     def test_human_output(self, runner: CliRunner) -> None:
@@ -443,9 +443,10 @@ class TestConmonMarkCompleted:
                 str(state_file),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "unknown cadence slug" in result.output
         assert "evidentia conmon list" in result.output
+        assert not state_file.exists()
 
     def test_invalid_date_errors_cleanly(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
@@ -461,8 +462,26 @@ class TestConmonMarkCompleted:
                 str(state_file),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "--when" in result.output
+
+    def test_a_broken_state_file_is_no_wrong_argument(self, runner: CliRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: not-a-date", encoding="utf-8")
+        result = runner.invoke(
+            app,
+            [
+                "conmon",
+                "mark-completed",
+                "nist-800-53-rev5-ca7",
+                "--when",
+                "2026-05-01",
+                "--state-file",
+                str(state_file),
+            ],
+        )
+        assert result.exit_code == 1
+        assert state_file.read_text(encoding="utf-8") == "nist-800-53-rev5-ca7: not-a-date"
 
 
 # ── watch alerting flag validation (v0.9.3 P1.2) ──────────────────
@@ -1138,7 +1157,7 @@ class TestConmonKsi:
         assert result.exit_code == 2
         assert "unknown KSI indicator ID" in _normalize(result.output)
 
-    def test_bad_last_updated_exits_1(self, runner: CliRunner, tmp_path: Path) -> None:
+    def test_bad_last_updated_is_a_wrong_argument(self, runner: CliRunner, tmp_path: Path) -> None:
         status_file = tmp_path / "ksi-status.yaml"
         status_file.write_text(VALID_KSI_STATUS, encoding="utf-8")
         result = runner.invoke(
@@ -1154,7 +1173,7 @@ class TestConmonKsi:
                 str(tmp_path / "sdr.json"),
             ],
         )
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "--last-updated" in _normalize(result.output)
 
     def test_duplicate_indicator_key_rejected(self, runner: CliRunner, tmp_path: Path) -> None:

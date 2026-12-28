@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
+from terminal import words
 from typer.testing import CliRunner
 
 
@@ -111,8 +112,8 @@ class TestModelAdd:
                 # Missing --purpose / --methodology / --vendor-or-internal / --tier / --owner
             ],
         )
-        assert result.exit_code == 1
-        assert "Missing required" in result.output
+        assert result.exit_code == 2
+        assert "Required without --from-yaml" in words(result.stderr)
 
     def test_invalid_methodology_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -135,8 +136,8 @@ class TestModelAdd:
                 "a@b.com",
             ],
         )
-        assert result.exit_code == 1
-        assert "Invalid model data" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --methodology: 'telepathy'" in words(result.stderr)
 
     def test_vendor_provenance_requires_vendor_id(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -160,8 +161,9 @@ class TestModelAdd:
                 "a@b.com",
             ],
         )
-        assert result.exit_code == 1
-        assert "vendor_id" in result.output.lower()
+        assert result.exit_code == 2
+        assert "Invalid value for --vendor-id: " in words(result.stderr)
+        assert "vendor_id" in words(result.stderr)
 
     def test_vendor_provenance_with_vendor_id(self, runner: CliRunner) -> None:
         result = runner.invoke(
@@ -319,8 +321,8 @@ class TestModelShow:
 
     def test_show_invalid_id_shape_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["model-risk", "model", "show", "not-a-uuid"])
-        assert result.exit_code == 1
-        assert "Invalid model ID" in result.output
+        assert result.exit_code == 2
+        assert "Invalid model ID" in words(result.stderr)
 
 
 # ── edit ───────────────────────────────────────────────────────────
@@ -349,8 +351,8 @@ class TestModelEdit:
     def test_edit_no_input_errors(self, runner: CliRunner) -> None:
         mid = _add_minimal_model(runner)
         result = runner.invoke(app, ["model-risk", "model", "edit", mid])
-        assert result.exit_code == 1
-        assert "No edit input" in result.output
+        assert result.exit_code == 2
+        assert "No edit input" in words(result.stderr)
 
     def test_edit_invalid_methodology(self, runner: CliRunner) -> None:
         mid = _add_minimal_model(runner)
@@ -365,8 +367,8 @@ class TestModelEdit:
                 "telepathy",
             ],
         )
-        assert result.exit_code == 1
-        assert "Unknown methodology" in result.output
+        assert result.exit_code == 2
+        assert "Invalid value for --methodology: 'telepathy'" in words(result.stderr)
 
     def test_edit_recomputes_next_validation_due(self, runner: CliRunner) -> None:
         mid = _add_minimal_model(
@@ -445,8 +447,8 @@ class TestModelDelete:
 
     def test_delete_invalid_id_shape_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(app, ["model-risk", "model", "delete", "not-a-uuid", "--yes"])
-        assert result.exit_code == 1
-        assert "Invalid model ID" in result.output
+        assert result.exit_code == 2
+        assert "Invalid model ID" in words(result.stderr)
 
 
 # ── doc generate (P0.6.2) ──────────────────────────────────────────

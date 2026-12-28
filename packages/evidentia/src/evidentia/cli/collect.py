@@ -38,21 +38,24 @@ from evidentia_core.models.finding import SecurityFinding
 from evidentia_core.release_cadence._limits import _start_invocation
 from evidentia_core.schema_version import NewerFormatError
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
+from evidentia.cli._arguments import one_of, web_address, wrong_argument
 from evidentia.cli._collection_io import (
     ALLOW_INCOMPLETE_OPTION,
+    InputError,
     OutputError,
     exit_incomplete,
+    read_records,
     report_incomplete,
+    report_incomplete_source,
     report_warnings,
     say_incomplete,
     say_raisable,
     without_earlier_record,
     write_findings,
 )
-from evidentia.cli._console_text import printable
+from evidentia.cli._console_text import plain, printable, write_json
 from evidentia.cli._rbac import require_role_cli
 
 if TYPE_CHECKING:
@@ -63,7 +66,7 @@ app = typer.Typer(
     help="Evidence collectors — AWS, GitHub, etc.",
 )
 
-console = Console()
+console = Console(emoji=False)
 
 
 # SECURE-BY-DEFAULT (threat-model T2): the canonical SSRF opt-out flag,
@@ -148,8 +151,8 @@ def collect_aws(
         raise typer.Exit(code=1) from e
 
     console.print(
-        f"[dim]Collecting from account [bold]{identity['account']}[/bold] "
-        f"in region [bold]{collector.region}[/bold]...[/dim]"
+        f"[dim]Collecting from account [bold]{printable(identity['account'])}[/bold] "
+        f"in region [bold]{printable(collector.region)}[/bold]...[/dim]"
     )
     findings, manifest = collector.collect_all_v2(
         include_config=include_config,
@@ -159,6 +162,12 @@ def collect_aws(
     _finish(
         ctx, findings, manifest, output, title=f"AWS findings ({collector.region})", allow_incomplete=allow_incomplete
     )
+
+
+def _refuse_wrong_base_url(base_url: str | None) -> None:
+    """An empty value means the default address."""
+    if base_url:
+        web_address(base_url, "--base-url")
 
 
 @app.command("github")
@@ -188,6 +197,11 @@ def collect_github(
     allow_incomplete: bool = ALLOW_INCOMPLETE_OPTION,
 ) -> None:
     """Collect evidence from a GitHub repository."""
+    owner, _, repo_name = repo.partition("/")
+    if not owner or not repo_name or "/" in repo_name:
+        raise typer.BadParameter(f"{repo!r} is not in the form 'owner/repo'.", param_hint="--repo")
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.github import (
             GitHubApiError,
@@ -195,13 +209,8 @@ def collect_github(
             GitHubCollectorError,
         )
     except ImportError as e:
-        console.print("[red]Error:[/red] GitHub collector failed to import: " + str(e))
+        console.print(f"[red]Error:[/red] GitHub collector failed to import: {printable(e)}")
         raise typer.Exit(code=1) from e
-
-    if "/" not in repo:
-        console.print("[red]Error:[/red] --repo must be 'owner/repo' format.")
-        raise typer.Exit(code=1)
-    owner, repo_name = repo.split("/", 1)
 
     resolved_token = token or os.environ.get("GITHUB_TOKEN")
 
@@ -215,7 +224,7 @@ def collect_github(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except (GitHubCollectorError, GitHubApiError) as e:
-        console.print(f"[red]GitHub collection failed:[/red] {e}")
+        console.print(f"[red]GitHub collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"GitHub findings ({repo})", allow_incomplete=allow_incomplete)
@@ -259,32 +268,36 @@ def collect_okta(
     The API token is sourced from the OKTA_API_TOKEN env var per
     the secret-handling protocol — refused via CLI flag.
     """
+    web_address(org_url, "--org-url")
+
     try:
         from evidentia_collectors.okta import (
             OktaCollector,
             OktaCollectorError,
         )
     except ImportError as e:
-        console.print("[red]Error:[/red] Okta collector failed to import: " + str(e))
+        console.print(f"[red]Error:[/red] Okta collector failed to import: {printable(e)}")
         raise typer.Exit(code=1) from e
 
     api_token = os.environ.get("OKTA_API_TOKEN")
-    if api_token is None:
-        console.print("[red]Error:[/red] OKTA_API_TOKEN env var not set. Set it to a read-only Okta API token.")
-        raise typer.Exit(code=1)
-
-    try:
-        with OktaCollector(
+    with wrong_argument(OktaCollectorError, "--org-url"):
+        okta = OktaCollector(
             org_url=org_url,
             api_token=api_token,
             inactive_threshold_days=inactive_threshold_days,
             max_users=max_users,
             max_mfa_users=max_mfa_users,
             block_private_ips=block_private_ips,
-        ) as collector:
+        )
+    if api_token is None:
+        console.print("[red]Error:[/red] OKTA_API_TOKEN env var not set. Set it to a read-only Okta API token.")
+        raise typer.Exit(code=1)
+
+    try:
+        with okta as collector:
             findings, manifest = collector.collect_v2()
     except OktaCollectorError as e:
-        console.print(f"[red]Okta collection failed:[/red] {e}")
+        console.print(f"[red]Okta collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"Okta findings ({org_url})", allow_incomplete=allow_incomplete)
@@ -366,6 +379,10 @@ def collect_google_workspace(
     mints or refreshes a token itself and never accepts one via a CLI
     flag; it is sourced from the --token-env env var only.
     """
+    if not customer.strip():
+        raise typer.BadParameter("Expected a customer ID, or my_customer.", param_hint="--customer")
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.google_workspace import (
             GoogleWorkspaceCollector,
@@ -381,7 +398,7 @@ def collect_google_workspace(
     api_token = os.environ.get(token_env)
     if not api_token:
         console.print(
-            f"[red]Error:[/red] env var [cyan]{token_env}[/cyan] "
+            f"[red]Error:[/red] env var [cyan]{printable(token_env)}[/cyan] "
             "is not set or is empty. Set it to a pre-minted Google "
             "Workspace OAuth 2.0 access token."
         )
@@ -400,7 +417,7 @@ def collect_google_workspace(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except GoogleWorkspaceCollectorError as e:
-        console.print(f"[red]Google Workspace collection failed:[/red] {e}")
+        console.print(f"[red]Google Workspace collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(
@@ -459,6 +476,12 @@ def collect_sql(
     SQLite is special: no auth, no password env var. Pass the database
     file path via --connection-uri (e.g., --connection-uri /var/lib/app/data.db).
     """
+    one_of(adapter, ("postgres", "mysql", "sqlite", "mssql", "oracle"), "--adapter")
+    if not connection_uri:
+        raise typer.BadParameter(
+            "Expected a connection URI, or the path of the database file for sqlite.", param_hint="--connection-uri"
+        )
+
     if adapter == "postgres":
         try:
             from evidentia_collectors.sql.postgres import (
@@ -478,19 +501,21 @@ def collect_sql(
             password = os.environ.get(password_env)
         else:
             password = os.environ.get(password_env)
+        with wrong_argument(PostgresCollectorError, "--connection-uri"):
+            postgres = PostgresCollector(
+                connection_uri=connection_uri,
+                password=password,
+                block_private_ips=block_private_ips,
+            )
         if password is None:
             console.print(
-                f"[red]Error:[/red] {password_env} env var not set. "
+                f"[red]Error:[/red] {printable(password_env)} env var not set. "
                 "Set it to the DB password before running this command."
             )
             raise typer.Exit(code=1)
 
         try:
-            with PostgresCollector(
-                connection_uri=connection_uri,
-                password=password,
-                block_private_ips=block_private_ips,
-            ) as collector:
+            with postgres as collector:
                 findings, manifest = collector.collect_v2()
         except PostgresCollectorError as e:
             console.print(f"[red]Postgres collection failed:[/red] {printable(e)}")
@@ -522,19 +547,21 @@ def collect_sql(
         # MySQL defaults to a different env-var name unless overridden
         effective_env = "EVIDENTIA_MYSQL_PASSWORD" if password_env == "EVIDENTIA_POSTGRES_PASSWORD" else password_env
         password = os.environ.get(effective_env)
+        with wrong_argument(MySQLCollectorError, "--connection-uri"):
+            mysql = MySQLCollector(
+                connection_uri=connection_uri,
+                password=password,
+                block_private_ips=block_private_ips,
+            )
         if password is None:
             console.print(
-                f"[red]Error:[/red] {effective_env} env var not set. "
+                f"[red]Error:[/red] {printable(effective_env)} env var not set. "
                 "Set it to the DB password before running this command."
             )
             raise typer.Exit(code=1)
 
         try:
-            with MySQLCollector(
-                connection_uri=connection_uri,
-                password=password,
-                block_private_ips=block_private_ips,
-            ) as collector:
+            with mysql as collector:
                 findings, manifest = collector.collect_v2()
         except MySQLCollectorError as e:
             console.print(f"[red]MySQL collection failed:[/red] {printable(e)}")
@@ -557,7 +584,7 @@ def collect_sql(
                 SQLiteCollectorError,
             )
         except ImportError as e:
-            console.print("[red]Error:[/red] SQLite collector failed to import: " + str(e))
+            console.print(f"[red]Error:[/red] SQLite collector failed to import: {printable(e)}")
             raise typer.Exit(code=1) from e
 
         # SQLite has no auth — the connection_uri is treated as the
@@ -565,14 +592,16 @@ def collect_sql(
         # Honor EVIDENTIA_SQLITE_SAFE_ROOT for path-traversal containment
         # in multi-tenant deployments (CWE-22; see docs/sql-collectors.md).
         safe_root = os.environ.get("EVIDENTIA_SQLITE_SAFE_ROOT") or None
-        try:
-            with SQLiteCollector(
+        with wrong_argument(SQLiteCollectorError, "--connection-uri"):
+            sqlite = SQLiteCollector(
                 database_path=connection_uri,
                 safe_root=safe_root,
-            ) as collector:
+            )
+        try:
+            with sqlite as collector:
                 findings, manifest = collector.collect_v2()
         except SQLiteCollectorError as e:
-            console.print(f"[red]SQLite collection failed:[/red] {e}")
+            console.print(f"[red]SQLite collection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
         _finish(
@@ -601,19 +630,21 @@ def collect_sql(
 
         effective_env = "EVIDENTIA_MSSQL_PASSWORD" if password_env == "EVIDENTIA_POSTGRES_PASSWORD" else password_env
         password = os.environ.get(effective_env)
+        with wrong_argument(MSSQLCollectorError, "--connection-uri"):
+            mssql = MSSQLCollector(
+                connection_uri=connection_uri,
+                password=password,
+                block_private_ips=block_private_ips,
+            )
         if password is None:
             console.print(
-                f"[red]Error:[/red] {effective_env} env var not set. "
+                f"[red]Error:[/red] {printable(effective_env)} env var not set. "
                 "Set it to the DB password before running this command."
             )
             raise typer.Exit(code=1)
 
         try:
-            with MSSQLCollector(
-                connection_uri=connection_uri,
-                password=password,
-                block_private_ips=block_private_ips,
-            ) as collector:
+            with mssql as collector:
                 findings, manifest = collector.collect_v2()
         except MSSQLCollectorError as e:
             console.print(f"[red]MSSQL collection failed:[/red] {printable(e)}")
@@ -644,19 +675,21 @@ def collect_sql(
 
         effective_env = "EVIDENTIA_ORACLE_PASSWORD" if password_env == "EVIDENTIA_POSTGRES_PASSWORD" else password_env
         password = os.environ.get(effective_env)
+        with wrong_argument(OracleCollectorError, "--connection-uri"):
+            oracle = OracleCollector(
+                connection_uri=connection_uri,
+                password=password,
+                block_private_ips=block_private_ips,
+            )
         if password is None:
             console.print(
-                f"[red]Error:[/red] {effective_env} env var not set. "
+                f"[red]Error:[/red] {printable(effective_env)} env var not set. "
                 "Set it to the DB password before running this command."
             )
             raise typer.Exit(code=1)
 
         try:
-            with OracleCollector(
-                connection_uri=connection_uri,
-                password=password,
-                block_private_ips=block_private_ips,
-            ) as collector:
+            with oracle as collector:
                 findings, manifest = collector.collect_v2()
         except OracleCollectorError as e:
             console.print(f"[red]Oracle collection failed:[/red] {printable(e)}")
@@ -670,14 +703,6 @@ def collect_sql(
             title=f"Oracle findings ({connection_uri})",
             allow_incomplete=allow_incomplete,
         )
-        return
-
-    console.print(
-        f"[red]Error:[/red] Unknown adapter {adapter!r}. "
-        "Supported: postgres, mysql, sqlite, mssql, oracle "
-        "(v0.7.7 P0.1+P0.2+P0.3+P0.4+P0.5)."
-    )
-    raise typer.Exit(code=1)
 
 
 @app.command("databricks")
@@ -727,6 +752,9 @@ def collect_databricks(
     - Workspace audit logs + table/column lineage (need SQL Warehouse)
     - Workspace network policies (need Account API auth path)
     """
+    # The SDK puts https:// in front of a bare host name.
+    web_address(workspace_url if "://" in workspace_url else f"https://{workspace_url}", "--workspace-url")
+
     try:
         from evidentia_collectors.databricks import (
             DatabricksCollector,
@@ -896,7 +924,7 @@ def collect_snowflake(
         password = os.environ.get(password_env)
         if not password:
             console.print(
-                f"[red]Error:[/red] env var [cyan]{password_env}"
+                f"[red]Error:[/red] env var [cyan]{printable(password_env)}"
                 f"[/cyan] is not set or is empty. Either set it "
                 f"to the Snowflake password OR pass "
                 f"[cyan]--private-key-path[/cyan] for key-pair auth."
@@ -985,6 +1013,8 @@ def collect_vanta(
     See `evidentia_collectors.vanta.__init__` for the public-
     surface walkthrough.
     """
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.vanta import (
             VantaCollector,
@@ -1004,7 +1034,7 @@ def collect_vanta(
     api_token = os.environ.get(token_env)
     if not api_token:
         console.print(
-            f"[red]Error:[/red] env var [cyan]{token_env}[/cyan] "
+            f"[red]Error:[/red] env var [cyan]{printable(token_env)}[/cyan] "
             "is not set or is empty. Set it to your Vanta API "
             "token (Personal Access Token or OAuth access token)."
         )
@@ -1019,7 +1049,7 @@ def collect_vanta(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except VantaCollectorError as e:
-        console.print(f"[red]Vanta collection failed:[/red] {e}")
+        console.print(f"[red]Vanta collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"Vanta findings ({base_url})", allow_incomplete=allow_incomplete)
@@ -1078,6 +1108,8 @@ def collect_drata(
     - OAuth 2.0 client-credentials grant
     - Webhook event ingestion (push model)
     """
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.drata import (
             DrataCollector,
@@ -1093,7 +1125,7 @@ def collect_drata(
     api_token = os.environ.get(token_env)
     if not api_token:
         console.print(
-            f"[red]Error:[/red] env var [cyan]{token_env}[/cyan] "
+            f"[red]Error:[/red] env var [cyan]{printable(token_env)}[/cyan] "
             "is not set or is empty. Set it to your Drata API token."
         )
         raise typer.Exit(code=1)
@@ -1107,7 +1139,7 @@ def collect_drata(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except DrataCollectorError as e:
-        console.print(f"[red]Drata collection failed:[/red] {e}")
+        console.print(f"[red]Drata collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"Drata findings ({base_url})", allow_incomplete=allow_incomplete)
@@ -1178,6 +1210,8 @@ def collect_bitsight(
       Patching Cadence, etc.)
     - Historical rating trends (90-day window)
     """
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.bitsight import (
             BitSightCollector,
@@ -1193,7 +1227,7 @@ def collect_bitsight(
     api_token = os.environ.get(token_env)
     if not api_token:
         console.print(
-            f"[red]Error:[/red] env var [cyan]{token_env}[/cyan] "
+            f"[red]Error:[/red] env var [cyan]{printable(token_env)}[/cyan] "
             "is not set or is empty. Set it to your BitSight API token."
         )
         raise typer.Exit(code=1)
@@ -1208,7 +1242,7 @@ def collect_bitsight(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except BitSightCollectorError as e:
-        console.print(f"[red]BitSight collection failed:[/red] {e}")
+        console.print(f"[red]BitSight collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"BitSight findings ({base_url})", allow_incomplete=allow_incomplete)
@@ -1286,10 +1320,14 @@ def collect_securityscorecard(
       Security, Patching Cadence, Social Engineering, etc.)
     - Historical grade trends
     """
+    _refuse_wrong_base_url(base_url)
+
     try:
         from evidentia_collectors.securityscorecard import (
             SecurityScorecardCollector,
             SecurityScorecardCollectorError,
+            SecurityScorecardInvalidPortfolioIdError,
+            _validate_portfolio_id_shape,
         )
     except ImportError as e:
         console.print(
@@ -1299,10 +1337,14 @@ def collect_securityscorecard(
         )
         raise typer.Exit(code=1) from e
 
+    if portfolio_id is not None:
+        with wrong_argument(SecurityScorecardInvalidPortfolioIdError, "--portfolio-id"):
+            _validate_portfolio_id_shape(portfolio_id)
+
     api_token = os.environ.get(token_env)
     if not api_token:
         console.print(
-            f"[red]Error:[/red] env var [cyan]{token_env}[/cyan] "
+            f"[red]Error:[/red] env var [cyan]{printable(token_env)}[/cyan] "
             "is not set or is empty. Set it to your "
             "SecurityScorecard API token."
         )
@@ -1319,7 +1361,7 @@ def collect_securityscorecard(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except SecurityScorecardCollectorError as e:
-        console.print(f"[red]SecurityScorecard collection failed:[/red] {e}")
+        console.print(f"[red]SecurityScorecard collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(
@@ -1386,6 +1428,12 @@ def collect_ocsf(
     redirects + size + timeout caps — prefer file mode whenever the
     OCSF output can be written to disk first.
     """
+    if input_source.lower().startswith("http://"):
+        raise typer.BadParameter("URL mode is HTTPS-only; start the URL with https://.", param_hint="--input")
+    is_url = input_source.lower().startswith("https://")
+    if is_url:
+        web_address(input_source, "--input")
+
     try:
         from evidentia_collectors.ocsf import (
             OCSFIngestError,
@@ -1399,8 +1447,9 @@ def collect_ocsf(
         )
         raise typer.Exit(code=1) from e
 
-    is_url = input_source.lower().startswith(("http://", "https://"))
-    console.print(f"[dim]Ingesting OCSF from {'URL' if is_url else 'file'} [bold]{input_source}[/bold]...[/dim]")
+    console.print(
+        f"[dim]Ingesting OCSF from {'URL' if is_url else 'file'} [bold]{printable(input_source)}[/bold]...[/dim]"
+    )
 
     try:
         if is_url:
@@ -1416,8 +1465,17 @@ def collect_ocsf(
         console.print(f"[red]OCSF ingestion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    _render_summary(findings, title="OCSF ingest")
     _write_findings(findings, output, title="OCSF ingest")
+
+
+def _refuse_unknown_cadence(slug: str) -> None:
+    from evidentia_core.conmon.calendar import get_cadence
+
+    if get_cadence(slug) is None:
+        raise typer.BadParameter(
+            f"unknown cadence slug {slug!r}. Run `evidentia conmon list` to see available.",
+            param_hint="--cadence-slug",
+        )
 
 
 @app.command("nessus")
@@ -1479,6 +1537,8 @@ def collect_nessus(
     read; input over 50 MB is refused. See ``docs/vuln-scan-collectors.md``
     for the full mapping table + blind spots.
     """
+    _refuse_unknown_cadence(cadence_slug)
+
     try:
         from evidentia_collectors.nessus import NessusIngestError, collect_nessus_file
     except ImportError as e:
@@ -1488,15 +1548,7 @@ def collect_nessus(
         )
         raise typer.Exit(code=1) from e
 
-    from evidentia_core.conmon.calendar import get_cadence
-
-    if get_cadence(cadence_slug) is None:
-        console.print(
-            f"[red]Error:[/red] unknown cadence slug {cadence_slug!r}. Run `evidentia conmon list` to see available."
-        )
-        raise typer.Exit(code=1)
-
-    console.print(f"[dim]Ingesting Nessus scan from [bold]{file}[/bold]...[/dim]")
+    console.print(f"[dim]Ingesting Nessus scan from [bold]{printable(file)}[/bold]...[/dim]")
 
     try:
         findings, manifest, artifact = collect_nessus_file(
@@ -1505,7 +1557,7 @@ def collect_nessus(
             plugin_output_max_chars=plugin_output_max_chars,
         )
     except NessusIngestError as e:
-        console.print(f"[red]Nessus ingestion failed:[/red] {e}")
+        console.print(f"[red]Nessus ingestion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _write_findings(findings, output, title="Nessus scan", manifest=manifest, options=_options(ctx))
@@ -1518,11 +1570,13 @@ def collect_nessus(
         try:
             save_evidence(artifact, evidence_store_dir=evidence_store)
         except (OSError, ValueError) as exc:
-            console.print(f"[red]Error:[/red] could not save evidence under {store_dir}: {exc.__class__.__name__}")
+            console.print(
+                f"[red]Error:[/red] could not save evidence under {printable(store_dir)}: {exc.__class__.__name__}"
+            )
             raise typer.Exit(code=1) from exc
         console.print(
-            f"[green]Saved evidence[/green] lineage [bold]{artifact.effective_lineage_id}[/bold] "
-            f"to {store_dir} ({completeness} scan)"
+            f"[green]Saved evidence[/green] lineage [bold]{printable(artifact.effective_lineage_id)}[/bold] "
+            f"to {printable(store_dir)} ({completeness} scan)"
         )
     else:
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
@@ -1592,6 +1646,8 @@ def collect_greenbone(
     ``docs/vuln-scan-collectors.md`` for the full mapping table + blind
     spots.
     """
+    _refuse_unknown_cadence(cadence_slug)
+
     try:
         from evidentia_collectors.greenbone import GreenboneIngestError, collect_greenbone_file
     except ImportError as e:
@@ -1601,15 +1657,7 @@ def collect_greenbone(
         )
         raise typer.Exit(code=1) from e
 
-    from evidentia_core.conmon.calendar import get_cadence
-
-    if get_cadence(cadence_slug) is None:
-        console.print(
-            f"[red]Error:[/red] unknown cadence slug {cadence_slug!r}. Run `evidentia conmon list` to see available."
-        )
-        raise typer.Exit(code=1)
-
-    console.print(f"[dim]Ingesting Greenbone scan from [bold]{file}[/bold]...[/dim]")
+    console.print(f"[dim]Ingesting Greenbone scan from [bold]{printable(file)}[/bold]...[/dim]")
 
     try:
         findings, manifest, artifact = collect_greenbone_file(
@@ -1618,7 +1666,7 @@ def collect_greenbone(
             description_max_chars=description_max_chars,
         )
     except GreenboneIngestError as e:
-        console.print(f"[red]Greenbone ingestion failed:[/red] {e}")
+        console.print(f"[red]Greenbone ingestion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _write_findings(findings, output, title="Greenbone scan", manifest=manifest, options=_options(ctx))
@@ -1631,11 +1679,13 @@ def collect_greenbone(
         try:
             save_evidence(artifact, evidence_store_dir=evidence_store)
         except (OSError, ValueError) as exc:
-            console.print(f"[red]Error:[/red] could not save evidence under {store_dir}: {exc.__class__.__name__}")
+            console.print(
+                f"[red]Error:[/red] could not save evidence under {printable(store_dir)}: {exc.__class__.__name__}"
+            )
             raise typer.Exit(code=1) from exc
         console.print(
-            f"[green]Saved evidence[/green] lineage [bold]{artifact.effective_lineage_id}[/bold] "
-            f"to {store_dir} ({completeness} scan)"
+            f"[green]Saved evidence[/green] lineage [bold]{printable(artifact.effective_lineage_id)}[/bold] "
+            f"to {printable(store_dir)} ({completeness} scan)"
         )
     else:
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
@@ -1687,7 +1737,7 @@ def collect_convert(
     write succeeds.
     """
     if format != "ocsf":
-        console.print(f"[red]Unsupported --format[/red] {format!r}. v0.10.1 supports only `ocsf`.")
+        console.print(f"[red]Unsupported --format[/red] {printable(repr(format))}. v0.10.1 supports only `ocsf`.")
         raise typer.Exit(code=2)
 
     try:
@@ -1699,17 +1749,17 @@ def collect_convert(
         )
         raise typer.Exit(code=1) from e
 
-    raw = json.loads(input_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, list):
-        console.print(f"[red]Error:[/red] {input_path} must be a JSON array of SecurityFinding objects.")
-        raise typer.Exit(code=1)
-
-    findings = [SecurityFinding.model_validate(item) for item in raw]
+    try:
+        findings = read_records(input_path, SecurityFinding, "evidentia collect")
+    except InputError as exc:
+        console.print(f"[red]Error:[/red] {printable(str(exc))}")
+        raise typer.Exit(ExitCode.ERROR) from exc
     try:
         ocsf_bundle = [finding_to_ocsf(f) for f in findings]
     except OCSFMappingError as e:
         console.print(f"[red]OCSF conversion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
+    report_incomplete_source(input_path, findings)
 
     payload = json.dumps(ocsf_bundle, indent=2, default=str)
     if output is not None:
@@ -1717,11 +1767,11 @@ def collect_convert(
             # Converted in place, these are still the findings that the run record next to them describes.
             write_findings(output, payload, None, keep_record=output.exists() and output.samefile(input_path))
         except (OSError, OutputError) as exc:
-            console.print(f"[red]Error:[/red] {escape(str(exc))}")
+            console.print(f"[red]Error:[/red] {printable(exc)}")
             raise typer.Exit(ExitCode.ERROR) from exc
-        console.print(f"[green]Wrote {len(ocsf_bundle)} OCSF Compliance Finding(s) to[/green] {output}")
+        console.print(f"[green]Wrote {len(ocsf_bundle)} OCSF Compliance Finding(s) to[/green] {printable(output)}")
     else:
-        console.print(payload)
+        write_json(payload)
 
     # Audit emit — replayable record of the conversion (v0.10.1).
     from evidentia_core.audit import (
@@ -1792,11 +1842,11 @@ def _write_findings(
     try:
         if output is not None:
             record = write_findings(output, json.dumps(payload, indent=2), manifest)
-            console.print(f"[green]Wrote {len(findings_list)} findings to[/green] {escape(str(output))}")
+            console.print(f"[green]Wrote {len(findings_list)} findings to[/green] {printable(output)}")
             if record is not None:
-                console.print(f"[green]Wrote the run record to[/green] {escape(str(record))}")
+                console.print(f"[green]Wrote the run record to[/green] {printable(record)}")
             elif manifest is not None:
-                typer.echo(f"No run record was written, because {output} is not a regular file.", err=True)
+                typer.echo(f"No run record was written, because {plain(output)} is not a regular file.", err=True)
         elif not findings_list:
             console.print("[yellow]No findings.[/yellow]")
 
@@ -1804,7 +1854,7 @@ def _write_findings(
     except OutputError as exc:
         # A directory, a missing parent or a full disk: one line, exit 1
         # (v0.13.0 review, probe finding D4).
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(ExitCode.ERROR) from exc
     finally:
         # Also after a failed write, when nothing on disk holds the warnings and the reasons.
@@ -1823,7 +1873,7 @@ def _render_summary(findings: list[SecurityFinding], *, title: str) -> None:
         by_severity[sev] = by_severity.get(sev, 0) + 1
         by_source[f.source_system] = by_source.get(f.source_system, 0) + 1
 
-    table = Table(title=f"{title} — {total} total")
+    table = Table(title=f"{printable(title)} — {total} total")
     table.add_column("Severity", style="cyan")
     table.add_column("Count")
     for sev in ("critical", "high", "medium", "low", "informational"):
@@ -1836,7 +1886,7 @@ def _render_summary(findings: list[SecurityFinding], *, title: str) -> None:
         src_table.add_column("Source")
         src_table.add_column("Count")
         for src, n in sorted(by_source.items()):
-            src_table.add_row(src, str(n))
+            src_table.add_row(printable(src), str(n))
         console.print(src_table)
 
 
@@ -1908,7 +1958,7 @@ class _EntraOutput:
 
     def publish(self, content: bytes) -> None:
         if self.output is None:
-            typer.echo(content.decode("utf-8"), nl=False)
+            typer.echo(content, nl=False)
             return
         if self.stream is None or self.temporary is None:
             raise OSError("output_not_reserved")

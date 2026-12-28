@@ -761,11 +761,11 @@ write to a file you can commit alongside the change record.
   matching `list` to copy the full UUID. The table's first column is a truncated
   8-character prefix; the commands need the full ID (use `--json` to grab it
   exactly).
-- **"Unknown kind … / Unknown direction … / Unknown new-status …".** You passed
-  a value outside the enum. The error prints the valid set, e.g.:
+- **"Invalid value for --kind", "… for --direction" or "… for --new-status".** You
+  passed a value outside the enum. The error prints the valid set, e.g.:
 
   ```
-  Error: Unknown new-status 'done'; valid: ['pending', 'in_progress', 'approved', 'rejected', 'skipped']
+  Invalid value for --new-status: 'done' is not one of 'pending', 'in_progress', 'approved', 'rejected', 'skipped'.
   ```
 
 - **"Step N is not the active step".** Workflow steps execute in order. You tried

@@ -63,7 +63,7 @@ evidentia --offline risk generate --gap-id GAP-0001 \
   --context system-context.yaml
 ```
 
-Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
+Prepare Ollama and its model files on a connected host before isolation. The doctor report is a configuration diagnostic, not a completion probe or proof of network isolation. It checks the server address that offline completions would use for the configured model, and no option that a single call sets. The model comes from `EVIDENTIA_LLM_MODEL`, else from the file that `--config` names. Without `--config` that is the first `evidentia.yaml` in the working directory or above it. The commands that call a model look in the same places, after their own `--model`, and so does the [web server](#web-ui-in-air-gapped-deployments). `CONFIG ONLY` describes a diagnostic result and does not authorize an unsupported route.
 
 The command exits 3 when a row says `REVIEW CONFIG`. For the LLM client that means that the [variable of its provider](#local-inference-server-configuration) names a host that is not local, or that it is not set for a provider other than Ollama. A machine where no local model is configured is such a case, because the default model is a hosted one. The row also asks for a review when a later version of Evidentia wrote `evidentia.yaml` and `EVIDENTIA_LLM_MODEL` is not set, because the model in that file is not known. Otherwise the command exits 0. A row marked `NOT CHECKED` does not change the exit code, so 0 speaks for the inspected configuration and for nothing else.
 
@@ -108,6 +108,8 @@ evidentia --offline serve
 ```
 
 Started like this, the server answers programs on its own machine and nobody else.
+
+The Settings page judges the model that explanations and risk statements would use: the one in `EVIDENTIA_LLM_MODEL`, else the one in the configuration file. The server does not replace a `${VARIABLE}` in that file, so a call with such a model fails. Set `EVIDENTIA_LLM_MODEL` instead.
 
 ### Several people behind nginx
 

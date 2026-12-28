@@ -87,13 +87,13 @@ from evidentia_core.network_guard import OfflineViolationError
 from evidentia_core.release_cadence._limits import _start_invocation
 from evidentia_core.schema_version import NewerFormatError, without_format_number
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
+from evidentia.cli._console_text import plain, printable
 from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Continuous Monitoring cycle calendar (v0.9.0 P3).")
-console = Console()
+console = Console(emoji=False)
 _log = get_logger("evidentia.cli.conmon")
 
 # The text output names this many unreadable records; --json always lists all.
@@ -103,18 +103,20 @@ _UNREADABLE_SHOWN = 20
 # ── helpers ────────────────────────────────────────────────────────
 
 
-def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.ERROR) -> date | None:
+def _parse_date_or_exit(value: str | None, flag: str, *, exit_code: ExitCode = ExitCode.USAGE) -> date | None:
     """Parse an ISO-8601 date or exit cleanly. Mirrors cli/poam.py.
 
-    The commands a CI job gates on pass ``ExitCode.USAGE``: there a mistyped
-    date must not look like a broken run.
+    A mistyped date must not look like a broken run.
     """
     if value is None:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {flag} must be ISO-8601 date (YYYY-MM-DD); got {value!r}: {exc}")
+        console.print(
+            f"[red]Error:[/red] {printable(flag)} must be ISO-8601 date (YYYY-MM-DD); "
+            f"got {printable(repr(value))}: {printable(exc)}"
+        )
         raise typer.Exit(code=exit_code) from exc
 
 
@@ -131,7 +133,7 @@ def _cycle_exit_code(*, checked: int, overdue: int, not_checked: bool) -> ExitCo
 
 def _quoted(names: list[str]) -> str:
     """List names that come from a file. Any markup or control character in them is printed as text."""
-    return ", ".join(escape(repr(name)) for name in names)
+    return ", ".join(printable(repr(name)) for name in names)
 
 
 def _warn_about_unused_evidence(*, left_out: list[str], unreadable: list[str]) -> None:
@@ -170,24 +172,25 @@ def _load_last_completed_map(
     try:
         raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
     except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
-        console.print(f"[red]Error:[/red] could not parse {path}: {exc}")
+        console.print(f"[red]Error:[/red] could not parse {printable(path)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     if not isinstance(raw, dict):
         console.print(
-            f"[red]Error:[/red] {path} must be a YAML mapping of slug → ISO-8601 date; got {type(raw).__name__}"
+            f"[red]Error:[/red] {printable(path)} must be a YAML mapping of slug → ISO-8601 date; "
+            f"got {type(raw).__name__}"
         )
         raise typer.Exit(code=1)
     try:
         raw = without_format_number(raw, str(path))
     except NewerFormatError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
         raise typer.Exit(code=1) from exc
 
     out: dict[str, date] = {}
     for slug, value in raw.items():
         if not isinstance(slug, str):
-            console.print(f"[red]Error:[/red] cadence keys must be strings; got {slug!r}")
+            console.print(f"[red]Error:[/red] cadence keys must be strings; got {printable(repr(slug))}")
             raise typer.Exit(code=1)
         if isinstance(value, datetime):
             # A YAML timestamp parses as datetime (a date subclass); the
@@ -200,10 +203,15 @@ def _load_last_completed_map(
             try:
                 out[slug] = date.fromisoformat(value)
             except ValueError as exc:
-                console.print(f"[red]Error:[/red] {slug!r} → {value!r}: expected ISO-8601 date ({exc})")
+                console.print(
+                    f"[red]Error:[/red] {printable(repr(slug))} → {printable(repr(value))}: "
+                    f"expected ISO-8601 date ({printable(exc)})"
+                )
                 raise typer.Exit(code=1) from exc
         else:
-            console.print(f"[red]Error:[/red] {slug!r} → {value!r}: expected ISO-8601 date string")
+            console.print(
+                f"[red]Error:[/red] {printable(repr(slug))} → {printable(repr(value))}: expected ISO-8601 date string"
+            )
             raise typer.Exit(code=1)
     return migrate_deprecated_slugs(out)
 
@@ -245,8 +253,8 @@ def conmon_list(
     table.add_column("Citation")
     for cadence in cadences:
         table.add_row(
-            cadence.slug,
-            cadence.framework,
+            printable(cadence.slug),
+            printable(cadence.framework),
             cadence.activity,
             cadence.frequency,
             cadence.citation or "[dim]—[/dim]",
@@ -275,10 +283,10 @@ def conmon_next(
     cadence = get_cadence(slug)
     if cadence is None:
         console.print(
-            f"[red]Error:[/red] unknown cadence slug {escape(repr(slug))}. "
+            f"[red]Error:[/red] unknown cadence slug {printable(repr(slug))}. "
             "Run `evidentia conmon list` to see available."
         )
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=ExitCode.USAGE)
 
     anchor = _parse_date_or_exit(last_completed, "--last-completed")
     assert anchor is not None  # required by Typer (...)
@@ -301,8 +309,8 @@ def conmon_next(
         )
         return
 
-    console.print(f"[bold]{cadence.slug}[/bold] ({cadence.frequency})")
-    console.print(f"  Framework:       {cadence.framework}")
+    console.print(f"[bold]{printable(cadence.slug)}[/bold] ({cadence.frequency})")
+    console.print(f"  Framework:       {printable(cadence.framework)}")
     console.print(f"  Activity:        {cadence.activity}")
     console.print(f"  Last completed:  {anchor.isoformat()}")
     console.print(f"  Next due:        [cyan]{due.isoformat()}[/cyan]")
@@ -521,12 +529,12 @@ def conmon_check(
         console.print("[yellow]Nothing was checked:[/yellow] no known cadence has a completion date to check.")
     elif not overdue and not due_soon:
         # The all-clear is only for a check that covered everything.
-        verdict = (
+        answer = (
             f"[green]No CONMON cycles overdue or due within {window_days} day(s)[/green]"
             if exit_code is ExitCode.OK
             else f"None of the {checked} cycle(s) that were checked is overdue or due within {window_days} day(s)"
         )
-        console.print(f"{verdict} as of {today.isoformat()}.")
+        console.print(f"{answer} as of {today.isoformat()}.")
 
     if overdue:
         table = Table(
@@ -542,8 +550,8 @@ def conmon_check(
             table.add_column("Series")
         for row in overdue:
             table.add_row(
-                row["slug"],
-                row["framework"],
+                printable(row["slug"]),
+                printable(row["framework"]),
                 row["activity"],
                 row["next_due"],
                 row["days_until_due"],
@@ -565,8 +573,8 @@ def conmon_check(
             table.add_column("Series")
         for row in due_soon:
             table.add_row(
-                row["slug"],
-                row["framework"],
+                printable(row["slug"]),
+                printable(row["framework"]),
                 row["activity"],
                 row["next_due"],
                 row["days_until_due"],
@@ -594,7 +602,7 @@ def _refuse_offline_egress(url: str, *, subsystem: str, flag: str) -> None:
             remediation="Point the channel at a loopback or private endpoint, or run without --offline.",
         )
     except OfflineViolationError as exc:
-        raise typer.BadParameter(str(exc), param_hint=flag) from exc
+        raise typer.BadParameter(plain(exc), param_hint=flag) from exc
 
 
 def _build_alert_channels(
@@ -927,7 +935,7 @@ def conmon_watch(
             webhook_allow_private_network=webhook_allow_private_network,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
     deduper: AlertDeduper | None = None
@@ -947,7 +955,7 @@ def conmon_watch(
 
     def _handle_signal(signum: int, _frame: object) -> None:
         sig_name = signal.Signals(signum).name
-        console.print(f"\n[yellow]Received {sig_name}; finishing current poll cycle...[/yellow]")
+        console.print(f"\n[yellow]Received {printable(sig_name)}; finishing current poll cycle...[/yellow]")
         shutdown.set()
 
     signal.signal(signal.SIGINT, _handle_signal)
@@ -961,7 +969,7 @@ def conmon_watch(
     console.print(
         f"[green]CONMON daemon starting[/green] (poll every "
         f"{poll_interval_seconds}s; window={window_days}d; "
-        f"state-file={state_file};{alerting_note})"
+        f"state-file={printable(state_file)};{alerting_note})"
     )
     console.print("[dim]Press Ctrl+C for graceful shutdown.[/dim]")
 
@@ -1029,21 +1037,21 @@ def conmon_mark_completed(
     try:
         previous = mark_completed(state_file, slug, parsed_when, use_lock=state_lock)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         console.print("[dim]Run `evidentia conmon list` to see available cadences.[/dim]")
-        raise typer.Exit(code=1) from exc
+        raise typer.Exit(code=ExitCode.USAGE if get_cadence(slug) is None else ExitCode.ERROR) from exc
 
     cadence = get_cadence(slug)
     assert cadence is not None  # validated by mark_completed
 
     if previous is None:
         console.print(
-            f"[green]Marked[/green] [bold]{slug}[/bold] completed on "
+            f"[green]Marked[/green] [bold]{printable(slug)}[/bold] completed on "
             f"{parsed_when.isoformat()} (first recorded completion)"
         )
     else:
         console.print(
-            f"[green]Marked[/green] [bold]{slug}[/bold] completed on "
+            f"[green]Marked[/green] [bold]{printable(slug)}[/bold] completed on "
             f"{parsed_when.isoformat()} "
             f"(previous: {previous.isoformat()})"
         )
@@ -1156,21 +1164,24 @@ def conmon_ksi(
     try:
         raw = yaml_mod.load(status_file.read_text(encoding="utf-8"), Loader=_NoDupKeyLoader)
     except yaml_mod.YAMLError as exc:
-        console.print(f"[red]Error:[/red] could not parse {status_file}: {exc}")
+        console.print(f"[red]Error:[/red] could not parse {printable(status_file)}: {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     try:
         status = KsiStatusDocument.model_validate(raw)
     except ValidationError as exc:
-        console.print(f"[red]Error:[/red] {status_file} is not a valid KSI status file:\n{exc}")
+        console.print(f"[red]Error:[/red] {printable(status_file)} is not a valid KSI status file:\n{printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     if last_updated is not None:
         try:
             last_updated_dt = datetime.fromisoformat(last_updated)
         except ValueError as exc:
-            console.print(f"[red]Error:[/red] --last-updated must be ISO-8601 datetime; got {last_updated!r}: {exc}")
-            raise typer.Exit(code=1) from exc
+            console.print(
+                f"[red]Error:[/red] --last-updated must be ISO-8601 datetime; "
+                f"got {printable(repr(last_updated))}: {printable(exc)}"
+            )
+            raise typer.Exit(code=ExitCode.USAGE) from exc
     else:
         last_updated_dt = datetime.now(tz=UTC)
 
@@ -1182,13 +1193,13 @@ def conmon_ksi(
     # emitted SDR. Warn — the emit still succeeds, but the operator sees
     # which anchors were ignored rather than shipping a quietly-incomplete
     # federal artifact.
-    if last_completed:
+    if state_file and last_completed:
         unknown = sorted(slug for slug in last_completed if get_cadence(slug) is None)
         if unknown:
             console.print(
-                f"[yellow]Warning:[/yellow] {state_file} has "
+                f"[yellow]Warning:[/yellow] {printable(state_file)} has "
                 f"{len(unknown)} anchor(s) for unknown cadence slug(s) "
-                f"{', '.join(repr(s) for s in unknown)}; their dates will "
+                f"{_quoted(unknown)}; their dates will "
                 f"NOT appear in the SDR. Run `evidentia conmon list` to "
                 f"see valid slugs."
             )
@@ -1200,13 +1211,13 @@ def conmon_ksi(
             last_completed=last_completed,
         )
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=2) from exc
 
     if removed := removed_requirements(status):
         console.print(
             f"[yellow]Warning:[/yellow] FedRAMP has removed {len(removed)} "
-            f"rule(s) that {escape(str(status_file))} addresses: {', '.join(removed)}. "
+            f"rule(s) that {printable(status_file)} addresses: {printable(', '.join(removed))}. "
             f"The SDR still contains your statements, but they do not count "
             f"toward coverage. Delete the entries once you no longer need them."
         )
@@ -1219,7 +1230,7 @@ def conmon_ksi(
             "report it):"
         )
         for error in errors:
-            console.print(f"  {error}")
+            console.print(f"  {printable(error)}")
         raise typer.Exit(code=1)
 
     payload = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
@@ -1232,7 +1243,7 @@ def conmon_ksi(
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, output)
     except OSError as exc:
-        console.print(f"[red]Error:[/red] could not write {output}: {exc.strerror or exc}")
+        console.print(f"[red]Error:[/red] could not write {printable(output)}: {printable(exc.strerror or exc)}")
         raise typer.Exit(code=1) from exc
 
     coverage = ksi_coverage(status)
@@ -1243,7 +1254,7 @@ def conmon_ksi(
         f"[green]Wrote[/green] SDR with "
         f"{n_ksi} KSI entr{'y' if n_ksi == 1 else 'ies'} and "
         f"{n_frr} FRR entr{'y' if n_frr == 1 else 'ies'} "
-        f"to [bold]{output}[/bold] (schema-valid)."
+        f"to [bold]{printable(output)}[/bold] (schema-valid)."
     )
     console.print(f"  KSI coverage: {coverage.addressed}/{coverage.total} indicators addressed.")
     if not coverage.complete:
@@ -1344,7 +1355,7 @@ def conmon_health(
     try:
         state = load_state_file(state_file) if state_file is not None else {}
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}", soft_wrap=True)
+        console.print(f"[red]Error:[/red] {printable(exc)}", soft_wrap=True)
         raise typer.Exit(code=ExitCode.ERROR) from exc
     left_out: list[str] = []
     unreadable: list[str] = []
@@ -1415,7 +1426,7 @@ def conmon_health(
     for fh in report.frameworks:
         score_style = "green" if fh.health_score >= 0.95 else "yellow" if fh.health_score >= 0.80 else "red"
         table.add_row(
-            fh.framework,
+            printable(fh.framework),
             str(fh.total),
             str(fh.current),
             str(fh.due_soon),
@@ -1509,10 +1520,10 @@ def conmon_dedup_list(
     if not entries:
         console.print("[dim]No dedup entries found.[/dim]")
         if slug is not None:
-            console.print(f"[dim](filtered to slug={slug!r}; try without --slug to confirm)[/dim]")
+            console.print(f"[dim](filtered to slug={printable(repr(slug))}; try without --slug to confirm)[/dim]")
         return
 
-    table = Table(title=f"Alert dedup state — {alert_dedup_file}")
+    table = Table(title=f"Alert dedup state — {printable(alert_dedup_file)}")
     table.add_column("Slug", style="cyan")
     table.add_column("State", style="yellow")
     table.add_column("Last dispatched (UTC)")
@@ -1528,7 +1539,7 @@ def conmon_dedup_list(
                 remaining_label = f"{remaining_minutes / 60:.1f}h"
             else:
                 remaining_label = f"{remaining_minutes:.1f}m"
-        table.add_row(s, st, ts.isoformat(), remaining_label)
+        table.add_row(printable(s), printable(st), ts.isoformat(), remaining_label)
 
     console.print(table)
     console.print(f"\n[dim]{len(entries)} entry/entries.[/dim]")
@@ -1637,7 +1648,7 @@ def conmon_series(
     cadence = get_cadence(slug)
     if cadence is None:
         console.print(
-            f"[red]Error:[/red] unknown cadence slug {escape(repr(slug))}. "
+            f"[red]Error:[/red] unknown cadence slug {printable(repr(slug))}. "
             "Run `evidentia conmon list` to see available."
         )
         raise typer.Exit(code=2)
@@ -1699,7 +1710,7 @@ def conmon_series(
     # Green is for an all-clear, which a continuous series without all of its evidence is not.
     verdict_style = {ExitCode.OK: "green", ExitCode.GATE_FAILED: "red"}.get(exit_code, "yellow")
     console.print(
-        f"[bold]{series.slug}[/bold]  window "
+        f"[bold]{printable(series.slug)}[/bold]  window "
         f"{series.window_start.date().isoformat()} .. "
         f"{series.window_end.date().isoformat()}  verdict: "
         f"[{verdict_style}]{series.verdict}[/{verdict_style}]"
@@ -1714,9 +1725,9 @@ def conmon_series(
         for obs in series.observations:
             obs_table.add_row(
                 obs.collected_at.isoformat(),
-                obs.lineage_id,
+                printable(obs.lineage_id),
                 f"{obs.version}{'*' if obs.newer_version_unreadable else ''}",
-                obs.source_system,
+                printable(obs.source_system),
             )
         if any(obs.newer_version_unreadable for obs in series.observations):
             obs_table.caption = "* not the current version, which could not be read"
@@ -1741,9 +1752,9 @@ def conmon_series(
             )
         console.print(gaps_table)
 
-    console.print(series.describe())
+    console.print(printable(series.describe()))
     if emit_findings is not None:
-        console.print(f"[dim]Wrote finding array to {emit_findings}[/dim]")
+        console.print(f"[dim]Wrote finding array to {printable(emit_findings)}[/dim]")
 
     raise typer.Exit(code=exit_code)
 
