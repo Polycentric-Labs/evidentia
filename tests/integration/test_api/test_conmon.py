@@ -127,6 +127,24 @@ class TestNextDue:
         assert resp.json()["next_due"] == "2026-02-28"
 
 
+class TestDatesWithoutANextCycle:
+    """`next` and `health` refuse the dates that `check` refuses, and do not answer 500."""
+
+    @pytest.mark.parametrize("value", ["1969-12-31", "9001-01-01", "9999-12-31"])
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [
+            ("next", lambda value: {"slug": "nist-800-53-rev5-ca7", "last_completed": value}),
+            ("health", lambda value: {"state": {"nist-800-53-rev5-ca7": value}}),
+        ],
+        ids=["next", "health"],
+    )
+    def test_a_date_out_of_range_returns_422(self, api_client: TestClient, route: str, body: Any, value: str) -> None:
+        resp = api_client.post(f"/api/conmon/{route}", json=body(value))
+        assert resp.status_code == 422, resp.text
+        assert "date must fall between 1970-01-01 and 9000-12-31" in resp.json()["detail"][0]["msg"]
+
+
 class TestCheck:
     """POST /api/conmon/check."""
 
@@ -982,6 +1000,44 @@ class TestMarkCompleted:
         assert detail["field"] == "slug"
         # State file must not be created for a rejected mark.
         assert not state_file.exists()
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"pci-dss-11-6-1-weekly: 2025-02-30",
+            b"pci-dss-11-6-1-weekly:",
+            b"- a list",
+            b"2026: 2026-04-01",
+            b"not: valid: yaml",
+            b"\xff",
+            b"#" * (1024 * 1024 + 1),
+        ],
+        ids=["no-such-date", "no-date", "no-mapping", "no-text-key", "no-yaml", "no-utf-8", "too-large"],
+    )
+    def test_a_damaged_state_file_is_named_without_its_folder(
+        self,
+        api_client: TestClient,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        content: bytes,
+    ) -> None:
+        state_file = tmp_path / "conmon-state.yaml"
+        state_file.write_bytes(content)
+        monkeypatch.setenv("EVIDENTIA_CONMON_STATE_FILE", str(state_file))
+
+        resp = api_client.post(
+            "/api/conmon/mark-completed",
+            json={"slug": "nist-800-53-rev5-ca7", "when": "2026-05-15"},
+        )
+        assert resp.status_code == 503, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "feature_unavailable" and "field" not in detail
+        assert "conmon-state.yaml" in detail["message"]
+        # With its separators: JSON doubles a backslash, so the message is searched and not the body.
+        assert str(tmp_path) not in detail["message"] and tmp_path.as_posix() not in detail["message"]
+        assert str(state_file) in caplog.text
+        assert state_file.read_bytes() == content
 
     def test_missing_when_returns_422(
         self,

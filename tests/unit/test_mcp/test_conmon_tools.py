@@ -26,7 +26,7 @@ from evidentia_core.evidence_store import save_evidence
 from evidentia_core.models.evidence import EvidenceArtifact, EvidenceType
 from evidentia_core.security.paths import PathTraversalError
 from evidentia_mcp.server import EvidentiaMCPServer, build_server
-from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult
 
 
@@ -151,6 +151,10 @@ class TestNextDue:
                 slug="nist-800-53-rev5-ca7",
                 last_completed="not-a-date",
             )
+
+    def test_a_date_without_a_next_cycle_is_refused_with_the_reason(self) -> None:
+        with pytest.raises(ToolError, match="the next cycle is after the year 9999"):
+            _invoke_tool(build_server(), "conmon_next_due", slug="nist-800-53-rev5-ca7", last_completed="9999-12-31")
 
 
 # ── conmon_check_state ─────────────────────────────────────────────
@@ -318,6 +322,24 @@ class TestHealth:
                 "conmon_health",
                 state_file_path=str(tmp_path / "missing.yaml"),
             )
+
+    @pytest.mark.parametrize(
+        ("value", "reason"),
+        [
+            ("9999-12-31", r"state\.yaml: .*the next cycle is after the year 9999"),
+            ("2025-02-30", r"state\.yaml: .*expected ISO-8601 date"),
+        ],
+    )
+    def test_a_state_file_that_cannot_be_reported_on_is_refused_with_the_reason(
+        self, tmp_path: Path, value: str, reason: str
+    ) -> None:
+        state = tmp_path / "state.yaml"
+        state.write_text(f"nist-800-53-rev5-ca7: {value}\n", encoding="utf-8")
+        with pytest.raises(ToolError, match=reason) as refusal:
+            _invoke_tool(build_server(), "conmon_health", state_file_path=str(state))
+        # UnexpectedToolError is a ToolError too, and the client learns nothing from it.
+        assert not isinstance(refusal.value, UnexpectedToolError)
+        assert str(tmp_path) not in str(refusal.value)
 
 
 # ── conmon_series (v0.13, V13-01) ───────────────────────────────────

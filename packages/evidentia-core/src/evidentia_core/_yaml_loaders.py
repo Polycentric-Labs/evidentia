@@ -14,6 +14,9 @@ import yaml
 from yaml.constructor import ConstructorError
 
 _STANDARD_TAG = "tag:yaml.org,2002:"
+_SCALAR_TAGS = frozenset(
+    f"{_STANDARD_TAG}{kind}" for kind in ("binary", "bool", "float", "int", "null", "str", "timestamp")
+)
 
 
 class PlacedSafeLoader(yaml.SafeLoader):
@@ -23,7 +26,8 @@ class PlacedSafeLoader(yaml.SafeLoader):
         try:
             return super().construct_object(node, deep=deep)
         except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
-            if not isinstance(node, yaml.ScalarNode):
+            # The tag and not the node: PyYAML also builds these from a mapping with the key "=".
+            if node.tag not in _SCALAR_TAGS:
                 raise  # Not about the text of one value, so it is a bug in a constructor.
             kind = node.tag.removeprefix(_STANDARD_TAG)
             raise ConstructorError(None, None, f"this value is not a valid {kind}", node.start_mark) from exc

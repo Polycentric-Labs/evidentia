@@ -635,7 +635,10 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             raise ValueError(
                 f"last_completed must be ISO-8601 date (YYYY-MM-DD); got {last_completed!r}: {exc}"
             ) from exc
-        due = next_due(slug, anchor)
+        try:
+            due = next_due(slug, anchor)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
         return {
             "slug": slug,
             "last_completed": anchor.isoformat(),
@@ -758,6 +761,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         import dataclasses
 
         from evidentia_core.conmon import health_from_state_file
+        from evidentia_core.conmon.daemon import StateFileError
 
         candidate = Path(state_file_path).expanduser()
         if resolved_allow_root is not None:
@@ -766,7 +770,14 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = candidate.resolve(strict=False)
         if not path.exists():
             raise FileNotFoundError(f"State file not found: {path}")
-        report = health_from_state_file(path)
+        try:
+            report = health_from_state_file(path)
+        except NewerFormatError:
+            raise
+        except ValueError as exc:
+            # The text of a StateFileError names the file already.
+            reason = exc.public if isinstance(exc, StateFileError) else f"{path.name}: {exc}"
+            raise ToolError(reason) from exc
         # HealthReport is a frozen dataclass — convert via
         # dataclasses.asdict for JSON-serializable output (mirrors
         # the conmon-health CLI verb's JSON serialization path).

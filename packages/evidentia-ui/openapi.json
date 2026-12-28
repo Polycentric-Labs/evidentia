@@ -29195,7 +29195,7 @@
     },
     "/api/conmon/mark-completed": {
       "post": {
-        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n\nRBAC: ``require_role(\"write\")``.",
+        "description": "Record a CONMON cycle completion in the server's state file.\n\nREST parity with the ``evidentia conmon mark-completed`` CLI\nverb. The verb mutates a YAML ``{slug: last_completed}`` state\nfile; over HTTP the server resolves that path from the\n``EVIDENTIA_CONMON_STATE_FILE`` env var so clients never pass an\narbitrary filesystem path (the CLI's deprecated\n``--last-completed-file`` alias is intentionally NOT surfaced —\nonly the canonical state-file concept is exposed).\n\nPersistence + audit: delegates to\n:func:`evidentia_core.conmon.mark_completed`, which atomically\nwrites the state file and emits\n:attr:`EventAction.CONMON_CYCLE_MARKED_COMPLETED` with the\nprevious + new ``last_completed`` values — the auditor's primary\nevidence that the cycle was performed, not merely scheduled.\n\nReturns:\n    200 with the previous (``None`` on first mark) + new\n    completion dates.\n    400 when ``EVIDENTIA_CONMON_STATE_FILE`` is unset (the server\n    operator has not configured a state file) OR the slug is not a\n    registered cadence.\n    422 (FastAPI body validation) on a missing/malformed ``when``.\n    503 when the state file cannot be read. The answer names it\n    without its folder, the server log with it.\n\nRBAC: ``require_role(\"write\")``.",
         "operationId": "mark_conmon_completed_api_conmon_mark_completed_post",
         "requestBody": {
           "content": {
@@ -29267,6 +29267,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The state file cannot be used (``error: feature_unavailable``). Nothing was recorded."
           }
         },
         "summary": "Mark Conmon Completed",

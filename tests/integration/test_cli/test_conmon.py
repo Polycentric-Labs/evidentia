@@ -143,6 +143,12 @@ class TestConmonNext:
         assert result.exit_code == 2
         assert "unknown cadence slug" in result.output
 
+    @pytest.mark.parametrize("slug", ["nist-800-53-rev5-ca7", "pci-dss-11-6-1-weekly"])
+    def test_a_date_without_a_next_cycle_is_a_wrong_argument(self, runner: CliRunner, slug: str) -> None:
+        result = runner.invoke(app, ["conmon", "next", slug, "--last-completed", "9999-12-31"])
+        assert result.exit_code == 2, result.output
+        assert "the next cycle is after the year 9999" in _normalize(result.output)
+
     def test_invalid_date_errors(self, runner: CliRunner) -> None:
         result = runner.invoke(
             app,

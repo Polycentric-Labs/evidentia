@@ -20,6 +20,9 @@ MANY_PARTS = "1" + ":01" * 200 + ".5"  # Base 60, and too large for a float.
         ("!!int many", "int"),
         ('!!float ""', "float"),
         pytest.param(MANY_PARTS, "float", id="many-parts"),
+        # A mapping with the key "=" stands for one value, and PyYAML builds these from it as well.
+        ("!!bool {=: maybe}", "bool"),
+        ("!!timestamp {=: 2026-01-01}", "timestamp"),
     ],
 )
 def test_a_value_that_does_not_fit_its_type_is_refused_with_its_line(

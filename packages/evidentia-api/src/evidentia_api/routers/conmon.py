@@ -45,6 +45,7 @@ daemon-status / daemon-history instead).
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import date, timedelta
 from pathlib import Path
@@ -69,6 +70,7 @@ from evidentia_core.conmon import (
     series_verdicts,
 )
 from evidentia_core.conmon.daemon import (
+    StateFileError,
     read_daemon_history,
     read_daemon_status,
 )
@@ -89,9 +91,18 @@ from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
 _log = get_logger("evidentia.api.conmon")
+# For a damaged state file, which no audit event action describes.
+_file_log = logging.getLogger(__name__)
 
 
 # ── request / response models ─────────────────────────────────────
+
+
+def _plausible(value: date) -> date:
+    """Reject years outside 1970 to 9000: next_due arithmetic overflows near the date limits (v0.13.0 review)."""
+    if value.year < 1970 or value.year > 9000:
+        raise ValueError("date must fall between 1970-01-01 and 9000-12-31")
+    return value
 
 
 class NextDueRequest(BaseModel):
@@ -102,6 +113,11 @@ class NextDueRequest(BaseModel):
         description="ISO-8601 date of the last completed cycle.",
     )
 
+    @field_validator("last_completed")
+    @classmethod
+    def _plausible_date(cls, value: date) -> date:
+        return _plausible(value)
+
 
 class NextDueResponse(BaseModel):
     slug: str
@@ -110,13 +126,6 @@ class NextDueResponse(BaseModel):
     frequency: str
     last_completed: date
     next_due: date
-
-
-def _plausible(value: date) -> date:
-    """Reject years outside 1970 to 9000: next_due arithmetic overflows near the date limits (v0.13.0 review)."""
-    if value.year < 1970 or value.year > 9000:
-        raise ValueError("date must fall between 1970-01-01 and 9000-12-31")
-    return value
 
 
 class CheckEntry(BaseModel):
@@ -529,6 +538,13 @@ class HealthRequest(BaseModel):
         ),
     )
 
+    @field_validator("state")
+    @classmethod
+    def _plausible_dates(cls, value: dict[str, date]) -> dict[str, date]:
+        for last_completed in value.values():
+            _plausible(last_completed)
+        return value
+
 
 @router.post("/conmon/health", dependencies=[require_role("read")])
 # Not async, for the same reason as `check_conmon_cycles`.
@@ -768,6 +784,7 @@ class MarkCompletedResponse(BaseModel):
                 "(``error: invalid_field``)."
             ),
             403: RBAC_DENIED_403,
+            503: "The state file cannot be used (``error: feature_unavailable``). Nothing was recorded.",
         }
     ),
 )
@@ -798,6 +815,8 @@ async def mark_conmon_completed(
         operator has not configured a state file) OR the slug is not a
         registered cadence.
         422 (FastAPI body validation) on a missing/malformed ``when``.
+        503 when the state file cannot be read. The answer names it
+        without its folder, the server log with it.
 
     RBAC: ``require_role("write")``.
     """
@@ -819,6 +838,9 @@ async def mark_conmon_completed(
         previous = mark_completed(state_file, body.slug, body.when, use_lock=True)
     except NewerFormatError:
         raise
+    except StateFileError as exc:
+        _file_log.warning("POST /api/conmon/mark-completed: %s", exc)
+        raise api_error(503, "feature_unavailable", exc.public) from exc
     except ValueError as exc:
         # Unknown cadence slug — mirrors the CLI's exit-1 user error.
         raise api_error(400, "invalid_field", str(exc), field="slug") from exc

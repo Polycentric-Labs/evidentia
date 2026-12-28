@@ -53,7 +53,18 @@ class TestGapAnalyze:
         assert detail["error"] == "invalid_body"
         assert "inventory_path or inventory_content" in detail["message"]
 
-    @pytest.mark.parametrize("value", ["!!timestamp soon", "!!bool maybe", '!!int ""', "!!float many", "2026-02-30"])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "!!timestamp soon",
+            "!!bool maybe",
+            '!!int ""',
+            "!!float many",
+            "2026-02-30",
+            "!!bool {=: maybe}",
+            "!!timestamp {=: 2026-01-01}",
+        ],
+    )
     def test_a_value_that_does_not_fit_its_yaml_type_is_a_wrong_request(
         self, api_client: TestClient, value: str
     ) -> None:

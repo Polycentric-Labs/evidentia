@@ -63,8 +63,9 @@ Key                          Meaning (typical status)
 ``store_locked``             Another program holds the lock of the store,
                              or the lock cannot be taken (503)
 ``verification_failed``      Signed-artifact verification failed (400)
-``feature_unavailable``      Optional dependency/extra not installed
-                             or subsystem not configured (400/500/503)
+``feature_unavailable``      Optional dependency/extra not installed,
+                             subsystem not configured or its file
+                             damaged (400/500/503)
 ``credentials_missing``      Server-side credential env var not set
                              (503); context: ``env_var``
 ``upstream_error``           Upstream service call failed (502/503)

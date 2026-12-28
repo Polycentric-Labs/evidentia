@@ -303,7 +303,11 @@ def conmon_next(
     anchor = _parse_date_or_exit(last_completed, "--last-completed")
     assert anchor is not None  # required by Typer (...)
 
-    due = next_due(slug, anchor)
+    try:
+        due = next_due(slug, anchor)
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] --last-completed: {printable(exc)}", soft_wrap=True)
+        raise typer.Exit(code=ExitCode.USAGE) from exc
 
     if output_json:
         typer.echo(

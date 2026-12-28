@@ -1681,6 +1681,8 @@ export interface paths {
          *         operator has not configured a state file) OR the slug is not a
          *         registered cadence.
          *         422 (FastAPI body validation) on a missing/malformed ``when``.
+         *         503 when the state file cannot be read. The answer names it
+         *         without its folder, the server log with it.
          *
          *     RBAC: ``require_role("write")``.
          */
@@ -17675,6 +17677,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The state file cannot be used (``error: feature_unavailable``). Nothing was recorded. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
