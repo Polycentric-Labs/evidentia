@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 import yaml
@@ -20,6 +20,80 @@ from evidentia_core.init_wizard import (
     generate_system_context_yaml,
     recommend_frameworks,
 )
+
+# Names that YAML would read as something else if they were put between two quotes.
+NAMES = [
+    'Acme "North" Inc.',
+    'Acme"\nllm:\n  model: "changed',
+    'Acme"\nextra_key: "yes',
+    "Acme" + chr(92),
+    "Acme\nof the North",
+    "yes",
+    "a: b # c",
+    "- 1",
+    "{not a} template",
+    "Zażółć 東京 \N{GRINNING FACE}",
+    "bell\a and delete\x7f",
+    "${ORG_NAME}",
+]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_name_stays_a_name_in_every_file(name: str) -> None:
+    """The names come from a request or an option, and must neither break a file nor add a key to it."""
+    usual = "Usual"
+    files = {
+        generate_evidentia_yaml(usual, ["soc2-tsc"], system_name=usual, llm_model=usual): generate_evidentia_yaml(
+            name, ["soc2-tsc"], system_name=name, llm_model=name
+        ),
+        generate_my_controls_yaml(organization=usual): generate_my_controls_yaml(organization=name),
+        generate_system_context_yaml(
+            organization=usual,
+            system_name=usual,
+            system_description=usual,
+            data_classification=[usual],
+            hosting=usual,
+            regulatory_requirements=[usual],
+            threat_actors=[usual],
+        ): generate_system_context_yaml(
+            organization=name,
+            system_name=name,
+            system_description=usual,
+            data_classification=[name],
+            hosting=name,
+            regulatory_requirements=[name],
+            threat_actors=[name],
+        ),
+    }
+    for expected, text in files.items():
+        assert yaml.safe_load(text) == _replaced(yaml.safe_load(expected), usual, name)
+
+
+def _replaced(value: Any, old: str, new: str) -> Any:
+    """Put the name in the place of the usual one, but not in the description, which stayed the same."""
+    if isinstance(value, dict):
+        return {key: item if key == "system_description" else _replaced(item, old, new) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replaced(item, old, new) for item in value]
+    return new if value == old else value
+
+
+@pytest.mark.parametrize(
+    ("description", "loaded"),
+    [
+        ("  An indented line\nand another", "An indented line\nand another\n"),
+        ("Bell\a in the text", "Bell  in the text\n"),
+        ("One\n\n  - two: x", "One\n\n  - two: x\n"),
+        ("   \n", "(Add a system description.)\n"),
+        ("Acme" + chr(92) + "\nllm:", "Acme" + chr(92) + "\nllm:\n"),
+    ],
+)
+def test_a_description_stays_text(description: str, loaded: str) -> None:
+    text = generate_system_context_yaml(organization="Acme", system_description=description)
+    data = yaml.safe_load(text)
+    assert data["system_description"] == loaded
+    assert data["system_name"] == "Your System"
+
 
 # ── evidentia.yaml ────────────────────────────────────────────────────
 
