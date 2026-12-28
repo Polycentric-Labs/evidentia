@@ -280,8 +280,7 @@ class InitWizardCommitResponse(BaseModel):
 class LlmStatusResponse(BaseModel):
     """Response from `GET /api/llm-status`.
 
-    Never includes key values — only booleans and source identifiers.
-    Honors the CLAUDE.md secrets-through-context rule strictly.
+    Never includes key values, only booleans and source identifiers.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -298,7 +297,7 @@ class LlmProviderState(BaseModel):
     configured: bool
     source: str | None = Field(
         default=None,
-        description="Where the key is sourced: 'env:OPENAI_API_KEY', '.env file', or None.",
+        description="Where the setting comes from: 'env:OPENAI_API_KEY', 'model:ollama/llama3' or None.",
     )
 
 

@@ -14,7 +14,7 @@ into ``src/evidentia_api/static/``). When the directory is empty at
 runtime (e.g. fresh dev install without a build), a placeholder JSON
 response is returned instead of 404 so the error is self-explanatory.
 
-Offline mode: the ``evidentia serve --offline`` CLI entry point sets
+Offline mode: the ``evidentia --offline serve`` CLI entry point sets
 ``EVIDENTIA_API_OFFLINE=1`` in the subprocess env. This module reads
 that at import time to flip the process-wide air-gap guard before any
 router handler runs.

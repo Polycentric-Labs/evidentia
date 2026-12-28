@@ -235,7 +235,7 @@ audit-log sink.
 
 POA&M records live in:
 
-- Windows: `%APPDATA%\Evidentia\poam_store\`
+- Windows: `%LOCALAPPDATA%\Evidentia\evidentia\poam_store\`
 - macOS:   `~/Library/Application Support/evidentia/poam_store/`
 - Linux:   `~/.local/share/evidentia/poam_store/`
 

@@ -3,7 +3,7 @@
 
 > **Auto-generated page.** This public-surface index is generated from the package source by [`scripts/wiki/sync_api_docs.py`](https://github.com/Polycentric-Labs/evidentia/blob/main/scripts/wiki/sync_api_docs.py). Do not edit it by hand; change the package and re-run the generator (`uv run python scripts/wiki/sync_api_docs.py`).
 
-DFAH (Decision-Faithfulness Assessment Harness) determinism + faithfulness eval harness for Evidentia — dev-time AI-output quality gates
+DFAH (Determinism-Faithfulness Assurance Harness) for Evidentia: dev-time quality gates for AI output
 
 Install: `pip install evidentia-eval`. Import root: `evidentia_eval`.
 

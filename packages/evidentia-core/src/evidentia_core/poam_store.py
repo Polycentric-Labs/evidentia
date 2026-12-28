@@ -19,7 +19,7 @@ Storage layout:
     1. Explicit ``override`` argument (CLI flag or test fixture)
     2. ``EVIDENTIA_POAM_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir`` —
-       Windows: ``%APPDATA%\\Evidentia\\poam_store\\``;
+       Windows: ``%LOCALAPPDATA%\\Evidentia\\evidentia\\poam_store\\``;
        macOS:   ``~/Library/Application Support/evidentia/poam_store/``;
        Linux:   ``~/.local/share/evidentia/poam_store/``.
 

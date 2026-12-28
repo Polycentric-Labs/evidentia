@@ -14,18 +14,22 @@ no real network, no real LLM. The CLI verbs exercised are:
 - ``ai-gov classify`` (Step 4 — both tier outputs)
 - ``ai-gov register`` + ``ai-gov list`` (Steps 5-6)
 - ``ai-gov update`` + ``ai-gov retire`` (Step 7)
+
+The last test reads the ``ai-gov`` commands from the page itself.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
 from evidentia.cli.main import app
 from typer.testing import CliRunner
 
+ROOT = Path(__file__).resolve().parents[2]
 WALKTHROUGH_DIR = Path(__file__).parent.parent / "data" / "walkthrough-federal-si"
 
 
@@ -192,3 +196,21 @@ def test_steps5_6_7_register_list_update_retire(runner: CliRunner, isolated_regi
     assert show_result.exit_code == 0
     body = json.loads(show_result.output)
     assert body["deployment_status"] == "retired"
+
+
+def test_the_ai_gov_commands_of_the_page_run_in_the_order_of_the_page(
+    runner: CliRunner, isolated_registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader types them from top to bottom, so none may need a step that the page leaves out."""
+    monkeypatch.setenv("EVIDENTIA_AI_ACQUISITION_DIR", str(tmp_path / "acquisitions"))
+    monkeypatch.chdir(ROOT)
+    page = (ROOT / "docs/walkthrough-federal-si.md").read_text(encoding="utf-8").replace("\\\n", " ")
+    ids: dict[str, str] = {}
+    ran = set()
+    for command in re.findall(r"^\s*(?:EVIDENTIA_AI_\w+=\S+\s+)?evidentia (ai-gov .+)$", page, re.MULTILINE):
+        result = runner.invoke(app, [ids.get(word, word) for word in shlex.split(command)])
+        assert result.exit_code == 0, f"{command}\n{result.output}"
+        ran.add(command.split()[1])
+        for name, value in re.findall(r"^\s*(system_id|ID): ([0-9a-f-]{36})$", result.output, re.MULTILINE):
+            ids["<system_id>" if name == "system_id" else "<acquisition_id>"] = value
+    assert ran >= {"classify", "register", "update", "retire", "set-practice", "acquisition"}

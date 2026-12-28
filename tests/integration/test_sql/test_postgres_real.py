@@ -5,14 +5,12 @@ compliance-relevant fixture schema (a `users` table + a read-only
 role), runs the collector end-to-end, asserts findings shape +
 NIST control coverage. Tears down at module exit.
 
-Marked ``@pytest.mark.integration`` — skipped on the default test
-run (``uv run pytest -q``). Run with::
+Marked ``@pytest.mark.integration``. The default test run includes it.
+To run it alone::
 
     uv run pytest tests/integration/test_sql/test_postgres_real.py -m integration
 
-Skips cleanly when Docker is unavailable.
-
-NOTE: psycopg[binary]>=3.1 must be installed
+It skips when the container cannot be started or psycopg is not installed
 (``pip install 'evidentia-collectors[sql-postgres]'``).
 """
 

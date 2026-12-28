@@ -23,11 +23,11 @@ Operator usage
 The factory:
 
 1. Verifies ``sigstore`` is importable (the ``[sigstore]`` extra of
-   evidentia-mcp installs it).
+   evidentia-core installs it).
 2. Verifies the deployment is NOT in air-gap mode (Sigstore needs
    network access to Fulcio + Rekor).
 3. Resolves an OIDC identity via :func:`sigstore.oidc.detect_credential`
-   (GitHub Actions OIDC, GCP/AWS workload identity, ambient env).
+   (GitHub Actions, Google Cloud, GitLab CI, Buildkite or CircleCI).
 4. Returns a signer callable that, on each MCP tool dispatch, signs
    the canonical JSON of the tool's output via Fulcio short-lived
    cert + records inclusion in the Rekor transparency log.
@@ -108,8 +108,7 @@ def _ensure_sigstore_available() -> None:
     if not sigstore_available():
         raise SigstoreMCPSignerError(
             "The 'sigstore' Python package is not installed. "
-            "Install via `pip install 'evidentia-mcp[sigstore]'` "
-            "(or `evidentia-core[sigstore]` for shared install) to "
+            "Install it with `pip install 'evidentia-core[sigstore]'` to "
             "enable the Sigstore-keyless MCP signer. Alternatively, "
             "use a custom signer factory (operator-supplied HMAC for "
             "dev, GPG for air-gap)."
@@ -125,8 +124,9 @@ def _ensure_sigstore_online() -> None:
             "Sigstore signing requires network access to Fulcio "
             "(issuer) and Rekor (transparency log). Air-gap mode "
             "forbids both. Use a GPG-based signer factory for "
-            "offline deployments — see the operator guide in "
-            "`docs/mcp-signing.md` (v0.9.8+)."
+            "offline deployments. "
+            "`docs/wiki/2-guides/sign-and-verify-evidence.md` shows "
+            "how a signer factory is configured."
         )
 
 
@@ -145,10 +145,9 @@ def make_sigstore_signer(
     Args:
         identity_token: Explicit raw OIDC token. When ``None``
             (default), :func:`sigstore.oidc.detect_credential` is
-            invoked to discover an ambient credential (GitHub
-            Actions OIDC env, workload-identity sidecar, etc.).
-            Operators with non-standard environments pass the
-            token explicitly.
+            invoked to discover an ambient credential. Operators on
+            a platform that it does not know pass the token
+            explicitly.
 
     Returns:
         A :class:`SignerCallable` matching the

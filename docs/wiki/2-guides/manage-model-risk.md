@@ -29,7 +29,7 @@ local file persistence; no API keys or network access are required.
   ```
 
 - By default the inventory persists to a platform data directory
-  (`%APPDATA%\Evidentia\model_store\` on Windows;
+  (`%LOCALAPPDATA%\Evidentia\evidentia\model_store\` on Windows;
   `~/.local/share/evidentia/model_store/` on Linux;
   `~/Library/Application Support/evidentia/model_store/` on macOS). To keep a
   demo or test run isolated, point the `EVIDENTIA_MODEL_STORE_DIR` environment

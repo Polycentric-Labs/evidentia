@@ -114,5 +114,5 @@ def init(
     )
     console.print(
         "  4. Launch the web UI: [cyan]evidentia serve[/cyan] "
-        r"(requires the \[gui] extra: [cyan]pip install 'evidentia[gui]'[/cyan])"
+        r"(requires the \[gui] extra: [cyan]pip install 'evidentia\[gui]'[/cyan])"
     )

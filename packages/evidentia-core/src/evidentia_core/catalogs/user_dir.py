@@ -5,7 +5,7 @@ can load their own licensed copies of Tier-C stubs (ISO 27001, SOC 2,
 PCI DSS, HITRUST, etc.) without touching the installed package. The
 directory location follows platform conventions via ``platformdirs``:
 
-- Windows:  ``%APPDATA%\\Evidentia\\catalogs\\``
+- Windows:  ``%LOCALAPPDATA%\\Evidentia\\evidentia\\catalogs\\``
 - macOS:    ``~/Library/Application Support/evidentia/catalogs/``
 - Linux:    ``~/.local/share/evidentia/catalogs/``
 
@@ -14,7 +14,7 @@ or the ``--catalog-dir`` CLI flag (passed through to callers).
 
 User-dir catalogs **shadow bundled catalogs of the same framework_id**
 — precedence is user > bundled. This lets a user import, e.g., a real
-AICPA TSC JSON and have ``evidentia catalog show soc2-tsc CC6.1``
+AICPA TSC JSON and have ``evidentia catalog show soc2-tsc --control CC6.1``
 render their licensed text instead of the stub.
 """
 

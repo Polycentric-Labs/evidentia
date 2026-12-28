@@ -8,7 +8,7 @@ Pure-function library; no I/O outside reading the state file via
 :func:`evidentia_core.conmon.daemon.load_state_file`. Wired into:
 
 - ``evidentia conmon health`` CLI (v0.9.3 P1.3)
-- ``GET /api/conmon/health`` REST endpoint (v0.9.3 P1.3)
+- ``POST /api/conmon/health`` REST endpoint (v0.9.3 P1.3)
 
 Emits :attr:`EventAction.CONMON_HEALTH_REPORT_GENERATED` at the
 caller (CLI / REST) layer, not inside this library — matches the

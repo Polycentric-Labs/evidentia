@@ -30,8 +30,9 @@ If the project has changed materially since the last release (new
 package, new collector, new top-level config, new workflow), add
 the corresponding new checklist items here.
 
-**Last self-update**: 2026-12-25. Steps 2 to 4 describe what the version command does now,
-and Step 2.B adds release candidates. Since 2026-10-18, Step 5 runs mypy once per package root
+**Last self-update**: 2026-12-26. Steps 2 to 4 describe what the version command does now.
+Step 2.B adds release candidates, and Step 9.7 has the one list of checks after a candidate is
+published. Since 2026-10-18, Step 5 runs mypy once per package root
 with `--strict-optional`. A container base refresh repeats the DHI publisher verification
 recorded in [dockerfile-pinning.md](dockerfile-pinning.md) for the new digest. The
 V13-05 file-import scope and V13-18 correspondence amendments of 2026-09-21 remain in
@@ -177,7 +178,7 @@ For every release:
 publish step bailed at `evidentia-eval-0.10.5-py3-none-any.whl` because
 no pending publisher existed for the new package, leaving 3 of 8
 packages unpublished. Recovery required PyPI dashboard work + workflow
-re-run. See `.local/pre-release-review/lessons-learned.yaml` LL-V105-1.
+re-run.
 
 ---
 
@@ -210,20 +211,20 @@ To publish the candidate `X.Y.Zrc1`:
       Step 2 with `--to X.Y.Zrc1`. `X.Y.Z` is the next patch, minor or major version.
 - [ ] Go through Steps 5 to 9 with `X.Y.Zrc1` as the version. The tag is `vX.Y.Zrc1`, for example
       `v1.0.0rc1`, with no dash and no dot before `rc`. It is signed and approved like any other.
-- [ ] After publication, check in clean environments that `pip install evidentia` still brings the
-      last final release, and that `pip install "evidentia[gui,mcp]==X.Y.Zrc1"` brings this
-      candidate of all eight packages. Without the two extras it is six. With uv, use version 0.12
-      or later.
-- [ ] Check that the GitHub Release is marked as a pre-release, and that the `latest` container tag
-      still has the digest of the last final release.
+- [ ] After publication, go to [Step 9.7](#step-97---release-candidates-in-the-workflows). It says
+      which checks a workflow does by itself, and it lists the ones that are left for a person.
 
 The next candidate takes the same steps with `rc2`; the command does not skip a number.
 
-The constraints between the packages are lower bounds, so an installer takes the newest siblings
-that it may, up to the next minor version. An older candidate therefore comes with the siblings of
-a later build. So does a final release when pre-releases are allowed: with `pip install --pre` or
-`uv pip install --prerelease=allow`, `evidentia==0.14.0` comes with the siblings of `0.14.1rc1`
-once that is out. To get one version of all eight packages, name each of them with `==`.
+To install a candidate, use the commands on its Release page, for pip or for uv. They name each
+package with `==`, so they always bring this version of all of them. A shorter command,
+`pip install "evidentia[gui,mcp]==X.Y.Zrc1"`, does that only while the candidate is the newest
+build; with uv it needs version 0.12 or later. The constraints between the packages are lower
+bounds, so an installer takes the newest siblings that it may, up to the next minor version. An
+older candidate therefore comes with the siblings of a later build. So does a final release when
+pre-releases are allowed: with `pip install --pre` or `uv pip install --prerelease=allow`,
+`evidentia==0.14.0` comes with the siblings of `0.14.1rc1` once that is out. Either way, all eight
+packages come only with the extras `gui` and `mcp`. Without them it is six.
 
 To cut the final release from the last candidate:
 
@@ -233,6 +234,10 @@ To cut the final release from the last candidate:
 - [ ] Run the version command with `--to X.Y.Z`. It needs no new notes. The block of the candidate
       becomes the block of the release, and the lines for readers move now.
 - [ ] Go on with Step 4 and the steps after it.
+- [ ] Before the tag, compare `evidentia-container-requirements.txt` from the Release of that
+      candidate with the same file of a preflight. The image gets its third-party packages from PyPI
+      anew for each release, so a dependency can move while the tree stays the same. The commands are
+      at the end of [Step 9.7](#step-97---release-candidates-in-the-workflows).
 
 `tests/unit/test_scripts/test_release_transitions.py` takes a copy of the repository through these
 steps each time the unit tests run.
@@ -309,8 +314,8 @@ There is one cumulative block per target version:
 - [ ] Verify `README.md` "Current status" section reflects the new
       version. Update version-callout banners.
 - [ ] If a `docs/positioning-and-value.md` re-sync is due (quarterly
-      cadence - see the `evidentia_positioning_and_value` MEMORY entry):
-  - Re-run the 7 research streams per the recipe in MEMORY.md
+      cadence, see Step 11):
+  - Re-run the 7 research streams that the note at the top of that page names
   - Snapshot the prior version as `docs/positioning-and-value-YYYY-Q[N].md`
   - Promote new synthesis to canonical `docs/positioning-and-value.md`
   - Update the version-history table in the doc
@@ -407,25 +412,21 @@ Acceptance:
 - [ ] (If Dockerfile / container-build.yml touched) local
       `docker build` succeeds; in-image `evidentia version` and
       `evidentia catalog list` return expected output
-- [ ] (v0.7.5+) Dockerfile pin updated to current release version
-      (`pip install evidentia[gui]==X.Y.Z`); local `docker build` AND
-      in-image HEALTHCHECK against `/api/health` (NOT `/health` -
-      the SPA fallback would mask a broken API) succeed. Final releases
-      only: for a candidate the pin in `docker/requirements.in` stays, so a
-      local build installs the latest final release. The preflight of
-      Step 5.6 builds and checks the image of the candidate
+- [ ] For a final release, `docker/requirements.in` names the new version
+      (`evidentia[gui]==X.Y.Z`); the version command sets it. For a candidate
+      it stays at the latest final release. The `Dockerfile` names no version
+- [ ] The health check of the image asks `/api/health`, NOT `/health`: the
+      web console answers that one even when the API is broken. A local
+      `docker build` installs the list in `docker/requirements.txt`, so its
+      image contains a published release and not the new version. The
+      preflight of Step 5.6 builds and checks the image of the new version
 
 ---
 
 ## Step 5.5 - Doc consistency sweep (v0.7.12+)
 
-Per Allen's 2026-05-04 directive ("ensure documentation is
-comprehensively updated for consistency across the board, and
-that each release triggers another internally consistent
-documentation update"), every release MUST run a doc-consistency
-sweep before the tag. This is the in-repo public-facing
-counterpart to the pre-release-review v4 skill's per-step
-`references/doc-consistency-checklist.md`.
+Every release MUST run a doc-consistency sweep before the tag, so
+that all pages say the same thing about the new version.
 
 Cross-doc invariants to verify (pre-tag):
 
@@ -576,9 +577,9 @@ latest final release, and `scripts/check_version_consistency.py` checks which
 version belongs where.
 
 ```bash
-# Pass 1: stale name references (must only appear in CHANGELOG /
-# docs/archive/RENAMED.md / scripts/_create_shim_packages.py / scripts/_rename_content.py)
-grep -ri "controlbridge"
+# Pass 1: the old project name (nowhere under packages/, and elsewhere only in
+# what is about the rename)
+git grep -il "controlbridge"
 
 # Pass 2 (final releases only): prior-version mentions (must only
 # appear in CHANGELOG entries documenting prior versions)
@@ -628,7 +629,7 @@ gh search commits --author-email allen@allenfbyrd.com --owner polycentric-labs  
         --description "$(cat .github/repo-description.txt)"
       ```
 
-      This is a **Tier-4 action requiring Allen's approval** (it mutates
+      This **needs the maintainer's approval** (it mutates
       public GitHub state) - surface the exact command and wait for
       explicit approval before running it. If the About copy itself needs
       to change, edit `.github/repo-description.txt` first (in its own
@@ -675,13 +676,18 @@ have a `--body-file` flag (common mis-recall; only `-b/--body
 string`, `-f/--env-file file`, or stdin work):
 
 ```bash
-# Option A - dotenv format (file has KEY=value lines)
-gh secret set -R polycentric-labs/evidentia \
-    -f C:\Users\allen\.secrets\codecov-polycentric-labs-evidentia.env
+# Option A - dotenv format (the file has KEY=value lines)
+gh secret set -R polycentric-labs/evidentia -f path/to/settings-file
 
-# Option B - stdin pipe (file has bare value only)
-Get-Content C:\Users\allen\.secrets\codecov-token-raw.txt \
-  | gh secret set CODECOV_TOKEN -R polycentric-labs/evidentia
+# Option B - standard input (the file has the bare value only)
+gh secret set CODECOV_TOKEN -R polycentric-labs/evidentia < path/to/token-file
+```
+
+Keep both files outside the repository. PowerShell has no `<` for this, so
+option B reads there:
+
+```powershell
+Get-Content path/to/token-file | gh secret set CODECOV_TOKEN -R polycentric-labs/evidentia
 ```
 
 After rotation, the Codecov badge cache may take ~15-30 min to
@@ -718,7 +724,7 @@ For a candidate, `vX.Y.ZrcN` takes the place of `vX.Y.Z` in each command.
 > environments carry **required reviewers** (Allen; self-review allowed), so
 > after the tag push the `release.yml` run PAUSES at `publish-pypi` (and again at
 > `publish-container`) awaiting an "Approve deployment" click in the Actions run
-> UI - the Tier-4 per-publish approval enforced by the platform, not just by
+> UI - the approval of each publish enforced by the platform, not just by
 > discipline. Approve each once the preceding jobs are green. These environments
 > are also restricted to `v*` **tag** refs and are consumed ONLY by `release.yml`;
 > do not re-add a branch policy or point another workflow at them without
@@ -795,8 +801,8 @@ gh pr merge <PR#> --squash --auto     # or "Merge when ready" in the UI
 A direct `git push origin main` now **fails** by design (the ruleset requires a
 PR). Tagging a release is unchanged - `git tag -s vX.Y.Z && git push origin
 vX.Y.Z` fires `release.yml`; the tag is pushed to its own ref, not to `main`.
-Each `git push`, `gh pr merge`, and tag push remains a Tier-4 action requiring
-explicit approval per the global publishing-authority protocol.
+Each `git push`, `gh pr merge`, and tag push still needs the maintainer's
+explicit approval.
 
 ---
 
@@ -813,10 +819,8 @@ Within 30 minutes of `release.yml` reporting success:
 
 ### Step 9.5 - Release notes audit (v0.7.12+)
 
-Per Allen's 2026-05-04 directive ("review all release notes for
-missing entries and update accordingly, commit that practice to
-memory for each release as well"), every release MUST audit the
-GitHub Release body for completeness post-tag.
+Every release MUST audit the GitHub Release body for missing entries
+after the tag, and complete it where something is missing.
 
 For the just-tagged release `vX.Y.Z`, verify the release body
 contains:
@@ -837,10 +841,9 @@ contains:
       v0.7.3 Dockerfile invocation; v0.7.7.1 fixed v0.7.7's
       container-pin drift)
 
-Per the publishing-authority protocol in `~/.claude/CLAUDE.md`,
-any `gh release edit` on a published release is a public-surface
-mutation and requires explicit per-action approval - surface
-the diff before mutating.
+The notes of a published release can still be edited, but
+`gh release edit` changes a public page: show the maintainer the
+difference first and get explicit approval for each edit.
 
 For prior releases (v0.7.0 → previous-X.Y.Z), the same audit
 runs once per cycle to catch any historical gaps. v0.7.12
@@ -873,13 +876,15 @@ introduced this practice retroactively.
       gh attestation verify dist/evidentia_core-X.Y.Z-py3-none-any.whl \
           -R Polycentric-Labs/evidentia
       ```
-      Expect `Loaded digest sha256:...` and `OK`. The same command
+      In a terminal, expect `Loaded digest sha256:...` and
+      `Verification succeeded!`. In a script or behind a pipe gh prints
+      nothing, and exit code 0 is the answer. The same command
       also validates the CycloneDX SBOM's attestation
       (`gh attestation verify evidentia-sbom.cdx.json -R Polycentric-Labs/evidentia`).
-      Pre-v0.7.3 releases (v0.7.0/v0.7.1/v0.7.2) return HTTP 404
-      because they emit only the PEP 740 publish predicate; only
-      v0.7.3+ releases carry the SLSA build-provenance predicate
-      that `gh attestation verify` looks for.
+      Releases before v0.9.1 return HTTP 404. v0.7.0 to v0.7.2 have
+      only the PEP 740 publish attestation, and GitHub no longer finds
+      the provenance of v0.7.3 to v0.9.0 since the repository moved to
+      the Polycentric-Labs organization.
 - [ ] CycloneDX SBOM attached to the GitHub Release.
 - [ ] CHANGELOG entry renders correctly on GitHub.
 - [ ] `pip install evidentia==X.Y.Z` from a clean venv succeeds; CLI
@@ -929,8 +934,8 @@ introduced this practice retroactively.
       Expect "Verification succeeded!" and the signer workflow
       `release.yml@refs/tags/vX.Y.Z`.
 - [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** (final releases
-      only; Step 2.B has the check for a candidate) - sanity
-      check the rolling-pointer is up to date:
+      only; for a candidate the smoke workflow checks `:latest`, see
+      Step 9.7) - sanity check the rolling-pointer is up to date:
       ```bash
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z --raw | grep -i digest
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:latest --raw | grep -i digest
@@ -951,24 +956,39 @@ A tag `vX.Y.ZrcN` goes through the same jobs, checks and approvals as `vX.Y.Z`. 
 | `verify-recipes.yml`, every week | checks the latest one | checks one only when a dispatch names it |
 | `container-build.yml` | builds the latest one | never builds one |
 
-After `release.yml` has published a candidate:
+After `release.yml` has published a candidate, `post-publish-smoke.yml` starts by itself. Nobody has
+to repeat by hand what it does:
 
-- [ ] `post-publish-smoke.yml` is green for its tag. The job **Candidate is not the current release**
-      looks at the pre-release mark, the latest Release, a plain `pip install evidentia` and the
-      digest behind `:latest`.
-- [ ] The verification commands work for it. After explicit dispatch approval:
+- It installs the packages from PyPI with pip and with uv, with and without the extras `gui` and
+  `mcp`, and requires this version of each of them.
+- It pulls the image and runs it.
+- Its job **Candidate is not the current release** looks at the pre-release mark, the latest Release,
+  a plain `pip install evidentia` and the digest behind `:latest`.
+
+What is left for a person:
+
+- [ ] Look at the run for its tag: all jobs of `post-publish-smoke.yml` are green. If one is red, see
+      [A bad release candidate](runbooks/release-rollback.md#a-bad-release-candidate).
+- [ ] Start the verification commands for it. After explicit dispatch approval:
 
       ```bash
       gh workflow run verify-recipes.yml --ref main -f version=X.Y.ZrcN
       ```
 
-- [ ] Steps 9.5 and 9.6 are done with its version, without the `:latest` item.
+      The run covers the attestations of the eight wheels on PyPI, the signature and the provenance
+      of the image, and the SBOM.
+- [ ] Do Step 9.5 with its version.
+- [ ] Do the items of Step 9.6 that the two workflows leave: the provenance section on the PyPI
+      pages, the attestations of the eight source distributions, the build provenance of the wheels
+      and the SBOM, the changelog entry on GitHub, and CLI commands other than `version`, which is
+      the only one that the smoke workflow runs.
 
 Before the tag of the final release:
 
-- [ ] Its image gets the third-party packages that the last candidate was tested with. Every Release
-      has the resolved requirements of its image as `evidentia-container-requirements.txt`, and a
-      preflight (Step 5.6) keeps the same file for seven days:
+- [ ] Its image gets the third-party packages that the last candidate was tested with. Since v0.14
+      every Release has the resolved requirements of its image as
+      `evidentia-container-requirements.txt`, and a preflight (Step 5.6) keeps the same file for
+      seven days:
 
       ```bash
       gh release download vX.Y.ZrcN --repo Polycentric-Labs/evidentia \
@@ -988,7 +1008,8 @@ Before the tag of the final release:
 
 Within 1-3 days:
 
-- [ ] Update MEMORY.md pointer entries for the shipped version.
+- [ ] Bring the maintainer's own notes, which are not part of the
+      repository, up to date with the shipped version.
 - [ ] Archive any merged feature branches.
 - [ ] Open GitHub issues for any known follow-ups discovered during
       the release process.
@@ -1012,9 +1033,9 @@ Within 1-3 days:
 
 Run quarterly regardless of release schedule:
 
-- [ ] Re-sync `docs/positioning-and-value.md` per the
-      `research_resync_automation_pattern` MEMORY entry. Snapshot to
-      dated file; review diff; promote to canonical.
+- [ ] Re-sync `docs/positioning-and-value.md`: repeat its research
+      streams, snapshot the old version to a dated file, review the
+      diff, promote the new one (the item in Step 4 names the files).
 - [ ] Refresh `docs/enterprise-grade.md` if standards have evolved
       (NIST SSDF v1.X, FedRAMP RFC-NNNN, EU regulation enforcement
       timelines).
@@ -1070,13 +1091,10 @@ Items currently manual that could be scripted/automated:
   three grep passes + the email-leak audit.
 - **Step 7 (external review)**: a `scripts/_release_external_check.sh`
   script wrapping the gh API calls.
-- **Step 11 (quarterly research re-sync)**: per
-  `pointer_research_resync_automation_pattern.md`, can run as a
-  CronCreate-scheduled session or a GitHub Action workflow.
+- **Step 11 (quarterly research re-sync)**: can run on a schedule, for
+  example as a GitHub Actions workflow.
 
 ---
 
-*End of release-checklist.md. Cross-link from MEMORY.md so future
-Claude sessions auto-load this checklist when a release is being
-prepared. Step 0 self-reference ensures the checklist itself is
-maintained.*
+*End of release-checklist.md. Step 0 keeps the checklist itself up to
+date.*

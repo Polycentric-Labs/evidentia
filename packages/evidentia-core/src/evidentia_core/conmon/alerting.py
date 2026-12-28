@@ -57,10 +57,9 @@ def resolve_secret(
 ) -> str:
     """Resolve a secret per the file > env > error precedence.
 
-    Per Allen's global secret-handling protocol + the v0.9.3 cycle-
-    open sign-off question-4: secrets MUST come from a file or env
-    var, never a CLI positional/option value. This helper enforces
-    the contract centrally so every channel uses the same path.
+    Secrets MUST come from a file or env var, never a CLI
+    positional/option value. This helper enforces the contract
+    centrally so every channel uses the same path.
 
     Resolution precedence:
 

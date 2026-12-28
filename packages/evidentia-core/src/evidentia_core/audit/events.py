@@ -255,7 +255,7 @@ class EventAction(str, Enum):
     organization is behind on its monitoring obligations."""
 
     # CONMON daemon lifecycle events (v0.9.3 P1.1) — emitted by the
-    # `evidentia conmon watch --poll` long-running daemon as it
+    # `evidentia conmon watch` long-running daemon as it
     # transitions through its lifecycle. STARTED captures
     # daemon-config attestation at boot; STOPPED captures graceful
     # exit. Together with CONMON_CYCLE_DUE/OVERDUE they form the
@@ -314,7 +314,7 @@ class EventAction(str, Enum):
 
     CONMON_HEALTH_REPORT_GENERATED = "evidentia.conmon.health_report_generated"
     """Fired when ``evidentia conmon health`` or
-    ``GET /api/conmon/health`` produces a report. Payload includes
+    ``POST /api/conmon/health`` produces a report. Payload includes
     the overall health score + per-framework counts so auditors can
     reconstruct the operator's CONMON posture at any historical
     point from the audit log alone."""

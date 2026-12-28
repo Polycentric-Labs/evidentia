@@ -11,30 +11,27 @@ Please read [`CODE_OF_CONDUCT.md`](https://github.com/Polycentric-Labs/evidentia
 
 ## High-value contribution areas
 
-Phase 1 is complete and the architecture is stable. The most valuable
-places to contribute right now:
+The architecture is stable. The most valuable places to contribute right
+now:
 
-1. **Production OSCAL catalogs.** The bundled NIST 800-53 Moderate catalog
-   has 16 hand-curated controls for demonstration purposes. Replacing it
-   with the full ~323-control NIST OSCAL content repo (or adding the High
-   and Rev 5 Full baselines, NIST CSF 2.0, ISO 27001:2022, CIS v8, CMMC 2.0,
-   or PCI DSS 4.0) is a drop-in JSON addition to
-   `packages/evidentia-core/src/evidentia_core/catalogs/data/`.
+1. **Catalogs.** A framework that is not bundled yet is a data file and needs
+   no Python. [`contributing-a-catalog.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/contributing-a-catalog.md)
+   shows the steps and says how to treat a text under copyright.
 
-2. **Additional crosswalks.** The highest-leverage missing ones are:
-   - ISO 27001:2022 ↔ NIST 800-53 Rev 5
+2. **Additional crosswalks.** Two that are still missing:
    - PCI DSS 4.0 ↔ SOC 2 TSC
-   - NIST CSF 2.0 ↔ NIST 800-53 Rev 5
    - CIS Controls v8 ↔ NIST 800-53 Rev 5
 
    Crosswalks live in
    `packages/evidentia-core/src/evidentia_core/catalogs/data/mappings/`
    as JSON files matching the `CrosswalkDefinition` Pydantic model.
 
-3. **Phase 2 collectors.** AWS, GitHub, and Okta are the highest priority.
-   The collector base class and contract are specified in the canonical
-   architecture plan; see
-   [`Evidentia-Architecture-and-Implementation-Plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/architecture/Evidentia-Architecture-and-Implementation-Plan.md).
+3. **Collectors.** The [integration survey](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/integration-survey.md)
+   lists sources that have none yet. The
+   [architecture page](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/wiki/3-concepts/architecture.md#extension-points)
+   says what a new collector consists of, and the
+   [testing playbook](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/testing-playbook.md) walks through one with its
+   tests.
 
 4. **Test coverage.** Particularly edge cases in CSV header matching,
    OSCAL parsing with unusual catalog structures, and status normalization

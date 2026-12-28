@@ -27,8 +27,8 @@ then shows the read-only equivalent in the web console.
   You author this by hand or generate it from your threat-modeling notes — see
   [Step 1](#author-the-matrix-input).
 - **(Optional) signing material.** A GPG key id for an air-gap detached signature,
-  or the `[sigstore]` extra plus network + an OIDC credential for a keyless
-  Sigstore signature. See [Sign and verify evidence](sign-and-verify-evidence.md)
+  or the `[sigstore]` extra of `evidentia-core` plus network + an OIDC credential
+  for a keyless Sigstore signature. See [Sign and verify evidence](sign-and-verify-evidence.md)
   for the signing setup that this command reuses.
 
 ## The matrix input

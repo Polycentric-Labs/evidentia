@@ -1,9 +1,8 @@
 """LLM-status router: provider configuration state **without** key values.
 
-Honors the global CLAUDE.md secrets-through-context rule strictly: this
-endpoint never returns key values, only presence booleans and source
-identifiers. Users configure keys via env vars or a ``.env`` file the
-backend reads at startup; the browser never sees them.
+This endpoint never returns key values, only presence booleans and source
+identifiers. Users configure keys as environment variables of the server;
+the browser never sees them.
 """
 
 from __future__ import annotations

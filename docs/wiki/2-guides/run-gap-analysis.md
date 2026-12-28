@@ -304,8 +304,8 @@ evidentia gap analyze `
 
 Verify later with `evidentia oscal verify assessment-results.json
 --require-signature`. Sigstore signing (`--sign-with-sigstore`) requires the
-`[sigstore]` extra and is refused in `--offline` mode (use GPG in air-gapped
-environments).
+`[sigstore]` extra of `evidentia-core` and is refused in `--offline` mode (use
+GPG in air-gapped environments).
 
 ## What's next
 

@@ -32,7 +32,7 @@
 </p>
 
 <p>
-  <a href="CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-1D58A5.svg" alt="Code of Conduct"></a>
+  <a href=".github/CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-1D58A5.svg" alt="Code of Conduct"></a>
 </p>
 
 </div>
@@ -55,10 +55,10 @@ For compliance engineers, GRC teams and CISOs:
 pip install evidentia
 ```
 
-Workspace (AI risk-statements, REST API, all collectors, MCP server):
+With the web console and REST API, the MCP server, and the drivers of all collectors:
 
 ```bash
-pip install 'evidentia[ai,api,collectors,mcp]'
+pip install 'evidentia[gui,mcp]' 'evidentia-collectors[all]'
 ```
 
 Container: `docker pull ghcr.io/polycentric-labs/evidentia:v0.13.3`
@@ -106,8 +106,8 @@ No install: a self-hosted [asciinema](https://asciinema.org/) recording of `doct
 - **SCAP imports**: [CLI, API and console](docs/scap-collectors.md) preserve XCCDF/OVAL native results, source hashes, completion provenance and explicit artifact eligibility.
 - **Release cadence**: [Public GitHub releases and offline spacing](docs/wiki/2-guides/release-cadence.md). Explicit saving; no proof of installed patches.
 - **OCSF-aligned findings** — OCSF Compliance Finding (class_uid 2003) via `--format ocsf`; OCSF Detection Finding (class_uid 2004) via `--format ocsf-detection`. SARIF 2.1.0 for CI gates via `--format sarif`. CycloneDX VEX defaults to 1.6; select 1.7 explicitly with `--format cyclonedx-vex --vex-spec-version 1.7`.
-- **15 MCP tools**: Use Evidentia from Claude Desktop, Claude Code or any MCP host. Append-only tool contract per [`docs/api-stability.md`](docs/api-stability.md) (NORMATIVE). Signed output envelopes (CIMD) per [`docs/evidence-integrity.md`](docs/evidence-integrity.md).
-- **OSPS Baseline conformance** — First public open-source project to ship a machine-readable per-control OSPS Baseline conformance attestation ([`OSPS-CONFORMANCE.md`](docs/OSPS-CONFORMANCE.md)) with a CI gate that re-validates every evidence link on push/PR/cron.
+- **15 MCP tools**: Use Evidentia from Claude Desktop, Claude Code or any MCP host. Append-only tool contract per [`docs/api-stability.md`](docs/api-stability.md) (NORMATIVE). Optional [signed output envelopes](docs/wiki/3-concepts/evidence-integrity.md).
+- **OSPS Baseline conformance**: A [self-assessment](docs/OSPS-CONFORMANCE.md) against the OpenSSF OSPS Baseline with evidence links for each control. A CI gate checks that every link resolves.
 
 ## What's in the Box
 

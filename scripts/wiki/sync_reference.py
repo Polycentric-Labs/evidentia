@@ -59,9 +59,8 @@ Modes
     gate; wired into ``sync-wiki.yml`` so a push always refreshes the
     reference pages before the wiki push.)
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only reads code/data + writes the
-in-tree wiki reference files.
+This script NEVER pushes, tags, or publishes. It only reads code/data +
+writes the in-tree wiki reference files.
 """
 
 from __future__ import annotations

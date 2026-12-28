@@ -22,7 +22,7 @@
 # trufflehog / detect-secrets do. The GitHub-PAT + PEM checks have no
 # analogous well-known example, so they remain plain filename-only scans.
 #
-# CRITICAL — secret-handling protocol (~/.claude/CLAUDE.md):
+# CRITICAL:
 #   This script MUST NEVER print, echo, or otherwise surface the matched
 #   secret value or the offending file's contents. It reports ONLY the
 #   filename + the pattern-TYPE that matched (e.g. "potential AWS access

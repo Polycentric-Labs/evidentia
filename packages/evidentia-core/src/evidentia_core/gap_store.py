@@ -9,7 +9,7 @@ modification time and filters to the requested gap ID.
 Location follows the same ``platformdirs``-backed convention as the user
 catalog directory (``evidentia_core.catalogs.user_dir``):
 
-- Windows:  ``%APPDATA%\\Evidentia\\gap_store\\``
+- Windows:  ``%LOCALAPPDATA%\\Evidentia\\evidentia\\gap_store\\``
 - macOS:    ``~/Library/Application Support/evidentia/gap_store/``
 - Linux:    ``~/.local/share/evidentia/gap_store/``
 

@@ -1,4 +1,4 @@
-"""Frameworks router - list, inspect, and drill into the 82 bundled catalogs.
+"""Frameworks router - list, inspect, and drill into the bundled catalogs.
 
 These endpoints feed the GUI's Frameworks browser page:
 - ``GET /api/frameworks`` - list all (optionally filtered by tier/category)

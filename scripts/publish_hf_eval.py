@@ -4,8 +4,8 @@ Promotes the in-repo DFAH calibration corpus
 (`tests/data/dfah-calibration/corpus*.jsonl`) to a published Hugging
 Face dataset under `Polycentric-Labs/evidentia-grc-eval`.
 
-Two-phase by design — the secret-handling + publishing-authority
-protocols mean the actual upload is gated:
+Two-phase by design, because the upload needs a token and publishes
+something:
 
   Phase 1 (no token, no network):
       uv run python scripts/publish_hf_eval.py --dry-run

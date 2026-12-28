@@ -69,7 +69,7 @@ The project currently has one role:
 - **Maintainer (Allen Byrd)** — owns all categories above. Granted
   by virtue of being the project originator. Maintains:
   - GitHub repo write + admin access.
-  - PyPI Trusted Publisher binding for the 6 `evidentia*` packages.
+  - PyPI Trusted Publisher binding for every published `evidentia*` package.
   - GHCR push access for `ghcr.io/polycentric-labs/evidentia`.
   - Domain ownership for any future `evidentia.*` web surface.
 

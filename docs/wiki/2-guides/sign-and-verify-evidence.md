@@ -78,7 +78,10 @@ export EVIDENTIA_SIGNING_KEY_PASSPHRASE=<passphrase>
 evidentia gap analyze --sign-with-key signing.key.enc ...
 
 # Sign a traceability profile
-evidentia traceability emit --sign-with-key signing.key --output traceability.json
+evidentia traceability emit \
+  --input matrix.yaml \
+  --output traceability.json \
+  --sign-with-key signing.key
 
 # Verify (pinned key, fail-closed)
 evidentia oscal verify audit.oscal-ar.json \

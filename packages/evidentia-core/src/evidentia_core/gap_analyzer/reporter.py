@@ -108,8 +108,8 @@ def export_report(
         ``sign_with_sigstore=True``.
     sigstore_identity_token:
         Optional explicit OIDC token for Sigstore signing. When omitted,
-        sigstore-python's ``detect_credential()`` resolves it from the
-        ambient GitHub Actions / GCP / AWS environment.
+        sigstore-python's ``detect_credential()`` looks for the identity of
+        GitHub Actions, Google Cloud, GitLab CI, Buildkite or CircleCI.
     key_sign_path:
         Optional path to a PEM/PKCS#8 private key (Ed25519 or RSA). When
         supplied alongside ``format="oscal-ar"``, the AR JSON is DSSE-signed

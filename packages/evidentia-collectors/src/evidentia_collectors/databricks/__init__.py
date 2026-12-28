@@ -29,7 +29,7 @@ A list that Databricks refuses does not stop the run. The manifest then
 says ``is_complete=False`` and ``incomplete_reason`` names the list, so
 check it before relying on the findings.
 
-Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
+Credentials:
 
 - The collector NEVER takes a token in code. The Databricks SDK's
   unified-auth resolver reads from the standard Databricks

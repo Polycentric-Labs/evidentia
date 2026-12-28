@@ -198,6 +198,16 @@ def test_refresh_uses_the_pip_tools_release_of_every_other_place(drift, file):
     assert set(re.findall(r"pip install -q pip-tools==([0-9.]+)", text)) == {drift.PIP_TOOLS_VERSION}
 
 
+def test_the_page_shows_every_install_of_the_dockerfile():
+    """The page went on showing one install for months after the Dockerfile had got a second one."""
+    page = (REPO_ROOT / "docs" / "dockerfile-pinning.md").read_text(encoding="utf-8")
+    [today] = re.findall(r"^## How the image installs its packages\n(.*?)^## ", page, re.MULTILINE | re.DOTALL)
+    install = re.compile(r"^(?:COPY docker/|RUN .*pip install ).*$", re.MULTILINE)
+    expected = install.findall((REPO_ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    assert len(expected) == 5
+    assert install.findall(today) == expected
+
+
 def test_the_weekly_rescan_fails_on_an_advisory_in_the_committed_pins():
     """The script and docs/dockerfile-pinning.md name this scan as the check that fails."""
     path = REPO_ROOT / ".github" / "workflows" / "post-publish-rescan.yml"

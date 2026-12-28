@@ -48,19 +48,21 @@ evidentia version           # ✅ correct
 evidentia --version         # ❌ errors
 ```
 
-### `RuntimeError: Python 3.12+ required`
+### `Could not find a version that satisfies the requirement evidentia`
 
-**Symptom**: any `evidentia ...` invocation fails immediately with a
-Python-version error.
+**Symptom**: `pip install evidentia` stops with this error, and the line
+above it says `Ignored the following versions that require a different
+python version`. From a source checkout pip says `Package 'evidentia'
+requires a different Python`.
 
 **Why**: Evidentia requires Python 3.12 or later. Every published wheel
-declares its range in `requires-python`, so `pip install` refuses 3.11
-and older, and also a Python that is newer than the last supported one
-(see [Prerequisites](wiki/1-getting-started/installation.md#prerequisites)).
-If you run from source against a wrong-version venv, the error fires at
-import time.
+declares its range in `requires-python`, so pip skips all of them on
+3.11 and older. On a Python that is newer than the last supported one
+(see [Prerequisites](wiki/1-getting-started/installation.md#prerequisites))
+pip does not stop: it picks v0.10.16, the last release without an upper
+limit.
 
-**Fix**: install Python 3.12+ and recreate the virtualenv. On
+**Fix**: install a supported Python and recreate the virtualenv. On
 Windows, `winget install Python.Python.3.12`. On macOS, `brew install
 python@3.12`. On Linux, `apt install python3.12` (Ubuntu 24.04+) or
 build from source.
@@ -169,9 +171,10 @@ valid signature is a failure, exit code 3.
 
 ### Container won't start: `permission denied` on bind mount
 
-**Symptom**: `docker run -v "$PWD:/work" evidentia:v0.7.5 gap
-analyze ...` fails with `permission denied` when the container tries
-to write to a bind-mounted output directory.
+**Symptom**: `docker run -v "$PWD:/work"
+ghcr.io/polycentric-labs/evidentia:latest gap analyze ...` fails with
+`permission denied` when the container tries to write to a bind-mounted
+output directory.
 
 **Why**: the Evidentia container runs as uid 65532 (the distroless
 non-root `nonroot` user). If the host directory is owned by a
@@ -185,18 +188,22 @@ user:
 ```bash
 # Option A: chown
 sudo chown -R 65532:65532 ./output
-docker run -v "$PWD/output:/home/nonroot/reports" evidentia:v0.7.5 ...
+docker run -v "$PWD/output:/home/nonroot/reports" \
+    ghcr.io/polycentric-labs/evidentia:latest ...
 
 # Option B: run-as host user
 docker run --user "$(id -u):$(id -g)" \
     -v "$PWD:/work" -w /work \
-    evidentia:v0.7.5 gap analyze --inventory my-controls.yaml
+    ghcr.io/polycentric-labs/evidentia:latest \
+    gap analyze --inventory my-controls.yaml \
+    --frameworks nist-800-53-rev5-moderate --output gap-report.json
 ```
 
 ### `Bind for 0.0.0.0:8000 failed: port is already allocated`
 
-**Symptom**: `docker run -p 8000:8000 evidentia:v0.7.5` fails with a
-port-allocation error.
+**Symptom**: `docker run -p 8000:8000
+ghcr.io/polycentric-labs/evidentia:latest` fails with a port-allocation
+error.
 
 **Why**: another process is already bound to `8000` on the host.
 Common culprits: a previous `evidentia serve` left running, another
@@ -205,7 +212,8 @@ FastAPI/uvicorn dev server, or a different container.
 **Fix**: bind to a different host port:
 
 ```bash
-docker run -p 8080:8000 evidentia:v0.7.5    # host 8080 -> container 8000
+# host 8080 -> container 8000
+docker run -p 8080:8000 ghcr.io/polycentric-labs/evidentia:latest
 # then open http://127.0.0.1:8080
 ```
 
@@ -251,20 +259,27 @@ page has [a complete Deployment](wiki/1-getting-started/installation.md#kubernet
 **Symptom**: `docker ps` shows the container as `(unhealthy)`, but
 `curl http://127.0.0.1:8000/api/health` returns a healthy response.
 
-**Why**: only affects images built before v0.7.5. The Dockerfile
-HEALTHCHECK was hitting `/health` (no `/api/` prefix), which fell
-through to the SPA fallback handler and returned `index.html` —
-which `curl -fsS` accepted as 200, so the check actually passed but
-was a false positive masking real API failures. Fixed in v0.7.5.
+**Why**: the health check asks for `http://localhost:8000/api/health`
+from inside the container. It fails when nothing answers on port 8000
+there. That happens when the server was started on another port, as with
+`serve --port 9000`, or when the container runs something else, such as
+`conmon watch`.
 
-**Fix**: pull the v0.7.5 image:
+**Fix**: keep port 8000 inside the container, and choose the port on
+your computer with `-p`:
 
 ```bash
-docker pull ghcr.io/polycentric-labs/evidentia:v0.7.5
+docker run -p 9000:8000 ghcr.io/polycentric-labs/evidentia:latest
 ```
 
-Or build locally from a v0.7.5 `Dockerfile` (the path is corrected
-to `/api/health`).
+For a container that is not meant to serve the API, switch the check off
+with `docker run --no-healthcheck`.
+
+An image that you built yourself from a `Dockerfile` older than v0.7.5
+has the opposite fault. Its check asks for `/health`, which the web
+console answers with its start page, so the container counts as healthy
+even when the API is down. Build it again from a current `Dockerfile`.
+The published images start at v0.7.5 and never had this fault.
 
 ---
 
@@ -295,7 +310,8 @@ gotcha:
 ## Where else to look
 
 - **Build / packaging issues**: [`docs/release-checklist.md`](release-checklist.md)
-  Step 6 (test gate) and Step 7 (build sanity).
+  Step 5 (test gate and package build) and Step 5.6 (dry run of the release
+  workflow).
 - **Sigstore verification deep dive**: [`docs/sigstore-quickstart.md`](sigstore-quickstart.md).
 - **Air-gap setup**: [`docs/air-gapped.md`](air-gapped.md).
 - **OSCAL conformance / catalog questions**: file an issue with the

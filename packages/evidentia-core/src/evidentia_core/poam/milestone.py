@@ -8,11 +8,10 @@ fixtures).
 
 Cycle-diff intent:
 
-The CONMON cycle calendar (v0.9.0 P3) reads "what's coming due in
-the next 30 days?" + "what's overdue right now?" off this module's
-:func:`upcoming_milestones` + :func:`derive_attention_state` helpers.
-Until P3 lands, those questions are answered by the CLI's
-``poam list --upcoming N`` flag.
+"What's coming due?" and "what's overdue right now?" are read off
+this module's :func:`upcoming_milestones` +
+:func:`derive_attention_state` helpers. On the command line,
+``evidentia poam calendar --window-days N`` answers both.
 """
 
 from __future__ import annotations

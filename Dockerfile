@@ -114,7 +114,7 @@ ENTRYPOINT ["/opt/venv/bin/evidentia"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
 
 LABEL org.opencontainers.image.title="Evidentia"
-LABEL org.opencontainers.image.description="Open-source GRC infrastructure: OSCAL-native gap analysis, AI risk-statement generation, Sigstore-signed evidence. 82 frameworks bundled."
+LABEL org.opencontainers.image.description="Open-source GRC infrastructure: OSCAL-native gap analysis, AI risk-statement generation, Sigstore-signed evidence. 107 bundled framework catalogs."
 LABEL org.opencontainers.image.source="https://github.com/polycentric-labs/evidentia"
 LABEL org.opencontainers.image.url="https://github.com/polycentric-labs/evidentia"
 LABEL org.opencontainers.image.documentation="https://github.com/polycentric-labs/evidentia/blob/main/README.md"

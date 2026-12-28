@@ -77,6 +77,8 @@ Use cosign 3.1.6 or newer. Older versions can report success after checking only
 the provenance
 ([GHSA-8984-84r5-8mvx](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx)).
 The recipe works for every image at this address, the oldest being v0.9.1.
+Images from v0.7.5 to v0.9.0 are at
+[an older address](#images-from-v075-to-v090).
 
 **Bash / Linux / macOS**
 
@@ -194,6 +196,54 @@ cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
 # Expected output: "The cosign claims were validated", and a JSON envelope
 #   with the provenance as its base64 payload
 ```
+
+## Images from v0.7.5 to v0.9.0
+
+Until v0.9.0 the project lived at `allenfbyrd/evidentia` on GitHub and published
+its images at `ghcr.io/allenfbyrd/evidentia`. They are still there, and anyone
+can pull them without a login. Only v0.8.3 never had one.
+
+**That address gets no updates.** Its `latest` tag is v0.9.0 and stays there. For
+an image that gets fixes, use `ghcr.io/polycentric-labs/evidentia`.
+
+To check an old image, name the old owner in the address and in the identity. The
+rest of the signature command is the same, and so are the cosign version that you
+need and the output that you should see.
+
+**Bash / Linux / macOS**
+
+```bash
+TAG=v0.9.0   # the release that you want to check
+
+# Verify the signature
+cosign verify ghcr.io/allenfbyrd/evidentia:$TAG \
+  --new-bundle-format=false \
+  --certificate-identity "https://github.com/allenfbyrd/evidentia/.github/workflows/release.yml@refs/tags/$TAG" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the build provenance
+gh attestation verify oci://ghcr.io/allenfbyrd/evidentia:$TAG -R allenfbyrd/evidentia --bundle-from-oci
+```
+
+**PowerShell (Windows)**
+
+```powershell
+$TAG = 'v0.9.0'   # the release that you want to check
+
+# Verify the signature
+cosign verify ghcr.io/allenfbyrd/evidentia:$TAG `
+  --new-bundle-format=false `
+  --certificate-identity "https://github.com/allenfbyrd/evidentia/.github/workflows/release.yml@refs/tags/$TAG" `
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the build provenance
+gh attestation verify oci://ghcr.io/allenfbyrd/evidentia:$TAG -R allenfbyrd/evidentia --bundle-from-oci
+```
+
+**Why `--bundle-from-oci`?** `gh` normally asks GitHub for the provenance. The
+repository has moved since these images were built, so GitHub no longer finds
+theirs, and `gh` stops with `HTTP 404`. With the option it reads the copy that is
+stored next to the image.
 
 ## Verifying signed OSCAL documents
 

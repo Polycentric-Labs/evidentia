@@ -127,11 +127,10 @@ conventions.
 ## Why isn't there a `collect osps` command?
 
 Because the OSPS conformance checks are exposed as a **library surface**,
-not a CLI collector verb. The `collect` command group covers the
-SaaS / cloud / database collectors (`aws`, `github`, `okta`, `sql`,
-`databricks`, `snowflake`, `vanta`, `drata`, `bitsight`,
-`securityscorecard`, `ocsf`, `convert`) — there is intentionally no
-`evidentia collect osps`.
+not a CLI collector verb. The `collect` command group covers the SaaS,
+cloud and database collectors (`aws`, `github`, `okta`, `sql` and more)
+and the importers for files from other tools (`ocsf`, `nessus`,
+`greenbone`, `scap`). There is intentionally no `evidentia collect osps`.
 
 Instead, the ~16 OSPS conformance checks live as
 `populate_osps_*(client, owner, repo)` helper functions in

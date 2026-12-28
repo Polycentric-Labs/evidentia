@@ -6,10 +6,10 @@ These results describe upstream publications. They do not show that a system ins
 
 ## Observe a public repository
 
-Polling needs the `evidentia-collectors` package and no GitHub credential. Install the normal collectors extra if it is absent:
+Polling needs the `evidentia-collectors` package and no GitHub credential. The package comes with `evidentia`:
 
 ```bash
-pip install 'evidentia[collectors]'
+pip install evidentia
 ```
 
 Choose the repository owner and name separately. Replace the example values with the public repository you intend to observe:
@@ -106,7 +106,7 @@ A gapped series is an evaluated result, not a command failure, which is why it h
 
 Changing a tag or description does not itself create another publication. Material changes to publication time, qualification, node identity or draft status block a clean series; prerelease changes also matter to `full_releases`. The full result preserves the supporting records, event relations and fixed reasons.
 
-`conmon release-series` is separate from the YAML state file used by `conmon status` and the `conmon watch` daemon. It does not schedule polling or mark a regulatory cadence complete.
+`conmon release-series` is separate from the YAML state file used by `conmon check`, `conmon health` and the `conmon watch` daemon. It does not schedule polling or mark a regulatory cadence complete.
 
 ## API and console
 

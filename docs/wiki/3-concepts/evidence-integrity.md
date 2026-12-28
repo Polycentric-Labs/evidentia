@@ -30,7 +30,7 @@ Four design rules govern the signing layer (from the `signatures.py` docstring):
 
 The reference backend is `make_sigstore_signer()` in `packages/evidentia-mcp/src/evidentia_mcp/sigstore_signer.py` (v0.9.8). It removes operator key material from the trust path entirely — short-lived Fulcio certificates tied to an OIDC identity replace any long-lived private key. At factory-invocation time it:
 
-1. Verifies the `sigstore` Python package is importable (the `[sigstore]` extra installs it).
+1. Verifies the `sigstore` Python package is importable (the `[sigstore]` extra of `evidentia-core` installs it).
 2. Verifies the deployment is **not** in air-gap mode — Sigstore needs network access to Fulcio (the certificate authority) and Rekor (the transparency log). Air-gap deployments use a GPG-based signer instead.
 3. Resolves an OIDC identity via `sigstore.oidc.detect_credential` (GitHub Actions OIDC, cloud workload identity, ambient env), once, captured in the signer's closure.
 4. Returns a signer that, per call, signs the canonical JSON via a Fulcio short-lived cert and records inclusion in Rekor. The returned signature dict carries `alg: "sigstore-keyless"` and `bundle:` — the full Sigstore bundle JSON (cert chain + signature + Rekor inclusion proof), everything a verifier needs without consulting external key material.

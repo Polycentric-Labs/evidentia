@@ -30,8 +30,8 @@ The v0.9.7 scaffolding is now realized:
 
 ## Publication status
 
-The upload is intentionally NOT performed by the build. Per the
-secret-handling + publishing-authority protocols:
+The upload is intentionally NOT performed by the build, for two
+reasons:
 
 1. **`HF_TOKEN` is a secret** — it is read only from the environment
    by the publish script, never passed as an argument.
@@ -72,10 +72,10 @@ Existing relevant datasets (precedent):
 - **CompliBench** (arXiv 2604.12312, April 14 2026) — LLM-judge
   benchmark methodology Evidentia could parallel.
 
-Evidentia's existing v0.8.x DFAH calibration corpus
-(`tests/data/dfah-calibration/corpus*.jsonl`) is the seed dataset —
-123 framework-tagged entries (NIST + FFIEC + ISO27001 subsets, 24
-each + the base 51).
+Evidentia's DFAH calibration corpus
+(`tests/data/dfah-calibration/corpus*.jsonl`) is the seed dataset. Of its
+195 entries, 51 belong to no framework, and the other 144 are spread over
+six framework subsets.
 
 ## Planned dataset structure
 
@@ -83,10 +83,13 @@ each + the base 51).
 
 | Subset | Framework | Entries | Source |
 |---|---|---|---|
+| `corpus.jsonl` | None (the base set) | 51 | `tests/data/dfah-calibration/` |
 | `corpus_nist.jsonl` | NIST 800-53 Rev 5 | 24 | `tests/data/dfah-calibration/` |
 | `corpus_ffiec.jsonl` | FFIEC IT Handbook | 24 | `tests/data/dfah-calibration/` |
 | `corpus_iso27001.jsonl` | ISO 27001:2022 | 24 | `tests/data/dfah-calibration/` |
-| `corpus_base.jsonl` | Mixed | 51 | `tests/data/dfah-calibration/` |
+| `corpus_federal.jsonl` | FedRAMP ConMon + NIST 800-53 CA-7 | 24 | `tests/data/dfah-calibration/` |
+| `corpus_fedramp_high.jsonl` | FedRAMP Rev 5 High | 24 | `tests/data/dfah-calibration/` |
+| `corpus_cmmc_l2.jsonl` | CMMC Level 2 | 24 | `tests/data/dfah-calibration/` |
 
 ### Phase 2 — Expansion targets (v0.9.8+)
 
@@ -103,7 +106,8 @@ expert annotation:
 
 ### Phase 3 — Eval methodology (matches DFAH)
 
-Each entry carries:
+Planned, not built yet: each entry of the larger suite holds a complete
+task for a model.
 
 - **prompt_id**: stable identifier (e.g., `nist-800-53-rev5/AC-3/risk-statement-001`)
 - **framework**: framework slug
@@ -117,21 +121,32 @@ Each entry carries:
 - **annotator**: expert reviewer identity (or "AI-persona-v0.9.5"
   for the AI-persona-driven baseline)
 
-The eval suite ships with Evidentia's `evidentia eval` CLI verbs
-+ DFAH determinism harness so that:
+Such entries fit the DFAH harness in the `evidentia-eval` package: one
+`EvalSample` per entry (`prompt_id`, `prompt`, `source_clauses`), and
+`evidentia_eval.DFAHarness` with a generator function that calls the
+model. The determinism and faithfulness scores can then be compared
+across models and papers.
 
-1. Researchers download the dataset from HF Hub.
-2. Run `evidentia eval risk-determinism --corpus <hf-download-path>`
-   against their model.
-3. Get framework-aware faithfulness + determinism scores comparable
-   across models + papers.
+The corpus of today has no prompts. An entry holds `id`, `category`,
+`claim`, `source_clauses` and the label `faithful`; the framework subsets
+add `framework`. That tests the scorer and not a model:
+
+1. Score each `claim` against its `source_clauses` with
+   `evidentia_eval.faithfulness_score`, and compare `passed` with the
+   label. The dataset card has the code.
+2. Run `scripts/tune_faithfulness_threshold.py` to find the threshold
+   that separates the two labels best.
+
+The command `evidentia eval risk-determinism` does not read this corpus.
+It takes the gaps of a gap report and asks a model about each of them.
 
 ## HF Hub publication path
 
 1. **Dataset card**: `README.md` at the HF dataset root explaining
    scope + methodology + license. Apache 2.0 to match the project.
-2. **Loading script**: a small Python loader so
-   `datasets.load_dataset("evidentia/grc-eval-suite")` Just Works.
+2. **Loading**: the `configs:` block of the dataset card, so that
+   `load_dataset("Polycentric-Labs/evidentia-grc-eval", "all")` works
+   without a loading script.
 3. **Citation block**: BibTeX entry pointing at the project +
    any companion paper (TBD — Marino & Lane frame suggests
    submission to a computational-compliance venue).

@@ -66,12 +66,13 @@ temporary table.
 This is the highest-risk surface in Evidentia, so the credential handling is
 deliberate and worth understanding before you run anything:
 
-- **Secrets never pass through a CLI value flag or a request body.** Tokens and
-  passwords are sourced from **server-side environment variables** (or the
-  provider SDK's own credential chain). For example the GitHub collector reads
-  `$GITHUB_TOKEN`; Okta reads `$OKTA_API_TOKEN`; the SQL adapters read a password
-  from an env var you name with `--password-env`. The collectors *refuse* a
-  secret passed as a flag.
+- **Secrets belong in environment variables.** Tokens and passwords come from
+  the environment of your shell or of the server, or from the provider SDK's own
+  credential chain. For example the GitHub collector reads `$GITHUB_TOKEN`; Okta
+  reads `$OKTA_API_TOKEN`; the SQL adapters read a password from an env var you
+  name with `--password-env`. No request body accepts a secret. On the command
+  line there is one exception: `collect github` also has a `--token` option. A
+  value given there shows in the process list, so prefer the variable.
 - **In the web console, the forms only carry non-secret parameters** — region,
   repo, host, options. The browser never sees a key value, and the **Status** tab
   reports only `configured: true/false` plus the env-var name a token came from,
@@ -94,17 +95,25 @@ deliberate and worth understanding before you run anything:
 
 ## Step 1 — See what you can collect
 
-List the whole collector matrix:
+List every collector:
 
 ```bash
 evidentia collect --help
 ```
 
-You will see the credentialed providers (`aws`, `github`, `okta`,
-`google-workspace`, `entra-m365`, `retention`, `sql`, `databricks`, `snowflake`, `vanta`, `drata`, `bitsight`,
-`securityscorecard`) plus the two OCSF verbs (`ocsf` to ingest, `convert` to
-emit). Each subcommand has its
-own `--help` with the exact flags and the env var its secret is read from:
+The subcommands fall into four groups:
+
+- **Systems that need a credential**: `aws`, `github`, `okta`, `google-workspace`,
+  `entra-m365`, `retention`, `enterprise-retention`, `incident-clock`, `sql`,
+  `databricks`, `snowflake`, `vanta`, `drata`, `bitsight` and `securityscorecard`.
+  SQLite needs none, and neither does an Entra/M365 run that only reads a DLP export.
+- **Public sources**: `registry` and `release-cadence`. Of these, only the two
+  SAM.gov lookups of `registry` need a key.
+- **Files from a scanner**: `nessus`, `greenbone` and `scap`.
+- **OCSF**: `ocsf` reads OCSF findings, and `convert` writes yours as OCSF.
+
+Each subcommand has its own `--help` with the exact flags and the env var its
+secret is read from:
 
 ```bash
 evidentia collect github --help
@@ -112,8 +121,8 @@ evidentia collect github --help
 
 ## Step 2 — Configure the credential
 
-Each collector documents its credential source in `--help`. The token/password is
-always read from the environment, never a flag. For GitHub:
+Each collector documents its credential source in `--help`. Put the token or
+password into the environment. For GitHub:
 
 **Bash / Linux / macOS**
 
@@ -156,6 +165,56 @@ evidentia collect okta --org-url https://your-org.okta.com --output okta-finding
 ```bash
 evidentia collect google-workspace --customer my_customer --output google-workspace-findings.json
 ```
+
+### AWS
+
+`evidentia collect aws` reads the results of AWS Config and the active findings
+of Security Hub, in one region of one account per run. It takes its credentials
+from the places where the AWS SDK looks for them: environment variables, a
+profile or a role. `--region` and `--profile` choose a different region or
+profile.
+
+Give it an identity that can only read. This policy covers every call that the
+command makes:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "config:DescribeComplianceByConfigRule",
+        "config:GetComplianceDetailsByConfigRule",
+        "config:DescribeConfigRuleEvaluationStatus",
+        "securityhub:GetFindings"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+| Permission | What it is for | What happens when the call fails |
+|---|---|---|
+| `sts:GetCallerIdentity` | Names the account and the identity in the run record | The command stops with exit code 1. AWS answers this call without the permission too, so a failure points to the credential or the network |
+| `config:DescribeComplianceByConfigRule` | The result of every AWS Config rule | The run has no findings from AWS Config |
+| `config:GetComplianceDetailsByConfigRule` | The resources that break a rule. Called only for rules that are `NON_COMPLIANT` | The run has no findings from AWS Config, also not for the rules it had read already |
+| `config:DescribeConfigRuleEvaluationStatus` | Why a rule has no result. Called only when a rule reports `INSUFFICIENT_DATA` | The findings are there, but the run cannot say whether those rules ever ran |
+| `securityhub:GetFindings` | The active findings of Security Hub | The run has no findings from Security Hub |
+
+In each case except the first the run is
+[incomplete](#when-a-run-is-incomplete), and the command exits with 4. The same
+happens when Security Hub is not enabled in the region. Use `--no-security-hub`
+or `--no-config` to leave out a service that you do not use.
+
+IAM Access Analyzer has a collector as well, but no command and no API route yet.
+Python code can use it as `evidentia_collectors.aws.AccessAnalyzerCollector`. It
+needs `access-analyzer:ListFindings` and `access-analyzer:GetAnalyzer`. The second
+one matters because a disabled analyzer still lists its old findings: without the
+permission, the run record can only warn that the state of the analyzer is
+unknown.
 
 ### Public registry lookups
 
@@ -795,11 +854,28 @@ for the export side.
 
 ## Running collectors in the web console
 
-Everything above also works from the browser. Start the server with
+Every subcommand also has a place in the browser. Start the server with
 `evidentia serve` and open the **Collect** screen from the sidebar (under
-**Connect**, route `/collect`). Its nine tabs are **Collectors**, **Entra/M365**, **Storage retention**, **Enterprise retention**,
-**OCSF ingest**, **Nessus scan**, **Greenbone report**, **Convert** and **Status**.
-The Entra/M365 and Storage retention tabs retain the full result alongside the finding cards.
+**Connect**, route `/collect`). These are its tabs:
+
+| Tab | What it runs |
+|---|---|
+| **Collectors** | `aws`, `github`, `okta`, `google-workspace`, `sql` for PostgreSQL, `databricks`, `snowflake`, `vanta`, `drata`, `bitsight` and `securityscorecard`. The other SQL databases have an API route but no form |
+| **Entra/M365** | `entra-m365` |
+| **Storage retention** | `retention` |
+| **Enterprise retention** | `enterprise-retention` |
+| **Public registries** | `registry` |
+| **Incident clock** | `incident-clock` |
+| **Release cadence** | `release-cadence` |
+| **SCAP** | `scap` |
+| **OCSF ingest** | `ocsf` |
+| **Nessus scan** | `nessus` |
+| **Greenbone report** | `greenbone` |
+| **Convert** | `convert` |
+| **Status** | Nothing. It shows which collectors are installed and which credentials the server has |
+
+The tabs from Entra/M365 to SCAP return one result with its scope and its limits,
+and offer the complete result as a download.
 
 ![The Collect screen](../images/screen-collect.png)
 
@@ -865,10 +941,12 @@ on the server — as booleans plus the env-var name a token was sourced from. It
 never returns a token value. Use it to confirm a provider is ready before you try
 to run it.
 
-Under the hood the console calls `POST /api/collectors/<provider>/collect` (and
-`/api/collectors/ocsf/collect`, `/api/collectors/convert`,
-`GET /api/collectors/status`) — the same engine the CLI drives, so the two paths
-produce identical findings.
+Under the hood the console calls the REST API. Most tabs use
+`POST /api/collectors/<provider>/collect`. The others are
+`/api/collectors/sql/<database>/collect`, `/api/collectors/registry`,
+`/api/collectors/incident-clock`, `/api/collect/release-cadence`,
+`/api/collectors/convert` and `GET /api/collectors/status`. The CLI drives the same
+engine, so the two paths produce identical findings.
 
 ## What's next
 

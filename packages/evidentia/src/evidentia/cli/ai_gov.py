@@ -489,9 +489,8 @@ def ai_gov_retire(
 
     v0.9.4 P2.3: wires the ``AI_SYSTEM_RETIRED`` EventAction from
     the CLI surface (was previously only fired by the REST DELETE
-    path). Unlike ``ai-gov delete <id>``, this PRESERVES the entry
-    so historical audits can still see the system's classification
-    + ownership history.
+    path). This PRESERVES the entry, so historical audits can still
+    see the system's classification + ownership history.
     """
     from evidentia_core.ai_governance import DeploymentStatus
 

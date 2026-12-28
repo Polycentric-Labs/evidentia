@@ -7,7 +7,7 @@ can be served directly with uvicorn:
 
 Typical users reach it via the CLI:
 
-    evidentia serve [--host HOST] [--port PORT] [--offline]
+    evidentia [--offline] serve [--host HOST] [--port PORT]
 
 which is a thin Typer wrapper around :func:`evidentia_api.cli.serve`.
 """

@@ -38,8 +38,7 @@ Security note: evidence URLs are passed to ``gh api`` only as
 ``subprocess.run`` positional arguments (an argument list, never a shell
 string), blocking workflow-injection from doc content.
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-is read-only — it never edits, pushes, tags, or publishes.
+This script is read-only: it never edits, pushes, tags, or publishes.
 """
 
 from __future__ import annotations

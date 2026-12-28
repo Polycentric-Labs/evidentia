@@ -45,6 +45,8 @@ from evidentia_core.oscal.traceability_exporter import (
 )
 from rich.console import Console
 
+from evidentia.cli._console_text import printable
+
 app = typer.Typer(
     no_args_is_help=True,
     help="Control↔Threat traceability matrix (signed OSCAL profile).",
@@ -150,7 +152,7 @@ def emit(
         try:
             bundle = sigstore_sign_file(output, identity_token=sigstore_identity_token)
         except Exception as e:
-            console.print(f"[red]Sigstore signing failed:[/red] {e}")
+            console.print(f"[red]Sigstore signing failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
         console.print(f"[green]Sigstore bundle:[/green] {bundle}")
         signed = True

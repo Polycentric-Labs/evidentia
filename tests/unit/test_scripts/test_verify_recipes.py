@@ -17,6 +17,9 @@ WORKFLOW = ".github/workflows/verify-recipes.yml"
 PAGE = "docs/verification.md"
 SIGNATURE = "cosign container image signature"
 PROVENANCE = "https://slsa.dev/provenance/v1"
+IMAGE = "ghcr.io/polycentric-labs/evidentia"
+# The address of the images from v0.7.5 to v0.9.0, before the repository moved to the organization.
+OLD_IMAGE = "ghcr.io/allenfbyrd/evidentia"
 # How each shell continues a command on the next line.
 CONTINUATION = {"bash": "\\\n", "powershell": "`\n"}
 
@@ -32,17 +35,24 @@ def script(step_name: str) -> str:
     return found
 
 
-def cosign(subcommand: str, text: str, shell: str = "bash") -> list[str]:
-    """Return the arguments of the only such command on our image, with the tag as a placeholder."""
+def cosign(subcommand: str, text: str, shell: str = "bash", image: str = IMAGE) -> list[str]:
+    """Return the arguments of the only such command on `image`, with the tag as a placeholder."""
     joined = text.replace(CONTINUATION[shell], " ")
-    [command] = re.findall(rf'cosign {subcommand} "?ghcr\.io/polycentric-labs/evidentia:[^\n>]*', joined)
-    return [re.sub(r"\$\{TAG\}|__TAG__|v\d+\.\d+\.\d+", "<tag>", arg) for arg in shlex.split(command)]
+    [command] = re.findall(rf'cosign {subcommand} "?{re.escape(image)}:[^\n>]*', joined)
+    return [re.sub(r"\$\{TAG\}|\$TAG|__TAG__|v\d+\.\d+\.\d+", "<tag>", arg) for arg in shlex.split(command)]
 
 
-def published(subcommand: str) -> list[tuple[str, list[str]]]:
-    """Return the shell and the arguments of every such command on the page."""
-    blocks = re.findall(r"^```(\w*)\n(.*?)^```$", read(PAGE), re.MULTILINE | re.DOTALL)
-    return [(shell, cosign(subcommand, block, shell)) for shell, block in blocks if f"cosign {subcommand} " in block]
+def published(subcommand: str, image: str = IMAGE) -> list[tuple[str, list[str]]]:
+    """Return the shell and the arguments of every such command on the page.
+
+    A block that does not name the old address has to hold the command for the current one.
+    """
+    blocks = [
+        (shell, block)
+        for shell, block in re.findall(r"^```(\w*)\n(.*?)^```$", read(PAGE), re.MULTILINE | re.DOTALL)
+        if f"cosign {subcommand} " in block and (OLD_IMAGE in block) is (image == OLD_IMAGE)
+    ]
+    return [(shell, cosign(subcommand, block, shell, image)) for shell, block in blocks]
 
 
 def required() -> list[tuple[str, str]]:
@@ -74,6 +84,24 @@ def test_only_the_image_signature_passes(tmp_path: Path, types: list[str], accep
 def test_the_workflow_runs_the_published_cosign_commands(subcommand: str, step: str) -> None:
     tested = cosign(subcommand, script(step))
     assert published(subcommand) == [("bash", tested), ("powershell", tested)]
+
+
+def test_an_old_image_takes_the_same_command_with_the_old_owner() -> None:
+    owner = re.compile("polycentric-labs(?=/evidentia)", re.IGNORECASE)
+    expected = [owner.sub("allenfbyrd", arg) for arg in cosign("verify", script("Recipe 2 "))]
+    assert published("verify", OLD_IMAGE) == [("bash", expected), ("powershell", expected)]
+
+
+def test_the_provenance_of_an_old_image_is_read_from_the_registry() -> None:
+    """GitHub answers 404 for these attestations since the move, so gh needs the copy beside the image."""
+    command = f"gh attestation verify oci://{OLD_IMAGE}:$TAG -R allenfbyrd/evidentia --bundle-from-oci"
+    assert read(PAGE).splitlines().count(command) == len(CONTINUATION)
+
+
+def test_the_page_says_that_the_old_address_gets_no_updates() -> None:
+    [section] = re.findall(r"^## Images from v0\.7\.5 to v0\.9\.0\n(.*?)^## ", read(PAGE), re.MULTILINE | re.DOTALL)
+    assert "gets no updates" in section
+    assert IMAGE in section
 
 
 def test_the_release_body_gives_the_same_signature_command() -> None:

@@ -1,6 +1,6 @@
 # CONMON daemon deployment (v0.9.3 P1.1)
 
-> Operator deployment guide for `evidentia conmon watch --poll`.
+> Operator deployment guide for `evidentia conmon watch`.
 > Covers systemd (Linux), launchd (macOS), and Windows Service Manager.
 > All examples are REFERENCES — operators retain full control over
 > service-manager choice + lifecycle.

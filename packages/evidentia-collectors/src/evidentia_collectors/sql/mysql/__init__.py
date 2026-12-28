@@ -26,7 +26,7 @@ Or via context manager::
 ``collect()`` returns the findings alone, without the record of what the
 run could not read.
 
-Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
+Credentials:
 
 - The connection URI MAY include the username + database + host but
   MUST NOT include the password. Pass the password via the

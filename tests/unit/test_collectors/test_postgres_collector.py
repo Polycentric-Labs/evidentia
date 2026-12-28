@@ -1,8 +1,8 @@
 """Unit tests for the PostgreSQL evidence collector (v0.7.7 P0.1).
 
-Mocks the psycopg connection at the cursor level — no real Postgres
-required. Integration tests against a real Docker Postgres live
-under tests/integration/test_sql/ (not yet shipped; v0.7.7 P0.6).
+Mocks the psycopg connection at the cursor level, so no real Postgres is
+needed. ``tests/integration/test_sql/test_postgres_real.py`` runs the
+collector against Postgres in a Docker container.
 """
 
 from __future__ import annotations

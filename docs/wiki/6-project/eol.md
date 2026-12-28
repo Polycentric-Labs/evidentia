@@ -6,7 +6,7 @@
 Evidentia uses a **single-supported-patch** policy through v1.0,
 transitioning to **latest patch of each supported minor** after v1.0.
 
-## Pre-1.0 (v0.10.x line)
+## Pre-1.0 (the v0.x releases)
 
 - The single latest patch is supported (no backports).
 - Older patches in the same minor are deprecated the moment a successor ships.

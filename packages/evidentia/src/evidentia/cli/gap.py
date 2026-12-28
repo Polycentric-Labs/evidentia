@@ -254,7 +254,7 @@ def analyze(
             "Optional Sigstore/Rekor signing (v0.7.0). When supplied with "
             "--format oscal-ar, the exported JSON is keyless-signed via "
             "Fulcio + Rekor using the workflow's ambient OIDC identity "
-            "(GitHub Actions, Google Workload Identity, AWS, etc.). Bundle "
+            "(GitHub Actions, Google Cloud, GitLab CI, Buildkite, CircleCI). Bundle "
             "written to <output>.sigstore.json by default. Coexists with "
             "--sign-with-gpg for defence-in-depth. Refused in air-gap mode "
             "(use GPG instead). Requires the [sigstore] extra: "
@@ -275,9 +275,10 @@ def analyze(
         envvar="SIGSTORE_ID_TOKEN",
         help=(
             "Optional explicit OIDC token for Sigstore signing. When omitted, "
-            "sigstore-python's detect_credential() resolves it from ambient "
-            "GitHub Actions / GCP / AWS environment. Read from $SIGSTORE_ID_TOKEN "
-            "if not passed."
+            "sigstore-python's detect_credential() looks for the identity of "
+            "GitHub Actions, Google Cloud, GitLab CI, Buildkite or CircleCI. "
+            "On any other platform a token is needed. Read from "
+            "$SIGSTORE_ID_TOKEN if not passed."
         ),
     ),
     sign_with_key: Path | None = typer.Option(

@@ -453,8 +453,8 @@ def risk_determinism(
         dir_okay=False,
         readable=True,
         help=(
-            "Path to YAML mapping prompt_id → list[str] of source "
-            "clauses. prompt_id matches the gap's "
+            "Path to a YAML file that maps each prompt_id to a list of "
+            "source clauses. prompt_id matches the gap's "
             "'<framework>:<control_id>' (or '<framework>:<control_id>#N' "
             "for gap-disambiguation). Required when "
             "--check-faithfulness is set."
@@ -798,10 +798,9 @@ def verify(
     and a warning is printed (F-V109-2).
 
     Requires network access (Fulcio + Rekor are public services).
-    Air-gap deployments cannot use Sigstore-signed eval output;
-    operators in those environments should use GPG signing on the
-    eval JSON via the v0.7.x ``evidentia oscal sign`` pattern
-    instead (or their own out-of-band integrity tooling).
+    Air-gap deployments cannot use Sigstore-signed eval output.
+    Sign the eval JSON with your own tool there, for example
+    ``gpg --detach-sign``.
     """
     from evidentia_core.oscal.sigstore import (
         SigstoreAirGapError,

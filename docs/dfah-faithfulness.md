@@ -1,7 +1,7 @@
 # DFAH faithfulness scoring (v0.8.2 P3.1 → v0.8.3 P1)
 
 > Status: v0.8.3 ships sentence-transformers semantic path
-> (P1.1) + LLM atomic-claim extraction (P1.2) + 50-entry
+> (P1.1) + LLM atomic-claim extraction (P1.2) + 51-entry
 > calibration corpus + threshold-tuning script (P1.3) on top of
 > the v0.8.2 stdlib Jaccard baseline. Library APIs:
 > `evidentia_eval.{faithfulness, faithfulness_semantic,
@@ -10,7 +10,7 @@
 
 ## What faithfulness scoring measures
 
-The Decision-Faithfulness Assessment Harness (DFAH; arXiv
+The Determinism-Faithfulness Assurance Harness (DFAH; arXiv
 2601.15322) defines three audit-grade metrics for AI-produced
 artifacts:
 
@@ -193,7 +193,7 @@ harness firing path lands in v0.8.4.
 
 ### Calibration corpus + threshold tuning (P1.3)
 
-50-entry starter corpus at
+51-entry starter corpus at
 `tests/data/dfah-calibration/corpus.jsonl`. Four categories
 (verbatim faithful, paraphrase faithful, semi-related
 unfaithful, hallucination unfaithful). Methodology in

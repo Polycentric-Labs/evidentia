@@ -1,54 +1,57 @@
 # Architecture
 
-Evidentia is a 9-package workspace organized as a layered compliance engine. The diagram below shows the data flow from evidence ingestion to OSCAL emit; the table below summarizes each package's responsibility.
+Evidentia is a 9-package workspace organized as a layered compliance engine. The diagram below shows how a gap analysis and the evidence for it come together; the table after it says what each package is responsible for.
 
-## Data flow (one paragraph)
+## Data flow
 
-Evidence collectors pull raw signals from source systems (AWS API, GitHub API, Postgres catalog, etc.). Each signal becomes a `SecurityFinding` populated with full `CollectionContext` provenance. Findings flow through the catalog engine, which loads a framework's controls + bundles them with crosswalks. The gap analyzer compares findings to controls and produces `ControlGap` records. Risk-statement generation (optional, AI-assisted) and POA&M emission run downstream. Output is serialized to OSCAL Assessment Results, SARIF, OCSF Compliance + Detection Findings, or CycloneDX VEX. Throughout, the audit subsystem emits structured ECS 8.11 + NIST AU-3 events; and the MCP server can wrap each tool output in a `SignedToolOutput` envelope (Sigstore keyless OIDC) for verifiable downstream consumption.
+**The gap analysis** compares two documents. A *control inventory* (YAML, CSV or JSON) says what your organization does, and a *framework catalog* says what is required. For each required control that the inventory lacks, or holds with a status other than implemented or not applicable, the gap analyzer writes a `ControlGap`. The crosswalks then show which other frameworks the same work would serve. The report comes out as JSON, CSV, Markdown, SARIF, OCSF Compliance or Detection Findings, CycloneDX VEX, or OSCAL Assessment Results.
+
+**The evidence** takes its own path. A collector reads one source system (AWS, GitHub, PostgreSQL and so on) and returns `SecurityFinding` records, each with the `CollectionContext` that says where it came from, and a record of the run that says whether the run was complete. Findings do not add or remove gaps. They join the analysis in the OSCAL output: `evidentia gap analyze --format oscal-ar --findings FILE` embeds each finding with a SHA-256 digest and links it from the observations on the same control. `evidentia collect convert --format ocsf` hands the findings to a SIEM instead.
+
+**Later steps** work from the JSON report: `evidentia risk generate` drafts risk statements with a language model (optional), and `evidentia poam create --from-gap-report` opens POA&M items.
 
 ```
-                                                ┌──────────────────────────┐
-                                                │ Bundled framework catalog│
-                                                │ (107 catalogs incl. NIST │
-                                                │ 800-53 Rev5, FedRAMP,    │
-                                                │ OSPS Baseline, etc.)     │
-                                                └────────────┬─────────────┘
-                                                             │
-┌─────────────┐   ┌──────────────────┐   ┌─────────────────┐ │ ┌────────────────────┐   ┌─────────────────┐
-│  Source     │   │ Evidence         │   │  Gap analyzer   │ │ │ Risk-statement     │   │ Output emitter  │
-│  systems    │──▶│ collectors (19)  │──▶│ (compares       │◀┴▶│ generator (AI;     │──▶│ - OSCAL AR/POA&M│
-│  (AWS, GH,  │   │  - github/osps   │   │  evidence to    │   │ optional via       │   │ - SARIF 2.1.0   │
-│  PG, ...)   │   │  - aws,...       │   │  controls)      │   │ LiteLLM provider)  │   │ - OCSF Compl. + │
-└─────────────┘   └────────┬─────────┘   └─────────────────┘   └────────────────────┘   │   Detection     │
-                           │                                                            │ - CycloneDX VEX │
-                           ▼                                                            │ - JSON          │
-                  ┌─────────────────┐                                                   └─────────────────┘
-                  │ Audit subsystem │
-                  │ - ECS 8.11      │
-                  │ - NIST AU-3     │
-                  │ - OTel-friendly │
-                  └─────────────────┘
+  Control inventory ─────────┐
+  (YAML, CSV or JSON)        ▼
+                      ┌──────────────┐    ┌───────────────────────┐    ┌───────────────────────┐
+  Bundled framework   │ Gap analyzer │───▶│ Gap report            │───▶│ Risk statements       │
+  catalogs (107)  ───▶│              │    │ JSON, CSV, Markdown,  │    │ (language model,      │
+  + crosswalks        └──────────────┘    │ SARIF, OCSF, VEX      │    │ optional)             │
+                                          ├───────────────────────┤    │ POA&M items           │
+                                          │ OSCAL Assessment      │    └───────────────────────┘
+                                          │ Results               │
+                                          └───────────────────────┘
+                                                      ▲
+                                                      │ findings and run record,
+                                                      │ embedded with SHA-256 digests
+                      ┌─────────────────┐             │
+  Source systems  ───▶│ Evidence        │─────────────┤
+  (AWS, GitHub,       │ collectors (19) │             │
+  databases, SaaS)    └─────────────────┘             ▼
+                                              OCSF for a SIEM
 ```
+
+Every step writes structured audit events (ECS 8.11 fields, NIST AU-3 content) through `evidentia_core.audit`. The MCP server offers an AI client part of this: catalog lookups, gap analysis and comparison, OCSF import, signature checks, and the state of vendors, POA&Ms and monitoring cycles. It can wrap each tool output in a `SignedToolOutput` envelope (Sigstore keyless OIDC), so that the receiver can verify it.
 
 ## Package responsibilities
 
 | Package | Layer | Responsibility |
 |---|---|---|
-| `evidentia` | CLI orchestration | Top-level Click CLI; routes verbs to per-domain modules. Entry-point package on PyPI. |
+| `evidentia` | CLI orchestration | Top-level Typer CLI; routes verbs to per-domain modules. Entry-point package on PyPI. |
 | `evidentia-core` | Foundation | `SecurityFinding` + `ControlGap` + `CrosswalkDefinition` Pydantic models; catalog engine; crosswalk engine; OCSF mapping (`evidentia_core.ocsf`); audit event emitter; GPG-detached OSCAL signing (`evidentia_core.oscal.signing`); WORM evidence store. The single import other packages depend on. |
 | `evidentia-collectors` | Adapters | 19 evidence collectors (AWS, GitHub + GitHub OSPS extension, Postgres, MySQL, Oracle, SQLite, MS-SQL, Snowflake, Databricks, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, Vanta, Drata, BitSight, SecurityScorecard). All emit `SecurityFinding` with full `CollectionContext`. The v0.10.0+ `compliance_status` is set explicitly. |
-| `evidentia-ai` | LLM features (opt-in) | Risk-statement generator + control explainer via LiteLLM (Claude / OpenAI / Anthropic / Bedrock / etc.). DFAH (Determinism, Faithfulness, And Harness) calibration applies. |
+| `evidentia-ai` | LLM features (opt-in) | Risk-statement generator + control explainer via LiteLLM (Claude / OpenAI / Anthropic / Bedrock / etc.). DFAH (Determinism-Faithfulness Assurance Harness) calibration applies. |
 | `evidentia-eval` | Evaluation harness | DFAH calibration corpus + benchmark runner. Extracted to its own package v0.10.5 P9 so the air-gap install posture is preserved (lazy-import contract). |
 | `evidentia-api` | REST + frontend | FastAPI REST endpoints + `evidentia-ui` (TS/JS Vite frontend bundled at wheel-assembly time). |
 | `evidentia-mcp` | MCP server | 15 MCP tools (append-only per `docs/api-stability.md`). Drives Evidentia from any MCP host (Claude Desktop, Claude Code, Copilot CLI). Tool outputs can be wrapped in a `SignedToolOutput` envelope (Sigstore keyless); CIMD client-scope gating (RFC 7591) also lives here. |
-| `evidentia-integrations` | Third-party plugins | Bridge to Jira, ServiceNow, etc. for POA&M lifecycle integration. |
+| `evidentia-integrations` | Third-party plugins | Pushes open gaps to Jira and ServiceNow, reads the status back from Jira, and publishes gap and risk data to Tableau and Power BI. |
 | `evidentia-ui` | Frontend | Vite + TypeScript SPA bundled into `evidentia-api`'s wheel. NOT published to PyPI separately. |
 
 ## Extension points
 
 - **New framework catalog**: drop a YAML in `packages/evidentia-core/src/evidentia_core/catalogs/data/<region>/`; run `scripts/catalogs/regenerate_manifest.py`. See [contributing-a-catalog.md](../5-compliance/contributing-a-catalog.md).
 - **New crosswalk**: drop a JSON in `packages/evidentia-core/src/evidentia_core/catalogs/data/mappings/`. Schema is `CrosswalkDefinition` with optional v0.10.6 `provenance`/`verification`/`verification_note` fields for upstream-attested crosswalks.
-- **New collector**: implement the `BaseCollector` interface in `packages/evidentia-collectors/`. Must emit `SecurityFinding` with full `CollectionContext` + (v0.10.0+) explicit `compliance_status`.
+- **New collector**: add a package under `packages/evidentia-collectors/src/evidentia_collectors/`. The collectors have no base class in common; what they share is the shape of the result. `collect_v2()` returns the findings together with a `CollectionManifest`, the record of what was read and of what was refused or cut short. Every `SecurityFinding` carries a full `CollectionContext` and an explicit `compliance_status`. For a source with an HTTP API there is a base class: `BaseSaaSCollector` in `evidentia_core.plugins.collectors` brings the token check, a client that only sends GET requests, the guard against private addresses, and typed errors. Vanta, Drata, BitSight, SecurityScorecard and Google Workspace build on it. The command goes into `evidentia/cli/collect.py`, its API route into `evidentia_api/routers/collectors.py`, and both into `docs/cli-gui-parity.yaml`. The [testing playbook](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/testing-playbook.md) walks through a collector and its tests.
 - **New MCP tool**: add to `packages/evidentia-mcp/src/evidentia_mcp/server.py` using the append-only contract: until a major version, existing tools are not removed or renamed, and their input schemas only grow.
 - **New output format**: implement an emitter in `evidentia_core.gap_analyzer` following the SARIF/OCSF/CycloneDX VEX patterns; expose via `--format`.
 

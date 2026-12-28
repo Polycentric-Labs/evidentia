@@ -46,6 +46,13 @@ from evidentia.cli import traceability as traceability_cmd
 class _RootGroup(TyperGroup):
     """The command tree, with a message in place of a traceback for data of a later version."""
 
+    def make_context(self, *args: Any, **extra: Any) -> Any:
+        # Typer prints the help through Rich unless TYPER_USE_RICH=0 is set, and the texts of
+        # shell completion always. Only a completion run has resilient_parsing.
+        if typer.core.HAS_RICH or extra.get("resilient_parsing"):
+            _keep_brackets_in_help(self)
+        return super().make_context(*args, **extra)
+
     def invoke(self, ctx: Any) -> Any:  # Typer does not export the class of this context.
         try:
             return super().invoke(ctx)
@@ -55,6 +62,18 @@ class _RootGroup(TyperGroup):
                 raise
             typer.echo(f"Error: {refusal}", err=True)
             raise typer.Exit(code=ExitCode.ERROR) from None
+
+
+def _keep_brackets_in_help(command: Any) -> None:
+    """Escape every help text for Rich, which takes the ``[gui]`` in ``evidentia[gui]`` for markup.
+
+    No help text uses markup. The command tree is new for each run, so nothing is escaped twice.
+    """
+    for item in (command, *command.params):
+        if text := getattr(item, "help", None):
+            item.help = escape(text)
+    for child in getattr(command, "commands", {}).values():
+        _keep_brackets_in_help(child)
 
 
 app = typer.Typer(
@@ -169,7 +188,7 @@ except ImportError:
     _mcp_stub = typer.Typer(
         name="mcp",
         help=(
-            "Model Context Protocol (MCP) server (v0.8.0 P0.3) — requires the `evidentia[mcp]` extra to be installed."
+            "Model Context Protocol (MCP) server (v0.8.0 P0.3). Requires the `evidentia[mcp]` extra to be installed."
         ),
     )
 
@@ -386,7 +405,7 @@ def doctor(
         table.add_row(
             "evidentia_api",
             "OPTIONAL",
-            "not installed — `pip install 'evidentia[gui]'` for web UI",
+            "not installed, `pip install 'evidentia\\[gui]'` for web UI",
         )
 
     # Catalogs and crosswalks
@@ -611,8 +630,8 @@ def serve(
         console.print(
             "[bold red]Error:[/bold red] evidentia-api is not installed.\n\n"
             "Install the web UI extra:\n"
-            "  [cyan]pip install 'evidentia[gui]'[/cyan]\n"
-            "  [cyan]uv tool install 'evidentia[gui]'[/cyan]\n"
+            "  [cyan]pip install 'evidentia\\[gui]'[/cyan]\n"
+            "  [cyan]uv tool install 'evidentia\\[gui]'[/cyan]\n"
         )
         raise typer.Exit(code=1) from None
 

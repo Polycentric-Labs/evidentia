@@ -37,8 +37,8 @@ matrices; this snapshot covers the delta and the review that gated it.
 | 3 | `collect scap`, raw XML API, console tab | CLI/API/UI | collector probe 7 of 7 vectors; 8 MiB raw cap (exact boundary UNVERIFIED) |
 | 4 | `collect incident-clock` (Jira, PagerDuty, ServiceNow), API and console | CLI/API/UI | reviewed in full: bounded DNS worker, limit-exact reader, whole-page admission; audit events added |
 | 5 | `collect registry` (FedRAMP, CMVP, FCC snapshots; TLS, RDAP, SAM, InCommon, security.txt live) and `collect release-cadence` | CLI/API/UI | 720 release-cadence tests; registry egress pinned with a thread-id check; snapshot freshness is stale at tag time (owner decision, v0.13.1 plan) |
-| 6 | `collect storage-retention`, `collect enterprise-retention`, `collect entra-m365`, `collect google-workspace` | CLI/API/UI | identity and retention partition: no HIGH; Google Workspace env name confined and route gated in the review |
-| 7 | Native catalog sources (Australian ISM, CISA M365), `catalog import --native`, `POST /api/catalog/import-native`, MCP `get_catalog_native` | CLI/API/MCP/UI | core probe: CLI, API and MCP agree; BSI refusals; locked import and remove; the 16 MiB raw cap is exact |
+| 6 | `collect retention`, `collect enterprise-retention`, `collect entra-m365`, `collect google-workspace` | CLI/API/UI | identity and retention partition: no HIGH; Google Workspace env name confined and route gated in the review |
+| 7 | Native catalog sources (Australian ISM, CISA M365), `catalog import --native-profile`, `POST /api/catalog/import-native`, MCP `get_catalog_native` | CLI/API/MCP/UI | core probe: CLI, API and MCP agree; BSI refusals; locked import and remove; the 16 MiB raw cap is exact |
 | 8 | CycloneDX 1.7 VEX exports, `--vex-spec-version` | CLI/API/UI | 1.6 and 1.7 schema-valid and deterministic; selectors refuse before export effects |
 | 9 | FedRAMP SCN writer and offline validator | Library | golden round trip; review M4 added date format checks and the URI rule |
 | 10 | MCP SDK 2.2 typed dispatch, scope before handler and signer, CIMD registry | MCP | 412 MCP tests; Host/Origin and body-limit tests; 15 tools, append-only |
@@ -177,7 +177,7 @@ The unified CLI + API + UI capability inventory (`check_parity --json`) is green
 on all 4 checks. The **42 api-only** (REST exists, no GUI yet) + **43 cli-only**
 (no REST, no GUI) rows are the **known, debt-ratcheted** parity gaps — the
 v0.10.9+ GUI build-out roadmap — not new findings; the cli-only floor holds at
-its 43 baseline. The 7 GUI-covered CLI leaves (`poam list/show/milestone-update`,
+its 43 baseline. The 7 GUI-covered CLI leaves (`poam list/show/milestone update`,
 `tprm vendor list/add`, `conmon list`, `explain control`) flipped api-only →
 full this cycle.
 
@@ -2209,7 +2209,7 @@ v0.8.x → v0.9.x line.
 
 | Surface | Test path | Coverage |
 |---|---|---|
-| `evidentia conmon watch --poll` daemon | `tests/unit/test_conmon/test_daemon.py` + `tests/integration/test_cli/test_conmon.py` | Daemon lifecycle (STARTED → poll → STOPPED via SIGINT/SIGTERM); state-file YAML `safe_load`; min-60s poll-interval double-enforce; `--state-file` atomic write; PollResult attention-bucket classification; on_due_soon / on_overdue callback dispatch |
+| `evidentia conmon watch` daemon | `tests/unit/test_conmon/test_daemon.py` + `tests/integration/test_cli/test_conmon.py` | Daemon lifecycle (STARTED → poll → STOPPED via SIGINT/SIGTERM); state-file YAML `safe_load`; min-60s poll-interval double-enforce; `--state-file` atomic write; PollResult attention-bucket classification; on_due_soon / on_overdue callback dispatch |
 | `evidentia conmon mark-completed <slug> --when YYYY-MM-DD` | `tests/integration/test_cli/test_conmon.py` | First-mark (previous=None) + subsequent-mark (previous=prior date); CONMON_CYCLE_MARKED_COMPLETED audit emit with both previous + new values; ValueError on unknown slug |
 | `SMTPAlertChannel` + `WebhookAlertChannel` | `tests/unit/test_integrations/test_alerting/test_smtp.py` (8 tests including new STARTTLS-strip regression) + `test_webhook.py` (timestamp + HMAC verification) | STARTTLS-only with `has_extn` assertion (Step 5.A F-V93-S1 fix); credential rejection of CLI value flags; HMAC-SHA256 over `f"{timestamp}.{body}"` (Step 5.A F-V93-S3 fix); HTTPError + URLError mapped to typed RuntimeError |
 | `AlertDeduper` (file-backed dedup state) | `tests/unit/test_conmon/test_alerting.py` | Per-(slug, state) 24h suppression; corrupted-state backup to `.json.corrupt-<utc-iso>` (Step 5.A F-V93-Q10 fix); single-writer contract documented |

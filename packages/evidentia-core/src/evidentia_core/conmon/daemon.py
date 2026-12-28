@@ -3,8 +3,8 @@
 Long-running poll loop that reads a state file (slug -> last_completed
 mapping), polls :func:`evidentia_core.conmon.calendar.derive_status`
 at a configurable interval, and invokes operator-supplied callbacks
-for due-soon and overdue cycles. The CLI surface ``evidentia conmon
-watch --poll`` wires this loop into the operator workflow.
+for due-soon and overdue cycles. The CLI command
+``evidentia conmon watch`` wires this loop into the operator workflow.
 
 Design constraints (per v0.9.3 plan P1.1):
 

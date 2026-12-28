@@ -392,13 +392,14 @@ this document; it never starts a parallel one.
   the version is consistent across every source, capability counts match the
   code, and cross-document links resolve.
 - **Doc moves are airtight.** Because GitHub does not redirect moved document
-  paths, any doc cited by a frozen external surface (an immutable release
-  body, a per-version package README, a tool config pointer) 404s the instant
-  it moves; before a reorganization, frozen-cited paths are enumerated, left
-  as stub redirects with an index map, and the citing gates are updated
-  atomically in the move commit. Link-resolution checks sweep config-embedded
-  and workflow-embedded doc pointers, not only tracked Markdown, since a
-  phantom pointer shipped in code reaches the package index as a live 404.
+  paths, any doc cited by text that nobody updates (the notes of an old
+  release, a per-version package README, a tool config pointer) 404s the
+  instant it moves; before a reorganization, the paths cited there are
+  enumerated, left as stub redirects with an index map, and the citing gates
+  are updated atomically in the move commit. Link-resolution checks sweep
+  config-embedded and workflow-embedded doc pointers, not only tracked
+  Markdown, since a phantom pointer shipped in code reaches the package
+  index as a live 404.
 
 ---
 

@@ -11,7 +11,7 @@ for the :class:`evidentia_core.models.model_risk.ModelInventory` model:
     1. Explicit ``override`` argument (CLI flag or test fixture)
     2. ``EVIDENTIA_MODEL_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir`` —
-       Windows: ``%APPDATA%\\Evidentia\\model_store\\``;
+       Windows: ``%LOCALAPPDATA%\\Evidentia\\evidentia\\model_store\\``;
        macOS:   ``~/Library/Application Support/evidentia/model_store/``;
        Linux:   ``~/.local/share/evidentia/model_store/``.
 

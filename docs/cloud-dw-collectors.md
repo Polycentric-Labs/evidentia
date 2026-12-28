@@ -165,8 +165,10 @@ To add supported runtimes, list their names, or how the names start, in
 ### BLIND_SPOTS
 
 The collector ships an explicit `BLIND_SPOTS` list documenting
-known coverage gaps (operators MUST surface these in the OSCAL
-Assessment Results back-matter):
+known coverage gaps. No `evidentia` command writes this list into the
+OSCAL Assessment Results, so an auditor sees it only when you hand it
+over. [Blind spots in the OSCAL document](#blind-spots-in-the-oscal-document)
+shows how to put it into the file.
 
 | ID | Title |
 |---|---|
@@ -368,8 +370,9 @@ The intended workflow connecting v0.7.8's two halves:
 
 1. **Collect**: run `evidentia collect databricks` and/or
    `evidentia collect snowflake` to gather raw findings.
-2. **Map to controls**: feed the findings into the Evidentia gap
-   analyzer alongside your control inventory:
+2. **Analyze the gaps**: the gap analysis reads your control inventory,
+   not the findings. Bring the status of each control in
+   `my-controls.yaml` in line with what the findings show, then run:
 
    ```bash
    evidentia gap analyze \
@@ -378,8 +381,21 @@ The intended workflow connecting v0.7.8's two halves:
        --output gap-report.json
    ```
 
-3. **Publish to BI**: push the gap report (and optionally a risk
-   register) to Tableau or Power BI:
+   To keep the findings with the result as evidence, write a second
+   file in the OSCAL format. It embeds each finding with a SHA-256
+   digest and links it from the observations on the same control:
+
+   ```bash
+   evidentia gap analyze \
+       --inventory my-controls.yaml \
+       --frameworks nist-800-53-rev5-moderate \
+       --format oscal-ar \
+       --findings databricks-findings.json \
+       --output assessment-results.json
+   ```
+
+3. **Publish to BI**: push the JSON gap report from step 2 (and
+   optionally a risk register) to Tableau or Power BI:
 
    ```bash
    evidentia integrations tableau publish \
@@ -451,6 +467,37 @@ The document embeds both manifests next to the findings and says for each
 platform whether its run was complete. If one was not, the whole result reads
 `incomplete` and names the run and the reason. See
 [Whether the evidence is complete](wiki/2-guides/run-gap-analysis.md#whether-the-evidence-is-complete).
+
+### Blind spots in the OSCAL document
+
+Neither the `evidentia` command nor `export_report()` adds the
+`BLIND_SPOTS` lists. To put them into the file, build the document with
+`gap_report_to_oscal_ar()` in place of the `export_report()` call above:
+
+```python
+import json
+from pathlib import Path
+
+from evidentia_collectors.databricks import BLIND_SPOTS as DATABRICKS_BLIND_SPOTS
+from evidentia_collectors.snowflake import BLIND_SPOTS as SNOWFLAKE_BLIND_SPOTS
+from evidentia_core.oscal import gap_report_to_oscal_ar
+
+document = gap_report_to_oscal_ar(
+    report,
+    findings=all_findings,
+    collection_manifests=all_manifests,
+    blind_spots=[*DATABRICKS_BLIND_SPOTS, *SNOWFLAKE_BLIND_SPOTS],
+)
+Path("assessment-results.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+```
+
+Each entry becomes a back-matter resource of its own with a
+`blind-spot-id` property. These resources carry no digest, so
+`evidentia oscal verify` alone does not notice a change to them. A
+signature over the file does: call
+`sign_oscal_file("assessment-results.json", key_path=...)`, also from
+`evidentia_core.oscal`, and check it with
+`evidentia oscal verify assessment-results.json --verify-key PUBLIC_KEY --require-signature`.
 
 ---
 

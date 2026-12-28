@@ -185,9 +185,8 @@ class PostgresCollector:
                 "connection= (an injected psycopg.Connection for testing)."
             )
         if connection_uri and "://" in connection_uri:
-            # Reject embedded passwords per CLAUDE.md secret-handling
-            # protocol — the URI may carry user + host + dbname only;
-            # the password MUST come from a separate kwarg.
+            # Reject embedded passwords: the URI may carry user + host +
+            # dbname only; the password MUST come from a separate kwarg.
             #
             # Detection: postgres://user:PASSWORD@host/db has a colon
             # between the user and the @host segment. We allow the

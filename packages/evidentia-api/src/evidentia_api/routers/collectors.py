@@ -464,9 +464,8 @@ def google_workspace_collect(
 
     Auth: a pre-minted OAuth 2.0 access token carrying
     admin.directory.user.readonly, and admin.reports.audit.readonly
-    when login_window_days is greater than 0. Per CLAUDE.md
-    secret-handling protocol, the token MUST come from a server-side
-    env var.
+    when login_window_days is greater than 0. The token MUST come
+    from a server-side env var.
 
     Response: list of SecurityFinding objects covering six evidence
     sources: user inventory, inactive accounts, admin accounts, super
@@ -578,9 +577,8 @@ def postgres_collect(answer: CollectAnswer, payload: dict[str, Any]) -> CollectB
     - ``connection_uri``: Database URI WITHOUT embedded password
       (e.g., ``postgres://reader@db.example.com/app?sslmode=require``).
     - ``password_env``: env-var name to read the password from.
-      Default: ``EVIDENTIA_POSTGRES_PASSWORD``. Per CLAUDE.md
-      secret-handling protocol, the password value MUST NOT come
-      through the request body.
+      Default: ``EVIDENTIA_POSTGRES_PASSWORD``. The password value
+      MUST NOT come through the request body.
 
     Response: list of SecurityFinding objects. Read-only by design —
     detected write privilege emits an EVIDENTIA-WRITE-PRIV-DETECTED
@@ -989,8 +987,7 @@ def databricks_collect(
     resolver — credentials come from server-side environment
     variables (``DATABRICKS_TOKEN``, ``DATABRICKS_CLIENT_ID`` +
     ``DATABRICKS_CLIENT_SECRET``, Azure AD, AWS IAM, or
-    ``.databrickscfg``). Per CLAUDE.md secret-handling protocol,
-    the request body NEVER carries a token.
+    ``.databrickscfg``). The request body NEVER carries a token.
 
     Response: list of SecurityFinding objects covering 4 evidence
     sources (PAT inventory, cluster compliance, service principal
@@ -1099,9 +1096,8 @@ def snowflake_collect(
     - Key-pair (preferred for production; Snowflake is deprecating
       password auth)
 
-    Per CLAUDE.md secret-handling protocol, the request body NEVER
-    carries a plaintext password. Operators set the password env
-    var server-side and reference it by name.
+    The request body NEVER carries a plaintext password. Operators
+    set the password env var server-side and reference it by name.
 
     Response: list of SecurityFinding objects covering 6 evidence
     sources (login history, user inventory, grant inventory,
@@ -1226,8 +1222,8 @@ def vanta_collect(
 
     Auth: a Vanta Personal Access Token (developer / scripting
     use) OR an OAuth 2.0 client-credentials access token, scoped
-    to ``vendors:read``. Per CLAUDE.md secret-handling protocol,
-    the token MUST come from a server-side env var.
+    to ``vendors:read``. The token MUST come from a server-side
+    env var.
 
     Response: list of SecurityFinding objects covering the
     Vanta-managed vendor inventory + per-vendor high-risk flag
@@ -1333,8 +1329,8 @@ def drata_collect(
       the request body.
 
     Auth: a Drata Personal API token with read-only access to
-    the vendor inventory. Per CLAUDE.md secret-handling protocol,
-    the token MUST come from a server-side env var.
+    the vendor inventory. The token MUST come from a server-side
+    env var.
 
     Response: list of SecurityFinding objects covering the
     Drata-managed vendor inventory + per-vendor high-risk flag
@@ -1439,8 +1435,7 @@ def bitsight_collect(
 
     Auth: BitSight Personal API token. The collector wraps the
     token in HTTP Basic auth (token:empty-password) internally.
-    Per CLAUDE.md secret-handling protocol, the token MUST come
-    from a server-side env var.
+    The token MUST come from a server-side env var.
 
     Response: list of SecurityFinding objects covering BitSight
     portfolio inventory + per-company low-rating flag.
@@ -1540,9 +1535,8 @@ def securityscorecard_collect(
 
     Auth: SSC API token passed as
     ``Authorization: Token <value>`` (NOT Bearer or Basic).
-    The collector handles header construction internally. Per
-    CLAUDE.md secret-handling protocol, the token MUST come
-    from a server-side env var.
+    The collector handles header construction internally. The
+    token MUST come from a server-side env var.
 
     Response: list of SecurityFinding objects covering SSC
     portfolio inventory + per-company low-score flag.

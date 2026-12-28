@@ -37,7 +37,7 @@ Without a token, only callers on the same machine get in, with the `editor` role
 | POST | `/api/doctor/check-air-gap` | Air-gap validator |
 | GET | `/api/config` | Read `evidentia.yaml` |
 | PUT | `/api/config` | Write `evidentia.yaml` |
-| GET | `/api/frameworks` | List all 95 bundled catalogs |
+| GET | `/api/frameworks` | List all 107 bundled catalogs |
 | GET | `/api/frameworks/{id}` | Framework detail |
 | GET | `/api/frameworks/{id}/controls/{control_id}` | Single control |
 | POST | `/api/gap/analyze` | Run GapAnalyzer, save to gap store |
@@ -51,7 +51,7 @@ Without a token, only callers on the same machine get in, with the `editor` role
 
 ## Air-gapped mode
 
-Running `evidentia serve --offline` wires the air-gap guard into every `/api/*` call. LLM features gracefully degrade with a pointer to Ollama. See [`docs/air-gapped.md`](../../docs/air-gapped.md).
+Running `evidentia --offline serve` wires the air-gap guard into every `/api/*` call. The option belongs to `evidentia` itself, so it goes before `serve`. LLM features gracefully degrade with a pointer to Ollama. See [`docs/air-gapped.md`](../../docs/air-gapped.md).
 
 ## Development
 

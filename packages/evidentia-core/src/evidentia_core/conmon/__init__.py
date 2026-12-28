@@ -13,7 +13,7 @@ the major federal-compliance frameworks. Operators consume this via:
 - :func:`evidentia_core.conmon.daemon.run_daemon` (v0.9.3 P1.1) —
   long-running poll loop with operator-supplied callbacks for
   due-soon / overdue cycles. Wired into the CLI via
-  ``evidentia conmon watch --poll``.
+  ``evidentia conmon watch``.
 
 The `evidentia conmon` CLI (v0.9.0 P2-adjacent; ships in the same
 release cycle) wires these primitives into the operator workflow.

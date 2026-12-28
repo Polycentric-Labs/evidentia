@@ -79,10 +79,14 @@ v0.7.9-reserved Model Risk Management module (deferred to v0.7.10
 
 ## Storage
 
-Vendor records are persisted as JSON files under a platformdirs-
-backed user directory, one file per vendor named `<vendor_id>.json`.
-The default location is `evidentia_data_dir() / vendor_store/`;
-operators can override via the `EVIDENTIA_VENDOR_STORE_DIR` env
+Vendor records are persisted as JSON files, one file per vendor
+named `<vendor_id>.json`. The default location is:
+
+- Windows: `%LOCALAPPDATA%\Evidentia\evidentia\vendor_store\`
+- macOS:   `~/Library/Application Support/evidentia/vendor_store/`
+- Linux:   `~/.local/share/evidentia/vendor_store/`
+
+Operators can override it via the `EVIDENTIA_VENDOR_STORE_DIR` env
 var (e.g., for CI test isolation, multi-tenant separation, or
 WORM-backend deployments).
 

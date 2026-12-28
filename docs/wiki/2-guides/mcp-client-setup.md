@@ -2,7 +2,7 @@
 
 Evidentia ships a **Model Context Protocol (MCP) server** that exposes its gap
 analysis, control lookup, CONMON, TPRM, POA&M, and signed-artifact verification
-surface as **15 tools** an AI agent can call directly. This guide gets that
+surface as **15 MCP tools** an AI agent can call directly. This guide gets that
 server running and wires it into the MCP hosts you actually use (Claude Desktop
 and Claude Code) so an agent can drive Evidentia on your behalf. It
 covers the `evidentia mcp` command group (`serve`, `doctor`, `cimd-migrate`), the

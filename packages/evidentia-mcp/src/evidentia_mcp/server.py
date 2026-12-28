@@ -5,29 +5,25 @@ Evidentia's library functions into a shape MCP clients
 (Claude Desktop, Claude Code, ChatGPT Desktop, custom
 clients) can call directly.
 
-Tool surface (v0.8.0 ship):
+Tool surface:
 
-- ``list_frameworks`` — enumerate the 89 bundled catalogs +
-  their tier / placeholder / license-required metadata.
-- ``get_control`` — return the raw catalog entry (id, title,
-  description) for a single control. Read-only; no LLM.
-- ``gap_analyze`` — load a control inventory from disk, run
+- Catalogs: ``list_frameworks``, ``get_control`` and
+  ``get_catalog_native``.
+- Gap analysis: ``gap_analyze`` loads a control inventory
+  from disk and runs
   :class:`evidentia_core.gap_analyzer.GapAnalyzer` against
-  the requested frameworks, return the report as a JSON-
-  serializable dict. Read-only; no LLM.
-- ``gap_diff`` — load two ``GapAnalysisReport`` JSON files
-  from disk, run :func:`evidentia_core.gap_diff.compute_gap_diff`,
-  return the diff summary. Read-only; no LLM.
+  the requested frameworks, ``gap_analyze_sarif`` returns
+  the same result as SARIF, and ``gap_diff`` compares two
+  ``GapAnalysisReport`` files with
+  :func:`evidentia_core.gap_diff.compute_gap_diff`.
+- Evidence: ``collect_ocsf`` and ``verify_signed_artifact``.
+- Local records: ``tprm_vendor_list`` and ``poam_list``.
+- Continuous monitoring: ``conmon_list_cadences``,
+  ``conmon_next_due``, ``conmon_check_state``,
+  ``conmon_health`` and ``conmon_series``.
 
-Tools that require the LLM provider env vars (LiteLLM-driven
-``OPENAI_API_KEY`` / ``ANTHROPIC_API_KEY`` / etc.) gracefully
-return a structured error when the env var is absent rather
-than crashing the server.
-
-Future slices add: ``risk_generate``, ``explain_control_llm``,
-``oscal_emit``, ``collect_aws`` / ``collect_github`` /
-``collect_jira``. Each new tool ships with a self-contained
-test fixture.
+No tool calls an LLM, and none writes to disk. A new tool
+ships with a self-contained test fixture.
 
 Per the Evidentia secret-handling protocol, the MCP server
 NEVER accepts credentials in tool arguments — provider-specific

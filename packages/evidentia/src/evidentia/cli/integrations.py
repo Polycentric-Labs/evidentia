@@ -31,6 +31,8 @@ from evidentia_integrations.jira import (
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._console_text import printable
+
 app = typer.Typer(
     no_args_is_help=True,
     help="Output integrations (Jira, ServiceNow, etc).",
@@ -471,7 +473,7 @@ def tableau_publish(
         console.print(
             "[red]Error:[/red] Tableau integration is not "
             "installed. Run "
-            "[cyan]pip install 'evidentia-integrations[tableau]'[/cyan]."
+            "[cyan]pip install 'evidentia-integrations\\[tableau]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -492,7 +494,7 @@ def tableau_publish(
             overwrite=not no_overwrite,
         )
     except TableauApiError as e:
-        console.print(f"[red]Tableau publish failed:[/red] {e}")
+        console.print(f"[red]Tableau publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     table = Table(title=f"Tableau publish result ({server_url})")
@@ -570,7 +572,7 @@ def powerbi_publish(
         console.print(
             "[red]Error:[/red] Power BI integration is not "
             "installed. Run "
-            "[cyan]pip install 'evidentia-integrations[powerbi]'[/cyan]."
+            "[cyan]pip install 'evidentia-integrations\\[powerbi]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -590,7 +592,7 @@ def powerbi_publish(
             clear_before_push=not no_clear,
         )
     except PowerBIApiError as e:
-        console.print(f"[red]Power BI publish failed:[/red] {e}")
+        console.print(f"[red]Power BI publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     table = Table(title=f"Power BI publish result (workspace {workspace_id})")

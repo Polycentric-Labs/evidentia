@@ -378,9 +378,8 @@ def tableau_publish(
       - ``overwrite``: bool (default true) — overwrite existing
         datasets vs. fail on conflict.
 
-    Per ``~/.claude/CLAUDE.md`` secret-handling protocol, the PAT
-    name + secret values NEVER flow through the request body —
-    only the env-var names do.
+    The PAT name + secret values NEVER flow through the request
+    body, only the env-var names do.
     """
     request_id = _new_request_id()
     try:
@@ -568,8 +567,8 @@ def powerbi_publish(
       - ``clear_before_push``: bool (default true) — full-refresh
         semantics; clear datasets before pushing new rows.
 
-    Per CLAUDE.md secret-handling protocol, the client secret value
-    NEVER flows through the request body — only the env-var name.
+    The client secret value NEVER flows through the request body,
+    only the env-var name does.
     """
     request_id = _new_request_id()
     try:

@@ -102,7 +102,7 @@ applied to every body-controlled outbound host — including the Tableau
 publish `server_url` (closed v0.10.12).
 
 - 16 REST endpoints under `/api/*` (POST `/api/gap/analyze`,
-  POST `/api/risk/generate`, GET `/api/gap/diff`, etc.)
+  POST `/api/risk/generate`, POST `/api/gap/diff`, etc.)
 - Pydantic validation on every request body
 - Path validation via `validate_within` for any file path or
   gap-store key flowing through the request
@@ -120,8 +120,7 @@ publish `server_url` (closed v0.10.12).
 - `evidentia gap analyze` (inventory path, findings, output,
   frameworks, organization, system_name, optional GPG signing)
 - `evidentia risk generate` (gap report path, gap-id filter, model)
-- `evidentia catalog` (load, upload, list, show)
-- `evidentia config` (get, set, validate)
+- `evidentia catalog` (import, list, show)
 - `evidentia.yaml` parsing — `yaml.safe_load` + `EvidentiaConfig.model_validate`
 - Bundled + user-imported catalogs via `resolve_catalog_path` with
   allowlist
@@ -288,8 +287,8 @@ All inherit the established defense baseline (Pydantic
 `extra="forbid"`; `validate_within` for path inputs; UUID-shape
 validation for IDs; manual `HTTPException(400, ...)` for runtime
 body errors per the v0.7.8 F-V08-DAST-3 invariant; never accept
-secrets via CLI args or REST request bodies; env-var-only
-credential sourcing per CLAUDE.md secret-handling protocol).
+secrets via CLI args or REST request bodies; credentials come only
+from environment variables).
 Specific new surfaces + their hardening:
 
 ### P0.1 — TPRM vendor inventory (CLI + REST + storage)
@@ -703,9 +702,8 @@ shell + python; no external network calls; no new dependencies.
 
 ### Standing-rule sweep posture (carries forward)
 
-All 21 forbidden tokens unchanged. The `.local/release-notes-
-audit-2026-05-04.md` private audit log stays gitignored
-throughout.
+All 21 forbidden tokens unchanged. The maintainer's private audit
+log of the release notes stays out of the repository throughout.
 
 ---
 
@@ -1497,7 +1495,7 @@ read from LiteLLM env vars by `_guarded_completion`.
 ### DFAH calibration corpus + threshold tuning (P1.3)
 
 **Surface change**: new `tests/data/dfah-calibration/corpus.jsonl`
-(50 entries × 4 categories) + `scripts/tune_faithfulness_threshold.py`
+(51 entries in 4 categories) + `scripts/tune_faithfulness_threshold.py`
 (threshold sweep + Youden's J recommendation).
 
 **Threat coverage**: not a runtime surface — internal
@@ -1954,8 +1952,8 @@ leaked.
 ### `--faithfulness-threshold-mode` CLI flag (P2)
 
 **Surface change**: NEW `--faithfulness-threshold-mode
-{framework-aware,fixed}` flag on `evidentia eval risk-
-determinism` CLI surface (default `framework-aware`).
+{framework-aware,fixed}` flag on the CLI surface of
+`evidentia eval risk-determinism` (default `framework-aware`).
 Validation: invalid value → exit 2 with error message naming
 both valid options.
 
@@ -3690,6 +3688,5 @@ expires, results arrive unsigned with `signature=None` (v0.13.1 item).
 *First published v0.7.7 (2026-05). Origin: promoted from a
 project-internal deep-pass note to a public-surface doc to
 satisfy pre-release-review v4 G5 (threat-model existence gate)
-ahead of the v0.8.0 minor release. The internal note remains in
-`.local/` for cycle-by-cycle drafting; the public doc here is the
-canonical reference for auditors + integrators.*
+ahead of the v0.8.0 minor release. This page is the canonical
+reference for auditors + integrators.*

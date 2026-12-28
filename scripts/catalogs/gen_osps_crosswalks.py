@@ -66,9 +66,8 @@ pinned commit SHA (from ``_osps_upstream.py``) and a fixed
 family-letter allowlist (:data:`OSPS_FAMILIES`); no untrusted input
 reaches the subprocess.
 
-Per the publishing-authority protocol (~/.claude/CLAUDE.md), this script
-NEVER pushes, tags, or publishes. It only fetches upstream + writes the
-in-tree JSON artifacts.
+This script NEVER pushes, tags, or publishes. It only fetches upstream +
+writes the in-tree JSON artifacts.
 """
 
 from __future__ import annotations

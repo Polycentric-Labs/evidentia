@@ -16,11 +16,9 @@
 # See docs/contributing-a-catalog.md for the schema reference
 # and docs/api-stability.md "Revision history" v0.10.6 row.
 #
-# NOTE - partial M3 declaration for Evidentia v0.10.6:
-# Full M3 conformance ties into the SOC 2 Type I program tracked
-# in docs/v1.0-transition.md. Until that program lands, M3 is a
-# PARTIAL declaration with honest-gaps surfaced in
-# OSPS-CONFORMANCE.md.
+# This file holds the requirements only. How the Evidentia project
+# itself stands against them, and which ones are open, is a
+# self-assessment in docs/OSPS-CONFORMANCE.md.
 
 framework_id: osps-baseline-m3
 framework_name: OpenSSF OSPS Baseline (Maturity Level 3)

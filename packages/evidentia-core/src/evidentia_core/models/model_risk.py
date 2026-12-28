@@ -208,10 +208,9 @@ class ValidationFinding(EvidentiaModel):
 
     Per SR 11-7 §III.D, validation must be independent of model
     development. Findings document where the model fell short of
-    expectations + what remediation is planned. Maps to OSCAL
-    AssessmentResults `finding` shape for the
-    `evidentia oscal export --model-risk` path (planned for
-    v0.7.10 P0.6.5+).
+    expectations + what remediation is planned.
+    `evidentia model-risk validation-report generate` prints them as
+    Markdown. No command writes them as OSCAL.
     """
 
     id: str = Field(default_factory=new_id)

@@ -12,7 +12,7 @@ Explanation + the "why" behind Evidentia's design. Read these if you're extendin
 
 - **[Crosswalk engine](crosswalk-engine.md)** — how crosswalks are loaded; the `CrosswalkDefinition` schema (including v0.10.6 `provenance`/`verification`/`verification_note` additive fields); OSCAL mapping back-matter.
 
-- **[Evidence integrity](evidence-integrity.md)** — CIMD envelope structure; signing keys; verification chain; WORM backend interface.
+- **[Evidence integrity](evidence-integrity.md)**: the `SignedToolOutput` envelope around MCP tool outputs; signing keys; verification chain; WORM backend interface.
 
 - **[Frozen surfaces and stability](frozen-surfaces-and-stability.md)** — public-API contract; append-only MCP tool surface; semantic-versioning policy.
 

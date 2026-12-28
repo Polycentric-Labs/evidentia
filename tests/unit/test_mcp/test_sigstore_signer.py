@@ -12,6 +12,9 @@ end-to-end smoke tests (gated behind opt-in env vars).
 
 from __future__ import annotations
 
+import re
+from importlib.metadata import metadata
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -35,9 +38,16 @@ class TestAvailabilityGates:
                 "evidentia_core.oscal.sigstore.sigstore_available",
                 return_value=False,
             ),
-            pytest.raises(SigstoreMCPSignerError, match="not installed"),
+            pytest.raises(SigstoreMCPSignerError, match="not installed") as raised,
         ):
             make_sigstore_signer()
+
+        # pip only warns about an unknown extra, so a wrong name here would
+        # leave the user with the same error after a successful install.
+        hints = re.findall(r"(evidentia[\w-]*)\[([\w-]+)\]", str(raised.value))
+        assert hints
+        for package, extra in hints:
+            assert extra in (metadata(package).get_all("Provides-Extra") or []), (package, extra)
 
     def test_factory_raises_when_air_gap_enabled(self) -> None:
         """Air-gap mode forbids Sigstore's network calls."""
@@ -55,9 +65,14 @@ class TestAvailabilityGates:
                 "evidentia_core.network_guard.is_offline",
                 return_value=True,
             ),
-            pytest.raises(SigstoreMCPSignerError, match="Air-gap"),
+            pytest.raises(SigstoreMCPSignerError, match="Air-gap") as raised,
         ):
             make_sigstore_signer()
+
+        guides = re.findall(r"`(docs/[^`]+)`", str(raised.value))
+        assert guides
+        for guide in guides:
+            assert (Path(__file__).parents[3] / guide).is_file(), guide
 
     def test_verifier_raises_when_sigstore_not_installed(
         self,

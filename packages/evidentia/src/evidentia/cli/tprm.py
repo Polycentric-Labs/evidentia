@@ -63,6 +63,7 @@ from evidentia_core.vendor_store import (
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._console_text import printable
 from evidentia.cli._editor import resolve_editor_or_exit
 
 app = typer.Typer(help="Third-Party Risk Management commands.")
@@ -910,7 +911,7 @@ def dd_questionnaire_generate(
             RuntimeError,
             ImportError,
         ) as e:
-            console.print(f"[red]Error:[/red] {e}")
+            console.print(f"[red]Error:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
         output.write_bytes(xlsx_bytes)
         console.print(
@@ -943,7 +944,7 @@ def dd_questionnaire_generate(
         try:
             rendered = render_xlsx_questionnaire(questionnaire)
         except ImportError as e:
-            console.print(f"[red]Error:[/red] {e}")
+            console.print(f"[red]Error:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
     if output:
@@ -1033,7 +1034,7 @@ def dd_questionnaire_ingest(
     try:
         completed = parse_completed_questionnaire(questionnaire_path)
     except (FileNotFoundError, ValueError, ImportError) as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     resolved_vendor_id = vendor_id_override or completed.vendor_id

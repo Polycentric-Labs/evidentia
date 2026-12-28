@@ -34,10 +34,10 @@ architectural patterns — observed in peer projects and emerging standards
 |---|---|
 | **OSCAL 1.2.1** | First-class emit: catalog, profile, assessment-results, POA&M, CONMON state. Import: catalog, profile, component-definition (ingest-only). SCR notification is RFC-0007 flat JSON, not an OSCAL model |
 | **Supply chain** | CycloneDX 1.7 SBOM; Sigstore/Rekor + PEP 740 attestations; cosign-signed container; SLSA build provenance (Build Level 2) |
-| **MCP server** | 15 tools (`list_frameworks`, `get_control`, `get_catalog_native`, `gap_analyze`, `gap_diff`, `gap_analyze_sarif`, `collect_ocsf`, `tprm_vendor_list`, `poam_list`, `verify_signed_artifact`, `conmon_list_cadences`, `conmon_next_due`, `conmon_check_state`, `conmon_health`, `conmon_series`); stdio / SSE / HTTP transports; per-tool CIMD scope enforcement; `SignedToolOutput` envelope |
-| **REST API** | FastAPI; `/api/poam/*`, `/api/conmon/*`, `/api/gaps`, `/api/metrics`; auth middleware |
+| **MCP server** | 15 MCP tools (`list_frameworks`, `get_control`, `get_catalog_native`, `gap_analyze`, `gap_diff`, `gap_analyze_sarif`, `collect_ocsf`, `tprm_vendor_list`, `poam_list`, `verify_signed_artifact`, `conmon_list_cadences`, `conmon_next_due`, `conmon_check_state`, `conmon_health`, `conmon_series`); stdio / SSE / HTTP transports; per-tool CIMD scope enforcement; `SignedToolOutput` envelope |
+| **REST API** | FastAPI; `/api/poam/*`, `/api/conmon/*`, `/api/gap/*`, `/api/metrics`; auth middleware |
 | **CI** | Bundled composite GitHub Action (`gap-analysis`) |
-| **Evidence collectors** | 19 total: AWS (Config / Security Hub / IAM Access Analyzer), GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL databases, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard (apart from the incident clocks, ServiceNow's collect side rides the output integration) |
+| **Evidence collectors** | 19 credentialed collectors: AWS (Config / Security Hub / IAM Access Analyzer), GitHub, Okta, Google Workspace, Entra ID / Microsoft 365, storage retention, enterprise retention, incident clocks, 5 SQL databases, Databricks, Snowflake, Vanta, Drata, BitSight, SecurityScorecard. The incident clocks read single ServiceNow, Jira Cloud and PagerDuty records; the ServiceNow output integration only pushes. |
 | **Output integrations** | Jira, ServiceNow, Tableau, Power BI |
 
 **The structural observation.** Each collector today emits a
@@ -124,7 +124,7 @@ Trivy/Checkov (#5), which already emit SARIF.
 
 ### 4.3 MCP-server-as-backend — deepen the differentiator
 
-Evidentia's 8-tool MCP server is a genuine differentiator: it is a
+Evidentia's 15-tool MCP server is a genuine differentiator: it is a
 *shipped* server with deterministic, signed output, whereas peer Claude-
 ecosystem GRC projects orchestrate prompts and shell out to external
 tools. Lean in. Position Evidentia explicitly as **the compliance engine

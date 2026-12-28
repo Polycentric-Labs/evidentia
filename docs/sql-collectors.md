@@ -9,11 +9,11 @@ extra so you only install what you need.
 
 | Adapter | Extra | Driver | DB versions targeted |
 |---|---|---|---|
-| PostgreSQL | `[sql-postgres]` | `psycopg[binary]>=3.1` | 14, 15, 16 |
-| MySQL / MariaDB | `[sql-mysql]` | `PyMySQL>=1.1` | MySQL 8.0+, MariaDB 10.x+ |
+| PostgreSQL | `[sql-postgres]` | `psycopg[binary]` | 14, 15, 16 |
+| MySQL / MariaDB | `[sql-mysql]` | `PyMySQL` | MySQL 8.0+, MariaDB 10.x+ |
 | SQLite | `[sql-sqlite]` (empty) | stdlib `sqlite3` | 3.x (stdlib) |
-| MS SQL Server | `[sql-mssql]` | `pyodbc>=5.0` + ODBC Driver 18 | 2017, 2019, 2022, Azure SQL |
-| Oracle | `[sql-oracle]` | `oracledb>=2.0` (thin) | 19c, 21c, 23c, Database Free |
+| MS SQL Server | `[sql-mssql]` | `pyodbc` + ODBC Driver 18 | 2017, 2019, 2022, Azure SQL |
+| Oracle | `[sql-oracle]` | `oracledb` (thin) | 19c, 21c, 23c, Database Free |
 
 The queries are written for these versions. The adapters are checked against
 recorded or authored responses, not against live servers, and every run record
@@ -262,8 +262,8 @@ collector focuses on file + extension-level evidence:
 
 ### Oracle Database
 
-- Driver: `oracledb>=2.0` thin mode (pure Python — no Oracle
-  Client install required).
+- Driver: `oracledb` in thin mode (no Oracle Client install
+  required).
 - Required privileges: `GRANT SELECT_CATALOG_ROLE TO
   evidentia_reader; GRANT CREATE SESSION TO evidentia_reader;`
 - Collected evidence: `dba_users` (AC-2), `dba_role_privs` for DBA

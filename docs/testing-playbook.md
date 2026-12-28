@@ -16,13 +16,21 @@ Run before every commit:
 uv sync --all-extras --all-packages   # incl. sigstore + trestle dev-deps
 uv run --no-sync ruff check                   # lint — ENFORCED in CI
 uv run --no-sync ruff format --check .        # formatting, ENFORCED in CI + pre-push
-uv run --no-sync python -m mypy packages/evidentia-core packages/evidentia-collectors packages/evidentia-api packages/evidentia-ai packages/evidentia-integrations packages/evidentia
+uv run --no-sync mypy \
+  packages/evidentia-core/src/evidentia_core \
+  packages/evidentia/src/evidentia \
+  packages/evidentia-api/src/evidentia_api \
+  packages/evidentia-integrations/src/evidentia_integrations \
+  packages/evidentia-collectors/src/evidentia_collectors \
+  packages/evidentia-ai/src/evidentia_ai \
+  packages/evidentia-mcp/src/evidentia_mcp \
+  --strict-optional                           # the same call as in CI
 uv run --no-sync python -m pytest -q --no-header
 ```
 
-Expected: ruff lint clean, mypy clean, 849 tests passing (8 skipped,
-16 benign Tier-C placeholder catalog warnings) in ~12 seconds on a
-warm checkout.
+Expected: ruff lint clean, mypy clean and every test passing. The full
+suite has more than 5,000 tests and takes several minutes, so run the
+folder that covers your change first.
 
 The whole repository has been `ruff format` clean since the v0.13 cycle:
 one dedicated commit applied the formatter to the 500 files that still
@@ -41,9 +49,8 @@ Run after the last commit before tagging. This is the operationalized
 ### Pass 1 — automated checks
 
 ```bash
-# Lint / type-check
+# Lint / type-check (the mypy command is in the section above)
 uv run --no-sync ruff check
-uv run --no-sync python -m mypy packages/evidentia-core packages/evidentia-collectors packages/evidentia-api packages/evidentia-ai packages/evidentia-integrations packages/evidentia
 
 # Formatting (whole repo; format-clean since v0.13)
 uv run --no-sync ruff format --check .
@@ -59,32 +66,36 @@ uvx twine check dist/*
 ```
 
 Acceptance: zero ruff errors, zero files to reformat, zero mypy errors, all tests passing,
-all 6 wheels produced (no `shim-*` wheels), twine check ✅ on all
+all 8 wheels produced (no `shim-*` wheels), twine check ✅ on all
 distributions.
 
 ### Pass 2 — manual codebase review (regex-grep based)
 
+`X.Y.Z` stands for the version under release.
+
 ```bash
-# Must return zero hits OUTSIDE CHANGELOG.md, docs/archive/RENAMED.md,
-# scripts/_create_shim_packages.py
-grep -ri "controlbridge"
+# The old project name: nowhere under packages/, and elsewhere only in what is
+# about the rename
+git grep -il "controlbridge"
 
-# Must only appear in CHANGELOG entries documenting v0.6.0 history
-grep -ri "0\.6\.0"
+# All nine pyproject.toml files have X.Y.Z
+grep -n '^version = ' pyproject.toml packages/*/pyproject.toml
 
-# Should appear in 7 pyproject.toml + CHANGELOG + docs as the current release
-grep -ri "0\.7\.0"
+# Every other file that names a version has the right one, and no file has one
+# that nobody classified
+uv run --no-sync python scripts/check_version_consistency.py
 
-# evidentia-action@v1 only in migration guides pointing to deprecation
-grep -ri "evidentia-action@v1"
+# evidentia-action@v1 only in the history and in migration notes
+git grep -n "evidentia-action@v1"
 ```
 
 Plus visual checks:
 
 - `docs/enterprise-grade.md` BLOCKER score: 10/10
-- `README.md` opens with v0.7.0 banner (no rename banner)
-- `README.md` directory tree: no `shim-controlbridge*/` row
-- `CHANGELOG.md` top section: `[0.7.0] - 2026-04-DD` (not Unreleased)
+- `README.md`: "Recent Releases" starts with `vX.Y.Z`. While a candidate is
+  out, it starts with the latest final release
+- `CHANGELOG.md`: the first block below `[Unreleased]` is
+  `[X.Y.Z] - YYYY-MM-DD`, with the date of the release
 
 ### Pass 3 — external repo + service review
 
@@ -100,7 +111,7 @@ gh api repos/polycentric-labs/evidentia/environments/pypi
 gh search commits --author-email allen@allenfbyrd.com --owner polycentric-labs
 ```
 
-Plus PyPI publisher check: visit each of 6 packages'
+Plus PyPI publisher check: visit each of the 8 packages'
 `https://pypi.org/manage/project/<name>/settings/publishing/` page and
 confirm Trusted Publisher entries match the workflow claims (Owner,
 Repository, Workflow, Environment).
@@ -113,16 +124,21 @@ Use AWS IAM Access Analyzer as the canonical example:
 
 Pattern:
 
-1. **Define the collector**: subclass the base collector pattern, return
-   `list[SecurityFinding]` from a `collect()` method.
+1. **Define the collector**: write a class whose `collect_v2()` returns
+   the findings and a `CollectionManifest`, and whose `collect()` returns
+   the findings alone as `list[SecurityFinding]`. There is no base class
+   for all collectors. One that reads an HTTP API can subclass
+   `BaseSaaSCollector` from `evidentia_core.plugins.collectors`.
 2. **OLIR mapping tables**: define module-level `_*_MAPPINGS` dicts
    with `relationship` (subset-of / equivalent-to / etc.) and
    `justification` strings citing authoritative sources (AWS / NIST /
    etc.).
 3. **BLIND_SPOTS list**: enumerate what the collector does NOT cover,
-   each entry with `id`, `title`, `description`. These thread through
-   `gap_report_to_oscal_ar(blind_spots=...)` into the AR back-matter
-   for auditor disclosure.
+   each entry with `id`, `title`, `description`. The list reaches the AR
+   back-matter only when a Python caller passes it to
+   `gap_report_to_oscal_ar(blind_spots=...)`; no `evidentia` command does
+   that. The Access Analyzer collector therefore also names its entries in
+   the `warnings` of the manifest, which the AR embeds.
 4. **Retry**: wrap network calls with `@with_retry` from
    `evidentia_core.audit.retry`.
 5. **Pagination**: add a 100-page safety cap (10k items max) for any
@@ -166,7 +182,7 @@ print(f'  findings: {len(parsed.assessment_results.results[0].findings)}')
 |---|---|---|
 | Meridian fintech v2 | `examples/meridian-fintech-v2/` | Realistic SOC 2 + NIST scenario; canonical end-to-end test |
 | Acme healthtech | `examples/acme-healthtech/` | HIPAA-focused inventory |
-| Northstar systems | `examples/northstar-systems/` | DoD CMMC scenario |
+| Northstar systems | `examples/dod-contractor/` | DoD CMMC scenario |
 | Sample inventories | `tests/fixtures/` | Per-test minimal yaml/csv/json |
 
 Sample collector outputs (de-identified) live in `tests/fixtures/`
@@ -177,8 +193,9 @@ documenting de-identification provenance.
 
 Run this list at the start of each release branch (e.g. v0.7.1):
 
-- [ ] Bump version in 7 `pyproject.toml` files (workspace root + 6
-      published packages)
+- [ ] Bump the version with `scripts/bump_version.py --to X.Y.Z`. It
+      changes the 9 `pyproject.toml` files (workspace root + 8 published
+      packages) and the pages that name the version
 - [ ] CHANGELOG.md: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`,
       add a fresh `[Unreleased]` block above
 - [ ] `docs/enterprise-grade.md`: refresh BLOCKER / HIGH / MEDIUM /
@@ -191,7 +208,6 @@ Run this list at the start of each release branch (e.g. v0.7.1):
       when changing release.yml or PyPI Trusted Publisher claims
 - [ ] After RC succeeds: cut `vX.Y.Z` final tag and push
 - [ ] Update GitHub repo About text if any rename/repositioning
-- [ ] Update `MEMORY.md` (Allen's auto-memory) with release notes
 - [ ] Update README "Current status" line + version-callout banners
 
 ## Inconsistency-scour checklist (regex commands)
@@ -199,17 +215,14 @@ Run this list at the start of each release branch (e.g. v0.7.1):
 Quick reference for the manual scour pass:
 
 ```bash
-# Stale references to old project name (must only be in CHANGELOG/RENAMED/scripts)
-grep -ri "controlbridge"
+# The old project name (nowhere under packages/)
+git grep -il "controlbridge"
 
-# Off-version mentions in current code
-grep -ri "0\.6\.0"
-
-# Current version coverage
-grep -ri "0\.7\.0"
+# Off-version mentions and current version coverage
+uv run --no-sync python scripts/check_version_consistency.py
 
 # Stale action references
-grep -ri "evidentia-action@v1"
+git grep -n "evidentia-action@v1"
 
 # Author email scrubbing (must be zero post-audit)
 git log --all --format="%ae" | sort -u | grep "allen@allenfbyrd.com" || echo "✓ zero leaks"

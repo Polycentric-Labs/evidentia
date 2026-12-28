@@ -11,7 +11,7 @@ TPRM Vendor model:
     1. Explicit ``override`` argument (CLI flag or test fixture)
     2. ``EVIDENTIA_VENDOR_STORE_DIR`` environment variable
     3. Platform default via ``platformdirs.user_data_dir`` —
-       Windows: ``%APPDATA%\\Evidentia\\vendor_store\\``;
+       Windows: ``%LOCALAPPDATA%\\Evidentia\\evidentia\\vendor_store\\``;
        macOS:   ``~/Library/Application Support/evidentia/vendor_store/``;
        Linux:   ``~/.local/share/evidentia/vendor_store/``.
 

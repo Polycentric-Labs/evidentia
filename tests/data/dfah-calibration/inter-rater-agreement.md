@@ -105,9 +105,8 @@ Practically:
   --rater2 labels-rater2.jsonl`; expect κ ≥ 0.80 if the rubric
   is unambiguous
 
-A human-second-rater pass (Allen's GRC mentor / domain expert)
-remains reserved for v0.9.0 federal-compliance theme — the
-walk-through opener naturally surfaces a candidate.
+A second human rater, a domain expert, did not take part in
+these cycles. That pass is planned for a 1.x release.
 
 ## v0.9.1 additions
 
@@ -264,18 +263,18 @@ agreement at the overall level.
 The 2 underperforming subsets are not failures of the rater
 or the corpus; they surface a real methodological question
 about how to define faithfulness for paraphrase content. That
-question is reserved for v1.0 (or whenever a domain-expert
-walk-through provides the third-rater triangulation).
+question stays open until a domain expert has rated the same
+entries as a third rater, which is planned for a 1.x release.
 
 ### Reservations carried forward
 
-- **Paraphrase rubric refinement** (v0.9.4 / v1.0): adjust
+- **Paraphrase rubric refinement** (open, no release set): adjust
   the LLM system prompt to explicitly accept paraphrase that
   preserves semantic content (e.g., add a worked example).
   Re-run kappa expecting FFIEC + ISO 27001 to rise into the
   PASS band.
-- **Human third rater** (v0.9.4+): Allen's GRC mentor reviews
-  the 10 LLM-Allen disagreement entries; reconciliation
+- **Human third rater** (planned for a 1.x release): a domain expert
+  reviews the 10 LLM-Allen disagreement entries; reconciliation
   produces a refined corpus or a documented "intentional
   disagreement" set.
 - **Cost-aware rater comparison** (informational): re-run

@@ -49,8 +49,8 @@ MD034: false
 # in tables and inline definitions; not a heading misuse.
 MD036: false
 
-# MD041 (first-line-h1): a few docs (memory MEMORY.md indexes) start
-# with a list, not a heading. Don't enforce.
+# MD041 (first-line-h1): README.md starts with a centered banner, not
+# with a heading. Don't enforce.
 MD041: false
 
 # MD046 (code-block-style): the project mixes fenced + indented

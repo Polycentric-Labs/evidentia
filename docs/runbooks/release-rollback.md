@@ -44,8 +44,9 @@ What "bad" means here:
   container failed — the literal v0.10.12 → v0.10.13 case).
 
 What this runbook is **not**: it is not the place to "undo" a release by
-deleting it. PyPI deletion and tag deletion are off the table by policy
-**and** by server enforcement (§1). Recovery is always *forward*.
+deleting it. Deleting PyPI files or a GitHub Release is off the table by
+policy, and GitHub refuses to delete a release tag at all (§1). Recovery
+is always *forward*.
 
 ---
 
@@ -53,8 +54,8 @@ deleting it. PyPI deletion and tag deletion are off the table by policy
 
 "Never move or delete a published tag" used to be a discipline you had
 to remember. As of **2026-06-26** it is enforced by GitHub on the
-canonical repo, so an accidental `git push --force` or `gh release
-delete` against a `v*` tag is refused at the server:
+canonical repo, so an accidental `git push --force` or
+`git push --delete` of a `v*` tag is refused at the server:
 
 1. **A tag ruleset blocks tag deletion, force-updates, and unsigned
    tags.** The repository ruleset **"Protect release tags (v\*)"**
@@ -67,12 +68,25 @@ delete` against a `v*` tag is refused at the server:
    --jq '{name, enforcement, rules: [.rules[].type]}'` →
    `non_fast_forward` / `deletion` / `required_signatures`.
 
-2. **GitHub Immutable Releases is enabled.** Published GitHub Releases
-   (and their attached assets — SBOM, SLSA provenance bundle) cannot be
-   altered or re-pointed after creation.
+2. **GitHub Immutable Releases is enabled.** It locks two parts of a
+   published Release: the tag, and the attached files, such as the SBOM and
+   the SLSA provenance bundle. Nobody can replace or remove such a file, or
+   add another one. Everything else
+   [can still be edited](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases):
+   the title, the notes, the pre-release mark and the latest mark. A wrong
+   sentence in the notes can therefore be corrected (§8). The setting
+   covers each Release since v0.10.16. The older ones were published
+   before it was on, and they have no such lock.
    *Verify:* `gh api
    repos/Polycentric-Labs/evidentia/immutable-releases` →
-   `{"enabled":true,...}`.
+   `{"enabled":true,...}`. For one Release, `gh api
+   repos/Polycentric-Labs/evidentia/releases/tags/vX.Y.Z --jq .immutable`
+   → `true`.
+
+What neither of them stops is `gh release delete`, which removes a whole
+Release. Do not use it. The files that the verification commands download
+would be gone, and GitHub does not let another Release use the same tag
+name.
 
 **Consequence for this runbook:** the v0.10.3-era "move-tag re-fire"
 recovery (delete the remote tag, re-create it on a fixed commit,
@@ -81,11 +95,9 @@ state. The only correct recovery for a published-but-bad release is to
 **ship a new patch tag**. The decision tree below never asks you to
 delete or move a tag.
 
-> The `release.yml` concurrency comment still references the historical
-> "move-tag re-fire" pattern as the reason `cancel-in-progress: false`.
-> The `cancel-in-progress: false` setting is still correct (a re-pushed
-> *new patch* tag should queue behind an in-flight run, not cancel it);
-> the move-tag framing in that comment predates the tag ruleset.
+> `release.yml` sets `cancel-in-progress: false`. A run that is started
+> again for the same tag, for example after a failed publish, therefore
+> waits for the run in flight and does not cancel it.
 
 ---
 
@@ -152,14 +164,14 @@ A bad release vX.Y.Z is live (published to PyPI / GHCR / Releases).
 │      │     → CONTAINER ROLLBACK (§5): do NOT yank the good wheels;
 │      │       fix the Dockerfile/base and ship a new patch; GHCR steps in §5.
 │      └─ Cosmetic only (CHANGELOG typo, wrong release-note text)
-│            → no yank. Correct the source in a normal PR; if the published
-│              Release body is wrong, note that GitHub Immutable Releases
-│              (§1) bars editing it — carry the correction in the next
-│              release's notes + CHANGELOG instead.
+│            → no yank. Correct the CHANGELOG in a normal PR. If the text
+│              of the published Release is wrong too, edit its notes (§8):
+│              GitHub locks only its tag and its files (§1).
 │
 ├─ Q3. NEVER, regardless of branch above:
 │      ├─ move or delete the vX.Y.Z tag        (barred by §1; impossible)
 │      ├─ delete the PyPI files                (policy: yank, never delete)
+│      ├─ delete the GitHub Release            (policy; GitHub would allow it, §1)
 │      └─ auto-yank on a smoke-test failure    (see the note below)
 │
 └─ Q4. Capture evidence (§7) and communicate (§8) on every real rollback.
@@ -332,7 +344,7 @@ git checkout -b fix/vX.Y.Z+1
 git push origin fix/vX.Y.Z+1
 gh pr create --base main --head fix/vX.Y.Z+1 --title "..." --body "..."
 gh pr merge <PR#> --squash --auto        # merge queue re-tests + squash-merges
-# after it lands on main, tag (Tier-4 — get explicit approval first):
+# after it lands on main, tag (get the maintainer's approval first):
 git tag -s vX.Y.Z+1 -m "Release vX.Y.Z+1 — <one-line summary>"
 git push origin vX.Y.Z+1                  # fires release.yml
 gh run watch
@@ -382,14 +394,14 @@ scope:
 gh api "orgs/Polycentric-Labs/packages/container/evidentia/versions" \
   --jq '.[] | {id, tags: .metadata.container.tags}'
 
-# Delete the specific bad version by id (Tier-4 — get approval first):
+# Delete the specific bad version by id (get the maintainer's approval first):
 gh api -X DELETE \
   "orgs/Polycentric-Labs/packages/container/evidentia/versions/<VERSION_ID>"
 ```
 
-> Deleting a GHCR image version is a public-surface mutation (Tier-4):
-> surface the exact `gh api -X DELETE …` command and get explicit
-> approval before running it, per the publishing-authority protocol.
+> Deleting a GHCR image version changes what everybody can pull: show
+> the maintainer the exact `gh api -X DELETE …` command and get explicit
+> approval before you run it.
 > Prefer repointing `:latest` + shipping a forward patch over deletion
 > unless the bad image must be actively withdrawn (e.g. it ships a
 > vulnerable layer).
@@ -472,8 +484,21 @@ Match the channel to the severity:
   the regression, the root cause, and the fix without blame.
 - **GitHub Release notes (the new patch).** `release.yml` builds the body
   from the CHANGELOG block, so a clear CHANGELOG entry produces clear
-  release notes automatically. (The *bad* release's notes can't be edited
-  — Immutable Releases, §1 — so the correction lives in the new release.)
+  release notes automatically.
+- **GitHub Release notes (the bad release).** Its notes can still be
+  edited (§1). Add a line at the top that says what is wrong, that the
+  version was yanked, and which version fixes it. Somebody who follows an
+  old link reads this page and not the new one. The command replaces the
+  whole text, so start from the present one:
+
+  ```bash
+  gh release view vX.Y.Z --json body --jq .body > notes.md
+  # add the line at the top of notes.md, then:
+  gh release edit vX.Y.Z --notes-file notes.md
+  ```
+
+  This changes a public page: show the maintainer the difference first
+  and get approval for the edit.
 - **Yank reason string (PyPI).** Short, points at the fixed version;
   visible to anyone installing the pinned bad version.
 - **GHSA (security only, §6).** The coordinated-disclosure surface;
@@ -493,14 +518,15 @@ Match the channel to the severity:
 | Bad release on PyPI | Yank affected versions (§4.1) + ship patch (§4.3) | Delete PyPI files; move/delete the tag |
 | Container broken, wheels fine | Repoint `:latest` / delete bad GHCR version (§5) + patch | Yank the good wheels |
 | Security defect in our code | GHSA draft → patch → yank → publish GHSA (§6) | Publish the GHSA before the fix is on PyPI |
-| Cosmetic Release-notes error | Correct in next release's notes + CHANGELOG | Try to edit the published Release (barred, §1) |
+| Cosmetic Release-notes error | Correct the CHANGELOG in a PR + edit the notes of the Release (§8) | Delete the Release to publish it again |
 | Smoke test fails at release | Nothing to roll back — `build` failed pre-publish | Add auto-yank on smoke (§3) |
 | Pinned consumer of bad version | They keep working by design (PEP 592, §2) | Expect yank to break their pin |
 | User goes back to the last good version | Restore the stores from before the upgrade (§3) | Expect the earlier version to read newer records |
 | Bad release candidate | Yank it, fix, publish the next `rcN` (§3) | Use its number again; go to the final release with an untested fix |
 
 **Invariants:** tags are immutable and signature-required (§1) ·
-Immutable Releases is on (§1) · yank ≠ delete and preserves provenance
+Immutable Releases is on and locks the tag and the files of a Release,
+not its notes (§1) · yank ≠ delete and preserves provenance
 (§2) · recovery is always *forward* (a new patch), never a rewrite.
 
 ---

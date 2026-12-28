@@ -53,7 +53,7 @@ than oversold coverage claims.
 ### 1.3 Collectors read, with one exception
 
 The collectors take credentials from the environment or the
-driver's own credential chain (never from tool arguments),
+driver's own credential chain (GitHub also from `--token`),
 read from the source system and emit findings. One test
 writes: the PostgreSQL and MySQL collectors create a
 temporary table to learn whether their login can write.
@@ -66,22 +66,28 @@ Google Workspace collectors share, offers GET requests
 only; the other collectors have no common base class. Give
 every collector credentials that can only read.
 
+No request body accepts a secret. `collect github` is the
+only collector command with an option for one. A value given
+there shows in the process list, so prefer the
+`GITHUB_TOKEN` variable.
+
 ## 2. Tamper-evident audit + emit pipeline
 
 ### 2.1 Sigstore-signed OSCAL AR
 
-`evidentia oscal export --sign` signs the OSCAL Assessment
-Results bundle via Sigstore keyless OIDC. The signature
-binds the AR's canonical JSON to a verifiable identity at a
-specific timestamp:
+`evidentia gap analyze --format oscal-ar --sign-with-sigstore`
+writes the OSCAL Assessment Results (AR) and signs the file
+via Sigstore keyless OIDC. The bundle goes to
+`<output>.sigstore.json` beside it. The signature binds the
+bytes of that file to a verifiable identity at a specific
+timestamp:
 
 - Signing identity: the OIDC issuer (Google, GitHub,
   Microsoft, etc.) the operator authenticated to. The
   certificate ties the signature to an email + auth time.
 - Transparency-log entry: every Sigstore signature is
-  recorded in the public Rekor transparency log. An
-  auditor can reproduce the verification offline by
-  consulting Rekor.
+  recorded in the public Rekor transparency log, where an
+  auditor can look it up.
 
 The `evidentia oscal verify` verb checks signatures, AR
 integrity (per-finding SHA-256), and Sigstore certificate
@@ -247,9 +253,11 @@ compromised registry mirror) fails verification.
 - Mount evidence stores on a `worm-s3` / `worm-azure` /
   `worm-gcs` backend; configure retention policy per your
   regulatory regime.
-- Wire `evidentia oscal export --sign` into the CI/CD
-  pipeline so every emitted AR is Sigstore-signed before
-  publish.
+- Run `evidentia gap analyze --format oscal-ar
+  --sign-with-sigstore` in the CI/CD pipeline so every
+  emitted AR is Sigstore-signed before publish. The
+  [Sigstore quickstart](sigstore-quickstart.md#end-to-end-sign-an-ar-in-ci)
+  has a complete workflow.
 - Subscribe the SIEM to the JSON audit log
   (`--json-logs`) — every event is ECS-8.11 compliant.
 
@@ -265,12 +273,10 @@ compromised registry mirror) fails verification.
 - Use the local-filesystem WORM backend for evidence
   retention; back the WORM directory with a hardware
   WORM device or air-gapped tape.
-- Sigstore signing is unavailable in offline mode; the
-  AR + SBOM still ship with embedded SHA-256 hashes for
-  per-resource integrity but the outer signature is
-  absent. Operators wanting end-to-end signing in
-  air-gapped deployments wire an internal CA + cosign
-  with key-based signing (defers to v0.8.1).
+- Sigstore signing is unavailable in offline mode. Sign the
+  AR with `--sign-with-key` (a DSSE envelope) or
+  `--sign-with-gpg` instead; neither needs a network. The
+  embedded SHA-256 hashes cover each resource either way.
 - Replace the OIDC-driven LLM provider auth with
   pre-issued static tokens stored in a sealed env vault.
 
@@ -320,8 +326,10 @@ gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:vX.Y.Z \
 # Verify a Sigstore-signed AR
 evidentia oscal verify path/to/assessment-results.json
 
-# Verify the SBOM matches the wheel set
-osv-scanner --sbom path/to/cyclonedx-sbom.json
+# Scan the release's SBOM for known vulnerabilities
+gh release download vX.Y.Z --pattern 'evidentia-sbom.cdx.json' \
+  --repo Polycentric-Labs/evidentia
+osv-scanner scan source -L evidentia-sbom.cdx.json
 
 # Confirm process-wide audit logging is on
 evidentia --json-logs doctor

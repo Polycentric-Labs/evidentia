@@ -106,9 +106,10 @@ Consoles are surfaced according to their blast radius, not uniformly:
 
 ### Why signing stays on the CLI
 
-Server-side signing (`traceability emit --sign`, `gap analyze --sign-with-*`,
-`oscal sign`) would require a long-running server process to hold and unlock your
-GPG / Sigstore key — a standing key-exposure surface on a network-facing process.
+On the command line, `gap analyze` and `traceability emit` sign with their
+`--sign-with-*` options. Signing on the server would require a long-running
+process to hold and unlock your GPG key, your key file or your Sigstore identity.
+That is a standing key-exposure surface on a network-facing process.
 The console therefore surfaces **verification** and **unsigned emit** only;
 signing remains an air-gapped CLI operation. This keeps the signing key off the
 server process entirely and preserves the air-gap signing story.

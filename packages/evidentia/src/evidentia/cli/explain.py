@@ -8,9 +8,9 @@ cost once.
 
 Usage::
 
-    evidentia explain AC-2 --framework nist-800-53-rev5
-    evidentia explain CC6.1 --framework soc2-tsc --model claude-opus-4
-    evidentia explain AC-2 --framework nist-800-53-rev5 --refresh
+    evidentia explain control AC-2 --framework nist-800-53-rev5
+    evidentia explain control CC6.1 --framework soc2-tsc --model claude-opus-4
+    evidentia explain control AC-2 --framework nist-800-53-rev5 --refresh
 """
 
 from __future__ import annotations

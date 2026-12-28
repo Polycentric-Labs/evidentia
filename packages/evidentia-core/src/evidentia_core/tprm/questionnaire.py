@@ -76,8 +76,8 @@ from evidentia_core.tprm.concentration import _csv_safe
 
 # v0.7.13 P3 L-4: module-level logger for SIG BYO debug diagnostics.
 # Operators ingesting partially-completed SIG XLSX templates can
-# surface per-row label-match decisions via `evidentia --log-level
-# debug` to diagnose why specific rows weren't pre-filled (typically
+# surface per-row label-match decisions via `evidentia --verbose`
+# to diagnose why specific rows weren't pre-filled (typically
 # label drift across Shared Assessments publication years).
 _log = logging.getLogger(__name__)
 
@@ -709,7 +709,7 @@ def generate_from_byo_template(
     # operator content.
     #
     # v0.7.13 P3 L-4: emit debug logs for sparse-row triage. When
-    # operators run `evidentia --log-level debug`, they get visibility
+    # operators run `evidentia --verbose`, they get visibility
     # into:
     #   - rows skipped because column-A was None (sparse rows)
     #   - rows skipped because column-A label wasn't in the recognized
@@ -794,7 +794,7 @@ def generate_from_byo_template(
             "Assessments convention; operators may need to "
             "populate metadata manually. Recognized labels: "
             f"{sorted(label_to_value.keys())}. "
-            "Run with `evidentia --log-level debug` to see "
+            "Run with `evidentia --verbose` to see "
             "per-row label-match diagnostics."
         )
 

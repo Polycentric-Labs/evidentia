@@ -197,7 +197,7 @@ An auditor or successor verifying the assurance case should:
    verify the operational SLA + recovery procedure are concrete
    + executable.
 6. Run the Step-7 post-tag verification commands (PEP 740 verify,
-   cosign verify, osv-scanner --sbom, docker run smoke,
+   cosign verify, osv-scanner scan source -L, docker run smoke,
    Scorecard delta) against the most recent release tag to
    confirm the secure-release infrastructure is operational.
 

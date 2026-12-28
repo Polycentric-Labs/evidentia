@@ -24,7 +24,7 @@ Or via context manager (recommended; releases the connection cleanly)::
     with SnowflakeCollector(account="...", user="...") as c:
         findings, manifest = c.collect_v2()
 
-Credentials per `~/.claude/CLAUDE.md` secret-handling protocol:
+Credentials:
 
 - The collector NEVER takes a plaintext password in code at the CLI
   surface. The CLI surface (``evidentia collect snowflake``) reads

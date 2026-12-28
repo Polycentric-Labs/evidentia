@@ -1,6 +1,6 @@
 # evidentia-mcp
 
-Model Context Protocol server for Evidentia. It exposes 15 tools for catalog reads, gap analysis, continuous monitoring, local evidence ingestion and artifact verification.
+Model Context Protocol server for Evidentia. It exposes 15 MCP tools for catalog reads, gap analysis, continuous monitoring, local evidence ingestion and artifact verification.
 
 ## Quick start
 

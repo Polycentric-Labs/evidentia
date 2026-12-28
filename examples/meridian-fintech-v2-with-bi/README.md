@@ -114,10 +114,12 @@ evidentia gap analyze \
     --output gap-report.json
 ```
 
-This produces a `GapAnalysisReport` in `gap-report.json`. The cloud-
-DW findings from Step 1 are NOT yet folded in — gap analysis works
-off the control inventory, not off the raw evidence stream. (Folding
-findings into the inventory state is a v0.8.0+ enhancement.)
+This produces a `GapAnalysisReport` in `gap-report.json`. The cloud-DW
+findings from Step 1 do not change it: gap analysis reads the control
+inventory, not the findings. An OSCAL export can carry them next to the
+gaps, as evidence. The section "End-to-end pattern" of
+[`cloud-dw-collectors.md`](../../docs/cloud-dw-collectors.md) shows the
+command.
 
 ---
 
@@ -129,9 +131,9 @@ statements:
 ```bash
 evidentia risk generate \
     --gaps gap-report.json \
-    --system-context ../meridian-fintech-v2/system-context.yaml \
+    --context ../meridian-fintech-v2/system-context.yaml \
     --output risks.json \
-    --max-risks 10
+    --limit 10
 ```
 
 This produces a JSON list of 10 `RiskStatement` objects, each with

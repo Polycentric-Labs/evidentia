@@ -100,8 +100,8 @@ uv tool install "evidentia[gui]"
 
 ## Step 4 — (Alternative) run the container image
 
-Every release publishes a cosign-signed multi-arch image to GitHub Container
-Registry:
+The release workflow publishes a cosign-signed image for `linux/amd64` to
+GitHub Container Registry:
 
 ```bash
 docker pull ghcr.io/polycentric-labs/evidentia:v0.13.3
@@ -252,13 +252,13 @@ unreachable — is documented in [Guides → Air-gapped install](../2-guides/air
 - **`ERROR: ... requires a different Python`** — Evidentia needs Python 3.12+.
   Check `python --version`; create a virtualenv with a version from the
   [prerequisites](#prerequisites) if your system Python is older or newer.
-- **`No module named 'sigstore'` when signing** — `--sign-with-sigstore` needs
-  the `[sigstore]` extra: `pip install "evidentia-core[sigstore]"`. In
+- **`The 'sigstore' Python package is not installed`**: `--sign-with-sigstore`
+  needs the `[sigstore]` extra: `pip install "evidentia-core[sigstore]"`. In
   air-gapped environments use `--sign-with-gpg` instead (Sigstore needs network
   access to Fulcio + Rekor).
-- **`No module named 'py_ocsf_models'` on an OCSF format** — install the
-  `[ocsf]` extra: `pip install "evidentia-core[ocsf]"`. On Python 3.15 that extra
-  is empty: see [Python 3.15](#python-315).
+- **`OCSF mapping needs the optional 'ocsf' extra`**: install it with
+  `pip install "evidentia-core[ocsf]"`. On Python 3.15 that extra is empty: see
+  [Python 3.15](#python-315).
 - **Resolver conflicts** — install into a clean virtualenv. Evidentia pins
   inter-package versions tightly (e.g. `evidentia-core>=0.10.6,<0.11.0`); mixing
   partial upgrades across the package family can produce unsatisfiable

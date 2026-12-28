@@ -1,15 +1,14 @@
-"""Docker-based integration tests for SQL collectors (v0.7.7).
+"""Docker-based integration tests for SQL collectors.
 
-Each test file under this directory uses ``@pytest.mark.integration``
-and spins up a real Postgres / MySQL / MSSQL / Oracle container via
-``docker run`` (no testcontainers / pytest-docker dependency — these
-tests are intentionally heavyweight and rare). Skipped on the
-default test run; CI's ``test.yml`` runs them in a separate job.
+A test file here uses ``@pytest.mark.integration`` and starts a real
+database container via ``docker run`` (no testcontainers / pytest-docker
+dependency: these tests are intentionally heavyweight and rare).
+PostgreSQL is the only database that has one so far.
 
-To run locally:
+The default test run includes them, in CI as well. To run them alone:
 
     uv run pytest tests/integration/test_sql/ -m integration
 
-Requires ``docker`` on PATH. Tests skip cleanly when Docker is
-unavailable.
+They skip when the container cannot be started or the database driver is
+not installed.
 """

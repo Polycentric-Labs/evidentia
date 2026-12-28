@@ -727,7 +727,7 @@ backlog.
 ### v0.10.5 - OSS first-mover artifacts - SHIPPED (released 2026-05-26)
 
 Sourced from the Phase B audit re-run + 6-stream Evidentia-integration
-research synthesis (`~/.claude/skills/pre-release-review/_audits/evidentia-integration-plan-2026-05-24.md`).
+research synthesis of 2026-05-24.
 Full plan at [`docs/v0.10.5-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.10.5-plan.md). Headline:
 Evidentia ships **4 first-of-its-kind OSS artifacts**, each currently
 absent from the public ecosystem (confirmed via `gh api search/code` +
@@ -936,9 +936,8 @@ wave and a consolidated `/pre-release-review` + `/security-review` +
 , stale-branch-flagging workflow, Dependabot auto-merge (patch/minor,
 post-gate; needs the repo "Allow auto-merge" setting), quarterly
 safeguards re-sweep. DEFER to the automatic-upkeep backlog,
-doc/pointer-rot cadence, session → memory capture, a consolidate-memory
-pass (requires explicit approval; the private MEMORY.md index is over
-its size limit), and research-resync cadence.
+doc/pointer-rot cadence, upkeep of the maintainer's own notes (they are
+not part of the repository), and research-resync cadence.
 
 **Carry-over deferred backlog** (from the v0.10.7 cycle, per
 `docs/v0.10.7-plan.md` §6):
@@ -950,7 +949,7 @@ its size limit), and research-resync cadence.
   distinguish `SignedToolOutput` signing (the real crypto feature)
   from CIMD (OAuth client-scope metadata). Careful per-hit pass, NOT
   a blind find-replace; append-only historical docs left untouched.
-  Internal memory entries also flagged for correction. (See §12.5.)
+  (See §12.5 of that plan.)
 - **`CatalogEntry` phantom in `api-stability.md`**: the `catalog.py`
   frozen-models row lists `CatalogEntry`, which doesn't exist in
   code (real models: `FrameworkManifestEntry` / `CatalogControl` /
@@ -2196,8 +2195,8 @@ Pre-tag review: 0 HIGH / 1 MEDIUM (F-V10-S1 inline-fixed) / 1 LOW
 
 ## v0.7.9 - TPRM module + 4 vendor-risk-collectors + OSCAL TPRM emit - SHIPPED
 
-See [`docs/v0.7.9-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.7.9-plan.md) + the v0.7.9 SHIPPED
-memory pointer. Tag `v0.7.9` at commit `b643caf` (2026-05-04).
+See [`docs/v0.7.9-plan.md`](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/releases/plans/v0.7.9-plan.md). Tag `v0.7.9` at
+commit `b643caf` (2026-05-04).
 Brings Evidentia into the regulated financial-services compliance
 domain via the new `evidentia tprm` top-level capability module,
 vendor inventory CRUD, due-diligence questionnaire generation +
@@ -2461,9 +2460,9 @@ SOX 302/404 compliance platform. v0.6.0 renamed the project end-to-end:
 PyPI packages (6 names), GitHub repo, CLI entry point, config file
 (`controlbridge.yaml` → `evidentia.yaml`), frontend npm scope, and
 all docs. No functional changes. See `docs/archive/RENAMED.md` for
-the full rationale, `CHANGELOG.md § 0.6.0` for the mechanical details,
-and the `standing_rule_github_repo_names.md` memory note for the absolute
-rule protecting the GitHub URL redirect.
+the full rationale and `CHANGELOG.md § 0.6.0` for the mechanical details.
+The old repository names are retired for good: a new repository under one
+of them would break GitHub's redirect from the old address.
 
 ## v0.5.1 - deprecation shims - SHIPPED
 

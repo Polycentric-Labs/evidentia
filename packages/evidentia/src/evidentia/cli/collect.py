@@ -52,6 +52,7 @@ from evidentia.cli._collection_io import (
     without_earlier_record,
     write_findings,
 )
+from evidentia.cli._console_text import printable
 from evidentia.cli._rbac import require_role_cli
 
 if TYPE_CHECKING:
@@ -135,7 +136,7 @@ def collect_aws(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] AWS collector is not installed. "
-            "Run [cyan]pip install 'evidentia-collectors[aws]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-collectors\\[aws]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -143,7 +144,7 @@ def collect_aws(
         collector = AwsCollector(region=region, profile=profile)
         identity = collector.test_connection()
     except AwsCollectorError as e:
-        console.print(f"[red]AWS connection failed:[/red] {e}")
+        console.print(f"[red]AWS connection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     console.print(
@@ -467,7 +468,7 @@ def collect_sql(
         except ImportError as e:
             console.print(
                 "[red]Error:[/red] PostgreSQL collector is not installed. "
-                "Run [cyan]pip install 'evidentia-collectors[sql-postgres]'[/cyan]."
+                "Run [cyan]pip install 'evidentia-collectors\\[sql-postgres]'[/cyan]."
             )
             raise typer.Exit(code=1) from e
 
@@ -492,7 +493,7 @@ def collect_sql(
             ) as collector:
                 findings, manifest = collector.collect_v2()
         except PostgresCollectorError as e:
-            console.print(f"[red]Postgres collection failed:[/red] {e}")
+            console.print(f"[red]Postgres collection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
         _finish(
@@ -514,7 +515,7 @@ def collect_sql(
         except ImportError as e:
             console.print(
                 "[red]Error:[/red] MySQL collector is not installed. "
-                "Run [cyan]pip install 'evidentia-collectors[sql-mysql]'[/cyan]."
+                "Run [cyan]pip install 'evidentia-collectors\\[sql-mysql]'[/cyan]."
             )
             raise typer.Exit(code=1) from e
 
@@ -536,7 +537,7 @@ def collect_sql(
             ) as collector:
                 findings, manifest = collector.collect_v2()
         except MySQLCollectorError as e:
-            console.print(f"[red]MySQL collection failed:[/red] {e}")
+            console.print(f"[red]MySQL collection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
         _finish(
@@ -593,7 +594,7 @@ def collect_sql(
         except ImportError as e:
             console.print(
                 "[red]Error:[/red] MSSQL collector is not installed. "
-                "Run [cyan]pip install 'evidentia-collectors[sql-mssql]'[/cyan] "
+                "Run [cyan]pip install 'evidentia-collectors\\[sql-mssql]'[/cyan] "
                 "and ensure Microsoft ODBC Driver 18 is installed."
             )
             raise typer.Exit(code=1) from e
@@ -615,7 +616,7 @@ def collect_sql(
             ) as collector:
                 findings, manifest = collector.collect_v2()
         except MSSQLCollectorError as e:
-            console.print(f"[red]MSSQL collection failed:[/red] {e}")
+            console.print(f"[red]MSSQL collection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
         _finish(
@@ -637,7 +638,7 @@ def collect_sql(
         except ImportError as e:
             console.print(
                 "[red]Error:[/red] Oracle collector is not installed. "
-                "Run [cyan]pip install 'evidentia-collectors[sql-oracle]'[/cyan]."
+                "Run [cyan]pip install 'evidentia-collectors\\[sql-oracle]'[/cyan]."
             )
             raise typer.Exit(code=1) from e
 
@@ -658,7 +659,7 @@ def collect_sql(
             ) as collector:
                 findings, manifest = collector.collect_v2()
         except OracleCollectorError as e:
-            console.print(f"[red]Oracle collection failed:[/red] {e}")
+            console.print(f"[red]Oracle collection failed:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
 
         _finish(
@@ -734,7 +735,7 @@ def collect_databricks(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] Databricks collector is not installed. "
-            "Run [cyan]pip install 'evidentia-collectors[databricks]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-collectors\\[databricks]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -745,7 +746,7 @@ def collect_databricks(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except DatabricksCollectorError as e:
-        console.print(f"[red]Databricks collection failed:[/red] {e}")
+        console.print(f"[red]Databricks collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(
@@ -883,7 +884,7 @@ def collect_snowflake(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] Snowflake collector is not installed. "
-            "Run [cyan]pip install 'evidentia-collectors[snowflake]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-collectors\\[snowflake]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -916,7 +917,7 @@ def collect_snowflake(
         ) as collector:
             findings, manifest = collector.collect_v2()
     except SnowflakeCollectorError as e:
-        console.print(f"[red]Snowflake collection failed:[/red] {e}")
+        console.print(f"[red]Snowflake collection failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _finish(ctx, findings, manifest, output, title=f"Snowflake findings ({account})", allow_incomplete=allow_incomplete)
@@ -1394,7 +1395,7 @@ def collect_ocsf(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] OCSF ingestion needs the optional ocsf extra. "
-            "Run [cyan]pip install 'evidentia-core[ocsf]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-core\\[ocsf]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -1412,7 +1413,7 @@ def collect_ocsf(
         else:
             findings = collect_ocsf_file(input_source)
     except OCSFIngestError as e:
-        console.print(f"[red]OCSF ingestion failed:[/red] {e}")
+        console.print(f"[red]OCSF ingestion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     _render_summary(findings, title="OCSF ingest")
@@ -1483,7 +1484,7 @@ def collect_nessus(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] Nessus ingestion needs the optional scan extra. "
-            "Run [cyan]pip install 'evidentia-collectors[scan]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-collectors\\[scan]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -1596,7 +1597,7 @@ def collect_greenbone(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] Greenbone ingestion needs the optional scan extra. "
-            "Run [cyan]pip install 'evidentia-collectors[scan]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-collectors\\[scan]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -1694,7 +1695,7 @@ def collect_convert(
     except ImportError as e:
         console.print(
             "[red]Error:[/red] OCSF conversion needs the optional ocsf extra. "
-            "Run [cyan]pip install 'evidentia-core[ocsf]'[/cyan]."
+            "Run [cyan]pip install 'evidentia-core\\[ocsf]'[/cyan]."
         )
         raise typer.Exit(code=1) from e
 
@@ -1707,7 +1708,7 @@ def collect_convert(
     try:
         ocsf_bundle = [finding_to_ocsf(f) for f in findings]
     except OCSFMappingError as e:
-        console.print(f"[red]OCSF conversion failed:[/red] {e}")
+        console.print(f"[red]OCSF conversion failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
     payload = json.dumps(ocsf_bundle, indent=2, default=str)

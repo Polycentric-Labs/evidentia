@@ -146,8 +146,9 @@ the tooling allows (and saying so honestly where it does not yet):
   `tests/fuzz/test_parser_robustness.py`, `tests/property/`.
 - **Strict typing.** `mypy` runs with the Pydantic plugin and
   `disallow_untyped_defs = true` project-wide (`pyproject.toml` `[tool.mypy]`),
-  and the local/CI gate invokes it with `--strict-optional` across all eight
-  source packages (`CLAUDE.md` gate list) — eliminating large classes of
+  and CI invokes it with `--strict-optional` on seven of the eight Python
+  packages (job `typecheck` in `.github/workflows/test.yml`; the development
+  tool `evidentia-eval` is not among them). That eliminates large classes of
   `None`/type-confusion defects before runtime.
 - **Per-release threat model.** `docs/threat-model.md` walks the external-input
   surfaces each release and maps each to a CWE (the doc references CWE-22, -918,
@@ -290,7 +291,7 @@ their own compliance evidence:
   `evidence_store_worm.py`, `audit/provenance.py`,
   `docs/audit-chain-of-custody.md`, `docs/evidence-integrity.md`.
 - **Cryptographic provenance** on outputs (Sigstore/Rekor signing of OSCAL
-  Assessment Results; signed MCP output envelopes / CIMD) so an operator can
+  Assessment Results; signed MCP output envelopes) so an operator can
   detect after-the-fact alteration of an evidence artifact. Evidence:
   `SECURITY.md` → "Supply-chain provenance," `docs/evidence-integrity.md`.
 

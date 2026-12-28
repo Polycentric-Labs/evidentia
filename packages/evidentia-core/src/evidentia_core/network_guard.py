@@ -7,15 +7,16 @@ raises :class:`OfflineViolationError` **before** the network IO is
 issued. The error is structured so the CLI and the GUI can render a
 clear explanation (subsystem, target host, remediation).
 
-The guard is consulted from three subsystems:
+The guard is consulted at the call sites that open a connection:
 
 1. :mod:`evidentia_ai.client` — every LLM completion call checks the
    configured model prefix + ``api_base`` kwarg. Only Ollama-style prefixes
    and custom endpoints pointing at loopback/private IPs are allowed.
-2. :mod:`evidentia_core.catalogs.loader` — ``catalog import --from-url``
-   refuses non-loopback URLs.
-3. :mod:`evidentia.cli.doctor` — ``evidentia doctor --check-air-gap``
-   exercises every subsystem and reports its offline posture.
+2. Sigstore signing, the alert channels of ``evidentia conmon watch``,
+   and the collectors and integrations that call :func:`check_url`.
+
+``evidentia doctor --check-air-gap`` reports the offline posture of
+each subsystem.
 
 The enabling surface is tiny on purpose. Call :func:`set_offline(True)`
 once at process start (the CLI's global callback does this when
