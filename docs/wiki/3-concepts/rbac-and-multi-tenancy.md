@@ -69,7 +69,7 @@ The CLI believes the name that it is given, and it works with the file permissio
 Until v0.13.3 the CLI asked the policy in 13 commands: `evidence save`, `evidence show`, `evidence history`, `catalog import`, `catalog remove`, `conmon release-series`, and under `collect` the commands `entra-m365`, `retention`, `enterprise-retention`, `registry`, `incident-clock`, `scap` and `release-cadence`. All the others ran whatever the file said. Without a policy file nothing changes for you. With one, check this wherever `EVIDENTIA_RBAC_POLICY_FILE` is set and somebody runs `evidentia`:
 
 1. Give each person and each job a name, with `EVIDENTIA_RBAC_IDENTITY` or `--rbac-identity`. A call without a name gets `default_role`, which is `deny` if the file leaves it out.
-2. Add each name to the file, with the lowest role that covers what it runs. A job that only collects needs `reader`. One that runs `gap analyze`, `risk generate`, `explain control` or a push to Jira, ServiceNow, Tableau or Power BI needs `editor`, and so does one that signs with Sigstore. Whatever deletes records needs `admin`, and so do `catalog remove`, `explain cache clear` and `mcp cimd-migrate`.
+2. Add each name to the file, with the lowest role that covers what it runs. A job that only collects needs `reader`. Three collectors need `editor`, because they can store evidence: `collect nessus` and `collect greenbone`, also with `--no-save-evidence`, and `collect release-cadence` with `--persist`. A job that runs `gap analyze`, `risk generate`, `explain control` or a push to Jira, ServiceNow, Tableau or Power BI needs `editor`, and so does one that signs with Sigstore. Whatever deletes records needs `admin`, and so do `catalog remove`, `explain cache clear` and `mcp cimd-migrate`. [Commands that can exit 77](../4-reference/exit-codes.md#commands-that-can-exit-77) has the role of every command.
 3. If the file has tenants, name the tenant too, with `--rbac-tenant`, `EVIDENTIA_RBAC_TENANT` or a `default_tenant` in the file.
 4. An MCP client that starts `evidentia mcp serve` needs both variables in its own configuration, and a name with the role `reader`.
 5. Let a job that branches on exit codes treat 77 as a refusal.
@@ -78,11 +78,12 @@ Until v0.13.3 the CLI asked the policy in 13 commands: `evidence save`, `evidenc
 identities:
   alice@example.com: admin
   nightly-collection: reader
+  nightly-scan-import: editor   # runs collect nessus
   release-pipeline: editor   # runs gap analyze and pushes to Jira
 default_role: deny
 ```
 
-To try a name, run a command that changes nothing: `evidentia --rbac-identity nightly-collection poam list` exits 77 if the name has no role.
+To try a name, run a command that changes nothing: `evidentia --rbac-identity nightly-collection poam list` exits 77 if the name has no role. That command needs only `reader`, so it does not show whether a job that needs `editor` will run.
 
 ### Without a policy file
 

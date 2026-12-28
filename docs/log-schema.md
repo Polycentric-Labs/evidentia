@@ -157,8 +157,8 @@ Some runs leave no such record or more than one:
 - `poam create --from-gap-report` writes one `evidentia.poam.created` for
   each item. It leaves no record if there was nothing to create, for example
   because every item is in the store already.
-- `evidentia.poam.closed` comes in addition to the record of the milestone
-  that closed the item.
+- `evidentia.poam.closed` comes in addition to the `evidentia.poam.updated` of
+  the change that set the item to `remediated`.
 - `--quiet` keeps every event below the level `error` out of the log, and
   that includes these records.
 
@@ -313,7 +313,7 @@ Guide v3.0 + NIST SP 800-53A Rev 5 Appendix F lifecycle states.
 | `evidentia.poam.updated` | A persisted edit to a POA&M item that ISN'T a state transition (description fix, evidence_ref edit, tag addition). |
 | `evidentia.poam.milestone_reached` | A single milestone's status transitions to COMPLETED. Distinct from `closed` because a multi-milestone POA&M can have several milestones reach completion before the overall POA&M is verified. |
 | `evidentia.poam.overdue` | Fired on operator-set status=OVERDUE transitions only (e.g., `milestone update --status overdue`). Derived overdue (target_date < today + status in {PLANNED, IN_PROGRESS}) surfaces in `poam calendar` output + dashboard widgets but does NOT emit per-cycle audit events — operators who need an audit record per surfaced derived-overdue must explicitly transition status via the milestone-update verb. Keeps the audit log low-noise. |
-| `evidentia.poam.closed` | The LAST open milestone on a POA&M transitions to COMPLETED, OR the operator marks `ControlGap.status = REMEDIATED`. |
+| `evidentia.poam.closed` | The status of the item changes to `remediated`. Completing its last milestone does not close an item. |
 | `evidentia.poam.verified` | An auditor (or operator on auditor's behalf with provenance) confirms a closed POA&M. Terminal — no further events on the same POA&M unless a NEW gap is filed referencing it. |
 | `evidentia.poam.deleted` | A POA&M item is deleted from the store. |
 
@@ -452,7 +452,7 @@ catalog grows. Slug changes require a new entry alongside the old
 | `evidentia.integrations.jira_push` / `jira_sync` | Gaps went to Jira, or their status came back |
 | `evidentia.integrations.servicenow_push` | Gaps went to ServiceNow |
 | `evidentia.integrations.tableau_publish` / `powerbi_publish` | A report was published to Tableau or Power BI |
-| `evidentia.rbac.tenant_boundary_crossed` | Somebody with the role for all tenants acted in one that is not their own |
+| `evidentia.rbac.tenant_boundary_crossed` | The policy of the tenant denied a call while `cross_tenant_admin_role` is `admin`. That setting grants nothing yet, so the call was refused |
 
 ### Reserved
 

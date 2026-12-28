@@ -1104,6 +1104,27 @@ def test_a_refused_request_leaves_one_record(signed_in: bool, world: World, reco
         assert record["evidentia"]["caller"].items() >= caller.items()
 
 
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_every_event_of_a_refused_request_names_the_caller(
+    method: str, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The check itself reports a refusal inside a tenant, before any route runs."""
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        "tenants: {acme: {identities: {}, default_role: deny}}\ndefault_tenant: acme\ncross_tenant_admin_role: admin\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EVIDENTIA_RBAC_POLICY_FILE", str(policy))
+    caplog.set_level(logging.INFO)
+    client = world.client
+    caplog.clear()
+    assert client.request(method, "/api/poam/items/any").status_code == 403
+
+    events = [record.ecs_record for record in caplog.records if hasattr(record, "ecs_record")]
+    assert "evidentia.rbac.tenant_boundary_crossed" in {event["event"]["action"] for event in events}
+    assert all(event["evidentia"].get("caller") for event in events), events
+
+
 def test_a_request_that_cannot_work_leaves_one_record(world: World, records: Records) -> None:
     _sign_in(world.client, Role.ADMIN)
     for route in ROUTES_WITH_A_RECORD:

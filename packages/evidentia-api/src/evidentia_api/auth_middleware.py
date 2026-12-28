@@ -191,8 +191,8 @@ class AuthProviderMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(status_code=403, content=cross_origin_refused())
         # Most reads have no role gate of their own, so "deny" has to be enforced here to mean it.
         route_decides = accepted_by_provider and get_route_path(request.scope) in SELF_AUTHORIZING_PATHS
-        if not route_decides and not is_allowed(request, "read"):
-            return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
-        # Every audit event of this request says who sent it.
+        # Every audit event of this request says who sent it, those of the check included.
         with _audit.scope(**audit_fields(request)):
+            if not route_decides and not is_allowed(request, "read"):
+                return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
             return await call_next(request)

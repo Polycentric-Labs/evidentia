@@ -283,9 +283,11 @@ Verifiers from v0.14.0 on accept both predicate types. They compare the value as
 a whole string and refuse any other. The old one has no end date, so a document
 that an earlier release signed keeps verifying.
 
-The verifier does not check property namespaces. An `ns` that is in neither
-column is no reason for it to refuse a document, although a signature covers the
-value like the rest of the file.
+A document with embedded run records says in a property whether its evidence is
+complete. The verifier reads that property only under one of the two namespaces in
+the first row, so with any other `ns` it refuses the document. It does not check
+the `ns` of any other property, although a signature covers the value like the
+rest of the file.
 
 Upgrade the machines that verify before the machines that sign. A verifier older
 than v0.14.0 knows only the `evidentia.dev` predicate type, and it will refuse a

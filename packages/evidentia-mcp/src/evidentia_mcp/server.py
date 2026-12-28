@@ -406,8 +406,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
     def list_frameworks() -> list[dict[str, str]]:
         """List the bundled compliance catalogs + their metadata.
 
-        Returns one entry per framework (89 frameworks ship
-        in-tree as of v0.8.0). Each entry carries:
+        Returns one entry per framework. Each entry carries:
 
         - ``id``: catalog identifier (e.g., ``nist-800-53-rev5-moderate``)
         - ``name``: human-readable name

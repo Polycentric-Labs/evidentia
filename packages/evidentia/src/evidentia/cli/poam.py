@@ -376,15 +376,18 @@ def poam_create(
     elif not stored["created"] and not stored["updated"]:
         nothing_to_record()
 
-    updated_phrase = f"{stored['updated']} updated, " if overwrite else ""
     different_phrase = f"; {stored['different']} of them differ from the report" if stored["different"] else ""
+    if overwrite:
+        kept_phrase = f"{stored['updated']} updated, {stored['same']} unchanged"
+    else:
+        kept = stored["same"] + stored["different"]
+        kept_phrase = f"{kept} skipped (already exist{different_phrase}; pass --overwrite to replace)"
     malformed_phrase = f", {skipped_malformed} skipped (malformed gap.id)" if skipped_malformed else ""
     refused_phrase = f", [red]{refused} refused[/red]" if refused else ""
     unreadable_phrase = f", [red]{unreadable} not readable[/red]" if unreadable else ""
     console.print(
         f"[green]POA&M materialization complete:[/green] "
-        f"{stored['created']} created, {updated_phrase}{stored['same'] + stored['different']} skipped "
-        f"(already exist{different_phrase}; pass --overwrite to replace), "
+        f"{stored['created']} created, {kept_phrase}, "
         f"{skipped_severity} skipped (severity filter; pass --all "
         f"to include)"
         f"{malformed_phrase}{refused_phrase}{unreadable_phrase}"

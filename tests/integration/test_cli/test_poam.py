@@ -191,6 +191,19 @@ class TestPoamCreate:
         assert stored is not None
         assert (stored.control_title, stored.created_at) == ("New title", gap.created_at)
 
+    def test_overwrite_does_not_advise_itself_for_an_item_that_is_the_same(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        gap = _make_gap()
+        save_poam(gap)
+
+        result = self._create(runner, tmp_path, [gap], "--overwrite")
+
+        assert result.exit_code == 0, result.output
+        output = " ".join(result.output.split())
+        assert "0 created, 0 updated, 1 unchanged, 0 skipped (severity filter" in output
+        assert "--overwrite" not in output
+
     def test_overwrite_keeps_an_item_that_the_rules_protect(self, runner: CliRunner, tmp_path: Path) -> None:
         gap, fine = _make_gap("AC-2"), _make_gap("AC-3")
         stored = gap.model_copy(deep=True)
@@ -242,7 +255,8 @@ class TestPoamCreate:
         assert (result.exit_code, type(result.exception)) == (1, SystemExit), result.output
         output = " ".join(result.output.split())
         assert f"Not readable nist-800-53-rev5:AC-2 ({damaged.id})" in output and reason in output
-        assert "2 created" in output and "0 skipped (already exist;" in output and "1 not readable" in output
+        untouched = "0 updated, 0 unchanged" if options else "0 skipped (already exist;"
+        assert "2 created" in output and untouched in output and "1 not readable" in output
         assert load_poam_by_id(first.id) is not None and load_poam_by_id(last.id) is not None
         assert path.read_bytes() == content
 

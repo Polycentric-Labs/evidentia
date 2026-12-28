@@ -215,9 +215,8 @@ class EventAction(str, Enum):
     emits this event from save_poam."""
 
     POAM_CLOSED = "evidentia.poam.closed"
-    """Fired when the LAST open milestone on a POA&M item transitions
-    to COMPLETED, or when the operator explicitly marks the POA&M
-    as fully remediated via ``ControlGap.status = REMEDIATED``.
+    """Fired when the status of a POA&M item changes to REMEDIATED.
+    Completing its last milestone does not close an item.
     Pairs with POAM_VERIFIED to bracket the auditor sign-off cycle."""
 
     POAM_VERIFIED = "evidentia.poam.verified"
