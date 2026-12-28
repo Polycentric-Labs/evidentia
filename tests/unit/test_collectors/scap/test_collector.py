@@ -333,6 +333,9 @@ def test_custom_values_refuse_without_equality_encoding_or_timezone_callbacks(mo
             events.append("equal")
             raise AssertionError
 
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+        __hash__ = str.__hash__  # without it a TypeError would stand in for the type check
+
     original = collector._invoke_factory
 
     def altered(finalize, inputs):

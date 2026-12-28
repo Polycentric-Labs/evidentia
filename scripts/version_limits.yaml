@@ -269,6 +269,23 @@ entries:
     checked_by: Maintainer
     review_by: 2027-03-30
 
+  - id: buildkit
+    limits:
+      moby/buildkit: v0.35.2
+    where:
+      - .github/workflows/container-build.yml
+      - .github/workflows/release.yml
+    why: >-
+      BuildKit builds the container of the release. When a step names no image, the
+      Buildx action starts moby/buildkit:buildx-stable-1, a tag that moves with
+      every BuildKit release. So v0.13.2 was built with BuildKit v0.33.1 and
+      v0.13.3 with v0.35.1, although no commit here changed it.
+    ends: >-
+      Nothing. At each review move the tag and its digest to a current release in
+      all three steps. The container build of that pull request tries it.
+    checked_by: Release Engineer
+    review_by: 2027-04-01
+
   - id: openai
     limits:
       openai: "<3.0"
@@ -325,6 +342,24 @@ entries:
       evidentia_core/_python_support.py and the notes in the documentation.
     checked_by: Maintainer
     review_by: 2027-04-13
+
+  - id: cyclonedx-bom
+    limits:
+      cyclonedx-bom: "==9.0.2"
+    where:
+      - .github/workflows/post-publish-rescan.yml
+      - .github/workflows/release.yml
+    why: >-
+      It writes the SBOM that the release publishes and that the vulnerability scan
+      reads, and a new release can change what the SBOM lists. Two major releases,
+      8.0.0 and 9.0.0, came out in November 2026 alone. scripts/run_osv_scan.py
+      uses the same version (CYCLONEDX_BOM_VERSION), and a test compares the three
+      commands.
+    ends: >-
+      Nothing. At each review move the two workflows and the script to a current
+      release together, and compare the components of the new SBOM with the old one.
+    checked_by: Release Engineer
+    review_by: 2027-04-15
 
   - id: atheris-python-3.15
     limits:
@@ -424,6 +459,41 @@ entries:
     checked_by: Maintainer
     review_by: 2027-05-11
 
+  - id: twine
+    limits:
+      twine: "==7.0.0"
+    where: [.github/workflows/release.yml]
+    why: >-
+      The release checks its distributions with twine twice before it uploads them,
+      and a new twine can refuse what the last one accepted. The publish action
+      brings a twine of its own, which is 7.0.0 as well.
+    ends: >-
+      Nothing. At each review take the twine of the publish action, which its
+      requirements/runtime.txt names. Move both steps and the commands in
+      docs/release-checklist.md and .vscode/tasks.json together; a test compares them.
+    checked_by: Release Engineer
+    review_by: 2027-05-13
+
+  - id: release-build
+    limits:
+      hatchling: "==1.33.0"
+      packaging: "==26.4"
+      pathspec: "==1.1.1"
+      pluggy: "==1.7.0"
+      tomlkit: "==0.15.3"
+      trove-classifiers: "==2026.9.21.13"
+    where: [.github/workflows/requirements/release-build.txt]
+    why: >-
+      The release builds its packages with these versions and their hashes. The
+      packages ask for hatchling with a floor only, so before that each release took
+      the newest one: 1.32.0 wrote a metadata version that the upload of v0.11.1
+      refused, and that version never reached PyPI. Dependabot does not read the file.
+    ends: >-
+      Nothing. At each review move to the current releases with the command in the
+      head of the file, and to a twine that accepts what they write (entry twine).
+    checked_by: Release Engineer
+    review_by: 2027-05-13
+
   - id: pip-tools
     limits:
       pip-tools: "==7.6.1"
@@ -440,6 +510,20 @@ entries:
       current release together.
     checked_by: Release Engineer
     review_by: 2027-05-18
+
+  - id: codecov
+    limits:
+      codecov: v11.4.0
+    where: [.github/workflows/test.yml]
+    why: >-
+      The Codecov action downloads this command-line tool and hands it the upload
+      token. The commit that pins the action does not pin the tool: a step that
+      names no version gets the newest one in every run.
+    ends: >-
+      Nothing. At each review move to a current release. The version keeps its v,
+      because the download address has it.
+    checked_by: Release Engineer
+    review_by: 2027-05-20
 
   - id: gitleaks
     limits:

@@ -296,6 +296,10 @@ def test_root_copy_refuses_custom_key_equality() -> None:
             calls.append("eq")
             return super().__eq__(other)
 
+        def __ne__(self, other: object) -> bool:  # str answers != itself, without asking __eq__
+            calls.append("ne")
+            return super().__ne__(other)
+
         __hash__ = str.__hash__
 
     update: dict[str, Any] = {Key("root"): {"registry": "tls", "target": {"hostname": "example.org"}}}

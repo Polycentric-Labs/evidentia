@@ -489,6 +489,7 @@ async def test_f3_native_raw_guard_refuses_non_native_types_without_callbacks(in
         def __eq__(self, other):
             raise AssertionError("subclass equality must not run")
 
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
         __hash__ = str.__hash__
 
     class Mapping(dict):

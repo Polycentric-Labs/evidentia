@@ -164,7 +164,7 @@ jobs:
           # Same cyclonedx-py invocation as scripts/run_osv_scan.py / release.yml,
           # but pointed at the FRESH venv interpreter so the SBOM reflects the
           # published dependency closure rather than the repo workspace.
-          uvx --from cyclonedx-bom cyclonedx-py environment \
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py environment \
             -o /tmp/published-sbom.cdx.json \
             --of JSON \
             --sv 1.7 \

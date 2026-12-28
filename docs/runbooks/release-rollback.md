@@ -368,7 +368,8 @@ Key facts about the GHCR surface:
 
 - The image is published to `ghcr.io/polycentric-labs/evidentia` under
   two tags pushed at the same digest: `:vX.Y.Z` and `:latest`. A release
-  candidate gets only its own tag, `:vX.Y.ZrcN`.
+  candidate gets only its own tag, `:vX.Y.ZrcN`, and so does a patch of an
+  older version while a newer release is out.
 - It is **cosign-signed (keyless OIDC)** and carries a **SLSA build
   provenance** attestation on the digest.
 
@@ -379,6 +380,13 @@ make `:latest` resolve to the previous good digest again. The durable
 fix is to ship a new patch (which re-pushes `:latest` at the new good
 digest); until then, consumers pulling `:vX.Y.Z-1` explicitly are
 unaffected.
+
+`release.yml` gives `:latest` only to a release that is not older than the
+one GitHub marks as the latest. If you withdraw `vX.Y.Z` and the next
+release is a patch of an older version, edit the last good Release first and
+set it as the latest one. GitHub
+[allows that](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+on an immutable Release.
 
 ### 5.2 Delete the bad GHCR tag (when withdrawal is required)
 

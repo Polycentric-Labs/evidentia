@@ -95,7 +95,7 @@
     {
       "label": "uv build --all-packages",
       "type": "shell",
-      "command": "uv build --all-packages",
+      "command": "uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes",
       "group": "build",
       "presentation": {
         "echo": true,
@@ -107,7 +107,7 @@
     {
       "label": "twine check dist/*",
       "type": "shell",
-      "command": "uvx twine check dist/*",
+      "command": "uvx --from twine==7.0.0 twine check dist/*",
       "group": "test",
       "presentation": {
         "echo": true,
@@ -119,7 +119,7 @@
     {
       "label": "Pre-release gate (ruff + mypy + pytest + build + twine)",
       "type": "shell",
-      "command": "uv run --no-sync ruff check && uv run --no-sync python -m mypy packages/evidentia-core/src/evidentia_core packages/evidentia/src/evidentia packages/evidentia-api/src/evidentia_api packages/evidentia-integrations/src/evidentia_integrations packages/evidentia-collectors/src/evidentia_collectors packages/evidentia-ai/src/evidentia_ai packages/evidentia-mcp/src/evidentia_mcp --strict-optional && uv run --no-sync python -m pytest -q --cov=packages && uv build --all-packages && uvx twine check dist/*",
+      "command": "uv run --no-sync ruff check && uv run --no-sync python -m mypy packages/evidentia-core/src/evidentia_core packages/evidentia/src/evidentia packages/evidentia-api/src/evidentia_api packages/evidentia-integrations/src/evidentia_integrations packages/evidentia-collectors/src/evidentia_collectors packages/evidentia-ai/src/evidentia_ai packages/evidentia-mcp/src/evidentia_mcp --strict-optional && uv run --no-sync python -m pytest -q --cov=packages && uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes && uvx --from twine==7.0.0 twine check dist/*",
       "group": "test",
       "presentation": {
         "echo": true,

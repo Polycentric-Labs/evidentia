@@ -15,6 +15,7 @@ unit-tested in isolation.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -313,6 +314,22 @@ class TestReplacementsForKind:
         assert n == 1
         assert '"version": "0.10.8"' in out
 
+    @pytest.mark.parametrize(
+        ("lock", "package", "edits"), [("0.10.7", "0.10.7", 1), ("0.10.6", "0.10.7", 0), ("0.10.7", "0.10.7rc1", 0)]
+    )
+    def test_npm_lock_version(self, bump: Any, lock: str, package: str, edits: int) -> None:
+        """Its two fields move together or not at all, and a dependency at the same version stays."""
+
+        def text(version: str, package_version: str) -> str:
+            root = {"name": "@evidentia/ui", "version": package_version, "license": "Apache-2.0"}
+            packages = {"": root, "node_modules/clsx": {"version": "0.10.7"}}
+            head = {"name": "@evidentia/ui", "version": version, "lockfileVersion": 3, "requires": True}
+            return json.dumps({**head, "packages": packages}, indent=2)
+
+        pairs = bump.replacements_for_kind("npm_lock_version", "0.10.7", "0.10.8", packages=[], bump_date="2026-05-29")
+        moved = text("0.10.8", "0.10.8") if edits else text(lock, package)
+        assert _apply(pairs, text(lock, package)) == (moved, edits)
+
     def test_pip_extra_pin(self, bump: Any) -> None:
         pairs = bump.replacements_for_kind(
             "pip_extra_pin", "0.10.7", "0.10.8", packages=self.PKGS, bump_date="2026-05-29"
@@ -442,10 +459,11 @@ class TestRealManifest:
         assert isinstance(manifest["tracked"], list) and manifest["tracked"]
         assert isinstance(manifest["frozen"], list) and manifest["frozen"]
         kinds = {e["kind"] for e in manifest["tracked"]}
-        # All seven replacement strategies are exercised by the real manifest.
+        # The real manifest uses every replacement strategy.
         assert kinds == {
             "python_version",
             "json_version",
+            "npm_lock_version",
             "pip_extra_pin",
             "workspace_pins",
             "cff_version",

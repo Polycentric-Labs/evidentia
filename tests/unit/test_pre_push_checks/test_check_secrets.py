@@ -105,14 +105,18 @@ def _make_repo(tmp_path: Path, filename: str, content: str) -> Path:
     return r
 
 
-def _run_check(repo: Path) -> subprocess.CompletedProcess[str]:
-    """Run check_secrets.sh inside ``repo`` with no range (scan-all fallback)."""
+def _run_check(repo: Path, commands: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run check_secrets.sh inside ``repo`` with no range (scan-all fallback).
+
+    Bash reads ``commands`` before the script, so a function in it takes the place of a command.
+    """
     assert BASH is not None
     # POSIX-style path: identical on POSIX, and the form MSYS/git-bash
     # resolves natively on Windows.
     return subprocess.run(
         [BASH, CHECK_PATH.as_posix()],
         cwd=str(repo),
+        env={**os.environ, "BASH_ENV": commands.as_posix() if commands else ""},
         capture_output=True,
         text=True,
         check=False,
@@ -174,6 +178,28 @@ def test_real_key_blocks_even_alongside_placeholder(tmp_path: Path) -> None:
     assert proc.returncode == 1
     assert REAL_LOOKING_AWS_KEY not in proc.stdout
     assert REAL_LOOKING_AWS_KEY not in proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# A file that was not scanned must not pass as clean.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("option", "secret"), [("-o", "AKIA" + "A" * 16), ("-l", "ghp_" + "a" * 36)], ids=["aws-key", "github-token"]
+)
+def test_a_scan_that_fails_blocks_the_push(tmp_path: Path, option: str, secret: str) -> None:
+    """grep exits 1 for no match and higher when it fails. The AWS scan has its own call, with -o."""
+    repo = _make_repo(tmp_path, "config.txt", f"value = {secret}\n")
+    commands = tmp_path / "commands.sh"
+    commands.write_text(
+        f'grep() {{ case " $* " in *" {option} "*) return 2 ;; esac; command grep "$@"; }}\n', encoding="utf-8"
+    )
+    proc = _run_check(repo, commands)
+    assert proc.returncode == 2, proc.stdout
+    assert "could not scan config.txt" in proc.stderr
+    assert "PASS" not in proc.stdout
+    assert secret not in proc.stdout + proc.stderr
 
 
 # ---------------------------------------------------------------------------

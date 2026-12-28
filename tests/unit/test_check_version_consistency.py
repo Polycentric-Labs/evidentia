@@ -123,6 +123,25 @@ def test_coverage_readme_container_tag_stale_fails(
     assert "README.md" in failures[0]
 
 
+@pytest.mark.parametrize(
+    ("lock", "package", "stale"),
+    [("0.13.3", "0.13.3", False), ("0.13.2", "0.13.2", True), ("0.13.2", "0.13.3", True), ("0.13.3", "0.13.2", True)],
+)
+def test_coverage_compares_both_versions_of_the_npm_lock(
+    check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch, lock: str, package: str, stale: bool
+) -> None:
+    """A dependency at the version of the project does not stand in for either of them."""
+    packages = {"": {"name": "@evidentia/ui", "version": package}, "node_modules/clsx": {"version": "0.13.3"}}
+    content = {"name": "@evidentia/ui", "version": lock, "lockfileVersion": 3, "requires": True, "packages": packages}
+    (chdir_tmp / "package-lock.json").write_text(json.dumps(content, indent=2), encoding="utf-8")
+    _make_bump_with_tracked(bump, monkeypatch, ["package-lock.json"], [])
+    manifest = {"tracked": [{"path": "package-lock.json", "kind": "npm_lock_version"}], "frozen": []}
+    failures = check.check_coverage(bump, manifest, "0.13.3")
+    assert len(failures) == stale
+    if stale:
+        assert "stale tracked file package-lock.json (kind=npm_lock_version): does not contain 0.13.3" in failures[0]
+
+
 def test_coverage_advisory_kinds_not_required(
     check: Any, bump: Any, chdir_tmp: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -287,6 +306,7 @@ def test_real_manifest_keeps_readers_on_the_latest_final_release(check: Any, bum
         "packages/*/pyproject.toml",
         "pyproject.toml",
         "packages/evidentia-ui/package.json",
+        "packages/evidentia-ui/package-lock.json",
         "packages/evidentia-ui/openapi.json",
     }
     assert {e["follows"] for e in manifest["anchors"]} == {"latest_final"}

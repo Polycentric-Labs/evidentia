@@ -31,8 +31,9 @@ package, new collector, new top-level config, new workflow), add
 the corresponding new checklist items here.
 
 **Last self-update**: 2026-12-26. Steps 2 to 4 describe what the version command does now.
-Step 2.B adds release candidates, and Step 9.7 has the one list of checks after a candidate is
-published. Since 2026-10-18, Step 5 runs mypy once per package root
+Step 2.B adds release candidates and patches of an older version, and Step 9.7 has the one list of
+checks after a candidate is published. Step 5 builds the packages with the locked build backend of
+`release.yml`. Since 2026-10-18, it runs mypy once per package root
 with `--strict-optional`. A container base refresh repeats the DHI publisher verification
 recorded in [dockerfile-pinning.md](dockerfile-pinning.md) for the new digest. The
 V13-05 file-import scope and V13-18 correspondence amendments of 2026-09-21 remain in
@@ -100,7 +101,9 @@ For every release (patch / minor / major):
   - `packages/evidentia-api/pyproject.toml`
   - `packages/evidentia-mcp/pyproject.toml`
   - `packages/evidentia-eval/pyproject.toml`
-- [ ] `"version": "X.Y.Z"` in `packages/evidentia-ui/package.json` and `openapi.json`.
+- [ ] `"version": "X.Y.Z"` in `packages/evidentia-ui/package.json` and `openapi.json`, and in the
+      two places where `package-lock.json` names the console itself: at the top and in
+      `packages[""]`. No other line of that lock changes.
 - [ ] **Inter-package dependency constraints**, `>=X.Y.Z,<X.(Y+1).0`. Inspect every
       Evidentia dependency in package manifests, including extras, and preserve the
       intended compatibility upper bounds.
@@ -197,7 +200,7 @@ anchored line has to match, and `scripts/check_version_consistency.py` checks bo
 
 | What | Candidate | Final release |
 |---|---|---|
-| Package versions, inter-package constraints, `uv.lock`, the UI's `package.json` and `openapi.json` | move | move |
+| Package versions, inter-package constraints, `uv.lock`, the UI's `package.json`, `package-lock.json` and `openapi.json` | move | move |
 | The release block in `CHANGELOG.md` | opened or renamed | renamed, or opened when there was no candidate |
 | Every line that names the current release for a reader: the entries with `follows: latest_final`, such as `SECURITY.md`, the install and verification pages, `docker/requirements.in`, `CITATION.cff` and the marketplace plugin, and the release list in `README.md` | stay | move |
 | Cycle headings in `docs/ROADMAP.md` | stay | move with `X.Y.0` |
@@ -251,10 +254,13 @@ on a maintenance branch. For `0.13.4` during `0.14.0rc1`:
 - [ ] Go through Steps 2 to 9 on that branch, and tag its last commit instead of one on `main`. The
       required checks run only for `main`, so run Step 5 in full and start the preflight of
       Step 5.6 with `--ref release/v0.13.4`.
-  - Tags up to `v0.13.3` have the old version command. It leaves the heading in `CHANGELOG.md`,
-    `uv.lock`, the release list in `README.md` and the wiki mirrors as they are. On a branch from
-    such a tag, rename the heading by hand after the command, the way Step 3 shows it. Then run
-    `uv lock`, `python scripts/gen_readme_releases.py` and `python scripts/wiki/sync_mirrors.py`.
+  - Tags up to `v0.13.3` have the old version command. It leaves the heading in `CHANGELOG.md`, the
+    console's own version in `packages/evidentia-ui/package-lock.json`, `uv.lock`, the release list
+    in `README.md` and the wiki mirrors as they are. On a branch from such a tag, change the first
+    two by hand after the command. Rename the heading the way Step 3 shows it. In the console lock,
+    set the version at the top and in `packages[""]`; the consistency check in such a tag passes
+    without it. Then run `uv lock`, `python scripts/gen_readme_releases.py` and
+    `python scripts/wiki/sync_mirrors.py`.
 - [ ] After publication, carry the release over to `main` in a pull request. Package versions,
       constraints and `uv.lock` stay at the candidate; do not merge the branch.
   - Copy the block of `0.13.4` into `CHANGELOG.md`, directly below the block of the candidate.
@@ -265,6 +271,17 @@ on a maintenance branch. For `0.13.4` during `0.14.0rc1`:
     consistency check again.
 
 The next candidate and the final release then come from `main` as described above.
+
+After 1.0, an older minor version can get a patch too ([EOL.md](EOL.md)). For `1.0.4` while `1.1.0`
+is out, take the same steps on a branch from the last tag of that version:
+`git switch -c release/v1.0.4 v1.0.3`. Two things are different:
+
+- [ ] `1.1.0` stays the latest release. `release.yml` compares the tag with the release that GitHub
+      marks as the latest one, and an older version gets neither the `latest` container tag nor that
+      mark. Check both after publication. The documentation site shows `main` and does not change.
+- [ ] On `main`, the block of `1.0.4` goes directly above the block of `1.0.3`, below those of `1.1`.
+      No line for readers moves to `1.0.4`. Only the release list in `README.md` and the wiki mirrors
+      have to be written again.
 
 ---
 
@@ -356,8 +373,8 @@ if [ "$typing_failed" -ne 0 ]; then
   exit 1
 fi
 uv run --no-sync python -m pytest -q --cov=packages
-uv build --all-packages
-uvx twine check dist/*
+uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes
+uvx --from twine==7.0.0 twine check dist/*
 # v0.9.9 - supply-chain gate. Generates the CycloneDX SBOM and scans
 # it with osv-scanner: surfaces transitive + DISPUTED advisories the
 # Dependabot alert feed suppresses. Requires osv-scanner on PATH (the
@@ -396,7 +413,7 @@ Acceptance:
       any exact owner-approved exception. Historical counts are not acceptance.
 - [ ] `uv build --all-packages`: 8 evidentia-* wheels + sdists at the
       new version (no shim wheels)
-- [ ] `uvx twine check dist/*`: every distribution PASSED
+- [ ] `twine check dist/*`: every distribution PASSED
 - [ ] (v0.9.9+) `scripts/run_osv_scan.py`: `PASS: osv-scanner found no
       un-allowlisted vulnerabilities`. Accepted findings live in
       `osv-scanner.toml`, each with a reason + an `ignoreUntil`
@@ -933,9 +950,9 @@ introduced this practice retroactively.
       ```
       Expect "Verification succeeded!" and the signer workflow
       `release.yml@refs/tags/vX.Y.Z`.
-- [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** (final releases
-      only; for a candidate the smoke workflow checks `:latest`, see
-      Step 9.7) - sanity check the rolling-pointer is up to date:
+- [ ] **(v0.7.5+) Tag and `:latest` resolve to same digest** (for the latest
+      release only; Step 9.7 covers a candidate, and Step 2.B a patch of an
+      older version) - sanity check the rolling-pointer is up to date:
       ```bash
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:vX.Y.Z --raw | grep -i digest
       docker buildx imagetools inspect ghcr.io/polycentric-labs/evidentia:latest --raw | grep -i digest
@@ -949,8 +966,8 @@ A tag `vX.Y.ZrcN` goes through the same jobs, checks and approvals as `vX.Y.Z`. 
 
 | | Final release | Candidate |
 |---|---|---|
-| Image tags | `:vX.Y.Z` and `:latest` | `:vX.Y.ZrcN` only |
-| GitHub Release | the latest one | marked as a pre-release; the first lines say what it is and how to install it |
+| Image tags | `:vX.Y.Z`, and `:latest` unless a newer release is out | `:vX.Y.ZrcN` only |
+| GitHub Release | the latest one, unless a newer release is out | marked as a pre-release; the first lines say what it is and how to install it |
 | `post-publish-smoke.yml` | installs the packages and runs the image | the same, and checks that the final release is still the current one |
 | `post-publish-rescan.yml`, every week | scans the latest one | scans the newest one while it is newer than the final release |
 | `verify-recipes.yml`, every week | checks the latest one | checks one only when a dispatch names it |

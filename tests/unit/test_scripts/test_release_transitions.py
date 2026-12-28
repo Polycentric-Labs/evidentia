@@ -44,11 +44,14 @@ READ_BY_THE_SLOW_CHECKS = (
 # The release pages are on GitHub.
 OFFLINE_ARGUMENTS = {"docs_health": ("--skip-release-body",)}
 
+NPM_LOCK = "packages/evidentia-ui/package-lock.json"
+
 # With the pyproject.toml of every package, all that a candidate moves.
 FILES_OF_THE_BUILD = {
     "CHANGELOG.md",
     "docs/wiki/6-project/changelog.md",
     "packages/evidentia-ui/openapi.json",
+    NPM_LOCK,
     "packages/evidentia-ui/package.json",
     "pyproject.toml",
     "uv.lock",
@@ -244,6 +247,7 @@ def plan_cycles(chain: list[Version]) -> None:
 @dataclass(frozen=True)
 class Step:
     version: Version
+    release_tags: list[str]
     locked: dict[str, str]
     open_cycles: list[str]
     release_page: str
@@ -271,11 +275,17 @@ def open_cycles() -> list[str]:
     return [heading.cycle for heading in headings if heading.level == 2 and heading.status == "PLANNED"]
 
 
+def accepted_tags(versions: list[Version]) -> list[str]:
+    """The tags that would get past the first check of release.yml."""
+    return [version.tag for version in versions if run_script("scripts/check_release_tag.py", version.tag)[0] == 0]
+
+
 @pytest.fixture(scope="module")
 def matrix(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Matrix]:
     tree = tmp_path_factory.mktemp("copy")
     with working_in_a_copy(tree):
-        chain = chain_from(rv.current_build(read("packages/evidentia-core/pyproject.toml")))
+        start = rv.current_build(read("packages/evidentia-core/pyproject.toml"))
+        chain = chain_from(start)
         plan_cycles(chain)
         run_script("scripts/wiki/sync_mirrors.py")
         git(tree, "add", "-A")
@@ -294,6 +304,7 @@ def matrix(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Matrix]:
             steps.append(
                 Step(
                     version=version,
+                    release_tags=accepted_tags([start, *chain]),
                     locked=dict(
                         re.findall(r'^name = "(evidentia.*)"\nversion = "(.+)"$', read("uv.lock"), re.MULTILINE)
                     ),
@@ -312,6 +323,11 @@ def matrix(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Matrix]:
 def test_every_step_passes_every_check(matrix: Matrix) -> None:
     report = [f"after {step.version}:\n{output}" for step in matrix.steps for output in step.failing.values()]
     assert not report, "\n".join(["If the consistency gate fails without a bump as well, start there.", *report])
+
+
+def test_only_the_tag_of_the_version_can_be_released(matrix: Matrix) -> None:
+    for step in matrix.steps:
+        assert step.release_tags == [step.version.tag]
 
 
 def test_no_step_touches_what_the_slow_checks_read(matrix: Matrix) -> None:
@@ -334,6 +350,14 @@ def test_the_lock_has_the_version_of_every_package(matrix: Matrix) -> None:
     members = {"evidentia-workspace", *(path.parent.name for path in Path("packages").glob("*/pyproject.toml"))}
     for step in matrix.steps:
         assert step.locked == dict.fromkeys(members, str(step.version))
+
+
+def test_two_versions_in_the_npm_lock_move_and_nothing_else(matrix: Matrix) -> None:
+    for step in matrix.steps:
+        bump = matrix.bumps[str(step.version)][0]
+        before, after = (json.loads(git(matrix.tree, "show", f"{commit}:{NPM_LOCK}")) for commit in (f"{bump}^", bump))
+        before["version"] = before["packages"][""]["version"] = str(step.version)
+        assert after == before, step.version
 
 
 def test_a_block_gathers_the_notes_of_its_candidates(matrix: Matrix) -> None:
@@ -423,6 +447,7 @@ def test_what_goes_wrong_while_a_candidate_is_out_is_named(matrix: Matrix) -> No
     matrix.back_to(second)
     released = rv.latest_final(read("CHANGELOG.md"))
     date_of_the_release = rv.block_date(read("CHANGELOG.md"), str(released))
+    plant(NPM_LOCK, rf'("": \{{\s*"name": "@evidentia/ui",\s*"version": )"{second}"', rf'\g<1>"{first}"')
     plant("packages/evidentia-ui/openapi.json", f'"version": "{second}"', f'"version": "{first}"')
     plant("packages/evidentia/pyproject.toml", f">={second},<", f">={first},<")
     plant("docs/ROADMAP.md", f"(Last updated:.*){released}", rf"\g<1>{second}")
@@ -431,6 +456,7 @@ def test_what_goes_wrong_while_a_candidate_is_out_is_named(matrix: Matrix) -> No
         "scripts/check_version_consistency.py",
         {
             "coverage_failures": [
+                f"stale tracked file {NPM_LOCK} (kind=npm_lock_version): does not contain {second}",
                 f"stale tracked file packages/evidentia-ui/openapi.json (kind=json_version): does not contain {second}",
                 f"stale tracked file CITATION.cff (kind=cff_date): does not contain {date_of_the_release}, the date of",
             ],

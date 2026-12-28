@@ -135,8 +135,9 @@ Evidentia's releases are designed to be independently verifiable end to end:
   leak or rotate.
 - **Everything is pinned.** Python dependencies install under
   `pip --require-hashes`; third-party GitHub Actions are pinned to full commit
-  SHAs; the container base image is pinned by digest. A floating reference is
-  treated as a defect. The container is a multi-stage build: a `python:3.13-slim`
+  SHAs; the container base image is pinned by digest; the release locks the build
+  backend of its packages with hashes. A floating reference is treated as a defect.
+  The container is a multi-stage build: a `python:3.13-slim`
   builder resolves the hash-pinned closure into a venv, and a distroless
   `dhi.io/python:3.13` (Docker Hardened Images) runtime carries only that venv as
   nonroot uid 65532 — no shell, package manager, `curl`, or `gpg` binary. Both base
@@ -149,24 +150,28 @@ Evidentia's releases are designed to be independently verifiable end to end:
   when a limit has no entry, when an entry has no limit, when the two name different
   versions, and when one of several requirements on a library lacks the bound (an
   extra, for example, whose bound stands only in `all`). It also fails on a version
-  that only the run knows: write it out, or put it in `env`. A setup-uv step or a
-  release download that names no version counts as `latest`, which needs an entry as
-  well. A date never fails a pull request: the script warns from 14 days before it,
-  and once it has passed, the release gate and the weekly `version-limits-watch.yml`
-  fail until someone has looked. Then either the limit goes, together with its entry,
-  or the entry says why it stays and gets a new date.
+  that only the run knows: write it out, or put it in `env`. A tool that a workflow
+  or a script fetches without a version counts as `latest`, which needs an entry as
+  well. That covers `uvx twine` as much as a setup-uv or Codecov step without its
+  `version` input. A date never fails a pull request: the script warns from 14 days
+  before it, and once it has passed, the release gate and the weekly
+  `version-limits-watch.yml` fail until someone has looked. Then either the limit
+  goes, together with its entry, or the entry says why it stays and gets a new date.
 - **What that register leaves out.** Actions pinned by commit: Dependabot moves the
   ones in the workflows, but it does not look into `.github/actions/gap-analysis`.
   Lock files, and the caret ranges in `package.json`. Files copied into the
   repository, such as the terminal player of the UI. The Python versions of the CI
   jobs, and the dev container. An image that a workflow names without a digest, or a
-  Dockerfile with neither digest nor tag. A tool that an install command takes without
-  a version or as `latest`, such as `uvx twine`, and what an action other than
-  setup-uv takes when a step names no version, such as the newest Codecov CLI. A
-  download from anywhere but a GitHub release, and package managers other than pip,
-  pipx, uv, npm and go. A requirement that comes whole from a variable which only
-  the run knows, that a script takes from a loop or a file, or that follows another
-  one with a marker: the check searches scripts with patterns and does not run them.
+  Dockerfile with neither digest nor tag. What an action takes when a step names no
+  version, apart from setup-uv, Codecov and setup-buildx, and a tool that `go`
+  installs as `latest`. A download from anywhere but a GitHub release, package
+  managers other than pip, pipx, uv, npm and go, and the commands of these that
+  upgrade or create something, such as `uv tool upgrade` and `npm create`. A
+  requirement that comes whole from a variable which only the run knows, or that a
+  script takes from a loop or a file, and an install command in the exec form of a
+  Dockerfile: the check searches scripts with patterns and does not run them. The
+  patterns know the usual options of each package manager by name. The word after any
+  other option counts as the package, and the real one can stay unread.
 - **Release pipelines regenerate, never reuse.** The container's hash-pinned
   closure is regenerated from scratch inside the release run, against the exact
   wheels the run just built — an existing resolution output is never trusted

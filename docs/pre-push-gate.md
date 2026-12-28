@@ -44,7 +44,7 @@ kept in step with it. Numbering matches that header.
 | # | Check | Script | Blocks on |
 |---|---|---|---|
 | 1 | `check_action_pins` | `scripts/pre_push/check_action_pins.sh` | an unpinned `uses:` in `.github/workflows/` (only when `pinact` is installed — see below) |
-| 2 | `check_secrets` | `scripts/pre_push/check_secrets.sh` | a secret-shaped filename or content pattern in the push range |
+| 2 | `check_secrets` | `scripts/pre_push/check_secrets.sh` | a secret-shaped filename or content pattern in the push range, or a file that could not be scanned |
 | 3 | `check_changelog_present` | `scripts/pre_push/check_changelog_present.py` | a `pyproject.toml` version bump with no matching `## [X.Y.Z]` CHANGELOG block |
 | 4 | `check_docs_health` | `scripts/check_docs_health.py --strict` | any doc-health FAIL (exit 2) |
 | 5 | `check_wiki_mirrors_drift` | `scripts/wiki/sync_mirrors.py --check` | a canonical source page differing from its committed wiki mirror |
@@ -186,6 +186,9 @@ pattern-type that matched (for example, `potential AWS access key in
 config/foo.txt`). Content scans always use `grep -l` (filenames-only) so a
 matching line is never echoed. This is a hard requirement: a secret-scanner
 that leaks the secret in its error output is worse than no scanner.
+
+When `grep` fails on a file, the check blocks the push and names the file,
+because a file that was not scanned is not clean.
 
 ### 9. check_uv_lock_pin_drift
 

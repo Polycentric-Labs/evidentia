@@ -5,8 +5,7 @@ maintainers. It's the operational counterpart to
 [`docs/enterprise-grade.md`](enterprise-grade.md), which lists the
 quality bar; this document is **how to verify** Evidentia meets it.
 
-Maintain this file alongside each release. The "Per-release update
-checklist" below is the minimum maintenance.
+The [release checklist](release-checklist.md) has the steps of a release.
 
 ## Local development test loop
 
@@ -48,26 +47,8 @@ Run after the last commit before tagging. This is the operationalized
 
 ### Pass 1 — automated checks
 
-```bash
-# Lint / type-check (the mypy command is in the section above)
-uv run --no-sync ruff check
-
-# Formatting (whole repo; format-clean since v0.13)
-uv run --no-sync ruff format --check .
-
-# Tests with coverage
-uv run --no-sync python -m pytest -q --cov=packages
-
-# Build all wheels + sdists (excludes shim packages — those are removed)
-uv build --all-packages
-
-# PyPI metadata sanity
-uvx twine check dist/*
-```
-
-Acceptance: zero ruff errors, zero files to reformat, zero mypy errors, all tests passing,
-all 8 wheels produced (no `shim-*` wheels), twine check ✅ on all
-distributions.
+Run every command in [Step 5](release-checklist.md#step-5---test-gate) of the
+release checklist. That step also says what each of them has to show.
 
 ### Pass 2 — manual codebase review (regex-grep based)
 
@@ -191,24 +172,10 @@ documenting de-identification provenance.
 
 ## Per-release update checklist
 
-Run this list at the start of each release branch (e.g. v0.7.1):
-
-- [ ] Bump the version with `scripts/bump_version.py --to X.Y.Z`. It
-      changes the 9 `pyproject.toml` files (workspace root + 8 published
-      packages) and the pages that name the version
-- [ ] CHANGELOG.md: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`,
-      add a fresh `[Unreleased]` block above
-- [ ] `docs/enterprise-grade.md`: refresh BLOCKER / HIGH / MEDIUM /
-      LOW status table; bump scoring section with current numbers
-- [ ] `docs/ROADMAP.md`: mark current release as SHIPPED, add next
-      release scope
-- [ ] Run the 3-pass smoke test sequence above
-- [ ] Cut an RC tag (`vX.Y.Zrc1`, see Step 2.B of the
-      [release checklist](release-checklist.md)) before the final tag, especially
-      when changing release.yml or PyPI Trusted Publisher claims
-- [ ] After RC succeeds: cut `vX.Y.Z` final tag and push
-- [ ] Update GitHub repo About text if any rename/repositioning
-- [ ] Update README "Current status" line + version-callout banners
+Follow the [release checklist](release-checklist.md). In its Steps 2 to 4 one
+command, `scripts/bump_version.py`, moves the version and the changelog heading,
+and for an `X.Y.0` release also the cycle headings of the roadmap. Step 2.B covers
+release candidates and the patch of an older line.
 
 ## Inconsistency-scour checklist (regex commands)
 

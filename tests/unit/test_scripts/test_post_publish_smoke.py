@@ -15,9 +15,10 @@ IMAGE = "ghcr.io/polycentric-labs/evidentia"
 BASE, FULL = siblings(), siblings("gui", "mcp")
 
 
-def resolve(root: Path, event: str, version: str) -> Outcome:
+def resolve(root: Path, event: str, version: str, release_event: str = "push") -> Outcome:
     after_a_release = event == "workflow_run"
     given = {
+        "github.event.workflow_run.event": release_event if after_a_release else "",
         "github.event.workflow_run.head_branch": f"v{version}" if after_a_release else "",
         "github.event.inputs.version": "" if after_a_release else version,
     }
@@ -37,6 +38,15 @@ def test_a_release_run_for_any_other_ref_leaves_nothing_to_test(tmp_path: Path, 
     outcome = resolve(tmp_path, "workflow_run", version)
     assert outcome.returncode == 0, outcome.log
     assert outcome.outputs == {}
+
+
+@pytest.mark.parametrize("version", ["0.13.3", "0.14.0", "0.14.0rc1"])
+def test_a_manual_release_run_leaves_nothing_to_test(tmp_path: Path, version: str) -> None:
+    """The guard in release.yml publishes for a pushed tag only, whatever ref a manual run is on."""
+    outcome = resolve(tmp_path, "workflow_run", version, release_event="workflow_dispatch")
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.outputs == {}
+    assert f"::notice::The release run on v{version} was a workflow_dispatch and published nothing" in outcome.log
 
 
 @pytest.mark.parametrize("version", ["", "v1.0.0", "1.0", "1.0.0-rc.1", "latest"])

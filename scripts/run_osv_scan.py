@@ -46,6 +46,8 @@ from pathlib import Path
 
 SBOM_PATH = Path("evidentia-sbom.cdx.json")
 CONFIG_PATH = Path("osv-scanner.toml")
+# release.yml and post-publish-rescan.yml name the same version.
+CYCLONEDX_BOM_VERSION = "9.0.2"
 
 # v0.10.4 B5: warn when any [[IgnoredVulns]] entry's `ignoreUntil` is
 # within this window of expiring. Picked at 30 days so a normal
@@ -73,7 +75,7 @@ def generate_sbom(sbom_path: Path) -> bool:
             [
                 "uvx",
                 "--from",
-                "cyclonedx-bom",
+                f"cyclonedx-bom=={CYCLONEDX_BOM_VERSION}",
                 "cyclonedx-py",
                 "environment",
                 "-o",

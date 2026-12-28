@@ -32,6 +32,7 @@ on:
       - "CHANGELOG.md"
       - "scripts/extract_changelog_block.py"
       - "scripts/check_changelog_vs_commits.py"
+      - "scripts/release_version.py"
       - ".github/workflows/verify-changelog.yml"
   pull_request:
     branches: [main]
@@ -40,6 +41,7 @@ on:
       - "CHANGELOG.md"
       - "scripts/extract_changelog_block.py"
       - "scripts/check_changelog_vs_commits.py"
+      - "scripts/release_version.py"
       - ".github/workflows/verify-changelog.yml"
   # Allow manual re-runs from the Actions UI for diagnostic purposes.
   workflow_dispatch:

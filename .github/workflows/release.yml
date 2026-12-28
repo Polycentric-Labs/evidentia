@@ -240,12 +240,12 @@ jobs:
         run: uv run python scripts/gen_package_sboms.py --npm
 
       - name: Build all workspace packages
-        run: uv build --all-packages
+        run: uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes
 
       - name: Verify reproducible build (build twice + sha256 match)
         run: |
           mkdir -p dist-verify
-          uv build --all-packages -o dist-verify
+          uv build --all-packages --build-constraints .github/workflows/requirements/release-build.txt --require-hashes -o dist-verify
           mismatch=0
           for whl in dist/*.whl; do
             name=$(basename "$whl")
@@ -289,7 +289,7 @@ jobs:
       - name: Check distributions
         run: |
           ls -la dist/
-          uvx twine check dist/*
+          uvx --from twine==7.0.0 twine check dist/*
 
       - name: Verify SPA is bundled
         run: |
@@ -310,7 +310,7 @@ jobs:
       # can attach it to the Release.
       - name: Generate CycloneDX SBOM
         run: |
-          uvx --from cyclonedx-bom cyclonedx-py environment \
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py environment \
             -o evidentia-sbom.cdx.json \
             --of JSON \
             --sv 1.7 \
@@ -337,6 +337,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # Regenerate docker/requirements.txt against the JUST-BUILT LOCAL WHEELS.
       # pip-compile resolves evidentia[gui]==<version> from docker/wheels (the
@@ -639,7 +641,7 @@ jobs:
       - name: Check distributions
         run: |
           ls -la dist/
-          uvx twine check dist/*
+          uvx --from twine==7.0.0 twine check dist/*
 
       # SLSA build provenance over the wheels + sdists + SBOM. The subject
       # files were downloaded above into the same layout the previous single-job
@@ -722,6 +724,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -755,19 +759,45 @@ jobs:
           test "$image_platform" = 'linux/amd64'
           docker image ls evidentia:rc
 
+      # The `:latest` image tag, the latest Release and the text of the Release page follow
+      # this one answer. A final release is not always the latest one: after 1.0 a patch of
+      # an older line can come out behind a newer release. The question is asked here and not
+      # in the tag guard, because the approval of this job can take days and another release
+      # can come out in the meantime. A new attempt asks again.
+      - name: Decide whether this is the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
+        run: |
+          # Without the answer of the tag guard neither step at the end would create a Release.
+          case "$PRERELEASE" in
+            true | false) ;;
+            *)
+              echo "::error::The tag guard did not say whether ${TAG} is a candidate (prerelease='${PRERELEASE}')"
+              exit 1
+              ;;
+          esac
+          now=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          latest=$(python scripts/is_latest_release.py "$TAG" "$now")
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "The latest release is ${now}. ${TAG} takes its place: ${latest}"
+
       # Tag + push the loaded image, then read the registry manifest digest back for
-      # cosign + attestation. `:latest` is what a pull without a tag gets, so only a
-      # final release moves it. A candidate has its own tag and nothing else.
+      # cosign + attestation. `:latest` is what a pull without a tag gets, so only the
+      # latest release moves it. A candidate and a patch of an older line have their own
+      # tag and nothing else.
       - name: Tag + push to ghcr.io
         id: push
         run: |
           REPO=ghcr.io/polycentric-labs/evidentia
           TAG="${STEPS_VERSION_OUTPUTS_TAG}"
-          case "${PRERELEASE}" in
-            false) refs=("${REPO}:${TAG}" "${REPO}:latest") ;;
-            true) refs=("${REPO}:${TAG}") ;;
+          case "${LATEST}" in
+            true) refs=("${REPO}:${TAG}" "${REPO}:latest") ;;
+            false) refs=("${REPO}:${TAG}") ;;
             *)
-              echo "::error::The tag guard did not say whether ${TAG} is a candidate (prerelease='${PRERELEASE}')"
+              echo "::error::Nothing says whether ${TAG} is the latest release (latest='${LATEST}')"
               exit 1
               ;;
           esac
@@ -778,7 +808,7 @@ jobs:
           echo "Pushed ${refs[*]} @ ${DIGEST}"
         env:
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
+          LATEST: ${{ steps.latest.outputs.latest }}
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -851,6 +881,11 @@ jobs:
           See [docs/verification.md](https://github.com/Polycentric-Labs/evidentia/blob/__TAG__/docs/verification.md)
           for every recipe and what its output means.
           STANZA
+          # Any other release got no :latest tag above, so its page does not list one.
+          if [ "${LATEST}" != "true" ]; then
+            grep -vxF -e '- `ghcr.io/polycentric-labs/evidentia:latest`' release-body.md > other-body.md
+            mv other-body.md release-body.md
+          fi
           if [ "${PRERELEASE}" = "true" ]; then
             sed "s|__VERSION__|${version}|g" > candidate-note.md <<'NOTE'
           **This is a release candidate, published for testing. It is not the current release.**
@@ -876,9 +911,8 @@ jobs:
           every other package.
 
           NOTE
-            # The push step gave a candidate no :latest tag, so its page does not list one.
-            grep -vxF -e '- `ghcr.io/polycentric-labs/evidentia:latest`' release-body.md > candidate-body.md
-            cat candidate-note.md candidate-body.md > release-body.md
+            cat candidate-note.md release-body.md > candidate-body.md
+            mv candidate-body.md release-body.md
           fi
           # __TAG__/__DIGEST__ are the only substitutions. The quoted heredoc
           # kept the backticks literal, and the YAML literal block already
@@ -890,6 +924,7 @@ jobs:
           STEPS_VERSION_OUTPUTS_SEMVER: ${{ steps.version.outputs.semver }}
           STEPS_VERSION_OUTPUTS_TAG: ${{ steps.version.outputs.tag }}
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
+          LATEST: ${{ steps.latest.outputs.latest }}
           PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
 
       - name: Create the GitHub Release (wheels + container, full body)
@@ -897,6 +932,8 @@ jobs:
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6 # zizmor: ignore[superfluous-actions]
         with:
           body_path: release-body.md
+          # Without a value GitHub marks every new release as the latest one.
+          make_latest: ${{ steps.latest.outputs.latest }}
           files: |
             evidentia-sbom.cdx.json
             evidentia.intoto.jsonl

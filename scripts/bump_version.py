@@ -6,10 +6,10 @@
     python scripts/bump_version.py --to 1.2.0 --dry-run   only list what would change
 
 A bump to a release candidate moves whatever follows the current build: the packages and the pins
-between them, uv.lock, the console's package.json and openapi.json, and the changelog. A bump to a
-final release also moves every line that names the release a reader should install, writes the
-README's release list and turns the headings in docs/ROADMAP.md. Both renew the wiki mirrors of the
-files they change. docs/release-checklist.md describes the whole path.
+between them, uv.lock, the console's package.json, package-lock.json and openapi.json, and the
+changelog. A bump to a final release also moves every line that names the release a reader should
+install, writes the README's release list and turns the headings in docs/ROADMAP.md. Both renew the
+wiki mirrors of the files they change. docs/release-checklist.md describes the whole path.
 
 ``scripts/version_tracked_files.yaml`` lists the files and says which of the two versions each one
 follows. ``check_version_consistency.py`` reads the same list, so the two cannot drift apart. The
@@ -17,6 +17,7 @@ follows. ``check_version_consistency.py`` reads the same list, so the two cannot
 
   - python_version       version = "X.Y.Z"            (pyproject.toml)
   - json_version         "version": "X.Y.Z"           (package.json, openapi.json)
+  - npm_lock_version     the two versions of the package itself (package-lock.json)
   - pip_extra_pin        evidentia[gui]==X.Y.Z        (Dockerfile, requirements.in)
   - workspace_pins       >=X.Y.Z,<X.(Y+1).0           (pins between workspace members, and no others)
   - cff_version          version: X.Y.Z               (CITATION.cff)
@@ -77,7 +78,9 @@ RELEASE_BODY_MIN_BYTES = 1500
 
 # The kinds that stand exactly once in each file they name. A pin may be absent: evidentia-core
 # depends on no sibling, and the Dockerfile names no version.
-_ONCE_PER_FILE = frozenset({"python_version", "json_version", "cff_version", "cff_date", "readme_container_tag"})
+_ONCE_PER_FILE = frozenset(
+    {"python_version", "json_version", "npm_lock_version", "cff_version", "cff_date", "readme_container_tag"}
+)
 
 
 def builder_base_image(dockerfile: Path | None = None) -> str:
@@ -360,6 +363,16 @@ def replacements_for_kind(
         return [(rf'(?m)^version = "{cur_re}"', f'version = "{target}"')]
     if kind == "json_version":
         return [(rf'"version": "{cur_re}"', f'"version": "{target}"')]
+    if kind == "npm_lock_version":
+        # The lock names its own package at the top and again in packages[""]. A dependency can have
+        # the same version, so one pattern goes from the first line through both fields.
+        name = r'"name": "[^"]+",\s*"version": "'
+        return [
+            (
+                rf'\A(\{{\s*{name}){cur_re}(",[^{{}}]*"packages": \{{\s*"": \{{\s*{name}){cur_re}"',
+                rf'\g<1>{target}\g<2>{target}"',
+            )
+        ]
     if kind == "pip_extra_pin":
         # v0.7.7.1 trap: the published image must install the NEW version.
         return [(rf"evidentia\[gui\]=={cur_re}{nla}", f"evidentia[gui]=={target}")]
@@ -861,7 +874,15 @@ def main(argv: list[str] | None = None) -> int:
             build_env = os.environ.copy()
             build_env["SOURCE_DATE_EPOCH"] = source_date_epoch
             build_proc = subprocess.run(
-                ["uv", "build", "--all-packages"],
+                # The command of release.yml. With another build backend the wheels differ, and so do the hashes.
+                [
+                    "uv",
+                    "build",
+                    "--all-packages",
+                    "--build-constraints",
+                    ".github/workflows/requirements/release-build.txt",
+                    "--require-hashes",
+                ],
                 capture_output=True,
                 text=True,
                 env=build_env,
@@ -999,12 +1020,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  docker/requirements.txt regenerated: {pkg_count} packages with SHA256 hashes")
 
     if planned and not args.dry_run:
+        # The files are the same on `main` and on a maintenance branch, so the steps name both.
         steps = [
             "Read the diff, and run `uv lock --check`.",
-            "Run `uv run python scripts/run_gate_suite.py --scope full`.",
-            "Commit on a release branch and open a pull request.",
-            f"After the merge, and only with explicit approval: `git tag -s {target.tag} <commit on main>`, then "
-            f"push that one tag.",
+            "Run `uv run python scripts/run_gate_suite.py --scope full`, then commit.",
+            "Get the commit to tag:\n"
+            "     - From `main`: open a pull request, and take the commit that it becomes on `main`.\n"
+            "     - From a maintenance branch: no pull request. Start the checks that Step 2.B in "
+            "docs/release-checklist.md names, and take the last commit of that branch.",
+            f"Only with explicit approval: `git tag -s {target.tag} <that commit>`, then push that one tag.",
         ]
         if not target.is_prerelease:
             steps.insert(

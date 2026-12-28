@@ -108,6 +108,10 @@ def test_custom_native_types_are_rejected_without_conversion_callbacks(field: st
             called.append("eq")
             return super().__eq__(other)
 
+        def __ne__(self, other: object) -> bool:  # str answers != itself, without asking __eq__
+            called.append("ne")
+            return super().__ne__(other)
+
         __hash__ = str.__hash__
 
     class Number(int):

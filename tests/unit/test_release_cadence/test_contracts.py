@@ -151,6 +151,8 @@ def test_raw_model_key_type_is_checked_before_key_comparison():
             calls.append("eq")
             raise AssertionError("Foreign key equality called")
 
+        __ne__ = __eq__  # str answers != itself, without asking __eq__
+
     value = PollRequest.model_validate(
         {
             "schema_version": "release-poll-request-v1",

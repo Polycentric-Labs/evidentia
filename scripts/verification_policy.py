@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, TypedDict, cast
 
 POLICY_PATH = Path(__file__).resolve().parents[1] / ".github" / "verification-policy.json"
-POLICY_SHA256 = "8b7851a056b59069b3e0fb1f9c32132f1f8cf6d358938ae84921f4dead7a42d6"
+POLICY_SHA256 = "6cc1875fd28379a946fb2244cdccc8477060c8e822380f61192846f08224337a"
 
 
 class CheckIdentity(TypedDict):

@@ -1,15 +1,17 @@
-"""release.yml publishes a release candidate without calling it the current release."""
+"""release.yml calls neither a release candidate nor a patch of an older line the current release."""
 
 from __future__ import annotations
 
 import re
 import shlex
 import shutil
+import tomllib
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
+from packaging.requirements import Requirement
 
 from ._releases import CANDIDATES, FINALS, NOT_VERSIONS, siblings
 from ._workflow_step import ROOT, Outcome, find_step, run_step, workflow
@@ -19,6 +21,7 @@ CANONICAL = "Polycentric-Labs/evidentia"
 IMAGE = "ghcr.io/polycentric-labs/evidentia"
 DIGEST = "sha256:" + "ab" * 32
 REQUIREMENTS_ASSET = "evidentia-container-requirements.txt"
+BUILD_BACKEND = ".github/workflows/requirements/release-build.txt"
 
 
 def guard(root: Path, ref: str, *, event: str = "push", repository: str = CANONICAL) -> Outcome:
@@ -56,6 +59,34 @@ def test_only_a_pushed_tag_of_this_repository_publishes(
 ) -> None:
     outcome = guard(tmp_path, ref.format(tag=tag), event=event, repository=repository)
     assert outcome.outputs == {"publishable": "false", "prerelease": "false"}
+
+
+def commands_on_distributions(file: str) -> list[str]:
+    """The commands of a file that build the distributions or check them, without the output folder."""
+    text = (ROOT / file).read_text(encoding="utf-8")
+    if file.endswith(".json"):
+        text = "\n".join(re.findall(r'"command": "(.*)"', text)).replace(" && ", "\n")
+    return re.findall(r"^ *(?:run: )?(uv build .*?|uvx .*twine check .*)(?: -o dist-verify)?$", text, re.MULTILINE)
+
+
+@pytest.mark.parametrize("gate", ["docs/release-checklist.md", ".vscode/tasks.json"])
+def test_a_local_gate_builds_and_checks_the_distributions_like_the_release(gate: str) -> None:
+    """With another build backend or another twine, a local gate says nothing about the release."""
+    release = commands_on_distributions(".github/workflows/release.yml")
+    build = f"uv build --all-packages --build-constraints {BUILD_BACKEND} --require-hashes"
+    assert [command for command in release if command.startswith("uv build")] == [build, build]
+    assert len(release) == 4
+    assert set(commands_on_distributions(gate)) == set(release)
+
+
+def test_every_package_accepts_the_build_backend_of_the_release() -> None:
+    """No CI job before the release builds with it, so a package with a higher floor would stop the release."""
+    locked = dict(re.findall(r"^([\w-]+)==(\S+)", (ROOT / BUILD_BACKEND).read_text(encoding="utf-8"), re.MULTILINE))
+    projects = [tomllib.loads(path.read_text(encoding="utf-8")) for path in ROOT.glob("packages/*/pyproject.toml")]
+    requirements = [Requirement(text) for project in projects for text in project["build-system"]["requires"]]
+    assert len(requirements) >= len(projects) >= 8
+    for requirement in requirements:
+        assert requirement.specifier.contains(locked[requirement.name]), requirement
 
 
 def compile_requirements(root: Path, version: str) -> Outcome:
@@ -130,35 +161,103 @@ def test_a_built_image_with_a_similar_version_fails(tmp_path: Path, version: str
     assert f"::error::image version does not match {version}" in outcome.log
 
 
-def push(root: Path, tag: str, prerelease: str) -> Outcome:
-    given = {"steps.version.outputs.tag": tag, "needs.tag-guard.outputs.prerelease": prerelease}
+def decide(root: Path, tag: str, prerelease: str, github: str) -> Outcome:
+    """Ask whether the release becomes the latest one. ``github`` stands for the call to GitHub."""
+    scripts = root / "work/scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in ("is_latest_release.py", "release_version.py"):
+        shutil.copy(ROOT / "scripts" / name, scripts)
+    given = {
+        "github.token": "a-token",
+        "needs.tag-guard.outputs.prerelease": prerelease,
+        "steps.version.outputs.tag": tag,
+    }
+    runner = {"GITHUB_REPOSITORY": CANONICAL}
+    return run_step(
+        root, RELEASE, "publish-container", "Decide whether", given=given, runner=runner, tools={"gh": github}
+    )
+
+
+def marked(tag: str) -> str:
+    """GitHub's answer while ``tag`` has the mark of the latest release."""
+    return f'[ "$*" = "api repos/{CANONICAL}/releases/latest --jq .tag_name" ] || exit 98; echo {tag}'
+
+
+@pytest.mark.parametrize(
+    ("tag", "now", "latest"),
+    [
+        ("v1.1.0", "v1.0.9", "true"),
+        ("v1.0.10", "v1.0.9", "true"),
+        ("v2.0.0", "v1.10.0", "true"),
+        ("v1.1.0", "v1.1.0", "true"),  # another attempt, after the Release was created
+        ("v1.1.0", "v1.1.0rc2", "true"),  # a candidate that somebody took the pre-release mark from
+        ("v1.0.4", "v1.1.0", "false"),
+        ("v1.9.1", "v1.10.0", "false"),
+        ("v1.10.9", "v2.0.0", "false"),
+    ],
+)
+def test_a_release_is_the_latest_unless_a_newer_one_is_out(tmp_path: Path, tag: str, now: str, latest: str) -> None:
+    outcome = decide(tmp_path, tag, "false", marked(now))
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.outputs == {"latest": latest}
+
+
+def test_a_candidate_is_never_the_latest(tmp_path: Path) -> None:
+    outcome = decide(tmp_path, "v1.2.0rc1", "true", marked("v1.1.0"))
+    assert outcome.returncode == 0, outcome.log
+    assert outcome.outputs == {"latest": "false"}
+
+
+@pytest.mark.parametrize("github", ["exit 1", "echo '{}'; exit 1", ":", "echo null", "echo nightly", "echo v1.1"])
+def test_the_release_stops_without_an_answer_from_github(tmp_path: Path, github: str) -> None:
+    outcome = decide(tmp_path, "v1.0.4", "false", github)
+    assert outcome.returncode != 0
+    assert outcome.outputs == {}
+
+
+@pytest.mark.parametrize("prerelease", ["", "True", "yes"])
+def test_the_release_stops_while_its_kind_is_unknown(tmp_path: Path, prerelease: str) -> None:
+    outcome = decide(tmp_path, "v0.14.0rc1", prerelease, marked("v0.13.3"))
+    assert outcome.returncode != 0
+    assert outcome.outputs == {}
+
+
+def push(root: Path, tag: str, latest: str) -> Outcome:
+    given = {"steps.version.outputs.tag": tag, "steps.latest.outputs.latest": latest}
     tools = {"docker": f'if [ "$1" = buildx ]; then echo {DIGEST}; fi'}
     return run_step(root, RELEASE, "publish-container", "Tag + push", given=given, tools=tools)
 
 
 @pytest.mark.parametrize(
-    ("tag", "prerelease", "refs"),
+    ("tag", "latest", "refs"),
     [
-        ("v0.14.0", "false", [f"{IMAGE}:v0.14.0", f"{IMAGE}:latest"]),
-        ("v0.14.0rc1", "true", [f"{IMAGE}:v0.14.0rc1"]),
+        ("v1.1.0", "true", [f"{IMAGE}:v1.1.0", f"{IMAGE}:latest"]),
+        ("v1.0.4", "false", [f"{IMAGE}:v1.0.4"]),
+        ("v1.2.0rc1", "false", [f"{IMAGE}:v1.2.0rc1"]),
     ],
 )
-def test_only_a_final_release_moves_latest(tmp_path: Path, tag: str, prerelease: str, refs: list[str]) -> None:
-    outcome = push(tmp_path, tag, prerelease)
+def test_only_the_latest_release_moves_latest(tmp_path: Path, tag: str, latest: str, refs: list[str]) -> None:
+    outcome = push(tmp_path, tag, latest)
     assert outcome.returncode == 0, outcome.log
     assert outcome.calls_of("docker", "tag") == [["evidentia:rc", ref] for ref in refs]
     assert outcome.calls_of("docker", "push") == [[ref] for ref in refs]
     assert outcome.outputs == {"digest": DIGEST}
 
 
-@pytest.mark.parametrize("prerelease", ["", "True", "yes"])
-def test_nothing_is_pushed_while_the_kind_of_release_is_unknown(tmp_path: Path, prerelease: str) -> None:
-    outcome = push(tmp_path, "v0.14.0rc1", prerelease)
+@pytest.mark.parametrize("latest", ["", "True", "yes"])
+def test_nothing_is_pushed_before_the_decision(tmp_path: Path, latest: str) -> None:
+    outcome = push(tmp_path, "v1.0.4", latest)
     assert outcome.returncode != 0
     assert outcome.calls_of("docker") == []
 
 
-def assemble_body(root: Path, version: str, changes: str = "- A change that readers have to know.\n" * 40) -> Outcome:
+def assemble_body(
+    root: Path,
+    version: str,
+    changes: str = "- A change that readers have to know.\n" * 40,
+    *,
+    latest: bool | None = None,
+) -> Outcome:
     work = root / "work"
     (work / "scripts").mkdir(parents=True)
     shutil.copy(ROOT / "scripts/extract_changelog_block.py", work / "scripts")
@@ -168,13 +267,14 @@ def assemble_body(root: Path, version: str, changes: str = "- A change that read
         "steps.version.outputs.semver": version,
         "steps.version.outputs.tag": f"v{version}",
         "steps.push.outputs.digest": DIGEST,
+        "steps.latest.outputs.latest": str("rc" not in version if latest is None else latest).lower(),
         "needs.tag-guard.outputs.prerelease": "true" if "rc" in version else "false",
     }
     return run_step(root, RELEASE, "publish-container", "Assemble Release body", given=given)
 
 
-def release_body(root: Path, version: str) -> str:
-    outcome = assemble_body(root, version)
+def release_body(root: Path, version: str, *, latest: bool | None = None) -> str:
+    outcome = assemble_body(root, version, latest=latest)
     assert outcome.returncode == 0, outcome.log
     return (root / "work/release-body.md").read_text(encoding="utf-8")
 
@@ -194,6 +294,14 @@ def test_below_the_note_both_kinds_have_the_same_page(tmp_path: Path) -> None:
     assert final.count(latest) == 1
     assert heading + rest == final.replace(latest, "").replace("0.14.0", "0.14.0rc1")
     assert ":latest" not in note
+
+
+def test_the_page_of_an_older_line_names_no_latest_image(tmp_path: Path) -> None:
+    latest = release_body(tmp_path / "latest", "1.0.4")
+    older = release_body(tmp_path / "older", "1.0.4", latest=False)
+    line = f"- `{IMAGE}:latest`\n"
+    assert latest.count(line) == 1
+    assert older == latest.replace(line, "")
 
 
 def test_the_install_commands_of_a_candidate_name_every_package(tmp_path: Path) -> None:
@@ -264,6 +372,11 @@ def test_a_candidate_becomes_a_pre_release_and_not_the_latest(tmp_path: Path) ->
     assert options["--repo"] == CANONICAL
     assert options["--title"] == "v0.14.0rc1"
     assert options["--notes-file"] == "release-body.md"
+
+
+def test_a_final_release_gets_the_mark_that_was_decided() -> None:
+    """Without a value the action passes nothing on, and GitHub then marks every new release as the latest."""
+    assert release_steps()["false"]["with"]["make_latest"] == "${{ steps.latest.outputs.latest }}"
 
 
 def test_both_kinds_of_release_carry_the_same_files(tmp_path: Path) -> None:

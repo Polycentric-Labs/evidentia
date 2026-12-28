@@ -6,8 +6,9 @@
 #
 # Triggers:
 #   - push to main          -> the site tracks the default branch.
-#   - push of a v* tag      -> the site is refreshed with every release, so
-#                              the published docs match the shipped version.
+#   - push of a v* tag      -> the strict build below runs as a check and
+#                              nothing is published, so the patch of an older
+#                              line cannot put its older pages on the site.
 #   - workflow_dispatch     -> manual re-run from the Actions UI.
 #
 # Build gate: `mkdocs build --strict` fails on a broken internal link or an

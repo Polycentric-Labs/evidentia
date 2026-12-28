@@ -99,7 +99,6 @@ runs:
     - name: Install evidentia-core
       shell: bash
       run: |
-        python -m pip install --upgrade pip
         if [ "${{ inputs.emit-sigstore-bundle }}" = "true" ]; then
           python -m pip install "evidentia-core[sigstore]${{ inputs.evidentia-version }}"
         else

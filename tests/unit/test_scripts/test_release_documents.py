@@ -24,7 +24,10 @@ def test_the_checks_of_a_candidate_stand_in_one_list() -> None:
     assert f"**{SMOKE_JOB}**" in checks
 
     assert "(#step-97---release-candidates-in-the-workflows)" in publish
-    items = re.findall(r"^- \[ \] .*(?:\n {6}.*)*", publish, re.M)
+    # The smoke job runs for a candidate only. The patch of an older version keeps its check by hand.
+    candidate, _, older = publish.partition("\nAfter 1.0, an older minor version")
+    assert "`latest`" in older
+    items = re.findall(r"^- \[ \] .*(?:\n {6}.*)*", candidate, re.M)
     assert len(items) > 5
     repeated = [item for item in items if re.search(r"pre-release|`latest`|`pip install", item)]
     assert not repeated, f"the smoke workflow checks this already: {repeated}"
