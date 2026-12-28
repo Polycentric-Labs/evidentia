@@ -23,6 +23,16 @@ def _resolver_of_the_system() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _wide_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a command write each message on one line.
+
+    With the usual 80 columns, a line breaks somewhere in the path of ``tmp_path``. That path is short on Linux and
+    long on macOS, so a test would find the name of its file on one system only. A test of the layout sets its width.
+    """
+    monkeypatch.setenv("COLUMNS", "1000")
+
+
+@pytest.fixture(autouse=True)
 def _log_of_evidentia() -> Iterator[None]:
     """Give the next test the logger that this one found.
 
