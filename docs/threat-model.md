@@ -423,6 +423,18 @@ OFF for localhost (dev-loop parity). Operators behind a TLS-
 terminating reverse proxy that already injects these headers can
 suppress duplicates via `--no-security-headers`.
 
+**Since v0.14.0** the headers are on for every bind, except that a
+loopback bind leaves out Strict-Transport-Security. The bind says
+nothing about who opens the console: a proxy on the same machine is
+the recommended setup for several people, and its server is bound to
+loopback. HSTS stays out there because it would bind every subdomain
+of the proxy's name to https for a year. The CSP no longer allows
+inline scripts. `/api/docs` and `/api/redoc` have a policy of their
+own, which allows their viewer from its CDN and, by its hash, the one
+script that starts it. Inline styles are still allowed. The refusals
+of the server (401, 403 and 429) carry the headers too. Only the bare
+500 for an unhandled error does not.
+
 ### v0.7.8 carry-over hardening
 
 - **Snowflake quoted-identifier escape** via `_quote_snowflake_
@@ -3424,6 +3436,9 @@ does.
   credential, for example `invalid bearer token`, and the log has the
   same reason. `/api/metrics` (version, audit-event volume, failure
   rates) and all gap, risk and vendor data need a credential.
+- **Information disclosure, token**: whoever signs in to the console
+  has the token in the browser, see
+  [below](#the-token-in-a-browser).
 - **SSRF**: a stranger can no longer start a collector and use the
   network position of the server. For callers who can, the default-on
   **private-IP guard** limits where the server connects. Since
@@ -3466,6 +3481,57 @@ Three smaller limits:
   [tested nginx configuration](air-gapped.md#several-people-behind-nginx)
   refuses such requests.
 
+### The token in a browser
+
+If a token is configured and nothing in front of the server adds it, the
+console asks for it. Before v0.14.0 it could not send one, so a browser
+needed a proxy. The form is for one operator or a small team that shares
+the token. This is the only secret that the console ever handles, and
+whoever has it is an admin unless a policy file says otherwise.
+
+How the token is protected:
+
+- It is in a variable of one module and nowhere else: no cookie, no
+  browser storage, no address, no message on the page. A reload forgets
+  it. One function sends every request. It adds the token only for
+  `/api/` of the server the page came from, and refuses to follow a
+  redirect with it. A lint rule keeps other code from sending requests of
+  its own.
+- The token is not a cookie, so a page on another site cannot use it.
+- The Content-Security-Policy lets the console load scripts only from its
+  own server and send requests only there. `frame-ancestors 'none'` keeps
+  another page from framing the form.
+- The console forgets the token when the server refuses it, when the user
+  signs out, and when the browser puts the page aside for its back button.
+  The data it had loaded goes too.
+
+What remains:
+
+- **Code that runs in the page can take the token.** Memory is no
+  protection against a flaw in the console, a manipulated dependency in
+  its bundle, or a browser extension that may read the page. The policy
+  stops a script that was injected into the page or comes from elsewhere.
+  It does not stop a dependency, which is part of the bundle, or an
+  extension.
+- **The token travels in clear text without TLS**, and so does all data.
+  The form says so when the page did not come over https from another
+  machine. It does not refuse, and a page that somebody on the way has
+  changed can say anything.
+- **A session has no end of its own.** It lasts until somebody signs out,
+  reloads or closes the tab, or the operator changes the token file and
+  restarts the server. An unlocked computer with an open tab is signed in.
+- **Nobody can be shut out alone.** All holders share one token and one
+  name in the log. To shut one out, change the token for all.
+- **Attempts are not limited.** A random token as in the command above
+  cannot be guessed. A word that somebody made up can.
+- **The browser may save the token** in its password manager if the user
+  agrees. The console cannot see or delete that copy.
+
+With a proxy that signs people in and adds the token, the token never
+reaches a browser. Code in the page can then use the session but not
+carry the token away. The proxy decides how long a login lasts, can shut
+out one person, and names each in its log. The way to it needs TLS too.
+
 ### Recommended posture
 
 1. **One person on one machine**: run `evidentia serve` as it is. Add
@@ -3475,16 +3541,19 @@ Three smaller limits:
    `--auth-token-file` or `EVIDENTIA_API_AUTH_TOKEN_FILE`. Mount the
    file into a container. Never build the token into an image or pass it
    on the command line.
-3. **Browsers on a network**: the console sends no token itself, so put
-   an authenticating TLS proxy in front that adds it. See
+3. **Browsers on a network**: put an authenticating TLS proxy in front
+   that adds the token. See
    [Air-gapped deployments](air-gapped.md#several-people-behind-nginx).
+   One operator, or a small team that shares the token, can enter it in
+   the console instead. That needs TLS as well.
 4. **Local-only work**: use `evidentia --offline serve` or
    `EVIDENTIA_API_OFFLINE=1` when the deployment does gap and risk
    analysis without live collection, and isolate the host or container
    network as well. The flag does not establish a process-wide egress
    boundary or eliminate every SSRF path.
-5. **Security headers**: they are on by default when `--host` is not a
-   loopback address, as in the container. See
+5. **Security headers**: they are on by default. Strict-Transport-Security
+   is the exception: it needs `--security-headers` or a `--host` that is
+   not a loopback address, as in the container. See
    [§v0.7.9 security-headers middleware](#defense-in-depth-security-headers-middleware).
    Use `--no-security-headers` only if a TLS-terminating proxy already
    adds them.
@@ -3686,6 +3755,13 @@ proxy that authenticates the user and injects `Authorization: Bearer` for the
 API; without one the console's write and collector flows cannot complete.
 This fails closed. The serve guide documents the pattern; a token field is a
 v0.13.1 item.
+
+**Since v0.14.0** the console can send the token itself: it asks for the token
+when the server wants one and nothing in front adds it. A proxy that signs
+people in stays the recommended setup for several people. The flows named above
+are still gated on `auth_configured`. [The token in a
+browser](#the-token-in-a-browser) says how the token is protected and what
+remains.
 
 ### Sigstore signing in MCP servers
 

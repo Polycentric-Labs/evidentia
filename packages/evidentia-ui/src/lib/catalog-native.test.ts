@@ -1,7 +1,7 @@
 // @vitest-environment node
 /// <reference types="node" />
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   NativeBundle,
   NativeCatalog,
@@ -228,9 +228,7 @@ describe("native catalog boundary", () => {
     expect(new TextDecoder().decode(nativeDocumentDownload(result, 0))).toBe(
       source,
     );
-    expect(new TextDecoder().decode(nativeBundleDownload(result))).toBe(
-      compact(b),
-    );
+    expect(nativeBundleDownload(result)).toEqual(bytes(JSON.stringify(b)));
     expect(Object.isFrozen(result.data.occurrences[1].fields)).toBe(true);
     expect(occurrencePage(result, 0)).toHaveLength(2);
     expect(() => occurrencePage(result, -1)).toThrow();
@@ -246,6 +244,37 @@ describe("native catalog boundary", () => {
         occurrence_index: 1,
       }),
     ).toThrow();
+  });
+  it("downloads the bytes that the server sent, however it spelled them", async () => {
+    const b = example();
+    const data = JSON.stringify(b.data, null, 1);
+    // Spacing, an escape and the order of the members all disappear when an object is
+    // written again.
+    const wires = [
+      `{ "data":${data},\r\n\t"bundle_sha256" : "${b.bundle_sha256}"}\n`,
+      JSON.stringify(b).replace("synthetic.json", "\\u0073ynthetic.json"),
+      compact(b),
+    ];
+    expect(wires.map((wire) => wire.includes("é"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    for (const wire of wires) {
+      const result = await decodeNativeBundle(wire, expected(b));
+      const download = nativeBundleDownload(result);
+      expect(download).toEqual(bytes(wire));
+      download.fill(0);
+      expect(nativeBundleDownload(result)).toEqual(bytes(wire));
+    }
+  });
+  it("has no bytes to download for a bundle that came inside a catalog", async () => {
+    const b = example();
+    const catalog = await decodeNativeCatalog(
+      JSON.stringify(ordinary(b)),
+      expected(b),
+    );
+    expect(() => nativeBundleDownload(catalog.native_source!)).toThrow();
   });
   it.each([
     (b: NativeBundle) => {
@@ -689,6 +718,17 @@ it("does not apply the publisher 64-member object cap to the canonical wire", as
     ),
   ).toHaveLength(65);
 });
+it("does not call a catalog invalid when the browser offers no digests", async () => {
+  const b = example();
+  vi.stubGlobal("crypto", {});
+  try {
+    await expect(
+      decodeNativeCatalog(JSON.stringify(ordinary(b)), expected(b)),
+    ).rejects.toThrow(/https or from localhost/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("captures exact own request data without invoking getters or toJSON", async () => {
   const b = example();
   let calls = 0;
@@ -756,9 +796,7 @@ it("retains astral raw bytes and exact ensure-ascii serialization", async () => 
   d.context_indices = [0];
   const b = seal(d);
   const result = await decodeNativeBundle(JSON.stringify(b), expected(b));
-  expect(new TextDecoder().decode(nativeBundleDownload(result))).toBe(
-    compact(b),
-  );
+  expect(nativeBundleDownload(result)).toEqual(bytes(JSON.stringify(b)));
   expect(nativeDocumentDownload(result, 0)).toEqual(bytes(raw));
   expect(nativeRefText(result, r)).toBe(raw);
   const download = nativeDocumentDownload(result, 0);

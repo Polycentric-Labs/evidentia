@@ -217,25 +217,27 @@ docker run -p 8080:8000 ghcr.io/polycentric-labs/evidentia:latest
 # then open http://127.0.0.1:8080
 ```
 
-### A container answers `401`, or its console shows no data
+### A container answers `401`, or its console says it answers only its own computer
 
-**Symptom**: the page opens, but every console reports an error, and API
-requests from your own computer get a `401`.
+**Symptom**: the console says "This server answers only its own computer",
+and API requests from your own computer get a `401`.
 
 **Why**: since v0.14.0 the API lets in only its own machine unless a token
 is configured. For a container, that is the container itself. A request
 through a published port comes from outside, even from the same computer.
 
-**Fix**: it depends on who needs to get in.
+**Fix**: configure a token file. The threat model has a complete
+[`docker run` command](threat-model.md#the-container). What comes next
+depends on who needs to get in.
 
-- **Scripts**: configure a token file and send
-  `Authorization: Bearer <token>`. The threat model has a complete
-  [`docker run` command](threat-model.md#the-container).
-- **Browsers**: put a proxy in front that signs people in and adds the
-  token, because the console sends none itself. See
+- **Scripts**: send `Authorization: Bearer <token>`.
+- **You, or a small team that shares the token**: open the console and
+  enter the token when it asks.
+- **Several people**: put a proxy in front that signs them in and adds
+  the token. See
   [Several people behind nginx](air-gapped.md#several-people-behind-nginx).
-- **Only you, on Linux**: let the container use the loopback address of
-  the computer. A browser there needs no token.
+- **Only you, on Linux, without a token**: let the container use the
+  loopback address of the computer.
 
   ```bash
   docker run --rm --network host ghcr.io/polycentric-labs/evidentia:latest \

@@ -11,6 +11,8 @@ export interface HealthResponse {
   status: string;
   version: string;
   auth_configured: boolean;
+  /** What a local caller may do without a credential. Null for everybody else. */
+  loopback_role: "deny" | "reader" | "editor" | "admin" | null;
 }
 
 export interface VersionResponse {
@@ -132,6 +134,8 @@ export interface GapDiff {
   head_organization: string;
   head_inventory_source: string | null;
   frameworks_analyzed: string[];
+  /** Analyzed in the base report and not in the head report. */
+  frameworks_missing_from_head?: string[];
   summary: GapDiffSummary;
   entries: GapDiffEntry[];
 }

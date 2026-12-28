@@ -140,6 +140,7 @@ beforeEach(() => {
     status: "ok",
     version: "synthetic",
     auth_configured: true,
+    loopback_role: null,
   });
   vi.stubGlobal(
     "fetch",

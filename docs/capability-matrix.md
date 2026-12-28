@@ -12,6 +12,8 @@
 > and only authenticated callers are admins there by default. The token
 > makes its holder one, unless a policy file gives it a lower role
 > ([threat model](threat-model.md#serve-posture-who-gets-in-t3)).
+> Since v0.14.0 the console can also send the token itself, without a proxy
+> ([threat model](threat-model.md#the-token-in-a-browser)).
 >
 > Cross-link to: [enterprise-grade.md](enterprise-grade.md) (the quality
 > bar), [positioning-and-value.md](positioning-and-value.md) (where this

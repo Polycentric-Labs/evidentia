@@ -250,14 +250,13 @@ def create_app(
     cors_origins
         Explicit allow-list override. Default: restrictive localhost-only.
     security_headers
-        When True, attach :class:`SecurityHeadersMiddleware` so every
-        response carries CSP / X-Frame-Options / X-Content-Type-Options
-        / Referrer-Policy / Strict-Transport-Security / Permissions-
-        Policy headers. When None (default), reads the
-        ``EVIDENTIA_API_SECURITY_HEADERS`` env var (``"1"`` → on; any
-        other value → off). The CLI ``evidentia serve`` flag wires the
-        env var on the operator's behalf with auto-detection per
-        bind-host. Closes v0.7.8 F-V08-DAST-2 LOW finding (CWE-693).
+        True sends Content-Security-Policy, X-Frame-Options,
+        X-Content-Type-Options, Referrer-Policy, Permissions-Policy and
+        Strict-Transport-Security with every response except the bare 500
+        for an unhandled error, False sends none. None (default) reads
+        ``EVIDENTIA_API_SECURITY_HEADERS``: ``"1"`` means all, any other
+        value none, and without a value the server sends all but
+        Strict-Transport-Security. See :mod:`evidentia_api.security_headers`.
     auth_provider
         Optional :class:`AuthProvider` from ``evidentia_core.plugins.auth``.
         With one, every ``/api/*`` route needs a credential it accepts.
@@ -309,8 +308,9 @@ def create_app(
 
         set_offline(True)
 
-    if security_headers is None:
-        security_headers = os.environ.get("EVIDENTIA_API_SECURITY_HEADERS") == "1"
+    from evidentia_api.security_headers import SecurityHeadersMiddleware, select_headers
+
+    response_headers = select_headers(security_headers)
 
     if trust_proxy_headers is None:
         trust_proxy_headers = os.environ.get("EVIDENTIA_TRUST_PROXY_HEADERS") == "1"
@@ -415,23 +415,11 @@ def create_app(
         expose_headers=[COMPLETE_HEADER, REASON_HEADER],
     )
 
-    # Defense-in-depth security headers (v0.7.9 F-V08-DAST-2 carry-over).
-    # Off by default; on when host is non-loopback or when explicitly
-    # enabled via --security-headers / EVIDENTIA_API_SECURITY_HEADERS=1.
-    if security_headers:
-        from evidentia_api.security_headers import SecurityHeadersMiddleware
-
-        app.add_middleware(SecurityHeadersMiddleware)
-
     # Always attached: it also decides who may come in while no
     # AuthProvider is configured. It looks the provider up on every
     # guarded request, which decouples attachment (must happen at app
     # build time per Starlette) from reading the token file (which
-    # waits for startup or for the first such request). Attaches BEFORE the
-    # security-headers middleware in the FastAPI middleware
-    # stack (Starlette runs middleware in reverse-add order, so
-    # this becomes the OUTER ring - auth check fires before
-    # any security-header logic).
+    # waits for startup or for the first such request).
     from evidentia_api.auth_middleware import (
         AuthProviderMiddleware,
     )
@@ -449,6 +437,11 @@ def create_app(
     from evidentia_api.rate_limit import RateLimitMiddleware
 
     app.add_middleware(RateLimitMiddleware)
+
+    # After the two layers above, so that it is outside them (Starlette runs the
+    # last one added first) and their refusals carry the headers too.
+    if response_headers:
+        app.add_middleware(SecurityHeadersMiddleware, headers=response_headers)
 
     # v0.9.5 P1.6: auto-wire uvicorn's ProxyHeadersMiddleware so
     # rate-limit + audit-log identification use the real client IP
@@ -483,7 +476,7 @@ def create_app(
     # path) so the dispatch path is consistent during cold start.
     app.state.offline = offline
     app.state.dev_mode = dev_mode
-    app.state.security_headers = security_headers
+    app.state.security_headers = bool(response_headers)
     app.state.trust_proxy_headers = trust_proxy_headers
     app.state.rbac_policy = rbac_policy
     app.state.loopback_role = resolved_loopback_role

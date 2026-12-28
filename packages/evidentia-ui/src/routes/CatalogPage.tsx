@@ -28,6 +28,8 @@ import {
   type CatalogImportPayload,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useAuthGeneration } from "@/hooks/use-auth-generation";
+import { deniedMessage } from "@/lib/api-error";
 import { IS_DEMO } from "@/lib/demo";
 import {
   decodeNativeSurface,
@@ -53,7 +55,7 @@ import {
  *   4. Import — register a user catalog from inline content
  *      (`POST /api/catalog/import`). The catalog is sent INLINE (never a
  *      server-side path) so the API never reads an operator-chosen file.
- *   5. Remove — delete a user import (`DELETE /api/catalog/{id}`); bundled
+ *   5. Remove: take a user import out of the list (`DELETE /api/catalog/{id}`); bundled
  *      catalogs can't be removed and a missing user import 404s.
  *
  * Each section is an independent form-driven mutation with its own
@@ -91,8 +93,7 @@ export function CatalogPage() {
     queryFn: () => api.health(),
     enabled: !IS_DEMO,
   });
-  const authGeneration =
-    health.status + ":" + health.dataUpdatedAt + ":" + health.errorUpdatedAt;
+  const authGeneration = useAuthGeneration(health.data);
   return (
     <div className="stack-6">
       <header>
@@ -266,7 +267,8 @@ export function NativeImportSection({
         }
       }
       setError(
-        "Native import was not confirmed. Review API access, the selected files, and any publication state below before retrying.",
+        deniedMessage(failure) ??
+          "Native import was not confirmed. Review API access, the selected files, and any publication state below before retrying.",
       );
     } finally {
       if (current()) {
@@ -964,8 +966,9 @@ function RemoveSection() {
         <CardHeader className="pb-3">
           <CardTitle className="base">Remove a user catalog</CardTitle>
           <CardDescription>
-            Delete a user import. Bundled catalogs can't be removed; a missing
-            user import returns 404.
+            Take a user import out of the catalog list. Its files stay on the
+            server's disk, so this erases nothing. Bundled catalogs can't be
+            removed; a missing user import returns 404.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -995,7 +998,7 @@ function RemoveSection() {
                 onChange={(e) => setConfirm(e.target.checked)}
               />
               <Label htmlFor="remove-confirm">
-                I understand this permanently deletes the user import.
+                Take the user import out of the list and keep its files.
               </Label>
             </div>
 
@@ -1021,7 +1024,10 @@ function RemoveSection() {
           {mutation.isSuccess && (
             <Alert className="mt-4">
               <AlertTitle>Catalog removed</AlertTitle>
-              <AlertDescription>The user import was deleted.</AlertDescription>
+              <AlertDescription>
+                The user import is no longer in the list. Its files stay on the
+                server's disk.
+              </AlertDescription>
             </Alert>
           )}
         </CardContent>

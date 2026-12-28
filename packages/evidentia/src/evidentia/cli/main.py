@@ -588,14 +588,13 @@ def serve(
         None,
         "--security-headers/--no-security-headers",
         help=(
-            "Inject defense-in-depth response headers (CSP, X-Frame-Options, "
-            "X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, "
-            "Permissions-Policy) on every response. Default: auto — enabled "
-            "when --host is non-loopback (operator opted into network "
-            "exposure); disabled for localhost-bound dev binds. Pass "
-            "--security-headers to force ON; --no-security-headers to force "
-            "OFF (e.g., when a TLS-terminating reverse proxy already injects "
-            "these headers and you don't want duplicates)."
+            "Send defense-in-depth response headers (CSP, X-Frame-Options, "
+            "X-Content-Type-Options, Referrer-Policy, Permissions-Policy, "
+            "Strict-Transport-Security). Default: all of them when --host is "
+            "non-loopback, and all but Strict-Transport-Security on localhost, "
+            "because that one binds the whole domain of a proxy to https. "
+            "--security-headers sends all of them, --no-security-headers none "
+            "(for a proxy that sends its own)."
         ),
     ),
     auth_token_file: Path | None = typer.Option(

@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   Library,
   Lock,
+  LogOut,
   type LucideIcon,
   Moon,
   Network,
@@ -33,9 +34,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { SecurityPostureBanner } from "@/components/common/SecurityPostureBanner";
+import { useSession } from "@/hooks/use-session";
 import { useTheme } from "@/hooks/use-theme";
 import { api } from "@/lib/api";
 import { IS_DEMO } from "@/lib/demo";
+import { signOut } from "@/lib/http";
 import { cn } from "@/lib/utils";
 
 type NavMeta = { label: string; description: string; crumb: string; icon: LucideIcon };
@@ -113,6 +116,7 @@ export function AppLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { theme, toggle } = useTheme();
+  const { signedIn } = useSession();
   const dark = theme === "dark";
   // Resolved once per render rather than per nav item: the rail maps over
   // every key, and each lookup would otherwise re-scan the whole set.
@@ -310,6 +314,16 @@ export function AppLayout() {
             >
               {dark ? <Sun className="h-[17px] w-[17px]" aria-hidden /> : <Moon className="h-[17px] w-[17px]" aria-hidden />}
             </button>
+            {signedIn && (
+              <button
+                type="button"
+                onClick={signOut}
+                className="inline-flex h-[34px] items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] text-muted-foreground transition-colors hover:border-[hsl(var(--primary)/0.4)] hover:bg-accent hover:text-accent-foreground"
+              >
+                <LogOut className="h-[15px] w-[15px]" aria-hidden />
+                Sign out
+              </button>
+            )}
           </div>
         </header>
 

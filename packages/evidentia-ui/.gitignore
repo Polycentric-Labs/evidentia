@@ -8,6 +8,7 @@ yarn-error.log*
 # Vite build output
 dist/
 dist-ssr/
+dist-demo/
 *.local
 
 # Testing

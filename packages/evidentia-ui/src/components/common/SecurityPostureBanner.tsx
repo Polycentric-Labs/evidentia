@@ -2,33 +2,30 @@ import { useQuery } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 
 import { api } from "@/lib/api";
+import { isLoopbackHost } from "@/lib/transport";
 
 /**
- * Unsecured-deployment notice — v0.10.12 threat-model §4(c).
+ * Says who can use a server without a token, and what this session may do.
  *
- * The Evidentia API ships anonymous + RBAC-permissive by default. When no
- * AuthProvider is configured, anything that can reach the local API can drive
- * the console's mutating + credentialed actions. This strip surfaces that
- * posture honestly. The HIGH-risk credentialed / network-egress consoles
- * (collect, integrations) additionally gate their run buttons on
- * `auth_configured` per §4(c) — this banner is the soft, always-visible half.
+ * `loopback_role` is there only for a caller that the server takes for a local one.
+ * With a token, or with a login in front of the API, there is nothing to say. Shares
+ * the `["health"]` query with AppLayout, so it adds no request.
  *
- * Renders nothing once an AuthProvider is configured (`auth_configured = true`),
- * so a secured deployment (and the static demo bundle) shows no banner. Shares
- * the `["health"]` query with AppLayout (TanStack dedupes), so it adds no extra
- * request.
+ * The page's own host shows what the server cannot see: under any other name than a
+ * loopback one, a proxy in between makes its visitors look like local programs.
  */
-export function SecurityPostureBanner() {
+export function SecurityPostureBanner({
+  hostname = window.location.hostname,
+}: {
+  hostname?: string;
+}) {
   const { data: health } = useQuery({
     queryKey: ["health"],
     queryFn: () => api.health(),
     refetchInterval: 30_000,
   });
-
-  // Show only when we know auth is OFF; while loading (undefined) stay quiet.
-  if (!health || health.auth_configured) {
-    return null;
-  }
+  const role = health?.loopback_role;
+  if (!health || health.auth_configured || !role) return null;
 
   return (
     <div
@@ -39,16 +36,20 @@ export function SecurityPostureBanner() {
         className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--primary))]"
         aria-hidden
       />
-      <span>
-        <span className="font-semibold">Unsecured deployment.</span> The API has
-        no authentication configured — anyone who can reach it can read and
-        modify local compliance data, and call the credentialed endpoints
-        (collect, integrations) directly. This console disables those actions
-        in the UI, but that is a convenience guard, not a server-side control:
-        set{" "}
-        <code className="kbd">EVIDENTIA_API_AUTH_TOKEN_FILE</code> before exposing
-        the API beyond localhost.
-      </span>
+      {isLoopbackHost(hostname) ? (
+        <span>
+          No API token is set, so only this computer can use this server. Role of
+          this session: <strong className="font-semibold">{role}</strong>.
+        </span>
+      ) : (
+        <span>
+          <strong className="font-semibold">
+            Everybody who can reach {hostname} has the role {role} here.
+          </strong>{" "}
+          A proxy hides from the server who they are. Set a token with{" "}
+          <code className="kbd">--auth-token-file</code>.
+        </span>
+      )}
     </div>
   );
 }

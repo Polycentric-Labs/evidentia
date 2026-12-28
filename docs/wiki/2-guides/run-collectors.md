@@ -896,9 +896,9 @@ Collectors make credentialed, network-egressing calls, so the console refuses to
 run them on an **unauthenticated** deployment. The page reads the backend's
 `auth_configured` flag and, when it is false, shows a red **"Collectors disabled"**
 banner and disables every credentialed **Run** button. To enable them, point
-`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and open
-the console through a proxy that adds the token, because the console sends none
-itself ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
+`EVIDENTIA_API_AUTH_TOKEN_FILE` at a token file, restart `evidentia serve`, and enter
+the token when the console asks for it. For several people, a proxy signs them in and
+adds the token instead ([tested nginx configuration](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)).
 
 The guard sits in the browser. On the server, a program on the same machine can
 start most collectors without a token; `evidentia serve --loopback-role deny`
@@ -925,9 +925,15 @@ auth-gated like the credentialed collectors.
 3. **Confirm, then run.** Because a run hits a live external API, the button is a
    two-step: clicking **Run collector** reveals a red **Confirm — run collector**
    button (and a **Cancel**). Confirming issues the run; the page shows
-   **Running…** and then a finding count with per-finding cards (severity,
-   source system, title, description, resource id). Errors — including the
-   provider's own message — are surfaced inline as escaped text.
+   **Running…** and then the result. Errors, including the
+   provider's own message, are surfaced inline as escaped text.
+4. **Read what the run covered.** Above the findings, the page says whether the run
+   is complete. **Incomplete run** comes with the reasons, for example a limit that
+   the source had more data for. If the form has a field for that limit, a button
+   leads to it: raise the limit and run again. An incomplete run with no findings
+   says nothing about what it did not read. Warnings, which do not make a run
+   incomplete, are listed apart. Below come the finding count and one card for each
+   finding (severity, source system, title, description, resource id).
 
 ### OCSF ingest tab
 
@@ -972,10 +978,9 @@ engine, so the two paths produce identical findings.
 ## Got stuck?
 
 - **Console Run buttons are greyed out / "Collectors disabled" banner**: the
-  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE` and restart
-  `evidentia serve`, and front the console with a reverse proxy that injects the
-  bearer header (the console sends none itself; see the serve guide). Local-only Convert and OCSF *inline* ingest stay enabled
-  regardless.
+  server has no token. Set `EVIDENTIA_API_AUTH_TOKEN_FILE`, restart
+  `evidentia serve` and [sign in](serve-the-web-ui.md#sign-in). Local-only Convert
+  and OCSF *inline* ingest stay enabled regardless.
 - **`... collector not installed. Run pip install ...`** — install the provider
   extra named in the message (e.g. `evidentia-collectors[aws]`,
   `evidentia-core[ocsf]`).

@@ -11,10 +11,15 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api";
-import { NativeSourcePanel } from "@/routes/FrameworkDetailPage";
-import { NativeImportSection } from "@/routes/CatalogPage";
+import { AccessDeniedError } from "@/lib/api-error";
+import {
+  FrameworkDetailPage,
+  NativeSourcePanel,
+} from "@/routes/FrameworkDetailPage";
+import { CatalogPage, NativeImportSection } from "@/routes/CatalogPage";
 import { decodeNativeBundle, decodeNativeCatalog } from "@/lib/catalog-native";
 import type {
   NativeBundle,
@@ -24,6 +29,7 @@ import type {
   ValueRef,
   CatalogNativeImportResult,
 } from "@/lib/catalog-native";
+import type { HealthResponse } from "@/types/api";
 
 const demoMode = vi.hoisted(() => ({ enabled: false }));
 vi.mock("@/lib/demo", () => ({
@@ -332,7 +338,8 @@ it("does not start a native request with an already canceled signal", async () =
 
 it("renders exact source values and downloads only captured validated bytes", async () => {
   const b = example();
-  const native = await decodeNativeBundle(JSON.stringify(b), expected(b));
+  const wire = JSON.stringify(b, null, 1);
+  const native = await decodeNativeBundle(wire, expected(b));
   const catalog = await decodeNativeCatalog(
     JSON.stringify(ordinary(b)),
     expected(b),
@@ -365,7 +372,7 @@ it("renders exact source values and downloads only captured validated bytes", as
     screen.getByRole("button", { name: "Download source document 1" }),
   );
   expect(blobs).toHaveLength(2);
-  expect(await blobText(blobs[0])).toBe(compact(b));
+  expect(await blobText(blobs[0])).toBe(wire);
   expect(await blobText(blobs[1])).toBe(source);
 });
 
@@ -433,7 +440,7 @@ const importResult: CatalogNativeImportResult = {
   storage: "external",
   source_hashes: ["c".repeat(64), "d".repeat(64), "e".repeat(64)],
 };
-function selectSyntheticFiles() {
+function selectSyntheticFiles(scope: Pick<typeof screen, "getByRole"> = screen) {
   for (const name of [
     "Grundschutz++-resolved_catalog.json",
     "LICENSE",
@@ -451,16 +458,12 @@ function selectSyntheticFiles() {
       target: { files: [file] },
     });
   }
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(scope.getByRole("checkbox"));
 }
 it.each(["auth", "cancel", "unmount", "selection"])(
   "never posts after %s during the access check",
   async (reason) => {
-    const checked = deferred<{
-      status: string;
-      version: string;
-      auth_configured: boolean;
-    }>();
+    const checked = deferred<HealthResponse>();
     vi.spyOn(api, "health").mockReturnValue(checked.promise);
     const post = vi.spyOn(api, "importNativeCatalog");
     const view = render(
@@ -500,6 +503,7 @@ it.each(["auth", "cancel", "unmount", "selection"])(
         status: "ok",
         version: "test",
         auth_configured: false,
+        loopback_role: "editor" as const,
       });
       await checked.promise;
     });
@@ -511,6 +515,7 @@ it("reports only a validated server result and retains it when a later request f
     status: "ok",
     version: "test",
     auth_configured: false,
+    loopback_role: "editor" as const,
   });
   const post = vi
     .spyOn(api, "importNativeCatalog")
@@ -542,11 +547,124 @@ it("reports only a validated server result and retains it when a later request f
   ).toBeInTheDocument();
   expect(screen.queryByText("untrusted message")).not.toBeInTheDocument();
 });
+it("shows the server's message when the role may not import", async () => {
+  const DENIED = "This needs a higher role. The operator sets it.";
+  vi.spyOn(api, "health").mockResolvedValue(LOCAL_EDITOR);
+  vi.spyOn(api, "importNativeCatalog").mockRejectedValue(
+    new AccessDeniedError(DENIED),
+  );
+  render(
+    provider(
+      <NativeImportSection
+        authGeneration="one"
+        accessReady
+        authConfigured={false}
+      />,
+    ),
+  );
+  selectSyntheticFiles();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Import native BSI source" }),
+  );
+  expect(await screen.findByText(DENIED)).toBeInTheDocument();
+});
+
+const LOCAL_EDITOR: HealthResponse = {
+  status: "ok",
+  version: "test",
+  auth_configured: false,
+  loopback_role: "editor",
+};
+/** What the 15 second poll of the layout does to the shared query. */
+async function healthPoll(client: QueryClient, health: HealthResponse) {
+  const before = client.getQueryState(["health"])!.dataUpdatedAt;
+  await act(async () => {
+    client.setQueryData(["health"], health, { updatedAt: before + 15_000 });
+    // The query client tells its observers on a timer.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
+it("keeps an import running through a health poll, and stops it when access changes", async () => {
+  vi.spyOn(api, "health").mockResolvedValue(LOCAL_EDITOR);
+  const post = vi
+    .spyOn(api, "importNativeCatalog")
+    .mockReturnValue(new Promise(() => {}));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CatalogPage />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(client.getQueryData(["health"])).toBeDefined());
+  selectSyntheticFiles(
+    within(screen.getByRole("region", { name: "Native BSI import" })),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Import native BSI source" }),
+  );
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  const signal = post.mock.calls[0][1]!;
+
+  await healthPoll(client, { ...LOCAL_EDITOR, version: "newer" });
+  expect(signal.aborted).toBe(false);
+  expect(
+    screen.getByRole("button", { name: "Cancel native import" }),
+  ).toBeEnabled();
+
+  await healthPoll(client, {
+    ...LOCAL_EDITOR,
+    auth_configured: true,
+    loopback_role: null,
+  });
+  expect(signal.aborted).toBe(true);
+});
+
+it("keeps a loaded source downloadable through a health poll, until access changes", async () => {
+  const b = example();
+  const catalog = await decodeNativeCatalog(
+    JSON.stringify(ordinary(b)),
+    expected(b),
+  );
+  const native = await decodeNativeBundle(JSON.stringify(b), expected(b));
+  vi.spyOn(api, "health").mockResolvedValue(LOCAL_EDITOR);
+  vi.spyOn(api, "getFramework").mockResolvedValue(catalog);
+  vi.spyOn(api, "getCatalogNative").mockResolvedValue(native);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/frameworks/" + catalog.framework_id]}>
+        <Routes>
+          <Route path="/frameworks/:id" element={<FrameworkDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load native source" }),
+  );
+  await screen.findByText(/Last verified source:/);
+  const download = () =>
+    screen.getByRole("button", { name: "Download native bundle" });
+  expect(download()).toBeEnabled();
+
+  await healthPoll(client, { ...LOCAL_EDITOR, version: "newer" });
+  expect(download()).toBeEnabled();
+
+  await healthPoll(client, { ...LOCAL_EDITOR, loopback_role: "reader" });
+  expect(download()).toBeDisabled();
+});
+
 it("does not apply a canceled POST result or promise a rollback", async () => {
   vi.spyOn(api, "health").mockResolvedValue({
     status: "ok",
     version: "test",
     auth_configured: false,
+    loopback_role: "editor" as const,
   });
   const late = deferred<CatalogNativeImportResult>();
   const post = vi
@@ -624,6 +742,7 @@ it.each(["auth", "selection", "focus"])(
       status: "ok",
       version: "test",
       auth_configured: false,
+      loopback_role: "editor" as const,
     });
     const late = deferred<CatalogNativeImportResult>();
     const post = vi
@@ -676,6 +795,7 @@ it("does not post after cancellation during a file read", async () => {
     status: "ok",
     version: "test",
     auth_configured: false,
+    loopback_role: "editor" as const,
   });
   const post = vi.spyOn(api, "importNativeCatalog");
   render(

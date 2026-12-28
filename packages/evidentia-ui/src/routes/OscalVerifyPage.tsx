@@ -353,9 +353,36 @@ export function OscalVerifyPage() {
   );
 }
 
+/** What each `status` of the server means. */
+const VERDICTS = {
+  verified: {
+    label: "Verified",
+    variant: "low",
+    meaning: "Every check that ran has passed.",
+  },
+  failed: {
+    label: "Failed",
+    variant: "critical",
+    meaning: "At least one check did not pass.",
+  },
+  not_verified: {
+    label: "Not verified",
+    variant: "medium",
+    meaning:
+      "The document holds nothing to check, or a check could not run. This is not a pass.",
+  },
+} as const;
+
 /** Render the structured verify verdict (defensive over the loose dict). */
 function VerdictPanel({ verdict }: { verdict: Verdict }) {
-  const overallValid = readBool(verdict, "overall_valid");
+  const status = readString(verdict, "status") ?? "";
+  // An answer that this page does not know is not a pass either.
+  const { label, variant, meaning } =
+    VERDICTS[
+      Object.hasOwn(VERDICTS, status)
+        ? (status as keyof typeof VERDICTS)
+        : "not_verified"
+    ];
   const digestsValid = readBool(verdict, "digests_valid");
   const signatureValid = readBool(verdict, "signature_valid");
   const offline = readBool(verdict, "offline") === true;
@@ -370,14 +397,13 @@ function VerdictPanel({ verdict }: { verdict: Verdict }) {
 
   return (
     <section className="stack-4" aria-label="Verification verdict">
-      <Card className={cn(overallValid === false && "border-dest")}>
+      <Card className={cn(status !== "verified" && "border-dest")}>
         <CardHeader className="row-between">
           <CardTitle className="base">Verdict</CardTitle>
-          <Badge variant={overallValid ? "low" : "critical"}>
-            {overallValid ? "Valid" : "Invalid"}
-          </Badge>
+          <Badge variant={variant}>{label}</Badge>
         </CardHeader>
         <CardContent className="stack-4">
+          <p className="text-sm">{meaning}</p>
           <ul className="reset stack-2">
             <CheckRow label="Back-matter digests" value={digestsValid} />
             <CheckRow label="Detached signature" value={signatureValid} />

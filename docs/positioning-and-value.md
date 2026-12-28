@@ -283,8 +283,8 @@ else. The server decides this for every request, so a container that listens on
 every interface still refuses callers from outside it. A local caller is an
 `editor`: it reads and writes, while deletes and the project configuration need
 `admin` (`--loopback-role`). The console shows the state in two layers: (1) a
-soft, always-visible `SecurityPostureBanner` whenever `auth_configured = false`,
-which points at `EVIDENTIA_API_AUTH_TOKEN_FILE`; and (2) a UI guard that
+soft, always-visible `SecurityPostureBanner` while no token is configured, which
+says who can use the server and which role this session has; and (2) a UI guard that
 **disables the credentialed Run/Push buttons** on the two egress consoles,
 **Collect** and **Integrations**, until a token is set (a convenience guard, not
 a server-side control). Read-only and local-store
@@ -292,10 +292,11 @@ consoles stay usable either way; the Settings console shows per-provider LLM
 presence as booleans only and never exposes a key value. Starting the server with
 `--auth-token-file` clears the banner, enables the credentialed buttons and
 requires `Authorization: Bearer <token>` on every `/api/*` route (liveness probes
-excepted). The console sends no token itself, so a team works behind a proxy that
-signs people in and adds it
+excepted). The console then asks for the token and keeps it in memory only, which
+suits one operator or a small team that shares it. Several people work behind a
+proxy that signs them in and adds the token
 ([tested nginx configuration](air-gapped.md#several-people-behind-nginx)).
-`--security-headers` engages automatically for a non-loopback host.
+Security headers are on by default.
 
 **Gap export (eight formats).** When a gap analysis finishes on Gap Analyze, an
 Export-format control in the results header offers the same eight formats the CLI

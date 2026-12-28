@@ -19,6 +19,7 @@ import { api, extractApiErrorMessage } from "@/lib/api";
 import { IS_DEMO } from "@/lib/demo";
 import { simulateSse } from "@/lib/demo/demo-api";
 import { DEMO_EXPLANATION } from "@/lib/demo/fixtures";
+import { apiFetch } from "@/lib/http";
 import { readSse } from "@/lib/sse";
 import { cn } from "@/lib/utils";
 
@@ -56,7 +57,7 @@ type ExplainEvent =
  * explanation from the LLM.
  *
  * The endpoint streams `text/event-stream`, so (like RiskGeneratePage) we POST
- * with `fetch` + read `res.body.getReader()` ourselves — `EventSource` can't
+ * with `apiFetch` + read `res.body.getReader()` ourselves, because `EventSource` can't
  * POST. The explanation is cached server-side per (framework, control, model,
  * temperature); the "Bypass cache" toggle forces a fresh generation.
  */
@@ -130,7 +131,7 @@ export function ExplainPage() {
       const url = api.explainControlUrl(framework, controlId.trim(), {
         refresh,
       });
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method: "POST",
         headers: { Accept: "text/event-stream" },
         signal: abortRef.current.signal,

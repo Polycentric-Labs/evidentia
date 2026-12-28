@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "@/lib/api";
+import { AccessDeniedError } from "@/lib/api-error";
 import { RELEASE_DEMO_FIXTURES } from "@/lib/demo/release-cadence-fixtures";
 import { ReleaseCadenceCollectAction } from "./ReleaseCadenceCollectAction";
 vi.mock("@/lib/api", () => ({
@@ -115,6 +116,20 @@ test.each([false, "throw"])(
     expect(screen.queryByText("Synthetic auth detail")).toBeNull();
   },
 );
+test("a role that may not save sees the server's own message", async () => {
+  const denied =
+    "Identity does not have permission for this action. Operators configure RBAC via EVIDENTIA_RBAC_POLICY_FILE.";
+  vi.mocked(api.collectReleaseCadence).mockRejectedValue(
+    new AccessDeniedError(denied),
+  );
+  render(
+    <ReleaseCadenceCollectAction freshAuth verifyAuth={async () => true} />,
+  );
+  fill();
+  fireEvent.click(screen.getByLabelText("Save release evidence locally"));
+  fireEvent.click(screen.getByRole("button", { name: "Observe releases" }));
+  expect(await screen.findByText(denied)).toBeInTheDocument();
+});
 test("duplicate submit cannot create duplicate provider or save operations", async () => {
   let resolve!: (x: ReturnType<typeof response>) => void;
   vi.mocked(api.collectReleaseCadence).mockImplementation(

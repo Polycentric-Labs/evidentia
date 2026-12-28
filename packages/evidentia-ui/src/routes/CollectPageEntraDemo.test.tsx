@@ -27,14 +27,16 @@ it("uses the actual isolated demo client and exposes only the two labeled synthe
       scenario,
     );
     const original = structuredClone(first);
-    first.provenance.tenant_label = "mutated";
-    if (!first.manifest.filters_applied || !first.manifest.coverage_counts) {
+    const { result } = first;
+    expect(JSON.parse(first.rawJson)).toEqual(result);
+    result.provenance.tenant_label = "mutated";
+    if (!result.manifest.filters_applied || !result.manifest.coverage_counts) {
       throw new Error("Synthetic fixture is missing manifest details");
     }
-    first.manifest.filters_applied.nested = { changed: true };
-    first.manifest.coverage_counts[0].scanned = 999;
-    first.capabilities[1].diagnostics[0].count = 999;
-    if (first.findings.length) first.findings[0].raw_data = { changed: true };
+    result.manifest.filters_applied.nested = { changed: true };
+    result.manifest.coverage_counts[0].scanned = 999;
+    result.capabilities[1].diagnostics[0].count = 999;
+    if (result.findings.length) result.findings[0].raw_data = { changed: true };
     expect(
       await api.collectEntraM365({ tenant_label: "synthetic-demo" }, scenario),
     ).toEqual(original);

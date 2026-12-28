@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { api, type EntraM365CollectResult } from "@/lib/api";
 import {
   DEMO_ENTRA_M365_PARTIAL,
   DEMO_ENTRA_M365_UNAVAILABLE,
@@ -25,12 +25,18 @@ vi.mock("@/lib/api", async (original) => {
 });
 const health = vi.mocked(api.health);
 const collect = vi.mocked(api.collectEntraM365);
+/** An answer whose text nobody could produce again from the parsed object. */
+const received = (result: EntraM365CollectResult) => ({
+  result: structuredClone(result),
+  rawJson: JSON.stringify(result).replace("{", "{ \n"),
+});
 const clients: QueryClient[] = [];
 const LIMIT = 4_194_304;
 const verified = (auth = true) => ({
   status: "ok",
   version: "synthetic",
   auth_configured: auth,
+  loopback_role: auth ? null : ("editor" as const),
 });
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -88,7 +94,7 @@ beforeEach(() => {
   health.mockReset().mockResolvedValue(verified());
   collect
     .mockReset()
-    .mockResolvedValue(structuredClone(DEMO_ENTRA_M365_UNAVAILABLE));
+    .mockResolvedValue(received(DEMO_ENTRA_M365_UNAVAILABLE));
   vi.stubGlobal(
     "fetch",
     vi.fn(() => {
@@ -353,7 +359,8 @@ describe("Entra/M365 result preservation", () => {
         ordinal: index,
       },
     }));
-    collect.mockResolvedValue(result);
+    const wire = received(result);
+    collect.mockResolvedValue(wire);
     let blob: Blob | undefined;
     const create = vi.fn((value: Blob) => {
       blob = value;
@@ -404,6 +411,8 @@ describe("Entra/M365 result preservation", () => {
       if (!blob) throw new Error("Missing download blob");
       reader.readAsText(blob);
     });
+    // The page saves the text that the server sent, so its digest stays the same.
+    expect(serialized).toBe(wire.rawJson);
     expect(JSON.parse(serialized)).toEqual(result);
     expect(serialized).toContain("2026-09-09T00:00:00.000000000001Z");
   });

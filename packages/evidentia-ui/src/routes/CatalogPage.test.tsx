@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ vi.mock("@/lib/api", async () => {
         status: "ok",
         version: "test",
         auth_configured: false,
+        loopback_role: "editor" as const,
       }),
       importNativeCatalog: vi.fn(),
       catalogCrosswalk: vi.fn(),
@@ -54,6 +55,31 @@ describe("CatalogPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: /Catalog/i }),
     ).toBeInTheDocument();
+  });
+
+  it("says that removing a catalog keeps its files on the server", async () => {
+    const user = userEvent.setup();
+    mockedApi.catalogRemove.mockResolvedValue(undefined);
+    renderWithClient(<CatalogPage />);
+    const section = screen.getByRole("region", { name: "Remove catalog" });
+    expect(section).not.toHaveTextContent(/permanently|delete/i);
+    expect(section).toHaveTextContent(/files stay on the server's disk/i);
+
+    await user.type(
+      within(section).getByLabelText("Framework id"),
+      "my-framework",
+    );
+    const submit = within(section).getByRole("button", {
+      name: "Remove catalog",
+    });
+    expect(submit).toBeDisabled();
+    await user.click(
+      within(section).getByRole("checkbox", { name: /take .* out of the list/i }),
+    );
+    await user.click(submit);
+    expect(mockedApi.catalogRemove).toHaveBeenCalledWith("my-framework");
+    const done = await within(section).findByRole("alert");
+    expect(done).toHaveTextContent(/files stay on the server's disk/i);
   });
 
   it("runs a Where lookup and renders the resolved fields", async () => {

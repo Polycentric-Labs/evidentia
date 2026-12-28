@@ -101,7 +101,7 @@ describe("Entra/M365 synthetic results", () => {
   it.each(["partial", "unavailable"] as const)(
     "returns an isolated %s example with all capability states",
     async (scenario) => {
-      const first = await demoApi.collectEntraM365(
+      const { result: first } = await demoApi.collectEntraM365(
         { tenant_label: "synthetic-demo" },
         scenario,
       );
@@ -111,7 +111,7 @@ describe("Entra/M365 synthetic results", () => {
       expect(first.capabilities).toHaveLength(9);
       expect(first.full_surface_complete).toBe(false);
       first.capabilities[0].scanned = 999;
-      const again = await demoApi.collectEntraM365(
+      const { result: again } = await demoApi.collectEntraM365(
         { tenant_label: "synthetic-demo" },
         scenario,
       );
@@ -207,5 +207,42 @@ describe("SCAP examples loaded on demand", () => {
     await expect(
       demoApi.collectScap(source.raw, source.request, "xccdf-qualified"),
     ).rejects.toThrow("The SCAP input or response is invalid");
+  });
+});
+
+describe("the demo collectors", () => {
+  it("answer with a run record, and one of them is incomplete", async () => {
+    const runs = await Promise.all([
+      demoApi.collectAws(),
+      demoApi.collectGithub({}),
+      demoApi.collectOkta(),
+      demoApi.collectGoogleWorkspace(),
+      demoApi.collectSql("postgres", {}),
+      demoApi.collectDatabricks(),
+      demoApi.collectSnowflake(),
+      demoApi.collectVanta(),
+      demoApi.collectDrata(),
+      demoApi.collectBitsight(),
+      demoApi.collectSecurityscorecard(),
+    ]);
+    for (const { findings, manifest } of runs) {
+      expect(manifest.total_findings).toBe(findings.length);
+      expect(Boolean(manifest.incomplete_reason)).toBe(!manifest.is_complete);
+    }
+    expect(runs.map(({ manifest }) => manifest.is_complete)).toEqual([
+      false,
+      ...Array(10).fill(true),
+    ]);
+    expect(runs[0].manifest.truncated_by).toEqual(["max_findings"]);
+  });
+
+  it("complete the run once the limit that stopped it is raised", async () => {
+    const { manifest } = await demoApi.collectAws({ max_findings: 5000 });
+    expect(manifest).toMatchObject({
+      is_complete: true,
+      incomplete_reason: null,
+      truncated: false,
+      truncated_by: [],
+    });
   });
 });

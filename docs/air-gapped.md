@@ -113,7 +113,9 @@ The Settings page judges the model that explanations and risk statements would u
 
 ### Several people behind nginx
 
-For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token.
+For a shared station (a CMMC assessor's browser, for example), leave Evidentia on `127.0.0.1`, give it a token, and put a reverse proxy in front of it. The proxy signs people in and adds the token to their requests, so no browser ever holds the token, and the console does not ask for it.
+
+Without such a proxy the console asks for the token itself. That is enough for one operator, or for a small team that shares the token. [The threat model](threat-model.md#the-token-in-a-browser) names the risk. For several people, use the proxy.
 
 ```bash
 # As the account that runs Evidentia

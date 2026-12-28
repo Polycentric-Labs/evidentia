@@ -250,7 +250,9 @@ compromised registry mirror) fails verification.
   everybody in. See the
   [tested nginx configuration](air-gapped.md#several-people-behind-nginx).
 - Set `EVIDENTIA_API_SECURITY_HEADERS=1` (or pass
-  `--security-headers` to `evidentia serve`).
+  `--security-headers` to `evidentia serve`). On a loopback
+  bind this adds Strict-Transport-Security; the other
+  security headers are on by default.
 - Configure the LLM provider env var for whichever
   models you trust.
 - Mount evidence stores on a `worm-s3` / `worm-azure` /

@@ -102,11 +102,10 @@ def serve(
     missing uvicorn install is an ``ImportError``, an unknown loopback role a
     ``ValueError``) are for the caller to translate into a friendly message.
 
-    The ``security_headers`` argument controls whether the FastAPI
-    application attaches :class:`SecurityHeadersMiddleware` (v0.7.9
-    F-V08-DAST-2 carry-over). ``None`` (default) auto-detects from
-    the bind host: enabled when binding to non-loopback, disabled
-    when binding to loopback. Pass ``True`` / ``False`` to override.
+    ``security_headers`` is True for the full set of response headers and
+    False for none. ``None`` (default) asks for the full set on a non-loopback
+    bind and otherwise leaves the choice to the server, which sends all but
+    HSTS (see :mod:`evidentia_api.security_headers`).
     """
     # Verify uvicorn is importable before spawning — otherwise the
     # subprocess error message is opaque on Windows.
@@ -123,19 +122,15 @@ def serve(
     # traceback, and with --reload the parent would outlive it.
     role = resolve_loopback_role(loopback_role)
 
-    # Auto-detect security_headers when not explicitly set: on for
-    # non-loopback binds, off for loopback. Operator can override with
-    # `--security-headers` / `--no-security-headers`.
-    if security_headers is None:
-        from evidentia_api.security_headers import should_enable_for_host
+    from evidentia_api.security_headers import SECURITY_HEADERS_ENV, should_enable_for_host
 
-        security_headers = should_enable_for_host(host)
-        if security_headers:
-            logger.info(
-                "SECURITY: non-loopback bind detected; "
-                "auto-enabling defense-in-depth security headers "
-                "(--no-security-headers to suppress)."
-            )
+    if security_headers is None and should_enable_for_host(host):
+        security_headers = True
+        logger.info(
+            "SECURITY: non-loopback bind detected; "
+            "auto-enabling defense-in-depth security headers "
+            "(--no-security-headers to suppress)."
+        )
 
     # Environment plumbing: offline flag + dev mode + security-headers
     # flag + auth-token-file + loopback role + configuration file are read
@@ -145,8 +140,8 @@ def serve(
         env["EVIDENTIA_API_OFFLINE"] = "1"
     if dev:
         env["EVIDENTIA_API_DEV"] = "1"
-    if security_headers:
-        env["EVIDENTIA_API_SECURITY_HEADERS"] = "1"
+    if security_headers is not None:
+        env[SECURITY_HEADERS_ENV] = "1" if security_headers else "0"
     if auth_token_file:
         env["EVIDENTIA_API_AUTH_TOKEN_FILE"] = auth_token_file
     if config_file:

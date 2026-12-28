@@ -28,13 +28,13 @@ tightens it.
 
 | Control | What it does | Default | Harden |
 |---|---|---|---|
-| **API authentication** | `AuthProviderMiddleware` works out who is calling and gates all `/api/*` except liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`). | **Same machine only.** Everybody else gets a 401. | Set `EVIDENTIA_API_AUTH_TOKEN_FILE` (or `evidentia serve --auth-token-file`) → every route requires `Authorization: Bearer <token>`, also from the same machine. |
+| **API authentication** | `AuthProviderMiddleware` works out who is calling and gates all `/api/*` except liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`). | **Same machine only.** Everybody else gets a 401. | Set `EVIDENTIA_API_AUTH_TOKEN_FILE` (or `evidentia serve --auth-token-file`) → every route requires `Authorization: Bearer <token>`, also from the same machine. The console then [asks for the token](#the-sign-in). |
 | **RBAC** | Every caller has a role. A route that touches data needs at least `reader`, and `require_role("write"\|"admin")` asks for more where a route needs it. | A caller on the same machine is `editor`. Whoever holds the token is `admin`. | Start with `--loopback-role reader` or `deny`, or point `EVIDENTIA_RBAC_POLICY_FILE` at a policy file. One without a `default_role` denies whoever it does not list (see [RBAC and multi-tenancy](rbac-and-multi-tenancy.md)). |
 | **SSRF guard** | `evidentia_core.network_guard` rejects private / loopback / link-local / CGNAT / multicast / reserved targets *before* the request, and pins the validated IP through the connection so a DNS-rebind TOCTOU cannot bypass it. | **Secure** — private targets blocked unless an explicit opt-out is passed. | Leave the default; do not expose `--allow-private-ips` to untrusted form users. |
-| **Credentials** | Collectors and integrations read secrets **server-side only** (cloud SDK credential chains, `GITHUB_TOKEN`, config). No secret ever appears in a request body, response body, URL, or log. | Hard rule, always on. | Nothing to do — it cannot be disabled. |
+| **Credentials** | Collectors and integrations read secrets **server-side only** (cloud SDK credential chains, `GITHUB_TOKEN`, config). None of these secrets ever appears in a request body, response body, URL, or log. The one secret that a browser handles is the API token of the [sign-in](#the-sign-in). | Hard rule, always on. | Nothing to do: it cannot be disabled. |
 | **CORS** | `CORSMiddleware`; production is **localhost-only**, dev mode (`--dev`) is permissive for the Vite dev server. | Locked to the console origin in production. | Keep the default bind; only use `--dev` for frontend development. |
 | **Rate limiting** | `RateLimitMiddleware` bounds request volume. | On. | — |
-| **Security headers** | `SecurityHeadersMiddleware` injects CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, HSTS, Permissions-Policy. | **Auto** — on for a non-loopback `--host`, off for localhost. | Force with `--security-headers`. |
+| **Security headers** | `SecurityHeadersMiddleware` sends CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and HSTS. The CSP lets the console run the script files of this server and no inline script. | **On.** HSTS only with a non-loopback `--host`, because it binds the whole domain of a proxy to https. | `--security-headers` adds HSTS on a loopback bind too. `--no-security-headers` sends none, for a proxy that sends its own. |
 | **Offline mode** | Enables configuration checks at supported call sites. Offline AI uses Ollama or a local OpenAI-compatible server. Its transport ignores environment proxies and refuses redirects; unknown per-call routing options are refused. | Off (opt-in). | Set `EVIDENTIA_API_OFFLINE=1` or use `evidentia --offline serve`; keep routing stable and enforce host/container network isolation. The flag is not a process-wide network sandbox. |
 | **Audit** | Each request carries the authenticated principal for per-action audit events. A caller without a token has none. | On. | Configure a token, so that the principal has a name. |
 
@@ -67,10 +67,13 @@ has the full rules and the remaining risk.
 
 The console shows this state in two layers:
 
-1. **A soft, always-visible banner.** The `SecurityPostureBanner` renders a strip
-   whenever the server reports `auth_configured = false`, and names
-   `EVIDENTIA_API_AUTH_TOKEN_FILE` as the fix. It disappears when a token is
-   configured. The static demo bundle shows nothing.
+1. **A soft, always-visible banner.** While no token is configured, the
+   `SecurityPostureBanner` says that only this computer can use the server, and
+   which role this session has. If the page was opened under a name that is not a
+   loopback one, a proxy in between hides its visitors from the server. The banner
+   then says that everybody who can reach that name has the role. There is no
+   banner with a token, with a login of your own in front, or in the static demo
+   bundle.
 2. **A UI guard on the egress consoles.** The two consoles that use credentials
    and reach the network, **Collect** and **Integrations**, *disable* their run
    and push buttons until a token is set. This is a convenience in the browser,
@@ -79,10 +82,49 @@ The console shows this state in two layers:
    and read-only consoles stay usable either way.
 
 Setting `--auth-token-file` clears the banner, enables the buttons and requires the
-token on every `/api/*` route, also from the same machine. The console sends no
-token itself. For a browser, put an authenticating proxy in front that adds it;
-[Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
-has a tested nginx configuration.
+token on every `/api/*` route, also from the same machine.
+
+## The sign-in
+
+When the server refuses the first request for data and a token would help, the
+console asks for it. Paste the line from the token file and press **Sign in**.
+There are two cases without a form:
+
+- **A proxy adds the token.** The server answers, so nobody is asked.
+- **The server has no token configured** and does not recognize the browser as one on
+  its own machine. No token could help, and the page says what the operator has to do.
+
+The form is for one operator, or for a small team that shares the token. For several
+people, the recommended setup stays a proxy with TLS that signs them in and adds the
+token. Then nobody handles the token, each person has a login that can be taken away,
+and the log of the proxy names them. To Evidentia, everybody who enters the token is
+the same principal, `local-operator`.
+
+What the console does with the token:
+
+- **It keeps it in the memory of the page.** The token is never in a cookie, in the
+  storage of the browser or in an address. After a reload the console asks again, and
+  each tab asks for itself. The field is a password field, so your browser may offer
+  to save the token. The console has no part in that copy.
+- **It sends it to `/api/` of the server the page came from** and nowhere else. It
+  follows no redirect with it.
+- **It forgets a token that the server refuses**, for example after you changed the
+  token file and restarted the server.
+- **Sign out**, in the header, forgets the token and everything the page had loaded.
+  Requests still running are canceled in the browser; what they started on the server
+  goes on. Other tabs stay signed in.
+
+If the page was not loaded over https and the server is another machine, the form
+warns that the token crosses the network unencrypted. It does not refuse to send it.
+
+A browser also withholds its digest functions from such a page. The console checks the
+source of a native catalog (`au-ism`, `cisa-scuba` and an imported BSI catalog), a SCAP
+file and a release cadence result by their digests, and it shows or sends none of them
+unchecked. These parts need https or `localhost`, and the console says so there. The same
+holds behind a proxy without TLS.
+
+The [threat model](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-token-in-a-browser)
+names the risk that remains.
 
 ## What each console exposes
 
@@ -118,10 +160,14 @@ server process entirely and preserves the air-gap signing story.
 
 For the high-risk Collect and Integrations paths specifically:
 
-- **Secrets never transit the browser.** Forms send only non-secret parameters
-  (region, repo, host, report key, filters). Tokens, passwords, connection
-  strings, and signing keys are read server-side and never placed in a request
-  body, response body, URL, browser state, or log.
+- **Secrets never transit the browser, with one exception.** Forms send only
+  non-secret parameters (region, repo, host, report key, filters). The tokens,
+  passwords, connection strings, and signing keys that the server uses are read
+  server-side and never placed in a request body, response body, URL, browser
+  state, or log. The exception is the API token of Evidentia itself: whoever uses
+  the [sign-in](#the-sign-in) types it into the browser, which keeps it in memory
+  and sends it in the `Authorization` header. Behind a proxy that adds the token,
+  the exception is gone.
 - **Every user-supplied host is SSRF-checked.** The route calls
   `network_guard.enforce_public_host()` and pins the resolved IP through the
   actual connection, defeating DNS-rebind. The request-body publish target (the
@@ -148,15 +194,16 @@ If you are exposing the console to anyone other than yourself on a single host:
    non-negotiable. Without a token the server refuses other machines, but it cannot
    recognize every proxy.
 2. **Put an authenticating proxy with TLS in front of it** that adds the token, and
-   refuse cross-site requests there. The console sends no token itself, and plain
-   HTTP would show the token to the network.
+   refuse cross-site requests there. If a small team enters the shared token in the
+   console instead, it still needs TLS, because plain HTTP shows the token to the
+   network.
 3. **Set `EVIDENTIA_RBAC_POLICY_FILE`** if the people behind the proxy should not
    be admins. To the server they are one principal, `local-operator`. List it with
    the role it needs. A policy without a `default_role` denies whoever it does not
    list, and a denied principal cannot read anything either.
 4. **Keep the default `127.0.0.1` bind**, also behind a proxy on the same machine.
-   If you must route the interface, pair `--host` with the token file and let
-   `--security-headers` engage (it does so automatically for a non-loopback host).
+   If you must route the interface, pair `--host` with the token file. The security
+   headers are on either way.
 5. **Leave the SSRF private-IP block on.** Do not advertise `--allow-private-ips`
    to form users.
 6. **Consider `--offline`** if the deployment never needs outbound egress; it

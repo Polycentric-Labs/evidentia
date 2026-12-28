@@ -40,6 +40,17 @@ describe("readSse", () => {
     expect(events).toEqual([{ phase: "done", total: 3 }]);
   });
 
+  // The server ends its lines with CRLF (sse-starlette), and the format allows CR as well.
+  it.each([
+    ["CRLF", "\r\n"],
+    ["CR", "\r"],
+  ])("reads records whose lines end with %s", async (_name, end) => {
+    const text = `: ping${end}${end}data: [1,${end}data: 2]${end}${end}data: 3${end}${end}`;
+    expect(await collect(streamOf(text))).toEqual([[1, 2], 3]);
+    // The same when every byte arrives on its own, so also between the CR and the LF.
+    expect(await collect(streamOf(...text))).toEqual([[1, 2], 3]);
+  });
+
   it("joins multiple data: lines in one record before parsing", async () => {
     // Per the SSE spec, consecutive `data:` lines in one record concatenate
     // with "\n" — the joined text must parse as a single JSON payload.

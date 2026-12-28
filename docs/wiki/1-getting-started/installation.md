@@ -156,11 +156,40 @@ provenance and not the signature. The reason, and the full artifact-verification
 recipes (wheel PEP 740 attestations, SBOM, SLSA provenance), live in
 [Project → Verification](../6-project/verification.md).
 
-### Kubernetes
+### The web console in the container
 
 Without a command, the image starts the API and the web console on port 8000.
-Since v0.14.0 a request for data from outside the pod needs a token. Keep the
-token in a Secret:
+Since v0.14.0 a request for data from outside the container needs a token, also
+one from a browser on the same computer. Create a token and start the container
+with it:
+
+```bash
+(umask 077 && openssl rand -base64 32 > evidentia-token)
+
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -v "$PWD/evidentia-token:/run/evidentia/token:ro" \
+  ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+  serve --host 0.0.0.0 --auth-token-file /run/evidentia/token
+```
+
+On Linux, let the user of the image read the file first:
+`sudo chgrp 65532 evidentia-token && chmod 640 evidentia-token`.
+
+Open <http://127.0.0.1:8000> and enter the line from `evidentia-token` when the
+console asks for the API token. The console keeps the token in memory, so it asks
+again after a reload. Reports and records go away with the container unless you
+mount a volume for them.
+
+That suits one operator, or a small team that shares the token. For several
+people, put a proxy with TLS in front that signs them in and adds the token:
+[Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
+has a tested nginx configuration. The
+[threat model](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-container)
+explains who gets in and why.
+
+### Kubernetes
+
+A request for data from outside the pod needs a token too. Keep it in a Secret:
 
 ```bash
 (umask 077 && openssl rand -base64 32 > evidentia-token)
@@ -220,14 +249,9 @@ through the group that `fsGroup` sets.
 A `subPath` mount does not follow the Secret. After you change the token, run
 `kubectl rollout restart deployment/evidentia`.
 
-The web console sends no token of its own. For people, put a proxy in front that
-signs them in and adds the token:
-[Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
-has a tested nginx configuration. Reports and records go away with the pod unless
-you mount a volume for them.
-
-For `docker run`, the threat model has the
-[command with a token](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/threat-model.md#the-container).
+The console asks for the token here as well, and several people need a proxy as
+described above. Reports and records go away with the pod unless you mount a
+volume for them.
 
 ## Air-gapped installation
 

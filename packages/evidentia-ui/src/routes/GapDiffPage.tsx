@@ -178,6 +178,7 @@ function DiffView({ diff }: { diff: GapDiff }) {
   }, [diff.entries, filterStatus]);
 
   const isRegression = summary.opened > 0 || summary.severity_increased > 0;
+  const missing = diff.frameworks_missing_from_head ?? [];
 
   const cards: Array<{
     icon: React.ReactNode;
@@ -262,6 +263,17 @@ function DiffView({ diff }: { diff: GapDiff }) {
       <h2 id="diff-summary" className="h2-lg">
         Diff summary
       </h2>
+      {missing.length > 0 && (
+        <Alert variant="destructive" aria-labelledby="diff-incomplete">
+          <AlertTitle id="diff-incomplete">
+            The comparison is not complete
+          </AlertTitle>
+          <AlertDescription>
+            The newer report does not cover {missing.join(", ")}. The gaps that
+            the older report found there count neither as open nor as closed.
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="grid grid-5">
         {cards.map((c) => {
           const isDestActive = c.value > 0 && c.tone === "dest";

@@ -92,6 +92,7 @@ describe("ConmonPage", () => {
       status: "ok",
       version: "0.13.0",
       auth_configured: false,
+      loopback_role: "editor" as const,
     });
     conmonNext.mockReset();
     conmonCheck.mockReset();
@@ -444,6 +445,47 @@ describe("ConmonPage", () => {
     expect(notice).not.toHaveTextContent("record-20/v1.json");
   });
 
+  it("names the evidence that a health summary could not use", async () => {
+    listConmonCadences.mockResolvedValue(CADENCES);
+    conmonHealth
+      .mockResolvedValueOnce({
+        overall_health_score: 1,
+        left_out_slugs: ["pci-dss-11-6-1-weekly"],
+        unreadable_records: 1,
+        unreadable_files: ["record-0/v1.json"],
+      })
+      .mockResolvedValueOnce({
+        overall_health_score: 1,
+        left_out_slugs: [],
+        unreadable_records: 0,
+        unreadable_files: [],
+      });
+    renderPage();
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", {
+      name: "Summarize health",
+    });
+    const [, healthSwitch] = screen.getAllByRole("switch", {
+      name: "Use evidence store",
+    });
+    await user.click(healthSwitch);
+    await user.click(button);
+
+    // A score of 1 alone would read as "everything is in order".
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Not everything was checked");
+    expect(notice).toHaveTextContent("pci-dss-11-6-1-weekly");
+    expect(notice).toHaveTextContent("record-0/v1.json");
+
+    await user.click(button);
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByLabelText("Health summary")).toHaveTextContent(
+      '"unreadable_records": 0',
+    );
+  });
+
   it("checks the evidence store when the switch is on", async () => {
     listConmonCadences.mockResolvedValue(CADENCES);
     conmonCheck.mockResolvedValue({
@@ -525,6 +567,7 @@ describe("ConmonPage recorded release integration", () => {
     status: "ok",
     version: "0.13.0",
     auth_configured: configured,
+    loopback_role: configured ? null : ("editor" as const),
   });
   beforeEach(async () => {
     vi.stubGlobal(

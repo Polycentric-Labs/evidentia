@@ -19,6 +19,7 @@ import { api } from "@/lib/api";
 import { IS_DEMO } from "@/lib/demo";
 import { simulateSse } from "@/lib/demo/demo-api";
 import { DEMO_GAPS } from "@/lib/demo/fixtures";
+import { apiFetch } from "@/lib/http";
 import { readSse } from "@/lib/sse";
 import { cn, reportName } from "@/lib/utils";
 
@@ -54,7 +55,7 @@ interface GapRow {
 /**
  * Risk Generate — SSE-streamed per-gap progress.
  *
- * POSTs to /api/risk/generate using fetch + ReadableStream reader so we
+ * POSTs to /api/risk/generate using apiFetch + ReadableStream reader so we
  * can read the SSE body in the browser. (The standard EventSource API
  * doesn't support POST; sse-starlette serves a POST-friendly stream.)
  */
@@ -165,7 +166,7 @@ export function RiskGeneratePage() {
         return;
       }
 
-      const res = await fetch("/api/risk/generate", {
+      const res = await apiFetch("/api/risk/generate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

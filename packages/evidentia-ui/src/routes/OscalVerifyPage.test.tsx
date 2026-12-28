@@ -26,6 +26,7 @@ const AR_CONTENT = '{"assessment-results":{"uuid":"ar-1"}}';
 
 // A clean (valid) verdict — every leg passes, offline so Sigstore is skipped.
 const VALID_VERDICT: Record<string, unknown> = {
+  status: "verified",
   overall_valid: true,
   has_verification_surface: true,
   digests_valid: true,
@@ -49,6 +50,7 @@ const VALID_VERDICT: Record<string, unknown> = {
 
 // A tampered (invalid) verdict — a digest mismatch fails the overall check.
 const INVALID_VERDICT: Record<string, unknown> = {
+  status: "failed",
   overall_valid: false,
   has_verification_surface: true,
   digests_valid: false,
@@ -130,7 +132,7 @@ describe("OscalVerifyPage", () => {
     await user.click(screen.getByRole("button", { name: /verify/i }));
 
     // Overall verdict badge + a matching digest row.
-    expect(await screen.findByText("Valid")).toBeInTheDocument();
+    expect(await screen.findByText("Verified")).toBeInTheDocument();
     expect(screen.getByText("match")).toBeInTheDocument();
     // The offline Sigstore leg is reported as skipped, not a failure.
     expect(screen.getByText(/skipped \(offline\)/i)).toBeInTheDocument();
@@ -147,12 +149,36 @@ describe("OscalVerifyPage", () => {
     });
     await user.click(screen.getByRole("button", { name: /verify/i }));
 
-    expect(await screen.findByText("Invalid")).toBeInTheDocument();
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(screen.queryByText("Verified")).not.toBeInTheDocument();
     // The digest mismatch surfaces as a failing row + an error line.
     expect(screen.getByText("mismatch")).toBeInTheDocument();
     expect(
       screen.getByText(/digest mismatch for resource res-1/i),
     ).toBeInTheDocument();
+  });
+
+  // The last three are answers that the server does not give today. None of them
+  // may become a pass.
+  it.each([
+    ["nothing to check", { status: "not_verified", overall_valid: false }],
+    ["a check that could not run", { status: "not_verified" }],
+    ["no status", { status: undefined }],
+    ["an unknown status", { status: "fine" }],
+    ["an inherited name", { status: "toString" }],
+  ])("never shows %s as a pass", async (_name, changes) => {
+    const user = userEvent.setup();
+    oscalVerifyMock.mockResolvedValue({ ...VALID_VERDICT, ...changes });
+    renderWithProviders(<OscalVerifyPage />);
+    fireEvent.change(screen.getByLabelText(/oscal assessment result/i), {
+      target: { value: AR_CONTENT },
+    });
+    await user.click(screen.getByRole("button", { name: /verify/i }));
+
+    expect(await screen.findByText("Not verified")).toBeInTheDocument();
+    expect(screen.getByText(/this is not a pass/i)).toBeInTheDocument();
+    expect(screen.queryByText("Verified")).not.toBeInTheDocument();
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
   });
 
   it("surfaces a 400 ApiError (unparseable AR) clearly", async () => {
@@ -182,6 +208,7 @@ describe("OscalVerifyPage", () => {
 
   it("renders the DSSE signature verdict row", async () => {
     oscalVerifyMock.mockResolvedValue({
+      status: "verified",
       overall_valid: true,
       digests_valid: null,
       signature_valid: null,

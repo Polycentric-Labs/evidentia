@@ -60,8 +60,8 @@ Useful flags (run `evidentia serve --help` for the authoritative set):
 | `--host` | `127.0.0.1` | Interface to bind. `127.0.0.1` is localhost-only. With `0.0.0.0` other machines can reach the server, and their API requests need a token, so pair it with `--auth-token-file`. |
 | `--port`, `-p` | `8000` | Port to serve on. |
 | `--no-browser` | off | Don't auto-open a browser on startup (use this for headless / remote / scripted starts). |
-| `--security-headers` / `--no-security-headers` | auto | Inject defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Strict-Transport-Security, Permissions-Policy). **Auto** = on when `--host` is non-loopback, off for localhost. Force with the explicit flag. |
-| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine. When omitted, only this machine gets in. The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open either way. |
+| `--security-headers` / `--no-security-headers` | auto | Send defense-in-depth response headers (CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, Strict-Transport-Security). **Auto** = all of them when `--host` is non-loopback, and all but Strict-Transport-Security on localhost. |
+| `--auth-token-file` | none | Path to a file holding a bearer token. When set, every `/api/*` route requires `Authorization: Bearer <token>`, also from this machine, and the console [asks for the token](#sign-in). When omitted, only this machine gets in. The liveness probes (`/api/health`, `/api/version`, `/api/openapi.json`, `/api/docs`, `/api/redoc`) stay open either way. |
 | `--loopback-role` | `editor` | Role of a browser or program on this machine while neither a token nor a policy file is configured: `deny`, `reader`, `editor` or `admin`. Deleting records and saving the settings need `admin`. |
 | `--dev` | off | Permissive CORS for the Vite dev server at `:5173`. For frontend development only. |
 | `--reload` | off | Enable uvicorn `--reload` for backend development. |
@@ -95,10 +95,10 @@ root (`http://127.0.0.1:8000/`).
 
 > **Security note.** Without `--auth-token-file` the server lets in this machine
 > and nobody else. Keep the default `127.0.0.1` bind for single-operator local
-> use. To serve other people, set a token and put a proxy in front that signs
-> them in and adds it. [Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
-> has a tested nginx configuration. If you must bind a routable interface, let
-> `--security-headers` engage (it does so automatically for a non-loopback host).
+> use. To serve other people, set a token and put a proxy with TLS in front that
+> signs them in and adds it. [Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
+> has a tested nginx configuration. A small team that shares the token can enter it
+> in the console instead.
 > Air-gapped operators can keep everything local: see
 > [Air-gapped install](air-gapped-install.md). For the full standing model (the
 > inherited controls, what each console exposes, why signing stays on the CLI,
@@ -113,6 +113,14 @@ Browse to **`http://127.0.0.1:8000`** (or whatever `--port` you chose). The app
 is a sidebar-driven, multi-console SPA. The left navigation groups every console
 under section headers (Analyze, Govern, Connect, Library, Configure); the full
 set is below.
+
+<a name="sign-in"></a>
+
+If the server has a token, the console asks for it first. Paste the line from the
+token file and press **Sign in**. The console keeps the token in the memory of the
+page only, so it asks again after a reload. **Sign out**, in the header, forgets the
+token and everything the page had loaded. Behind a proxy that adds the token, the
+console does not ask.
 
 | Sidebar item | Route | Purpose |
 | --- | --- | --- |
@@ -271,10 +279,15 @@ external state beyond the gap-store files it already wrote.
   role, and a caller on this machine is an `editor`. Restart with
   `evidentia serve --loopback-role admin`. If you use a policy file, change the
   role there.
-- **The console shows 401s once `--auth-token-file` is set**: the console sends no
-  bearer token of its own, and its credentialed flows enable only when the server
-  reports `auth_configured`. Run it behind a reverse proxy that authenticates the
-  user and injects `Authorization: Bearer <token>` on the `/api/` upstream (read the
-  token from a file in the proxy configuration; never write it into the page).
-  [Air-gapped deployments](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/air-gapped.md#several-people-behind-nginx)
-  has a tested nginx configuration.
+- **The console says "The server refused this token"**: the token does not match the
+  file, or the file has changed since you signed in. Copy the line again. The server
+  reads the file when it starts, so restart it after you change the token.
+- **The console says that something "needs https or localhost"**: you opened it over
+  plain HTTP from another machine, where the browser does not let it check digests.
+  Put a proxy with TLS in front of the server, or do the same work from the command
+  line.
+- **The console says "This server answers only its own computer"**: no token is
+  configured, and the server does not recognize your browser as one on its machine.
+  A container is a machine of its own. Start the server with `--auth-token-file`; the
+  console then asks for the token. If the server does run on your computer, open the
+  console under `localhost` or `127.0.0.1`.

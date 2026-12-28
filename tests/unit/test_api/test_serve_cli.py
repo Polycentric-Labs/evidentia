@@ -137,6 +137,41 @@ def test_without_a_named_configuration_the_server_looks_for_it(
     assert [CONFIG_VARIABLE in env for env in spawned] == [False]
 
 
+# -- the response headers --
+
+HEADERS_VARIABLE = "EVIDENTIA_API_SECURITY_HEADERS"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "inherited", "expected"),
+    [
+        ([], None, None),
+        ([], "1", "1"),
+        ([], "0", "0"),
+        (["--host", "0.0.0.0"], None, "1"),
+        (["--security-headers"], "0", "1"),
+        (["--no-security-headers"], None, "0"),
+        (["--no-security-headers"], "1", "0"),
+        (["--host", "0.0.0.0", "--no-security-headers"], None, "0"),
+    ],
+)
+def test_the_header_choice_reaches_the_server(
+    spawned: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    inherited: str | None,
+    expected: str | None,
+) -> None:
+    """Unset means the default of the server: everything but HSTS."""
+    if inherited is None:
+        monkeypatch.delenv(HEADERS_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(HEADERS_VARIABLE, inherited)
+    result = CliRunner().invoke(cli, ["serve", "--no-browser", *arguments])
+    assert result.exit_code == 0, result.output
+    assert [env.get(HEADERS_VARIABLE) for env in spawned] == [expected]
+
+
 # -- what the operator reads at startup --
 
 

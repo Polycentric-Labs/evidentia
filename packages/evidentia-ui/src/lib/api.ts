@@ -1,9 +1,9 @@
 /**
  * Typed API client for the Evidentia REST backend.
  *
- * Thin fetch wrapper returning typed data or throwing `ApiError`. All hooks
- * in @/hooks/*.ts wrap these calls with TanStack Query for caching,
- * retries, and mutation state.
+ * Thin wrapper around `apiFetch` returning typed data or throwing `ApiError`.
+ * The pages wrap these calls with TanStack Query for caching, retries, and
+ * mutation state.
  *
  * Runtime base URL: always same-origin (production ships frontend + API
  * from one uvicorn instance). Dev mode: Vite's proxy forwards /api to :8000.
@@ -28,6 +28,7 @@ import {
   type ReleasePollRequest,
   type ReleaseSeriesRequest,
 } from "@/lib/release-cadence";
+import { requireDigests } from "@/lib/digest";
 import { demoApi, demoExportGapReport } from "@/lib/demo/demo-api";
 import { IS_DEMO } from "@/lib/demo";
 import {
@@ -51,6 +52,8 @@ import {
   snapshotStorageRetentionRequest,
 } from "@/lib/storage-retention";
 import { parseContentDispositionFilename } from "@/lib/download";
+import { ApiError, extractApiErrorMessage } from "@/lib/api-error";
+import { apiFetch } from "@/lib/http";
 import type {
   AirGapCheckResponse,
   ControlGap,
@@ -74,47 +77,10 @@ import {
   type ScapRequest,
 } from "@/lib/scap";
 
-export class ApiError extends Error {
-  public readonly status: number;
-  public readonly payload: unknown;
+export { ApiError, extractApiErrorMessage };
 
-  constructor(message: string, status: number, payload: unknown) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.payload = payload;
-  }
-}
-
-/**
- * Pull the human-readable message out of an API error body.
- *
- * Deliberate 4xx/5xx responses carry the structured
- * `{detail: {error, ..., message}}` shape (2026-07-06 error-shape
- * convergence — see `evidentia_api.errors`); the legacy
- * `{detail: string}` shape is still accepted for robustness. Returns
- * `undefined` for anything else (e.g. Pydantic 422 array details) so
- * callers keep their own fallback.
- */
-export function extractApiErrorMessage(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== "object" || !("detail" in payload)) {
-    return undefined;
-  }
-  const detail = (payload as { detail: unknown }).detail;
-  if (typeof detail === "string") return detail;
-  if (
-    detail &&
-    typeof detail === "object" &&
-    "message" in detail &&
-    typeof (detail as { message: unknown }).message === "string"
-  ) {
-    return (detail as { message: string }).message;
-  }
-  return undefined;
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const response = await apiFetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -136,13 +102,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       payload,
     );
   }
+  return response;
+}
 
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init);
   if (response.status === 204) {
     return undefined as unknown as T;
   }
 
   return (await response.json()) as T;
 }
+
+/**
+ * Run a collector. Without `include_manifest` the server answers with the list of
+ * findings alone, and an incomplete run would look like a clean one.
+ */
+const collect = (path: string, body: Record<string, unknown> = {}) =>
+  request<CollectResponse>(`${path}?include_manifest=true`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 
 /**
  * Like `request<T>` but for `text/markdown` (and other plain-text) endpoints —
@@ -152,7 +132,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
  * which the backend serves as `text/markdown`, not a JSON envelope.
  */
 async function requestText(path: string, init?: RequestInit): Promise<string> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -228,7 +208,10 @@ async function getFrameworkCatalog(
   signal?: AbortSignal,
 ): Promise<ControlCatalog> {
   signal?.throwIfAborted();
-  const response = await fetch("/api/frameworks/" + encodeURIComponent(id), {
+  // These two always carry their source, several megabytes that could not be checked.
+  const native = id === "au-ism" || id === "cisa-scuba";
+  if (native) requireDigests();
+  const response = await apiFetch("/api/frameworks/" + encodeURIComponent(id), {
     signal,
     headers: { Accept: "application/json" },
   });
@@ -246,7 +229,7 @@ async function getFrameworkCatalog(
     ) as unknown as NativeRequest;
     return decodeNativeCatalog(raw, request, signal);
   }
-  if (id === "au-ism" || id === "cisa-scuba") throw new NativeCatalogError();
+  if (native) throw new NativeCatalogError();
   signal?.throwIfAborted();
   return selection;
 }
@@ -261,7 +244,7 @@ async function getCatalogNative(
     JSON.stringify(values),
   ) as unknown as NativeRequest;
   signal?.throwIfAborted();
-  const response = await fetch(
+  const response = await apiFetch(
     "/api/frameworks/" +
       encodeURIComponent(request.framework_id) +
       "/native-source?bundle_sha256=" +
@@ -302,7 +285,7 @@ async function importNativeCatalog(
   if (new TextEncoder().encode(body).byteLength > 16_777_216)
     throw new NativeCatalogError();
   signal?.throwIfAborted();
-  const response = await fetch("/api/catalog/import-native", {
+  const response = await apiFetch("/api/catalog/import-native", {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -670,12 +653,18 @@ export type TraceabilityMatrix = components["schemas"]["TraceabilityMatrix"];
 // ── Collector types (mirrored from evidentia_collectors) ─────────────────
 
 /**
- * A single collector observation. Legacy collectors return a bare finding
- * array; bounded collectors return their dedicated full result envelopes.
+ * A single collector observation. OCSF ingest returns a bare finding array.
+ * Every other collector returns the findings with a record of its run.
  * Credentials are configured on the server. Requests contain only nonsecret
  * params (region / repo / host / options).
  */
 export type SecurityFinding = components["schemas"]["SecurityFinding"];
+
+/** The run record: what one run read, and whether that was all of it. */
+export type CollectionManifest = components["schemas"]["CollectionManifest"];
+
+/** The findings of a run together with its record. */
+export type CollectResponse = components["schemas"]["CollectResponse"];
 
 /** SQL collector dialects accepted by `POST /api/collectors/sql/{dialect}/collect`. */
 export type SqlDialect = "postgres" | "mysql" | "mssql" | "oracle" | "sqlite";
@@ -745,6 +734,37 @@ export type EntraM365CollectRequest =
 export type EntraM365CollectResult =
   components["schemas"]["EntraM365CollectResult"];
 export type EntraM365DemoScenario = "partial" | "unavailable";
+
+/**
+ * A result together with the text that carried it, which is what a download saves.
+ * An object written again has other bytes than the evidence, so another digest.
+ */
+export interface EntraM365Response {
+  result: EntraM365CollectResult;
+  rawJson: string;
+}
+
+/** Decode an answer strictly and check for the parts that the page is built from. */
+function parseEntraM365Response(bytes: ArrayBuffer): EntraM365Response {
+  try {
+    const rawJson = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    const result = JSON.parse(rawJson) as EntraM365CollectResult;
+    if (
+      typeof result.status === "string" &&
+      Array.isArray(result.findings) &&
+      Array.isArray(result.capabilities) &&
+      result.manifest &&
+      result.provenance
+    )
+      return { result, rawJson };
+  } catch {
+    /* One fixed message for every unreadable answer. */
+  }
+  throw new Error("The server's answer is not a readable Entra/M365 result.");
+}
 
 /** Authoritative selected-storage request and complete result envelope. */
 export type EnterpriseRetentionCollectRequest =
@@ -863,7 +883,7 @@ async function realExportGapReport(
     format === "cyclonedx-vex"
       ? { vex_spec_version: vexSpecVersion ?? "1.6" }
       : {};
-  const response = await fetch("/api/gap/export", {
+  const response = await apiFetch("/api/gap/export", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ format, report, ...selection }),
@@ -1378,7 +1398,7 @@ const realApi = {
   // NOTE: POST /api/explain/{framework}/{control_id} streams the explanation
   // via Server-Sent Events (text/event-stream), NOT a JSON body — so it is
   // intentionally NOT a request()-based method. The Explain screen consumes
-  // it with fetch + ReadableStream.getReader() (see RiskGeneratePage.tsx's
+  // it with apiFetch + ReadableStream.getReader() (see RiskGeneratePage.tsx's
   // readSse pattern). This helper just builds the canonical URL.
   explainControlUrl: (
     framework: string,
@@ -1502,67 +1522,37 @@ const realApi = {
     }),
 
   // ── Collectors (evidence collection) ──────────────────────────────────
-  // Every collect verb returns a bare `SecurityFinding[]`. NO secrets in the
+  // These collect verbs return the findings and the run record. NO secrets in the
   // body — credentials are server-side; the body carries only non-secret
   // params (region / repo / host / options). `aws`/`okta`/`google-workspace`/
   // the vendor-risk collectors accept an optional body; `github`/`sql`
   // require one.
   collectAws: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/aws/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/aws/collect", body),
   collectGithub: (body: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/github/collect", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    collect("/api/collectors/github/collect", body),
   collectOkta: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/okta/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/okta/collect", body),
   collectGoogleWorkspace: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/google-workspace/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/google-workspace/collect", body),
   collectSql: (dialect: string, body: Record<string, unknown>) =>
-    request<SecurityFinding[]>(
+    collect(
       SQL_COLLECT_PATHS[dialect as SqlDialect] ??
         `/api/collectors/sql/${encodeURIComponent(dialect)}/collect`,
-      { method: "POST", body: JSON.stringify(body) },
+      body,
     ),
   collectDatabricks: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/databricks/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/databricks/collect", body),
   collectSnowflake: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/snowflake/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/snowflake/collect", body),
   collectVanta: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/vanta/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/vanta/collect", body),
   collectDrata: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/drata/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/drata/collect", body),
   collectBitsight: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/bitsight/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/bitsight/collect", body),
   collectSecurityscorecard: (body?: Record<string, unknown>) =>
-    request<SecurityFinding[]>("/api/collectors/securityscorecard/collect", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    collect("/api/collectors/securityscorecard/collect", body),
   collectOcsf: (body: OcsfCollectRequest) =>
     request<SecurityFinding[]>("/api/collectors/ocsf/collect", {
       method: "POST",
@@ -1582,14 +1572,16 @@ const realApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  collectEntraM365: (
+  collectEntraM365: async (
     body: EntraM365CollectRequest,
     _scenario: EntraM365DemoScenario = "partial",
-  ) =>
-    request<EntraM365CollectResult>("/api/collectors/entra-m365/collect", {
+  ) => {
+    const response = await send("/api/collectors/entra-m365/collect", {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    });
+    return parseEntraM365Response(await response.arrayBuffer());
+  },
   collectScap: async (
     raw: ArrayBuffer,
     request: ScapRequest,
@@ -1604,7 +1596,7 @@ const realApi = {
       headers["X-Evidentia-SCAP-Completion-Assertion"] =
         prepared.assertionHeader;
     }
-    const response = await fetch(
+    const response = await apiFetch(
       "/api/collectors/scap/collect?" + prepared.query,
       {
         method: "POST",
@@ -1625,7 +1617,7 @@ const realApi = {
 
   collectIncidentClock: async (body: IncidentClockRequest, _scenario = "") => {
     const expected = snapshotIncidentRequest(body);
-    const response = await fetch("/api/collectors/incident-clock", {
+    const response = await apiFetch("/api/collectors/incident-clock", {
       method: "POST",
       body: JSON.stringify(expected),
       headers: {
@@ -1652,7 +1644,7 @@ const realApi = {
     const expected = snapshotRegistryRequest(body);
     if (expected.registry === "ssl-labs")
       throw new ApiError("SSL Labs live collection is disabled", 0, null);
-    const response = await fetch("/api/collectors/registry", {
+    const response = await apiFetch("/api/collectors/registry", {
       method: "POST",
       body: JSON.stringify(expected),
       headers: {
@@ -1675,7 +1667,7 @@ const realApi = {
     _scenario: EnterpriseRetentionDemoScenario = "partial",
   ) => {
     const expected = snapshotEnterpriseRetentionRequest(body);
-    const response = await fetch(
+    const response = await apiFetch(
       "/api/collectors/enterprise-retention/collect",
       {
         method: "POST",
@@ -1701,7 +1693,7 @@ const realApi = {
     options?: { signal?: AbortSignal },
   ) => {
     const expected = snapshotReleasePollRequest(body);
-    const response = await fetch("/api/collect/release-cadence", {
+    const response = await apiFetch("/api/collect/release-cadence", {
       method: "POST",
       body: JSON.stringify(expected),
       headers: {
@@ -1717,7 +1709,7 @@ const realApi = {
     options?: { signal?: AbortSignal },
   ) => {
     const expected = snapshotReleaseSeriesRequest(body);
-    const response = await fetch("/api/conmon/release-series", {
+    const response = await apiFetch("/api/conmon/release-series", {
       method: "POST",
       body: JSON.stringify(expected),
       headers: {
@@ -1730,7 +1722,7 @@ const realApi = {
   },
   collectStorageRetention: async (body: StorageRetentionCollectRequest) => {
     const expected = snapshotStorageRetentionRequest(body);
-    const response = await fetch("/api/collectors/retention/collect", {
+    const response = await apiFetch("/api/collectors/retention/collect", {
       method: "POST",
       body: JSON.stringify(expected),
       headers: {

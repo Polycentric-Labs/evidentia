@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/api";
 import { IS_DEMO } from "@/lib/demo";
+import { apiFetch } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import { useWizardStore } from "@/lib/wizard-store";
 import type { GapAnalysisReport } from "@/types/api";
@@ -76,7 +77,7 @@ export function GapAnalyzePage() {
       } else if (serverPath.trim()) {
         payload.inventory_path = serverPath.trim();
       }
-      const res = await fetch("/api/gap/analyze", {
+      const res = await apiFetch("/api/gap/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
