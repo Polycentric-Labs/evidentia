@@ -9,7 +9,6 @@ import shutil
 import tomllib
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
 
 import pytest
 from packaging.requirements import Requirement
@@ -350,26 +349,24 @@ def test_a_stub_changelog_block_is_refused(tmp_path: Path, version: str) -> None
     assert "::error::" in outcome.log
 
 
-def release_steps() -> dict[str, dict[str, Any]]:
-    """The steps that create a Release, by the answer of the guard that they wait for."""
-    found = {}
-    for step in workflow(RELEASE)["jobs"]["publish-container"]["steps"]:
-        if "action-gh-release" in step.get("uses", "") or "gh release create" in step.get("run", ""):
-            condition = r"\$\{\{ needs\.tag-guard\.outputs\.prerelease == '(true|false)' \}\}"
-            match = re.fullmatch(condition, step.get("if", ""))
-            assert match, step["name"]
-            assert match[1] not in found
-            found[match[1]] = step
-    return found
-
-
-def create_candidate(root: Path) -> list[str]:
+def create_release(root: Path, version: str, *, latest: bool) -> list[str]:
+    [step] = [
+        step
+        for step in workflow(RELEASE)["jobs"]["publish-container"]["steps"]
+        if "action-gh-release" in step.get("uses", "") or "gh release create" in step.get("run", "")
+    ]
+    assert "if" not in step, "one step for every kind of release, so that a candidate tries it too"
     outcome = run_step(
         root,
         RELEASE,
         "publish-container",
-        release_steps()["true"]["name"],
-        given={"github.token": "a-token", "steps.version.outputs.tag": "v0.14.0rc1"},
+        step["name"],
+        given={
+            "github.token": "a-token",
+            "steps.version.outputs.tag": f"v{version}",
+            "steps.latest.outputs.latest": str(latest).lower(),
+            "needs.tag-guard.outputs.prerelease": str("rc" in version).lower(),
+        },
         runner={"GITHUB_REPOSITORY": CANONICAL},
         tools={"gh": ":"},
     )
@@ -378,27 +375,39 @@ def create_candidate(root: Path) -> list[str]:
     return arguments
 
 
-def test_a_candidate_becomes_a_pre_release_and_not_the_latest(tmp_path: Path) -> None:
-    arguments = create_candidate(tmp_path)
-    assert arguments[0] == "v0.14.0rc1"
-    assert {"--verify-tag", "--prerelease", "--latest=false"} <= set(arguments)
+@pytest.mark.parametrize(
+    ("version", "latest", "marks"),
+    [
+        ("0.14.0rc1", False, {"--prerelease=true", "--latest=false"}),
+        ("0.14.0", True, {"--prerelease=false", "--latest=true"}),
+        ("0.13.4", False, {"--prerelease=false", "--latest=false"}),
+    ],
+)
+def test_a_release_gets_the_marks_that_were_decided(
+    tmp_path: Path, version: str, latest: bool, marks: set[str]
+) -> None:
+    arguments = create_release(tmp_path, version, latest=latest)
+    assert arguments[0] == f"v{version}"
+    assert {argument for argument in arguments if argument.startswith(("--prerelease", "--latest"))} == marks
+    assert "--verify-tag" in arguments
     options = dict(pairwise(arguments))
     assert options["--repo"] == CANONICAL
-    assert options["--title"] == "v0.14.0rc1"
+    assert options["--title"] == f"v{version}"
     assert options["--notes-file"] == "release-body.md"
+    files = ["evidentia-sbom.cdx.json", "evidentia.intoto.jsonl", REQUIREMENTS_ASSET, *KIT_ASSETS]
+    assert arguments[-5:] == files
 
 
-def test_a_final_release_gets_the_mark_that_was_decided() -> None:
-    """Without a value the action passes nothing on, and GitHub then marks every new release as the latest."""
-    assert release_steps()["false"]["with"]["make_latest"] == "${{ steps.latest.outputs.latest }}"
-
-
-def test_both_kinds_of_release_carry_the_same_files(tmp_path: Path) -> None:
-    final = release_steps()["false"]["with"]
-    assert final["body_path"] == "release-body.md"
-    files = final["files"].split()
-    assert files == ["evidentia-sbom.cdx.json", "evidentia.intoto.jsonl", REQUIREMENTS_ASSET, *KIT_ASSETS]
-    assert create_candidate(tmp_path)[-5:] == files
+def test_the_files_of_a_build_last_until_the_last_approval() -> None:
+    """Without the image, a release that is half published cannot be finished."""
+    uploads = [
+        step["with"]["retention-days"]
+        for job in workflow(RELEASE)["jobs"].values()
+        for step in job["steps"]
+        if "actions/upload-artifact" in step.get("uses", "")
+    ]
+    assert len(uploads) >= 3
+    assert min(uploads) >= 30
 
 
 def test_the_acceptance_kit_of_the_tag_reaches_the_release(tmp_path: Path) -> None:

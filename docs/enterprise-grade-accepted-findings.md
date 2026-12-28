@@ -63,7 +63,7 @@ can't be reduced without losing functionality.
 
 | Alert | Workflow | Permission | Status | Why it's needed |
 |---|---|---|---|---|
-| **#75** | `.github/workflows/release.yml:211` | `contents: write` on `publish-container` job | open / accepted | The job's final step uses `softprops/action-gh-release` to **append** the container-image section (digest + cosign verify one-liner + SLSA verify one-liner) to the GitHub Release notes that `publish-pypi` created. Append requires write access to the Release. Same pattern as #29 below. |
+| **#75** | `.github/workflows/release.yml:211` | `contents: write` on `publish-container` job | open / accepted | The job's final step creates the GitHub Release with `gh release create` (until v0.13.3 with `softprops/action-gh-release`). That requires write access. |
 | **#29** | `.github/workflows/release.yml:32` | `contents: write` on `publish-pypi` job | open / accepted | Attaches the CycloneDX SBOM + appends container section to the GitHub Release. Same `softprops/action-gh-release` flow. v0.7.8 P0.5 deferred the split-into-separate-job refactor — accepted-finding path taken instead since the existing scoping is bounded (only fires on tag pushes; only Allen has tag-push capability) and a multi-job refactor would add operational complexity (4 jobs vs 2) without changing the actual blast radius. |
 | **#30** | `.github/workflows/release.yml` (workflow-level) | top-level permissions block missing | **CLOSED v0.7.8 P0.5 S4** (commit `1c3bba5`) | Workflow-level `permissions: contents: read` default added; job-level `contents: write` retained at `publish-pypi` + `publish-container` jobs as documented above. |
 
@@ -75,8 +75,8 @@ weakening):
 - The repo has only one writer (Allen). Branch ruleset enforcement
   + admin-bypass review is tracked in v0.7.6 P0.8 GE3.
 - Trusted Publisher OIDC handles PyPI publish; no long-lived tokens.
-- The `softprops/action-gh-release` SHA is pinned; v0.7.5 ship
-  validated via cosign + SLSA provenance verification end-to-end.
+- No third-party action holds that permission to create the Release:
+  since v0.14.0 the job uses the `gh` program of the runner.
 
 **Action**: dismiss as `won't_fix` with the above mitigations
 listed in the dismissal comment.

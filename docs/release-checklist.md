@@ -494,11 +494,13 @@ Apply via Grep/Edit; commit as a single
 
 ---
 
-## Step 5.6 - Release preflight dry-run (optional pre-tag validation, v0.10.17+)
+## Step 5.6 - Release preflight dry-run (required if the release path changed, v0.10.17+)
 
-For a higher-fidelity pre-tag check than the local Step-5 gate - especially
-when `release.yml`, the `Dockerfile`, or the dependency closure changed - run
-the **release preflight**: a `workflow_dispatch` on `release.yml` that executes
+If `release.yml`, a script that it runs, the `Dockerfile` or a locked dependency
+changed since the last tag, a green preflight on the exact commit is a condition for the
+tag, because a build that fails after the tag uses up the version. Otherwise it is
+optional. Run it on the day of the tag: the advisory gate depends on the date. The
+**release preflight** is a `workflow_dispatch` on `release.yml` that executes
 the FULL pre-publish path on a runner (the SSOT gate suite + wheels + per-package
 SBOMs + the reproducible-build double-build + the container-built-FROM-LOCAL-WHEELS
 and all the image smoke tests) **without publishing anything**. It catches the

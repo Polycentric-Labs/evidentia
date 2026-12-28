@@ -591,7 +591,8 @@ jobs:
             evidentia-acceptance-kit.py
             evidentia-acceptance-kit.py.sha256
           if-no-files-found: error
-          retention-days: 7
+          # The publish jobs wait for an approval, and a job that failed can run again for 30 days.
+          retention-days: 30
 
       - name: Upload release-image (validated container tarball)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -601,7 +602,7 @@ jobs:
           name: release-image${{ github.event_name == 'workflow_dispatch' && format('-preflight-{0}', github.run_id) || '' }}
           path: evidentia-image.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   # Publish the wheels to PyPI. needs: build, so this irreversible step runs ONLY
   # after the wheels AND the container have built + validated. Generates the SLSA
@@ -679,7 +680,7 @@ jobs:
           name: release-provenance
           path: evidentia.intoto.jsonl
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       # v1.14.2 (v0.11.2): bundles twine 7.0.0, which accepts core-metadata
       # 2.5. hatchling 1.32.0 (2026-08-11) bumped its default Metadata-Version
@@ -945,35 +946,22 @@ jobs:
           LATEST: ${{ steps.latest.outputs.latest }}
           PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
 
+      # The same command for a candidate and for a final release, so a candidate also tries this step.
+      # gh uploads the files to a draft and publishes that: Immutable Releases refuses files after
+      # publication. It deletes the draft when an upload fails. Without --latest GitHub marks every
+      # new release as the latest one.
       - name: Create the GitHub Release (wheels + container, full body)
-        if: ${{ needs.tag-guard.outputs.prerelease == 'false' }}
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0 # zizmor: ignore[superfluous-actions]
-        with:
-          body_path: release-body.md
-          # Without a value GitHub marks every new release as the latest one.
-          make_latest: ${{ steps.latest.outputs.latest }}
-          files: |
-            evidentia-sbom.cdx.json
-            evidentia.intoto.jsonl
-            evidentia-container-requirements.txt
-            evidentia-acceptance-kit.py
-            evidentia-acceptance-kit.py.sha256
-          fail_on_unmatched_files: false
-
-      # Not with the action above: it publishes a pre-release first and uploads the
-      # files afterwards, and Immutable Releases refuses files after publication. gh
-      # uploads them to a draft and publishes that.
-      - name: Create the GitHub pre-release (candidate)
-        if: ${{ needs.tag-guard.outputs.prerelease == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          LATEST: ${{ steps.latest.outputs.latest }}
+          PRERELEASE: ${{ needs.tag-guard.outputs.prerelease }}
         run: |
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --prerelease \
-            --latest=false \
+            --prerelease="$PRERELEASE" \
+            --latest="$LATEST" \
             --title "$TAG" \
             --notes-file release-body.md \
             evidentia-sbom.cdx.json \
