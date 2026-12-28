@@ -32,7 +32,8 @@ RBAC posture (v0.10.12 threat-model): mutations carry ``require_role``
 gates (write on set / extend / transition; admin on delete). Without a
 policy file (``EVIDENTIA_RBAC_POLICY_FILE``) an authenticated caller
 passes both, and a local caller, an editor by default, passes ``write``
-but not ``admin``. The retention CLI has no RBAC today.
+but not ``admin``. The ``retention`` commands need the same roles, which
+:mod:`evidentia_core.operations` lists for both.
 """
 
 from __future__ import annotations

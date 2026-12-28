@@ -20,7 +20,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.workflows import Workflow
 from evidentia_core.models.common import utc_now
-from evidentia_core.record_files import RecordFiles, StoreListing
+from evidentia_core.record_files import RecordExistsError, RecordFiles, StoreListing
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,10 @@ WORKFLOW_STORE_ENV_VAR = "EVIDENTIA_WORKFLOW_STORE_DIR"
 
 class InvalidWorkflowIdError(ValueError):
     """Raised when a candidate workflow ID isn't a valid UUID string."""
+
+
+class WorkflowExistsError(ValueError):
+    """Raised when a new workflow has the ID of a stored one."""
 
 
 def _validate_id_shape(workflow_id: str) -> str:
@@ -61,14 +65,20 @@ def _files(override: Path | None) -> RecordFiles[Workflow]:
     )
 
 
-def save_workflow(workflow: Workflow, *, override: Path | None = None) -> Path:
+def save_workflow(workflow: Workflow, *, override: Path | None = None, new: bool = False) -> Path:
     """Save a workflow record in one step, under the lock of the store.
 
     A new record gets the canonical form of its ID, in ``workflow`` as well. The
     file has the time of the save in ``updated_at``, and ``workflow`` does not.
+    With ``new``, a stored workflow with the same ID is not replaced:
+    that raises :class:`WorkflowExistsError`.
     """
     refreshed = workflow.model_copy(update={"updated_at": utc_now()})
-    path = _files(override).write(_validate_id_shape(workflow.id), refreshed)
+    record_id = _validate_id_shape(workflow.id)
+    try:
+        path = _files(override).write(record_id, refreshed, new=new)
+    except RecordExistsError as error:
+        raise WorkflowExistsError(f"There is already a workflow with the ID {workflow.id!r}.") from error
     workflow.id = refreshed.id
     logger.debug("saved workflow %s to %s", workflow.id, path)
     return path

@@ -29,7 +29,7 @@ import reprlib
 from datetime import datetime
 from typing import Any
 
-from evidentia_core.audit import CollectionManifest
+from evidentia_core.audit import CollectionManifest, Result, note, nothing_to_record
 from evidentia_core.conmon.calendar import get_cadence
 from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 from evidentia_core.models.finding import SecurityFinding
@@ -1980,6 +1980,9 @@ def nessus_collect(payload: dict[str, Any]) -> NessusCollectResponse:
     if save_evidence_flag:
         save_evidence(artifact, get_evidence_store_dir())
         saved = True
+        note(lineage_id=artifact.effective_lineage_id, result=None if manifest.is_complete else Result.INCOMPLETE)
+    else:
+        nothing_to_record()
 
     return NessusCollectResponse(
         findings=findings,
@@ -2107,6 +2110,9 @@ def greenbone_collect(payload: dict[str, Any]) -> GreenboneCollectResponse:
     if save_evidence_flag:
         save_evidence(artifact, get_evidence_store_dir())
         saved = True
+        note(lineage_id=artifact.effective_lineage_id, result=None if manifest.is_complete else Result.INCOMPLETE)
+    else:
+        nothing_to_record()
 
     return GreenboneCollectResponse(
         findings=findings,

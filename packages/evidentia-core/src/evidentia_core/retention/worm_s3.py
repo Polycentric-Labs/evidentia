@@ -48,6 +48,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from evidentia_core.audit.events import EventAction
 from evidentia_core.retention.metadata import (
     RetentionLifecycleStage,
     RetentionMetadata,
@@ -196,6 +197,7 @@ class S3ObjectLockWORM(WORMBackend):
             raise WORMBackendError(
                 f"S3 metadata put failed for record {record_id!r}: {e.response.get('Error', {}).get('Message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_PUT, metadata)
 
     def get(self, record_id: str) -> bytes:
         try:
@@ -252,6 +254,7 @@ class S3ObjectLockWORM(WORMBackend):
             raise WORMBackendError(
                 f"S3 delete failed for record {record_id!r}: {e.response.get('Error', {}).get('Message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_PURGED, metadata)
 
     def extend_retention(self, record_id: str, new_lock_until: date) -> RetentionMetadata:
         from evidentia_core.models.common import utc_now
@@ -306,6 +309,7 @@ class S3ObjectLockWORM(WORMBackend):
                 f"S3 metadata update failed for record {record_id!r}: "
                 f"{e.response.get('Error', {}).get('Message', str(e))}"
             ) from e
+        self._record(EventAction.RETENTION_RECORD_EXTENDED, new_metadata)
         return new_metadata
 
     def apply_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -337,6 +341,7 @@ class S3ObjectLockWORM(WORMBackend):
             Body=new_metadata.model_dump_json(indent=2).encode("utf-8"),
             ContentType="application/json",
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_APPLIED, new_metadata)
         return new_metadata
 
     def release_legal_hold(self, record_id: str) -> RetentionMetadata:
@@ -363,6 +368,7 @@ class S3ObjectLockWORM(WORMBackend):
             Body=new_metadata.model_dump_json(indent=2).encode("utf-8"),
             ContentType="application/json",
         )
+        self._record(EventAction.RETENTION_LEGAL_HOLD_RELEASED, new_metadata)
         return new_metadata
 
     def _update_metadata(self, record_id: str, new_metadata: RetentionMetadata) -> None:

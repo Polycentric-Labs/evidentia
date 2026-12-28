@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import Result, note
 from evidentia_core.config import llm_settings
 from rich.console import Console
 from rich.markdown import Markdown
@@ -235,8 +236,10 @@ def clear(
         confirm = typer.confirm(f"Delete all cached explanations in {plain(path)}?")
         if not confirm:
             console.print("[yellow]Cancelled.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     n = clear_cache()
+    note(removed=n)
     console.print(f"[green]Cleared {printable(n)} cached explanation(s).[/green]")
 
 

@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import Result, note
 from evidentia_core.models.common import enum_value
 from evidentia_core.models.tprm import (
     CriticalityTier,
@@ -372,6 +373,7 @@ def vendor_add(
         vendor.next_review_due = vendor.compute_next_review_due()
 
     save_vendor(vendor)
+    note(vendor_id=vendor.id, vendor_name=vendor.name)
     console.print(
         f"[green]✓[/green] Added vendor [bold]{printable(vendor.name)}[/bold] (id: [dim]{printable(vendor.id)}[/dim])"
     )
@@ -634,6 +636,7 @@ def vendor_edit(
             if editor:
                 exit_if_changed(_load_vendor_or_exit(vendor_id).updated_at, loaded_at, edited_text, "vendor", console)
             save_vendor(vendor)
+    note(vendor_id=vendor.id, vendor_name=vendor.name)
     console.print(
         f"[green]✓[/green] Updated vendor [bold]{printable(vendor.name)}[/bold] (id: [dim]{printable(vendor.id)}[/dim])"
     )
@@ -664,6 +667,7 @@ def vendor_delete(
         )
         if not confirm:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     try:
         removed = delete_vendor(vendor.id)
@@ -671,6 +675,7 @@ def vendor_delete(
         console.print(f"[red]Error:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
     if removed:
+        note(vendor_name=vendor.name)
         console.print(f"[green]✓[/green] Deleted vendor [bold]{printable(vendor.name)}[/bold].")
     else:
         # Race condition — vendor existed at load time but was removed

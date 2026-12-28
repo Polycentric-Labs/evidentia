@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.table import Table
 from typer.core import TyperGroup
 
+from evidentia.cli import _rbac_lifecycle
 from evidentia.cli import ai_gov as ai_gov_cmd
 from evidentia.cli import catalog as catalog_cmd
 from evidentia.cli import collect as collect_cmd
@@ -47,6 +48,7 @@ from evidentia.cli import tprm as tprm_cmd
 from evidentia.cli import traceability as traceability_cmd
 from evidentia.cli._console_text import plain, printable, without_markup
 from evidentia.cli._former_names import announced
+from evidentia.cli._operations import guard_commands, name_the_operator
 
 
 class _RootGroup(TyperGroup):
@@ -324,6 +326,18 @@ def _global_options(
             "their destinations; enforce network isolation separately."
         )
 
+    # Before anything can go wrong with the file below, because the audit event of that says who called.
+    if rbac_identity is not None:
+        _rbac_lifecycle.set_rbac_identity_override(rbac_identity)
+    if rbac_tenant is not None:
+        _rbac_lifecycle.set_rbac_tenant_override(rbac_tenant)
+    try:
+        operator = name_the_operator()
+        _rbac_lifecycle.get_rbac_tenant()  # not looked at without an identity
+    except _rbac_lifecycle.NoIdentityError as error:
+        typer.echo(f"Error: {plain(error)}.", err=True)
+        raise typer.Exit(code=ExitCode.USAGE) from error
+
     # v0.2.1: load evidentia.yaml once and make it available to every
     # subcommand via ctx.obj. Subcommands consult it through
     # `evidentia_core.config.get_default()` with the precedence rule
@@ -334,7 +348,8 @@ def _global_options(
         config.close()  # The loader opens it by its name, and on Windows nobody can replace an open file.
     config_refused = False
     try:
-        cfg = _load_config_or_exit(config_file)
+        with operator:
+            cfg = _load_config_or_exit(config_file)
     except NewerFormatError as refusal:
         # These commands can do without the file, and they help to sort out an old installation.
         if ctx.invoked_subcommand not in ("version", "doctor", "init"):
@@ -348,26 +363,10 @@ def _global_options(
         "config_refused": config_refused,
         "offline": offline,
         "json_logs": json_logs,
+        "log_level": "debug" if verbose else ("error" if quiet else None),
     }
     if cfg.source_path is not None:
         logging.getLogger("evidentia.config").debug("Loaded config from %s", cfg.source_path)
-
-    # v0.9.6 P1: thread the --rbac-identity flag through the
-    # process-lifetime singleton. Done last so any earlier error
-    # (config load, offline-guard set) surfaces independently of
-    # the RBAC layer. v0.9.8 P1.3 adds --rbac-tenant alongside.
-    if rbac_identity is not None:
-        from evidentia.cli._rbac_lifecycle import (
-            set_rbac_identity_override,
-        )
-
-        set_rbac_identity_override(rbac_identity)
-    if rbac_tenant is not None:
-        from evidentia.cli._rbac_lifecycle import (
-            set_rbac_tenant_override,
-        )
-
-        set_rbac_tenant_override(rbac_tenant)
 
 
 @app.command()
@@ -652,16 +651,16 @@ def serve(
         )
         raise typer.Exit(code=1) from None
 
-    # Propagate the global --offline flag into the serve subprocess env.
-    offline = bool(ctx.obj.get("offline", False)) if ctx.obj else False
+    # The server is a process of its own, so the global options have to be handed on.
+    options = ctx.obj or {}
     # The server reads the named file itself, because its settings page shows and saves it.
-    config_file = ctx.obj.get("config_file") if ctx.obj else None
+    config_file = options.get("config_file")
 
     try:
         exit_code = serve_impl(
             host=host,
             port=port,
-            offline=offline,
+            offline=bool(options.get("offline", False)),
             dev=dev,
             open_browser=not no_browser,
             reload=reload,
@@ -669,12 +668,18 @@ def serve(
             auth_token_file=str(auth_token_file) if auth_token_file else None,
             loopback_role=loopback_role.value if loopback_role else None,
             config_file=str(config_file.absolute()) if config_file else None,
+            json_logs=bool(options.get("json_logs", False)),
+            log_level=options.get("log_level"),
         )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/bold red] {printable(exc)}")
         raise typer.Exit(code=1) from None
     if exit_code != 0:
         raise typer.Exit(code=exit_code)
+
+
+# Has to stay below the last command.
+guard_commands(app)
 
 
 if __name__ == "__main__":

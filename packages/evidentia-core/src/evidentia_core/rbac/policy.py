@@ -9,11 +9,12 @@ minimum role, and returns the boolean.
 Action taxonomy (initial v0.9.5 set; expandable as new surfaces
 land):
 
-- ``read``: list / show / view operations. Required role:
+- ``read``: collect, compute, list and show. Required role:
   ``reader``.
-- ``write``: create / update operations on user-owned records
-  (POA&M items, milestones, AI registrations). Required role:
-  ``editor``. Deleting such a record is ``admin``.
+- ``write``: create or change a record (POA&M items, milestones,
+  AI registrations), push to an outside system, call a model
+  provider. Required role: ``editor``. Deleting such a record is
+  ``admin``.
 - ``admin``: deleting records, removing an imported catalog,
   saving the project configuration. Required role: ``admin``.
 
@@ -31,8 +32,9 @@ A file that leaves out ``default_role`` denies every identity it does
 not list. Giving everybody a role is something the file has to say.
 
 A policy holds only where somebody asks it. The API asks about every
-request for data. The CLI asks in the commands that carry
-``require_role_cli``, and the others run whatever the policy says.
+request for data, and the CLI before every command.
+:mod:`evidentia_core.operations` lists the action of each, and the few
+that are open to everybody.
 """
 
 from __future__ import annotations

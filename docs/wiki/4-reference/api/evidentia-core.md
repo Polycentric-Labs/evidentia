@@ -37,6 +37,7 @@ Public submodules + subpackages of `evidentia_core` (import directly, e.g. `from
 - `evidentia_core.models`
 - `evidentia_core.network_guard`
 - `evidentia_core.ocsf`
+- `evidentia_core.operations`
 - `evidentia_core.oscal`
 - `evidentia_core.plugins`
 - `evidentia_core.poam`

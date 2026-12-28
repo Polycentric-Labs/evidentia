@@ -54,12 +54,16 @@ from evidentia_core.audit.events import (
     EventType,
 )
 from evidentia_core.audit.metrics import record_event
+from evidentia_core.audit.operation import event_written
 
 ECS_VERSION = "8.11"
 """ECS specification version that this logger conforms to."""
 
 SERVICE_NAME = "evidentia"
 """Value of ECS ``service.name`` on every emitted record."""
+
+MAX_RECORD_TEXT = 1000
+"""Longest text in a record. Callers choose names, topics and identities, and a record holds no document."""
 
 # ContextVar default=None avoids the ruff B039 warning about mutable
 # default arguments — every reader goes through _get_scope() which
@@ -170,6 +174,17 @@ def _scrub_structured(obj: Any) -> Any:
     return obj
 
 
+def _cut(obj: Any) -> Any:
+    """Cut the texts in a record to :data:`MAX_RECORD_TEXT`."""
+    if isinstance(obj, str):
+        return obj[:MAX_RECORD_TEXT] if len(obj) > MAX_RECORD_TEXT else obj
+    if isinstance(obj, dict):
+        return {k: _cut(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_cut(v) for v in obj]
+    return obj
+
+
 def _build_ecs_record(
     *,
     level: str,
@@ -259,7 +274,9 @@ def _build_ecs_record(
     if evidentia_payload:
         record["evidentia"] = evidentia_payload
 
-    return record
+    # Last, because the scrubber does not recognize half of a credential.
+    cut: dict[str, Any] = _cut(record)
+    return cut
 
 
 def _resolve_service_version() -> str:
@@ -368,6 +385,8 @@ class EvidentiaLogger:
             evidentia=evidentia,
             scope=_get_scope(),
         )
+        # Before the level check: --quiet must not add a second record.
+        event_written(ecs_record["event"]["action"], ecs_record["event"]["outcome"])
         # v0.8.1 F-V08-CR-1: gate counter increment on the stdlib
         # logger's level filter. If the operator sets the logger
         # to WARNING (CI-quiet mode), INFO events should NOT
@@ -379,10 +398,10 @@ class EvidentiaLogger:
             # crafted message cannot forge a log line (CWE-117). The
             # structured ``ecs_record`` is emitted only via json.dumps
             # (ECSFormatter), which is already newline-safe, so it keeps the
-            # message verbatim.
+            # line breaks.
             self._stdlib.log(
                 stdlib_level,
-                _escape_newlines(_scrub(message)),
+                _escape_newlines(ecs_record["message"]),
                 extra={"ecs_record": ecs_record},
             )
             # v0.8.0 P1 G3 / v0.8.1 F-V08-CR-1: tap event into the

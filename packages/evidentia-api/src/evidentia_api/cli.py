@@ -29,6 +29,7 @@ from evidentia_api.caller import is_loopback_address
 from evidentia_api.config_file import CONFIG_FILE_ENV
 from evidentia_api.proxies import trusted_proxies
 from evidentia_api.roles import LOOPBACK_ROLE_ENV, resolve_loopback_role, role_without_identity
+from evidentia_api.server_log import JSON_LOGS_ENV, LOG_LEVEL_ENV, resolve_log_settings
 
 logger = logging.getLogger(__name__)
 
@@ -98,12 +99,14 @@ def serve(
     auth_token_file: str | None = None,
     loopback_role: str | None = None,
     config_file: str | None = None,
+    json_logs: bool = False,
+    log_level: str | None = None,
 ) -> int:
     """Spawn uvicorn serving the Evidentia API + web UI.
 
     Returns the child process exit code. Errors raised before spawn (a
-    missing uvicorn install is an ``ImportError``, an unknown loopback role or
-    another setting that cannot be right a ``ValueError``, an unknown mode of the
+    missing uvicorn install is an ``ImportError``, an unknown loopback role,
+    an unknown log level or another setting that cannot be right a ``ValueError``, an unknown mode of the
     evidence store an ``EvidenceStoreModeError``) are for the caller to
     translate into a friendly message.
 
@@ -111,6 +114,10 @@ def serve(
     False for none. ``None`` (default) asks for the full set on a non-loopback
     bind and otherwise leaves the choice to the server, which sends all but
     HSTS (see :mod:`evidentia_api.security_headers`).
+
+    ``json_logs`` and ``log_level`` are for the log of the server process.
+    Without them it follows the variables in
+    :mod:`evidentia_api.server_log`, or writes text from ``info`` on.
     """
     # Verify uvicorn is importable before spawning — otherwise the
     # subprocess error message is opaque on Windows.
@@ -129,6 +136,7 @@ def serve(
     check_settings()
     trusted_proxies()
     check_evidence_store_mode()
+    resolve_log_settings(log_level)
 
     from evidentia_api.security_headers import SECURITY_HEADERS_ENV, should_enable_for_host
 
@@ -141,8 +149,8 @@ def serve(
         )
 
     # Environment plumbing: offline flag + dev mode + security-headers
-    # flag + auth-token-file + loopback role + configuration file are read
-    # by the server from env vars so they survive the subprocess boundary.
+    # flag + auth-token-file + loopback role + configuration file + log are
+    # read by the server from env vars so they survive the subprocess boundary.
     env = os.environ.copy()
     if offline:
         env["EVIDENTIA_API_OFFLINE"] = "1"
@@ -155,6 +163,10 @@ def serve(
     if config_file:
         env[CONFIG_FILE_ENV] = config_file
     env[LOOPBACK_ROLE_ENV] = role.value
+    if json_logs:
+        env[JSON_LOGS_ENV] = "1"
+    if log_level is not None:
+        env[LOG_LEVEL_ENV] = log_level
 
     # Read back from the child's environment, because both files can come from an inherited variable.
     _log_who_gets_in(

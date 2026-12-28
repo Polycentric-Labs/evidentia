@@ -1,6 +1,6 @@
 # RBAC and multi-tenancy
 
-Evidentia ships role-based access-control (RBAC) primitives and a multi-tenant extension on top of them. This page explains what those primitives do, how the decision functions work, and what is and is not wired yet. RBAC is enforced on every REST operation that touches data, and on a few CLI commands. The other CLI commands do not ask the policy ([What a policy covers](#what-a-policy-covers) names the ones that do). A **multi-tenant** policy is enforced in the same places. It gives people a role per tenant but does not separate the data: [all tenants share the same stores](#whats-wired-multi-tenant-and-what-is-not). This page is precise about that boundary so you do not overclaim a capability that hasn't shipped.
+Evidentia ships role-based access-control (RBAC) primitives and a multi-tenant extension on top of them. This page explains what those primitives do, how the decision functions work, and what is and is not wired yet. RBAC is enforced on every REST operation that touches data and on every CLI command that does ([What a policy covers](#what-a-policy-covers) names the few that are open to everybody). A **multi-tenant** policy is enforced in the same places. It gives people a role per tenant but does not separate the data: [all tenants share the same stores](#whats-wired-multi-tenant-and-what-is-not). This page is precise about that boundary so you do not overclaim a capability that hasn't shipped.
 
 The code lives in `packages/evidentia-core/src/evidentia_core/rbac/` (`policy.py` for single-tenant, `multi_tenant.py` for multi-tenant).
 
@@ -17,9 +17,9 @@ The single-tenant model is deliberately minimal: a small role hierarchy and one 
 | Member | Value | Rank | Meaning |
 |---|---|---|---|
 | `DENY` | `deny` | 0 | Pseudo-role — no permission. Used as `default_role` for deny-by-default; never assignable to a real identity. |
-| `READER` | `reader` | 1 | list / show / view operations. |
-| `EDITOR` | `editor` | 2 | create / update user-owned records (POA&M items, milestones, AI registrations); deleting them needs `admin`. |
-| `ADMIN` | `admin` | 3 | delete records, remove an imported catalog, save the project configuration. |
+| `READER` | `reader` | 1 | collect evidence, compute, list and show. |
+| `EDITOR` | `editor` | 2 | create and change records (POA&M items, milestones, AI registrations), push to an outside system, call a model provider. Deleting a record needs `admin`. |
+| `ADMIN` | `admin` | 3 | delete records, remove an imported catalog, save the project configuration, clear the cache of explanations. |
 
 The ordering is encoded in `Role.rank()` and compared via `Role.outranks_or_equal(other)`, so callers never hardcode the hierarchy. The action taxonomy is the module-level `ACTION_MIN_ROLE` dict: `read → READER`, `write → EDITOR`, `admin → ADMIN`.
 
@@ -54,13 +54,35 @@ If you leave `default_role` out, it is `deny`. A policy gives unknown identities
 List everybody who needs a role:
 
 - The API token signs in as `local-operator`. Without an entry the token holder gets `default_role`, not `admin`.
-- The CLI takes its name from `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY`.
+- The CLI takes its name from `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY`. A blank variable counts as no name. A blank option, or a tenant without a name in front of it such as `@@acme`, stops the command with exit code 2.
 - A CLI call without a name, and an API caller on the server's machine without a token, have no identity. Both get `default_role`.
 
 ### What a policy covers
 
 - **The API asks the policy about every request for data.** A caller whose role is `deny` gets a 403 from all of these routes, reads included. What stays open is what is [open to everybody](web-console-security.md#standing-controls): the liveness probes, the API description and the static files of the console.
-- **The CLI asks it in these commands and in no others:** `evidence save`, `evidence show`, `evidence history`, `catalog import`, `catalog remove`, `conmon release-series`, and under `collect` the commands `entra-m365`, `retention`, `enterprise-retention`, `registry`, `incident-clock`, `scap` and `release-cadence`. A denied call exits with code 77. Every other command runs whatever the policy says, including those that change and delete records. The CLI works with the file permissions of the person who starts it, so use those to keep other users of the machine away from the stores.
+- **The CLI asks it before a command does anything.** Only `serve`, `version`, `doctor`, `mcp doctor` and `--help` are open to everybody, and the server that `serve` starts asks about each request. A command needs the same role as the REST operation that does the same. [Commands that can exit 77](../4-reference/exit-codes.md#commands-that-can-exit-77) lists the role of each one, and the options that need a higher one. A denied call exits with code 77 and changes nothing. A policy file that cannot be read stops every command that asks, with code 1.
+
+The CLI believes the name that it is given, and it works with the file permissions of the person who starts it. The policy therefore stops mistakes and jobs that do more than they should. To keep other users of the machine away from the stores, use file permissions.
+
+### If you had a policy file before v0.14.0
+
+Until v0.13.3 the CLI asked the policy in 13 commands: `evidence save`, `evidence show`, `evidence history`, `catalog import`, `catalog remove`, `conmon release-series`, and under `collect` the commands `entra-m365`, `retention`, `enterprise-retention`, `registry`, `incident-clock`, `scap` and `release-cadence`. All the others ran whatever the file said. Without a policy file nothing changes for you. With one, check this wherever `EVIDENTIA_RBAC_POLICY_FILE` is set and somebody runs `evidentia`:
+
+1. Give each person and each job a name, with `EVIDENTIA_RBAC_IDENTITY` or `--rbac-identity`. A call without a name gets `default_role`, which is `deny` if the file leaves it out.
+2. Add each name to the file, with the lowest role that covers what it runs. A job that only collects needs `reader`. One that runs `gap analyze`, `risk generate`, `explain control` or a push to Jira, ServiceNow, Tableau or Power BI needs `editor`, and so does one that signs with Sigstore. Whatever deletes records needs `admin`, and so do `catalog remove`, `explain cache clear` and `mcp cimd-migrate`.
+3. If the file has tenants, name the tenant too, with `--rbac-tenant`, `EVIDENTIA_RBAC_TENANT` or a `default_tenant` in the file.
+4. An MCP client that starts `evidentia mcp serve` needs both variables in its own configuration, and a name with the role `reader`.
+5. Let a job that branches on exit codes treat 77 as a refusal.
+
+```yaml
+identities:
+  alice@example.com: admin
+  nightly-collection: reader
+  release-pipeline: editor   # runs gap analyze and pushes to Jira
+default_role: deny
+```
+
+To try a name, run a command that changes nothing: `evidentia --rbac-identity nightly-collection poam list` exits 77 if the name has no role.
 
 ### Without a policy file
 
@@ -155,7 +177,7 @@ cross_tenant_admin_role: deny   # default; explicit for clarity
 
 Point `EVIDENTIA_RBAC_POLICY_FILE` at a file with a `tenants:` key. The CLI and the API both load it and decide by tenant, in the same places as with a single-tenant policy.
 
-- **The CLI** takes the tenant from the `@@` claim in the identity, from `--rbac-tenant`, or from `EVIDENTIA_RBAC_TENANT`, which the flag overrides. It believes what it is told, as it does with the identity. If the claim names a different tenant than the flag or the variable, a command that checks a role stops with exit code 77. Without an identity, the flag and the variable have no effect.
+- **The CLI** takes the tenant from the `@@` claim in the identity, from `--rbac-tenant`, or from `EVIDENTIA_RBAC_TENANT`, which the flag overrides. It believes what it is told, as it does with the identity. If the claim names a different tenant than the flag or the variable, every command that is not open to everybody stops with exit code 77. Without an identity, the flag and the variable have no effect.
 - **The API** takes it from the `@@` claim in the name of the authenticated caller, which comes from an `AuthProvider` or from [a login of your own](#a-login-of-your-own). A client cannot claim a tenant with a header.
 - **Whoever names no tenant** belongs to `default_tenant`, and is refused if there is none. That includes the API token and every caller without a name.
 

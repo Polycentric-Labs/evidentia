@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note, nothing_to_record
 from evidentia_core.exit_codes import ExitCode, most_important
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.models.gap import (
@@ -318,6 +318,7 @@ def poam_create(
         console.print(f"[red]Error:[/red] could not parse gap report {printable(from_gap_report)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
+    note(source_report_id=report.id)
     stored: Counter[str] = Counter()
     skipped_severity = 0
     skipped_malformed = 0
@@ -351,6 +352,7 @@ def poam_create(
         stored[outcome] += 1
         if outcome not in ("created", "updated"):
             continue
+        note(created=stored["created"], updated=stored["updated"] or None)
         _log.info(
             action=EventAction.POAM_CREATED if outcome == "created" else EventAction.POAM_UPDATED,
             outcome=EventOutcome.SUCCESS,
@@ -362,6 +364,17 @@ def poam_create(
                 **({"removed_milestones": removed} if removed else {}),
             },
         )
+
+    if skipped_malformed or refused or unreadable:
+        note(
+            result=Result.INCOMPLETE,
+            created=stored["created"],
+            malformed=skipped_malformed,
+            refused=refused,
+            unreadable=unreadable,
+        )
+    elif not stored["created"] and not stored["updated"]:
+        nothing_to_record()
 
     updated_phrase = f"{stored['updated']} updated, " if overwrite else ""
     different_phrase = f"; {stored['different']} of them differ from the report" if stored["different"] else ""
@@ -846,6 +859,7 @@ def poam_delete(
         )
         if not confirmation:
             console.print("[yellow]Cancelled.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     try:
         deleted = delete_poam(poam_id)
@@ -855,6 +869,7 @@ def poam_delete(
     if not deleted:
         console.print(f"[red]Error:[/red] POA&M {printable(poam_id[:8])} could not be deleted (no file on disk).")
         raise typer.Exit(code=1)
+    note(control_id=f"{poam.framework}:{poam.control_id}")
     console.print(
         f"[green]Deleted[/green] POA&M {printable(poam_id[:8])} "
         f"({printable(poam.framework)}:{printable(poam.control_id)})"

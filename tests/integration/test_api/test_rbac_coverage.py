@@ -14,8 +14,8 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from surface import api_operations
 
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -50,40 +50,16 @@ EXPECTED_ROLES = {
 }
 
 
-def _role_actions(route: APIRoute, inherited: list[Any]) -> set[str]:
-    actions: set[str] = set()
-    for dep in [*route.dependant.dependencies, *inherited]:
-        call = getattr(dep, "call", None) or getattr(dep, "dependency", None)
-        if call is None or "require_role" not in getattr(call, "__qualname__", ""):
-            continue
-        cells = dict(zip(call.__code__.co_freevars, call.__closure__ or (), strict=False))
-        actions.add(cells["action"].cell_contents)
-    return actions
-
-
 def _operations(app: Any) -> Iterator[tuple[str, str, set[str]]]:
     """Yield ``(method, path, role_actions)`` for every API operation."""
-    for route in app.routes:
-        if isinstance(route, APIRoute):
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                yield method, route.path, _role_actions(route, [])
-            continue
-        # FastAPI includes routers lazily; unwrap the include record.
-        inner = getattr(route, "original_router", None)
-        context = getattr(route, "include_context", None)
-        if inner is None or context is None:
-            continue
-        prefix = getattr(context, "prefix", "") or ""
-        inherited = list(getattr(context, "dependencies", None) or [])
-        for sub in inner.routes:
-            if isinstance(sub, APIRoute):
-                for method in sub.methods - {"HEAD", "OPTIONS"}:
-                    yield method, prefix + sub.path, _role_actions(sub, inherited)
+    for operation, actions in api_operations(app.routes):
+        method, _, path = operation.partition(" ")
+        yield method, path, set(actions)
 
 
 def test_every_mutating_operation_is_gated(api_client: TestClient) -> None:
-    ops = {(m, p): roles for m, p, roles in _operations(api_client.app) if p.startswith("/api/")}
-    assert len(ops) > 100, "route walk found too few operations; the include shape changed"
+    ops = {(m, p): roles for m, p, roles in _operations(api_client.app)}
+    assert len(ops) > 130, "route walk found too few operations; the include shape changed"
     ungated = sorted(
         f"{m} {p}" for (m, p), roles in ops.items() if m in MUTATING and not roles and (m, p) not in HANDLER_ENFORCED
     )

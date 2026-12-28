@@ -33,6 +33,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+from evidentia_core.audit import note
 from evidentia_core.models.tprm import (
     CriticalityTier,
     Vendor,
@@ -201,6 +202,7 @@ def create_vendor(payload: Vendor) -> Vendor:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
         raise api_error(422, "invalid_body", str(exc)) from exc
+    note(vendor_id=vendor.id, vendor_name=vendor.name)
     return vendor
 
 
@@ -294,6 +296,7 @@ def replace_vendor(vendor_id: str, payload: Vendor) -> Vendor:
             update["next_review_due"] = payload.compute_next_review_due()
         vendor = payload.model_copy(update=update)
         save_vendor(vendor)
+    note(vendor_name=vendor.name)
     return vendor
 
 

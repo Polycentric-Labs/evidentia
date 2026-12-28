@@ -36,6 +36,7 @@ from enum import Enum
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import note, nothing_to_record
 from evidentia_core.exit_codes import ExitCode, most_important
 
 
@@ -488,6 +489,8 @@ def cimd_migrate(
             typer.echo(f"  + {cid}: adding {sorted(added)} (final scope: {final})")
         else:
             typer.echo(f"  = {cid}: no change (already grants {sorted(new_tools)})")
+    if dry_run or not any_added:
+        nothing_to_record()
     if not any_added:
         typer.echo("No changes required; registry is already up-to-date.")
         return
@@ -499,4 +502,5 @@ def cimd_migrate(
     tmp_path = registry_file.with_suffix(registry_file.suffix + ".tmp")
     tmp_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
     os.replace(tmp_path, registry_file)
+    note(clients_changed=sum(bool(added) for _, added, _ in changes), tools=sorted(new_tools))
     typer.echo(f"Migration applied: {registry_file} updated atomically.")

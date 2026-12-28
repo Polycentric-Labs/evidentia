@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 from evidentia_core._python_support import missing_release
+from evidentia_core.audit import note
 from evidentia_core.catalogs.registry import native_turn
 from evidentia_core.gap_analyzer import export_report
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
@@ -273,7 +274,12 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             # Only this: any other ValueError is a bug, not a wrong request.
             raise api_error(400, "invalid_field", str(e), field="frameworks") from e
         report.inventory_sha256 = uploaded_sha256
-        save_report(report)
+        note(
+            report_key=save_report(report).stem,
+            organization=report.organization,
+            frameworks=report.frameworks_analyzed,
+            total_gaps=report.total_gaps,
+        )
         return report
     finally:
         if tmp_path is not None:
@@ -428,6 +434,7 @@ def export(payload: GapExportRequest) -> Response:
         data = tmp_path.read_bytes()
     finally:
         tmp_path.unlink(missing_ok=True)
+    note(report_key=payload.report_key, organization=report.organization, total_gaps=report.total_gaps, format=fmt)
 
     return Response(
         content=data,

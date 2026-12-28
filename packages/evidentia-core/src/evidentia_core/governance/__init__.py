@@ -21,10 +21,21 @@ Shipped surfaces in this module:
 - :class:`Metric` + :class:`MetricKind` + :class:`MetricObservation`
   + :class:`MetricStatus` (v0.7.10 P1.5 G3)
 - :class:`Workflow` + workflow_store primitives (v0.7.11)
+- :class:`Attribution` + :func:`attribute`: how a record knows the name in it
 """
 
 from __future__ import annotations
 
+from evidentia_core.governance.attribution import (
+    ActorMismatchError,
+    ActorMissingError,
+    ActorNameError,
+    Attribution,
+    CallerType,
+    actor_fields,
+    attribute,
+    caller_fields,
+)
 from evidentia_core.governance.effective_challenge import (
     ChallengeOutcome,
     EffectiveChallenge,
@@ -54,9 +65,15 @@ from evidentia_core.governance.workflows import (
     current_step_index,
     evaluate_workflow,
     generate_workflow_log,
+    start_workflow,
 )
 
 __all__ = [
+    "ActorMismatchError",
+    "ActorMissingError",
+    "ActorNameError",
+    "Attribution",
+    "CallerType",
     "ChallengeOutcome",
     "EffectiveChallenge",
     "LineOfDefense",
@@ -72,11 +89,15 @@ __all__ = [
     "WorkflowStep",
     "WorkflowStepEvent",
     "WorkflowStepStatus",
+    "actor_fields",
     "advance_workflow_step",
+    "attribute",
+    "caller_fields",
     "current_step_index",
     "evaluate_metric",
     "evaluate_workflow",
     "generate_lines_report",
     "generate_metrics_report",
     "generate_workflow_log",
+    "start_workflow",
 ]

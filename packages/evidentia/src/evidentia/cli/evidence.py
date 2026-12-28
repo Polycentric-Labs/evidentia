@@ -14,11 +14,6 @@ enforced evidence store at the operator-facing CLI layer:
 - ``evidence show <lineage_id> --version N`` — render one
   specific version (full content + metadata).
 
-RBAC: ``save`` requires the ``write`` action; ``history`` and
-``show`` require ``read``. The CLI mirrors the FastAPI router
-contract from v0.9.5 + composes with the v0.9.6 P1
-:func:`evidentia.cli._rbac.require_role_cli` decorator.
-
 Audit-trail emit: every persisted save fires
 :attr:`EventAction.EVIDENCE_VERSION_PERSISTED`; WORM blocks fire
 :attr:`EventAction.EVIDENCE_WORM_VIOLATION_BLOCKED`; reads fire
@@ -51,7 +46,6 @@ from rich.table import Table
 
 from evidentia.cli._console_text import printable, write_json
 from evidentia.cli._listing import records_of
-from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Evidence-artifact lineage commands (v0.9.6 P2).")
 console = Console(emoji=False)
@@ -94,7 +88,6 @@ def _load_yaml_artifact_or_exit(path: Path) -> EvidenceArtifact:
 
 
 @app.command("save")
-@require_role_cli("write")
 def evidence_save(
     yaml_file: Path = typer.Argument(
         ...,
@@ -187,7 +180,6 @@ def evidence_save(
 
 
 @app.command("history")
-@require_role_cli("read")
 def evidence_history(
     lineage_id: str = typer.Argument(
         ...,
@@ -272,7 +264,6 @@ def evidence_history(
 
 
 @app.command("show")
-@require_role_cli("read")
 def evidence_show(
     lineage_id: str = typer.Argument(
         ...,

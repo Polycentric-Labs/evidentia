@@ -150,7 +150,7 @@ class TestMarkCompleted:
 
     def test_emits_audit_event(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
         state_file = tmp_path / "state.yaml"
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             mark_completed(
                 state_file,
                 "nist-800-53-rev5-ca7",
@@ -221,7 +221,7 @@ class TestRunDaemon:
         def fake_sleep(_seconds: float) -> None:
             shutdown.set()
 
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(cfg, shutdown_event=shutdown, sleep_fn=fake_sleep)
 
         action_values = {getattr(r, "ecs_record", {}).get("event", {}).get("action") for r in caplog.records}
@@ -278,7 +278,7 @@ class TestRunDaemon:
             raise RuntimeError("simulated downstream failure")
 
         # Should NOT raise; should still emit DAEMON_STOPPED.
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(
                 cfg,
                 on_overdue=bad_handler,
@@ -302,7 +302,7 @@ class TestRunDaemon:
             shutdown.set()
 
         # Should not raise; should still emit DAEMON_STOPPED.
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.daemon"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.daemon"):
             run_daemon(cfg, shutdown_event=shutdown, sleep_fn=fake_sleep)
 
         action_values = {getattr(r, "ecs_record", {}).get("event", {}).get("action") for r in caplog.records}

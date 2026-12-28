@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from evidentia.cli.main import app as cli
+from evidentia_api.app import create_app
 from evidentia_api.cli import serve
 from evidentia_core.security.atomic_write import atomic_write_text
 from typer.testing import CliRunner
@@ -24,7 +25,10 @@ NETWORK_BINDS = ["0.0.0.0", "::", "192.0.2.10", "evidentia.internal"]
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (CONFIG_VARIABLE, ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"):
+    for name in (
+        *(CONFIG_VARIABLE, ROLE_VARIABLE, "EVIDENTIA_API_AUTH_TOKEN_FILE", "EVIDENTIA_RBAC_POLICY_FILE"),
+        *("EVIDENTIA_API_JSON_LOGS", "EVIDENTIA_API_LOG_LEVEL"),
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -336,3 +340,50 @@ def test_the_browser_opens_an_address_that_works(monkeypatch: pytest.MonkeyPatch
     for thread in set(threading.enumerate()) - before:
         thread.join(timeout=10)
     assert opened == [address]
+
+
+# -- the log --
+
+JSON_VARIABLE = "EVIDENTIA_API_JSON_LOGS"
+LEVEL_VARIABLE = "EVIDENTIA_API_LOG_LEVEL"
+
+
+@pytest.mark.parametrize(
+    ("options", "json_logs", "level"),
+    [
+        ([], None, None),
+        (["--json-logs"], "1", None),
+        (["--verbose"], None, "debug"),
+        (["--quiet"], None, "error"),
+        (["--json-logs", "--verbose"], "1", "debug"),
+    ],
+)
+def test_the_options_for_the_log_reach_the_server(
+    spawned: list[dict[str, str]], options: list[str], json_logs: str | None, level: str | None
+) -> None:
+    result = CliRunner().invoke(cli, [*options, "serve", "--no-browser"])
+    assert result.exit_code == 0, result.output
+    assert [(env.get(JSON_VARIABLE), env.get(LEVEL_VARIABLE)) for env in spawned] == [(json_logs, level)]
+
+
+def test_the_variables_for_the_log_are_passed_on_unless_an_option_says_otherwise(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(JSON_VARIABLE, "1")
+    monkeypatch.setenv(LEVEL_VARIABLE, "warning")
+    for options in ([], ["--verbose"]):
+        assert CliRunner().invoke(cli, [*options, "serve", "--no-browser"]).exit_code == 0
+    assert [(env[JSON_VARIABLE], env[LEVEL_VARIABLE]) for env in spawned] == [("1", "warning"), ("1", "debug")]
+
+
+def test_a_level_that_does_not_exist_starts_nothing(
+    spawned: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(LEVEL_VARIABLE, "loud")
+    result = CliRunner().invoke(cli, ["serve", "--no-browser"])
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert f"{LEVEL_VARIABLE} is 'loud', which is not one of: debug, info, warning, error, critical." in output
+    assert spawned == []
+    with pytest.raises(ValueError, match=LEVEL_VARIABLE):
+        create_app()

@@ -50,8 +50,8 @@ Key                          Meaning (typical status)
 ``idempotency_key_conflict`` Idempotency-key reuse with a different
                              body (409)
 ``already_exists``           Duplicate creation without an explicit
-                             force/overwrite flag (400), or another
-                             record has the id already (409)
+                             force/overwrite flag (400), or with the
+                             ID of a stored record (409)
 ``worm_violation``           Evidence WORM version collision (409);
                              context: ``lineage_id``,
                              ``attempted_version``, ``next_version``
@@ -83,6 +83,9 @@ Key                          Meaning (typical status)
                              server has not allowed (403); context: ``field``,
                              ``setting`` (the environment variable that
                              allows it), ``example``
+``actor_mismatch``           The request names somebody else than the
+                             person who signed in (403); context:
+                             ``field``, ``identity``
 ``payload_too_large``        Body or serialised document over the
                              route's documented size cap (413);
                              context: ``limit_bytes``

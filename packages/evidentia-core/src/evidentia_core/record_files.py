@@ -136,6 +136,10 @@ def _canonical(name: str) -> str:
         return name
 
 
+class RecordExistsError(ValueError):
+    """A new record has the ID of a stored one."""
+
+
 class RecordFiles[RecordT: BaseModel]:
     """The files of one store.
 
@@ -249,15 +253,16 @@ class RecordFiles[RecordT: BaseModel]:
         for path in self._files(record_id):
             refuse_to_replace_newer(path)
 
-    def write(self, record_id: str, record: RecordT) -> Path:
+    def write(self, record_id: str, record: RecordT, *, new: bool = False) -> Path:
         """Save a record under the lock of the store, and return its file.
 
         A file with an old name keeps it, and the ID in the record keeps the
         spelling that the caller gives, because other records may refer to it by
         that text. Everywhere else a text ID gets its canonical form, in
-        ``record`` as well.
+        ``record`` as well. With ``new``, a stored record is not replaced.
 
         Raises:
+            RecordExistsError: ``new`` is set, and there is a record with this ID.
             evidentia_core.schema_version.NewerFormatError: A later version of
                 Evidentia wrote the file.
             StoreLockError: The store could not be locked.
@@ -266,6 +271,8 @@ class RecordFiles[RecordT: BaseModel]:
             files = self._files(record_id)
             for file in files:
                 refuse_to_replace_newer(file)
+            if new and files:
+                raise RecordExistsError(f"There is already a record with the ID {record_id}.")
             path = files[0] if files else self._within(f"{record_id}.json")
             if len(files) > 1:
                 with contextlib.suppress(OSError, ValueError):  # Nobody can read any of them.
@@ -313,6 +320,7 @@ class RecordFiles[RecordT: BaseModel]:
 __all__ = [
     "LOCK_FILE_NAME",
     "LOCK_TIMEOUT_SECONDS",
+    "RecordExistsError",
     "RecordFiles",
     "StoreListing",
     "StoreLockError",

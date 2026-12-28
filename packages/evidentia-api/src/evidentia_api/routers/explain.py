@@ -18,6 +18,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 
+from evidentia_core.audit import Result, note
 from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
@@ -27,6 +28,7 @@ from evidentia_api._egress import MODEL_403, model_name
 from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import DAMAGED_MANIFEST_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
+from evidentia_api.server_log import log_failed_generation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -103,6 +105,7 @@ def explain(
     gen = ExplanationGenerator(model=resolved_model, temperature=temperature)
 
     async def _stream() -> AsyncIterator[dict[str, str]]:
+        note(result=Result.CANCELLED)  # the caller can leave before the end
         yield {"data": json.dumps({"phase": "start", "framework": framework, "control_id": control.id})}
         try:
             # ExplanationGenerator is sync-only + has on-disk cache, so
@@ -118,11 +121,13 @@ def explain(
                 framework_id=framework,
                 refresh=refresh,
             )
+            note(result=Result.DONE)
             payload = result.model_dump(mode="json")
             yield {"data": json.dumps({"phase": "done", "explanation": payload})}
         except Exception as e:
+            note(result=Result.FAILED, error=type(e).__name__)
             request_id = uuid.uuid4().hex[:12]
-            logger.exception("Explanation failed (request_id=%s)", request_id)
+            log_failed_generation(logger, f"Explanation failed (request_id={request_id})", e)
             # Provider error text can carry masked key suffixes, account ids or
             # endpoint names (v0.13.0 review, CWE-209): a fixed message plus a
             # correlation id goes to the client.

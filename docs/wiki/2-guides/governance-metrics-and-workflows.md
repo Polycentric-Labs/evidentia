@@ -369,9 +369,10 @@ evidentia governance challenge add `
 Logged challenge PD calibration drift (id: 7567facc-9880-4e94-98c6-8c695d9b23da)
 ```
 
-`--subject-model-id`, `--challenger-email`, `--challenger-role`,
-`--challenge-date`, `--challenge-topic`, and `--challenge-substance` are
-required. `--outcome` defaults to `pending`; the valid set is
+`--subject-model-id`, `--challenger-role`, `--challenge-date`,
+`--challenge-topic`, and `--challenge-substance` are required, and so is
+`--challenger-email` unless you have
+[a configured identity](#who-the-records-name). `--outcome` defaults to `pending`; the valid set is
 `accepted` / `rejected` / `modify` / `pending`. You can omit `--response`,
 `--outcome-rationale`, and `--resolved-at` and fill them in on a later entry as
 the challenge resolves.
@@ -545,7 +546,8 @@ an overlap exists.
 
 `workflow run` reads a YAML **mapping** describing a process and persists a live
 workflow instance. The mapping fields map directly to the workflow record:
-`name`, `description`, and `initiator` are required; `template` and `subject`
+`name`, `description`, and `initiator` are required (`initiator` not if you have
+[a configured identity](#who-the-records-name)); `template` and `subject`
 are optional traceability fields; `steps` is an ordered list where each step
 needs a `name` and a `required_role` (with optional `description` and an
 `sla_days` integer ≥ 1).
@@ -584,8 +586,10 @@ evidentia governance workflow run --template change-approval.yaml
 Started workflow Credit-model v3 promotion to production (id: 002dacb9-baed-4dd8-993b-9cd45c171f65); status: in_progress
 ```
 
-The first step is auto-promoted from `pending` to `in_progress` on instantiation,
-so the workflow is active immediately. Confirm with `status` (which prints the
+A new workflow starts with its first step `in_progress` and all others `pending`.
+A `status`, `history` or time in the template has no effect, and neither has one in
+the body of `POST /api/governance/workflows`. If a workflow with the same `id` is
+stored already, the command exits 1 and the API answers 409. Confirm with `status` (which prints the
 clean enum values):
 
 ```bash
@@ -609,7 +613,8 @@ Credit-model v3 promotion to production  (002dacb9-baed-4dd8-993b-9cd45c171f65)
 
 `advance` transitions one step. `--step` (0-based index), `--new-status`
 (`approved` / `rejected` / `skipped` / `in_progress`), and `--actor` are
-required; `--note` records the rationale. Approving a step auto-promotes the
+required (`--actor` not if you have [a configured identity](#who-the-records-name));
+`--note` records the rationale. Approving a step auto-promotes the
 next `pending` step to `in_progress`, and approving the last step flips the
 whole workflow to `approved`.
 
@@ -689,6 +694,41 @@ evidentia governance workflow list
 └──────────┴──────────────────────────────┴─────────────────────┴──────────────────────────┴──────────┴───────┘
 ```
 
+## Who the records name
+
+A workflow names its initiator, each step event its actor, and a challenge its
+challenger. Where the name comes from depends on who is calling:
+
+| Caller | The name in the record | `attribution` |
+|---|---|---|
+| Somebody who signed in to the API under a name of their own | That name. The request may leave out `actor`. | `caller: authenticated`, `claimed: false` |
+| Whoever sends the shared API token | The one in the request | `caller: shared_token`, `claimed: true` |
+| A program on the server's machine without a token | The one in the request | `caller: local`, `claimed: true` |
+| A command with `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY` | That identity. The option for the name may be left out. | `caller: command_line`, `claimed: false` |
+| A command without an identity | The one in the option or the template | `caller: command_line`, `claimed: true` |
+
+If a caller with an identity names somebody else, nothing is stored: the API answers
+403 with `error: actor_mismatch`, and the command exits 2. Upper and lower case do
+not matter. A tenant after `@@` is left out of the name and kept in
+`attribution.identity`.
+
+A name is one line of at most 320 characters. If it has a line break or another
+control character in it, or is longer, the API answers 400 with
+`error: invalid_field`, and the command exits 2.
+
+The API token that Evidentia checks itself is one secret for everybody, so it proves
+no person. For names that count as proof, put
+[a login of your own](../3-concepts/rbac-and-multi-tenancy.md#a-login-of-your-own) in
+front of the API, or use an `AuthProvider` that knows people. The identity of a
+command is only configured, and nobody checked it. Records from before v0.14.0 have no
+`attribution`.
+
+The [audit log](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/log-schema.md#who-did-it) has the same facts for every event.
+
+`required_role` is a text for people. Evidentia does not compare it with the actor,
+and it does not stop the same person from starting a workflow and approving its steps.
+Look for that in the workflow log.
+
 ## Step 11 — Emit the workflow audit log
 
 `workflow log` renders a deterministic Markdown audit log: a header, a per-step
@@ -740,6 +780,11 @@ Events:
 (The narrative continues with one section per step; the `Created` / `Updated`
 header timestamp lines are trimmed above.) Pass `-o workflow-log.md --force` to
 write to a file you can commit alongside the change record.
+
+Names, notes and descriptions come from people. Each of them stays on one line of
+the log, and a character that Markdown would read as markup gets a backslash. So a
+note cannot add an approval that nobody gave. To get a text exactly as it was
+written, use `workflow status --json`.
 
 ## What's next
 

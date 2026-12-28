@@ -26,6 +26,8 @@ from datetime import date
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import Result, note
+from evidentia_core.models.common import enum_value
 from evidentia_core.record_files import locked_store
 from evidentia_core.retention import (
     RetentionClassification,
@@ -122,6 +124,7 @@ def retention_set(
         raise refused(e) from e
 
     save_retention(metadata)
+    note(retention_id=metadata.id, classification=cls_enum.value)
     console.print(
         f"[green]Tracked[/green] retention record (id: {printable(metadata.id)}); "
         f"classification: [cyan]{cls_enum.value}[/cyan]; "
@@ -242,6 +245,10 @@ def retention_extend(
             raise typer.Exit(code=1)
         new_metadata = metadata.model_copy(update={"lock_until": new_date, "updated_at": utc_now()})
         save_retention(new_metadata)
+    note(
+        prior_lock_until=metadata.lock_until.isoformat() if metadata.lock_until else None,
+        new_lock_until=new_date.isoformat(),
+    )
     console.print(
         f"[green]Extended[/green] retention id={printable(metadata.id[:8])}; "
         f"lock_until: {metadata.lock_until} → [cyan]{new_date.isoformat()}[/cyan]"
@@ -268,6 +275,7 @@ def retention_transition(
             console.print(f"[red]Error:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
         save_retention(new_metadata)
+    note(prior_state=enum_value(metadata.lifecycle_stage), new_state=stage_enum.value)
     console.print(
         f"[green]Transitioned[/green] retention id={printable(metadata.id[:8])}: "
         f"{metadata.lifecycle_stage} → [cyan]{printable(new_stage)}[/cyan]"
@@ -294,6 +302,7 @@ def retention_delete(
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     delete_retention(retention_id)
     console.print(f"[green]Deleted[/green] retention record [bold]{printable(metadata.id[:8])}[/bold].")

@@ -2159,9 +2159,10 @@ export interface paths {
          * Create Challenge
          * @description Log a new effective-challenge record.
          *
-         *     Body shape is the full :class:`EffectiveChallenge` model. Server
-         *     fills ``id`` / ``created_at`` / ``updated_at`` / ``evidentia_version``
-         *     via Pydantic ``default_factory`` when the client omits them.
+         *     Body shape is the full :class:`EffectiveChallenge` model. The server
+         *     sets ``created_at``, ``updated_at``, ``evidentia_version`` and
+         *     ``attribution``, whatever the client sends, and an ``id`` if there
+         *     is none.
          */
         post: operations["create_challenge_api_governance_challenges_post"];
         delete?: never;
@@ -2346,16 +2347,10 @@ export interface paths {
          * @description Instantiate + persist a workflow run.
          *
          *     Unlike the CLI (which takes a YAML *file path*), this endpoint takes
-         *     the already-parsed :class:`Workflow` model as the JSON body. The
-         *     post-parse lifecycle steps replicate the CLI's
-         *     ``_load_workflow_template`` (cli/governance.py): auto-promote step 0
-         *     from PENDING → IN_PROGRESS, then set ``status =
-         *     evaluate_workflow(wf)``.
-         *
-         *     NOTE: this auto-promote + evaluate block is duplicated inline from
-         *     the CLI. Lifting it into a shared core helper
-         *     (e.g. ``evidentia_core.governance.workflows.instantiate_workflow``)
-         *     is a future CLI/API-parity refactor.
+         *     the already-parsed :class:`Workflow` model as the JSON body. It is
+         *     only a definition: the server sets the status, the history and the
+         *     times, whatever the client sends. The first step is in progress and
+         *     every other one pending.
          */
         post: operations["run_workflow_api_governance_workflows_post"];
         delete?: never;
@@ -4077,6 +4072,24 @@ export interface components {
              */
             unit_kind: "xccdf_test_result" | "oval_system";
         };
+        /**
+         * Attribution
+         * @description How Evidentia knows the name in a record.
+         */
+        Attribution: {
+            /** @description What kind of caller wrote the record. */
+            caller: components["schemas"]["CallerType"];
+            /**
+             * Claimed
+             * @description True if the name in the record is only what the caller wrote, and no identity stands behind it.
+             */
+            claimed: boolean;
+            /**
+             * Identity
+             * @description The identity of the caller: who signed in, the principal of the shared token, or the identity that is configured on the command line. None if there is none.
+             */
+            identity?: string | null;
+        };
         /** @enum {string} */
         AuthMode: "application" | "delegated";
         /**
@@ -4185,6 +4198,12 @@ export interface components {
              */
             window_start: string;
         };
+        /**
+         * CallerType
+         * @description What Evidentia knows about whoever sent the request or ran the command.
+         * @enum {string}
+         */
+        CallerType: "authenticated" | "shared_token" | "local" | "command_line";
         /** @enum {string} */
         CapabilityState: "complete" | "partial" | "unavailable" | "not_requested";
         /**
@@ -5982,6 +6001,8 @@ export interface components {
          *     mirroring the vendor + model-risk store patterns).
          */
         EffectiveChallenge: {
+            /** @description How Evidentia knows the challenger. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             /**
              * Challenge Date
              * Format: date
@@ -11862,13 +11883,13 @@ export interface components {
          * Workflow
          * @description A governance workflow definition + execution state.
          *
-         *     Stepwise execution: callers transition steps in order via
-         *     :func:`advance_workflow_step`. The first step is auto-promoted
-         *     from PENDING → IN_PROGRESS when the workflow is created (if
-         *     operators want a strictly draft-then-start flow, they can
-         *     explicitly mark the workflow DRAFT until the first transition).
+         *     :func:`start_workflow` turns a definition into a running workflow.
+         *     From then on callers transition the steps in order via
+         *     :func:`advance_workflow_step`.
          */
         Workflow: {
+            /** @description How Evidentia knows the initiator. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             /**
              * Created At
              * Format: date-time
@@ -11926,9 +11947,9 @@ export interface components {
         WorkflowAdvancePayload: {
             /**
              * Actor
-             * @description Actor identity (typically email).
+             * @description Actor identity (typically email). Somebody who signed in under a name of their own can leave it out, and can name nobody else. Every other caller has to give it, and it is recorded as a claim.
              */
-            actor: string;
+            actor?: string | null;
             /** @description approved / rejected / skipped / in_progress. */
             new_status: components["schemas"]["WorkflowStepStatus"];
             /**
@@ -12006,6 +12027,8 @@ export interface components {
              * @description Identity who performed the transition (typically email).
              */
             actor: string;
+            /** @description How Evidentia knows the actor. None in a record from before v0.14.0. */
+            attribution?: components["schemas"]["Attribution"] | null;
             from_status: components["schemas"]["WorkflowStepStatus"];
             /**
              * Note
@@ -19081,6 +19104,15 @@ export interface operations {
                     "application/json": components["schemas"]["EffectiveChallenge"];
                 };
             };
+            /** @description The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -19090,7 +19122,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19099,7 +19131,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description There is already a challenge with this ``id`` (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19759,6 +19791,15 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
+            /** @description The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The caller sent no accepted credential and is not a local caller (``error: authentication_required``). Carries a ``WWW-Authenticate`` header. */
             401: {
                 headers: {
@@ -19768,7 +19809,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19777,7 +19818,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead. */
+            /** @description There is already a workflow with this ``id`` (``error: already_exists``). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19971,7 +20012,7 @@ export interface operations {
                     "application/json": components["schemas"]["Workflow"];
                 };
             };
-            /** @description Workflow-rule violation on the step transition (``error: invalid_body``). */
+            /** @description Workflow-rule violation on the step transition (``error: invalid_body``). Or ``actor``: The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19989,7 +20030,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthenticationRequired"];
                 };
             };
-            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. */
+            /** @description The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``). */
             403: {
                 headers: {
                     [name: string]: unknown;

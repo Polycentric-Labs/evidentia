@@ -37,6 +37,7 @@ from typing import Any
 
 import typer
 import yaml
+from evidentia_core.audit import note
 from evidentia_core.models.traceability import TraceabilityMatrix
 from evidentia_core.oscal.signing import sign_file as gpg_sign_file
 from evidentia_core.oscal.sigstore import sign_file as sigstore_sign_file
@@ -46,6 +47,7 @@ from evidentia_core.oscal.traceability_exporter import (
 from rich.console import Console
 
 from evidentia.cli._console_text import printable
+from evidentia.cli._rbac import require_role
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -115,6 +117,8 @@ def emit(
     ),
 ) -> None:
     """Emit the Control↔Threat Traceability Matrix as a signable OSCAL profile."""
+    if sign_with_sigstore:
+        require_role("write")  # it goes into the public log of Sigstore, under the name of the caller
     try:
         raw: Any = yaml.safe_load(input_path.read_text(encoding="utf-8"))
         matrix = TraceabilityMatrix.model_validate(raw)
@@ -132,6 +136,7 @@ def emit(
     profile = traceability_matrix_to_oscal_profile(matrix)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+    note(framework_id=matrix.framework_id, mappings=len(matrix.mappings), controls=len(matrix.control_ids))
     console.print(
         f"[green]Wrote OSCAL profile:[/green] {printable(output)}  "
         f"({len(matrix.mappings)} mappings across "

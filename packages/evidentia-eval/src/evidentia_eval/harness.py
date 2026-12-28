@@ -226,6 +226,7 @@ class DFAHarness:
         faithfulness_method: str = "jaccard",
         claim_extraction_fn: Callable[[str], list[str]] | None = None,
         faithfulness_score_fn: Callable[[str, list[str], float], object] | None = None,
+        determinism_threshold: float = 1.0,
     ) -> EvalResult:
         """Run the harness across all prompts.
 
@@ -244,6 +245,11 @@ class DFAHarness:
                 + prompt_hash from the first call) and
                 compares the output's hash to the determinism
                 modal hash.
+            determinism_threshold: Lowest overall determinism
+                rate that the caller accepts. It decides the
+                outcome of the completion event, and nothing in
+                the result. By default one different output is a
+                failure.
 
         Returns:
             Populated :class:`EvalResult`. Every prompt
@@ -447,7 +453,11 @@ class DFAHarness:
         violations = result.determinism_violations
         replay_violations = result.replay_violations
         faithfulness_violations = result.faithfulness_violations
-        all_pass = not violations and not replay_violations and not faithfulness_violations
+        all_pass = (
+            result.overall_determinism_rate >= determinism_threshold
+            and not replay_violations
+            and not faithfulness_violations
+        )
         _log.info(
             action=EventAction.AI_EVAL_COMPLETED,
             outcome=(EventOutcome.SUCCESS if all_pass else EventOutcome.FAILURE),
@@ -460,6 +470,7 @@ class DFAHarness:
             evidentia={
                 "run_id": run_id,
                 "overall_determinism_rate": (result.overall_determinism_rate),
+                "determinism_threshold": determinism_threshold,
                 "determinism_violations": len(violations),
                 "replay_violations": len(replay_violations),
                 "faithfulness_violations": len(faithfulness_violations),

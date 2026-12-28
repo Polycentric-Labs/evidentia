@@ -21,6 +21,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import note
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.oscal.verify import DigestCheck, SkippedCheck, VerifyReport, verify_ar_file
 from rich.console import Console
@@ -183,6 +184,7 @@ def verify(
             "identity pinning requires both (cosign model)."
         )
 
+    note(document=path.name)
     report = verify_ar_file(
         path,
         require_signature=require_signature,

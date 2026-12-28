@@ -52,6 +52,7 @@ from evidentia_eval import DFAHarness, EvalResult, EvalSample
 
 from evidentia.cli._configuration import loaded_config
 from evidentia.cli._console_text import plain
+from evidentia.cli._rbac import require_role
 
 
 def _resolve_sign(sign_flag: bool | None, output: Path | None) -> bool:
@@ -240,6 +241,10 @@ def stub_smoke(
     machinery itself has regressed.
     """
 
+    signing = _resolve_sign(sign, output)
+    if signing:
+        require_role("write")  # it goes into the public log of Sigstore, under the name of the caller
+
     def _stub_generator(prompt: str, _ctx: GenerationContext) -> str:
         # Deterministic — same input always produces same output.
         # The stub is intentionally trivial; the goal is to
@@ -278,10 +283,11 @@ def stub_smoke(
         samples=samples,
         context_factory=_make_ctx,
         check_replay=True,
+        determinism_threshold=fail_on_determinism_rate_below,
     )
 
     if output is not None:
-        if _resolve_sign(sign, output):
+        if signing:
             # v0.8.2 P3.2: sign_eval_result writes the JSON +
             # produces the Sigstore bundle.
             from evidentia_eval.signing import sign_eval_result
@@ -710,6 +716,7 @@ def risk_determinism(
         faithfulness_threshold=resolved_threshold,
         faithfulness_method=faithfulness_method,
         claim_extraction_fn=partial(extract_claims, model=claim_model),
+        determinism_threshold=fail_on_determinism_rate_below,
     )
 
     if output is not None:

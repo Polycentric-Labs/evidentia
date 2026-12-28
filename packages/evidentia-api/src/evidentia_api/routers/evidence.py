@@ -25,8 +25,8 @@ Endpoints:
     specific version; 404 when the version is absent OR the lineage
     id is malformed.
 
-RBAC posture: mirrors the CLI's ``@require_role_cli`` gates on these
-exact verbs (``save`` = ``write``; ``history`` / ``show`` = ``read``).
+RBAC posture: the same roles as the CLI commands (``save`` = ``write``;
+``history`` / ``show`` = ``read``).
 Without a policy file (``EVIDENTIA_RBAC_POLICY_FILE``) an authenticated
 caller passes both, and a local caller passes what its loopback role allows.
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import note
 from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.init_wizard import (
     generate_evidentia_yaml,
@@ -98,6 +99,7 @@ def init(
 
     storage = directory / ".evidentia"
     storage.mkdir(exist_ok=True)
+    note(files_created=len(created), files_skipped=len(skipped))
 
     console.print(f"[bold cyan]Evidentia project initialized in[/bold cyan] {printable(directory)}")
     for f in created:

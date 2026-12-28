@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evidentia.cli import _collection_io as collection_io
@@ -80,6 +82,42 @@ def test_both_files_are_written_and_nothing_else_is_left(output: Path) -> None:
     assert output.read_text(encoding="utf-8") == NEW
     assert _record(output) == "this run"
     assert _names(output.parent) == ["findings.json", "findings.json.manifest.json"]
+
+
+def _manifest_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    records = [record.ecs_record for record in caplog.records if hasattr(record, "ecs_record")]
+    return [record for record in records if record["event"]["action"].startswith("evidentia.manifest.")]
+
+
+@pytest.mark.parametrize(
+    ("complete", "action", "outcome"),
+    [(True, "evidentia.manifest.generated", "success"), (False, "evidentia.manifest.incomplete", "unknown")],
+)
+def test_a_run_record_leaves_an_event_that_says_whether_the_run_is_complete(
+    output: Path, caplog: pytest.LogCaptureFixture, complete: bool, action: str, outcome: str
+) -> None:
+    caplog.set_level(logging.INFO)
+    reason = None if complete else MANIFEST.incomplete_reason
+    write_findings(output, NEW, MANIFEST.model_copy(update={"is_complete": complete, "incomplete_reason": reason}))
+    (event,) = _manifest_events(caplog)
+    assert (event["event"]["action"], event["event"]["outcome"]) == (action, outcome)
+    assert event["evidentia"] == {
+        "run_id": "synthetic-run",
+        "collector": {"id": "synthetic", "version": "0.0.0"},
+        "total_findings": 1,
+        "document": "findings.json.manifest.json",
+    }
+
+
+def test_findings_without_a_run_record_leave_no_event_about_one(
+    earlier: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    write_findings(earlier, NEW, None)
+    _fail_replacing(monkeypatch, manifest_path(earlier))
+    with pytest.raises(OutputError):
+        write_findings(earlier, NEW, MANIFEST)
+    assert _manifest_events(caplog) == []
 
 
 def test_a_reader_never_finds_new_findings_with_the_record_of_an_earlier_run(

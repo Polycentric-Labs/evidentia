@@ -16,6 +16,7 @@ from tempfile import mkdtemp
 from typing import Annotated, NoReturn
 
 import typer
+from evidentia_core.audit import Result, note
 from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
     FrameworkManifest,
@@ -46,7 +47,6 @@ from rich.table import Table
 
 from evidentia.cli._arguments import one_of
 from evidentia.cli._console_text import plain, printable, write_json
-from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Framework catalog exploration and user-import commands.")
 console = Console(emoji=False)
@@ -321,7 +321,6 @@ def show_crosswalk(
 
 
 @app.command("import")
-@require_role_cli("write")
 def import_catalog(
     source: str | None = typer.Argument(
         None,
@@ -406,6 +405,7 @@ def import_catalog(
             raise typer.Exit(code=2)
         from evidentia_core.catalogs.open_corpora import read_source_directory
 
+        note(profile=native_profile)
         transaction: CatalogManifestTransaction | None = None
         try:
             with native_operation():
@@ -583,7 +583,6 @@ def license_info(
 
 
 @app.command("remove")
-@require_role_cli("admin")
 def remove_framework(
     framework_id: str = typer.Argument(..., help="Framework ID to remove."),
     catalog_dir: str | None = typer.Option(None, "--catalog-dir", help="Override user catalog directory."),
@@ -604,6 +603,7 @@ def remove_framework(
         confirm = typer.confirm(f"Remove user-imported framework '{plain(framework_id)}' ({plain(entry.name)})?")
         if not confirm:
             console.print("[yellow]Cancelled.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
 
     _commit_catalog(CatalogMutationIntent.remove(framework_id, expected_entry_sha256=expected_entry), directory)
@@ -694,6 +694,7 @@ def _catalog_success(transaction: CatalogManifestTransaction, result: Path | Imp
 
 def _commit_catalog(intent: CatalogMutationIntent, directory: Path | None) -> Path | ImportResult:
     """Publish through the shared transaction and report its terminal facts."""
+    note(framework_id=intent.framework_id)
     transaction = CatalogManifestTransaction(directory)
     try:
         result = transaction.commit(intent)

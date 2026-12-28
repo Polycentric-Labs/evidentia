@@ -62,8 +62,8 @@ The review added role gates to every mutating REST operation (decision D8:
 updates, outbound pushes, store writes and paid LLM paths, `read` for
 compute-only operations); the default policy keeps every identity admin, so
 existing deployments see no change. The earlier claims that the ai-gov CLI
-verbs are "RBAC write-gated" referred to their REST twins; the CLI verbs rely
-on the operator shell until v0.13.1. The console carries no bearer token of
+verbs are "RBAC write-gated" referred to their REST twins; the CLI verbs ask
+the role policy since v0.14.0. The console carries no bearer token of
 its own, so an authenticated deployment needs a proxy that injects the header
 (documented in the serve guide; a token field is a v0.13.1 item).
 

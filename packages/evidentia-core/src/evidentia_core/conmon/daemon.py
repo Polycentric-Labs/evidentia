@@ -54,7 +54,7 @@ from evidentia_core.conmon.calendar import (
 from evidentia_core.schema_version import NewerFormatError, without_format_number
 from evidentia_core.security.atomic_write import atomic_write_text
 
-_log = get_logger("evidentia_core.conmon.daemon")
+_log = get_logger("evidentia.conmon.daemon")
 # For a refused file, which no audit event action describes.
 _file_log = logging.getLogger(__name__)
 

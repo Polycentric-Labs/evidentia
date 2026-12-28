@@ -162,7 +162,7 @@ class TestMakeAlertHandler:
         handler = make_alert_handler([ch], deduper=dd)
 
         handler(sample_observation)
-        with caplog.at_level("INFO", logger="evidentia_core.conmon.alerting"):
+        with caplog.at_level("INFO", logger="evidentia.conmon.alerting"):
             handler(sample_observation)
 
         assert len(ch.dispatched) == 1  # second call suppressed

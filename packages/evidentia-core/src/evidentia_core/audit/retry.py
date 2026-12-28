@@ -94,6 +94,7 @@ def build_retrying(
     retry_predicate: Callable[[BaseException], bool] | None = None,
     wait_hint: Callable[[BaseException], float | None] | None = None,
     event_action: EventAction = EventAction.COLLECT_RETRY,
+    log_error_text: bool = True,
 ) -> Retrying:
     """Return a configured :class:`tenacity.Retrying` instance.
 
@@ -111,6 +112,9 @@ def build_retrying(
     ``wait_hint`` reads from the exception how many seconds the source asked
     its callers to wait, for example until a rate limit resets. The next
     attempt then waits at least that long, within ``max_backoff``.
+
+    ``log_error_text=False`` leaves the text of the exception out of the
+    retry event, for a source whose errors can quote what it was asked.
     """
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
     backoff = _backoff(initial, mx)
@@ -127,7 +131,7 @@ def build_retrying(
         stop=stop_after_attempt(max_attempts),
         wait=wait,
         retry=retry_condition,
-        before_sleep=_log_retry_event(function_name, max_attempts, event_action),
+        before_sleep=_log_retry_event(function_name, max_attempts, event_action, log_error_text),
         reraise=True,
     )
 
@@ -143,6 +147,7 @@ def build_async_retrying(
         TimeoutError,
     ),
     event_action: EventAction = EventAction.COLLECT_RETRY,
+    log_error_text: bool = True,
 ) -> AsyncRetrying:
     """Async sibling of :func:`build_retrying` returning :class:`tenacity.AsyncRetrying`."""
     initial, mx = _effective_backoff(initial_backoff, max_backoff)
@@ -150,7 +155,7 @@ def build_async_retrying(
         stop=stop_after_attempt(max_attempts),
         wait=_backoff(initial, mx),
         retry=retry_if_exception_type(retry_on),
-        before_sleep=_log_retry_event(function_name, max_attempts, event_action),
+        before_sleep=_log_retry_event(function_name, max_attempts, event_action, log_error_text),
         reraise=True,
     )
 
@@ -248,6 +253,7 @@ def _log_retry_event(
     function_name: str,
     max_attempts: int,
     event_action: EventAction = EventAction.COLLECT_RETRY,
+    log_error_text: bool = True,
 ) -> Callable[[RetryCallState], None]:
     """Build a tenacity ``before_sleep`` callback emitting retry events."""
 
@@ -271,7 +277,7 @@ def _log_retry_event(
             error=(
                 {
                     "type": type(exc).__name__,
-                    "message": str(exc),
+                    **({"message": str(exc)} if log_error_text else {}),
                 }
                 if exc
                 else None

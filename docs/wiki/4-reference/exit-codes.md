@@ -62,14 +62,25 @@ an answer that the command had to look for (1).
 
 ### Commands that can exit 77
 
-Only these ask the role policy before they start:
+Every command asks the role policy before it starts, except `serve`, `version`,
+`doctor` and `mcp doctor`. The server that the first one starts asks it about
+each request instead. This is the lowest role that each of the others needs:
 
-- `catalog import` and `catalog remove`
-- `collect entra-m365`, `collect retention`, `collect enterprise-retention`,
-  `collect registry`, `collect incident-clock`, `collect scap` and
-  `collect release-cadence`
-- `conmon release-series`
-- `evidence save`, `evidence history` and `evidence show`
+| Role | Commands |
+|---|---|
+| `reader` | `mcp serve`, `catalog list`, `catalog show`, `catalog crosswalk`, `catalog where`, `catalog license-info`, `gap diff`, `risk quantify`, `explain cache where`, `eval stub-smoke`, `eval verify`, `collect aws`, `collect github`, `collect okta`, `collect google-workspace`, `collect entra-m365`, `collect sql`, `collect databricks`, `collect snowflake`, `collect vanta`, `collect drata`, `collect bitsight`, `collect securityscorecard`, `collect ocsf`, `collect convert`, `collect retention`, `collect enterprise-retention`, `collect registry`, `collect incident-clock`, `collect scap`, `collect release-cadence`, `integrations jira test`, `integrations jira status-map`, `integrations servicenow test`, `oscal verify`, `traceability emit`, `tprm concentration-report`, `tprm vendor list`, `tprm vendor show`, `tprm dd-questionnaire generate`, `tprm dd-questionnaire ingest`, `model-risk model list`, `model-risk model show`, `model-risk doc generate`, `model-risk validation-report generate`, `governance lines-report`, `governance challenge list`, `governance challenge show`, `governance metrics list`, `governance metrics show`, `governance metrics report`, `governance workflow status`, `governance workflow list`, `governance workflow log`, `retention list`, `retention show`, `retention report`, `poam list`, `poam show`, `poam calendar`, `conmon list`, `conmon next`, `conmon check`, `conmon health`, `conmon dedup-list`, `conmon ksi`, `conmon series`, `conmon release-series`, `ai-gov classify`, `ai-gov list`, `ai-gov show`, `ai-gov acquisition list`, `ai-gov acquisition show`, `evidence history`, `evidence show` |
+| `editor` | `init`, `catalog import`, `gap analyze`, `risk generate`, `explain control`, `eval risk-determinism`, `collect nessus`, `collect greenbone`, `integrations jira push`, `integrations jira sync`, `integrations servicenow push`, `integrations tableau publish`, `integrations powerbi publish`, `tprm vendor add`, `tprm vendor edit`, `model-risk model add`, `model-risk model edit`, `governance challenge add`, `governance metrics add`, `governance metrics observe`, `governance workflow run`, `governance workflow advance`, `retention set`, `retention extend`, `retention transition`, `poam create`, `poam update`, `poam milestone add`, `poam milestone update`, `conmon watch`, `conmon mark-completed`, `ai-gov register`, `ai-gov update`, `ai-gov retire`, `ai-gov categorize-fips`, `ai-gov set-omb-impact`, `ai-gov set-high-impact`, `ai-gov set-practice`, `ai-gov acquisition register`, `ai-gov acquisition set-phase`, `evidence save` |
+| `admin` | `mcp cimd-migrate`, `catalog remove`, `explain cache clear`, `tprm vendor delete`, `model-risk model delete`, `governance metrics delete`, `governance workflow delete`, `retention delete`, `poam delete` |
+
+Three of the commands for a reader have an option that needs an editor:
+
+- `collect release-cadence --persist` stores the result.
+- `eval stub-smoke` publishes a signature in the public log of Sigstore when it
+  signs its output. That is so with `--sign`, and in a GitHub Actions job with
+  `id-token: write` unless you pass `--no-sign`.
+- `traceability emit --sign-with-sigstore` publishes one, too.
+
+Without a policy file every command runs.
 
 ### Files that do not exist
 
@@ -166,6 +177,7 @@ several commands exited 0 whatever they found.
 
 | Command | Outcome | Before | Now |
 |---|---|---|---|
+| Every command in the [table of roles](#commands-that-can-exit-77) except the 13 that asked before | A role policy that gives the caller too low a role | The command ran | 77 |
 | `gap diff --fail-on-regression` | A regression | 1 | 3 |
 | `gap diff --fail-on-regression` | A head report that leaves out a framework of the base report | 0 | 4 |
 | `gap diff` | A report that does not exist | 2 | 1 |

@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import note
 from evidentia_core.models.gap import GapAnalysisReport, GapSeverity
 from evidentia_integrations.jira import (
     JiraApiError,
@@ -171,6 +172,7 @@ def jira_push(
             max_issues=max_issues,
         )
 
+    note(created=result.created, updated=result.updated, skipped=result.skipped, errored=result.errored)
     _render_result(result, title="Jira push")
 
     if output is None:
@@ -203,6 +205,7 @@ def jira_sync(
     with _build_client() as client:
         result = sync_report(report, client)
 
+    note(updated=result.updated, skipped=result.skipped, errored=result.errored)
     _render_result(result, title="Jira sync")
 
     if output is None:
@@ -321,6 +324,7 @@ def servicenow_push(
 
     with ServiceNowClient(cfg) as client:
         result = sn_push_open_gaps(report, client, force=force)
+    note(created=result.created, existing=result.existing, skipped=result.skipped, errored=result.errored)
 
     table = Table(title="ServiceNow push", show_lines=False)
     table.add_column("Gap", style="cyan")
@@ -513,6 +517,11 @@ def tableau_publish(
         console.print(f"[red]Tableau publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
+    note(
+        project_name=project_name,
+        datasets=[dataset.name for dataset in result.datasets],
+        skipped=len(result.skipped),
+    )
     table = Table(title=f"Tableau publish result ({printable(server_url)})")
     table.add_column("Dataset", style="cyan")
     table.add_column("Datasource ID")
@@ -611,6 +620,7 @@ def powerbi_publish(
         console.print(f"[red]Power BI publish failed:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
     table = Table(title=f"Power BI publish result (workspace {printable(workspace_id)})")
     table.add_column("Dataset", style="cyan")
     table.add_column("Dataset ID")

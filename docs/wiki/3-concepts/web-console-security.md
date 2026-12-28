@@ -37,7 +37,7 @@ tightens it.
 | **Rate limiting** | `RateLimitMiddleware` bounds request volume. | On. | Behind a proxy, name it in `EVIDENTIA_TRUSTED_PROXIES`, so that each caller has a limit of its own. |
 | **Security headers** | `SecurityHeadersMiddleware` sends CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and HSTS. The CSP lets the console run the script files of this server and no inline script. | **On.** HSTS only with a non-loopback `--host`, because it binds the whole domain of a proxy to https. | `--security-headers` adds HSTS on a loopback bind too. `--no-security-headers` sends none, for a proxy that sends its own. |
 | **Offline mode** | Enables configuration checks at supported call sites. Offline AI uses Ollama or a local OpenAI-compatible server. Its transport ignores environment proxies and refuses redirects; unknown per-call routing options are refused. | Off (opt-in). | Set `EVIDENTIA_API_OFFLINE=1` or use `evidentia --offline serve`; keep routing stable and enforce host/container network isolation. The flag is not a process-wide network sandbox. |
-| **Audit** | Each request carries the authenticated principal for per-action audit events. A caller without a token has none. | On. | Configure a token, so that the principal has a name. |
+| **Audit** | Each request carries the authenticated principal for per-action audit events. A caller without a token has none. Every request that changes, sends, signs or checks something leaves one record of its outcome in the [log of the server](../../log-schema.md#the-log-of-the-server). | On. | Configure a token, so that the principal has a name. `evidentia --json-logs serve` writes the records in the form that a SIEM reads. |
 
 ## Default posture
 

@@ -26,6 +26,7 @@ from collections.abc import AsyncIterator
 from importlib import import_module
 from pathlib import Path
 
+from evidentia_core.audit import Result, note
 from evidentia_core.gap_store import (
     InvalidReportKeyError,
     load_report_by_key,
@@ -53,6 +54,7 @@ from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
 from evidentia_api.errors import api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 from evidentia_api.schemas import RiskGenerateRequest
+from evidentia_api.server_log import log_failed_generation
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -133,13 +135,16 @@ async def _stream_risk_generation(
             RiskStatementGenerator,
         )
     except ImportError as e:  # pragma: no cover — evidentia-ai is required
+        note(result=Result.FAILED, error=type(e).__name__)
         yield json.dumps({"phase": "error", "detail": f"evidentia-ai not available: {e}"})
         return
 
     total = len(selected_gaps)
+    note(result=Result.CANCELLED, total=total)  # the caller can leave before the end
     yield json.dumps({"phase": "start", "total": total})
 
     if total == 0:
+        note(result=Result.DONE, succeeded=0, failed=0)
         yield json.dumps({"phase": "done", "generated": 0, "failed": 0})
         return
 
@@ -152,6 +157,7 @@ async def _stream_risk_generation(
     from evidentia_ai.risk_statements.templates import SystemContext
 
     if context_path is None or not context_path.is_file():
+        note(result=Result.FAILED)
         yield json.dumps(
             {
                 "phase": "error",
@@ -169,6 +175,7 @@ async def _stream_risk_generation(
         # the client, and a pydantic error carries an excerpt of the file's
         # values. Log the detail server-side and send a fixed message.
         _warn_malformed_context(context_path, e)
+        note(result=Result.FAILED, error=type(e).__name__)
         problem = "could not be parsed as a SystemContext; see the server log for the parser message."
         if newer_format_refusal(e) is not None:
             problem = "has a schema_version that this version of Evidentia does not know. Upgrade Evidentia to read it."
@@ -188,7 +195,7 @@ async def _stream_risk_generation(
             risk = await generator.generate_async(gap, system_context)
             return index, gap, risk, None
         except Exception as e:
-            logger.exception("Risk generation failed for gap %s", gap.id)
+            log_failed_generation(logger, f"Risk generation failed for gap {gap.id}", e)
             # Provider error text stays in the log (v0.13.0 review, CWE-209).
             return (
                 index,
@@ -244,6 +251,8 @@ async def _stream_risk_generation(
                 }
             )
 
+    result = Result.DONE if not failed else Result.INCOMPLETE if generated else Result.FAILED
+    note(result=result, succeeded=generated, failed=failed)
     yield json.dumps({"phase": "done", "generated": generated, "failed": failed})
 
 

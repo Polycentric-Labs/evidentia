@@ -50,7 +50,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.conmon import (
     DEFAULT_SUPPRESSION_HOURS,
     AlertDeduper,
@@ -72,6 +72,7 @@ from evidentia_core.conmon.daemon import (
     read_daemon_history,
     read_daemon_status,
 )
+from evidentia_core.conmon.series import SeriesVerdict
 from evidentia_core.evidence_store import get_evidence_store_dir
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.schema_version import NewerFormatError
@@ -87,7 +88,7 @@ from evidentia_api.errors import (
 from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
-_log = get_logger("evidentia_api.routers.conmon")
+_log = get_logger("evidentia.api.conmon")
 
 
 # ── request / response models ─────────────────────────────────────
@@ -353,6 +354,14 @@ def check_conmon_cycles(body: CheckRequest) -> CheckResponse:
 # ── series (v0.13, V13-01: cadence evidence series) ──────────────
 
 
+# What the audit record says. The status of the answer is 200 for every verdict.
+_SERIES_RESULTS = {
+    SeriesVerdict.CONTINUOUS: Result.DONE,
+    SeriesVerdict.GAPPED: Result.GATE_FAILED,
+    SeriesVerdict.INSUFFICIENT: Result.INCOMPLETE,
+}
+
+
 class SeriesRequest(BaseModel):
     slug: NonBlankStr = Field(
         max_length=128,
@@ -472,6 +481,15 @@ def assert_conmon_series(body: SeriesRequest) -> SeriesResponse:
         tolerance_days=body.tolerance_days,
         unreadable_files=evidence.unreadable_files,
         window_basis=window.basis,
+    )
+    result = _SERIES_RESULTS[SeriesVerdict(series.verdict)]
+    if result is Result.DONE and series.unreadable_files:
+        result = Result.INCOMPLETE
+    note(
+        result=result,
+        slug=series.slug,
+        verdict=series.verdict,
+        unreadable_records=len(series.unreadable_files),
     )
     return SeriesResponse(
         series=series,

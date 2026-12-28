@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,10 @@ class TestAdvanceWorkflowStep:
 
 # ── generate_workflow_log ──────────────────────────────────────────
 
+# Unescaped, it ends the line and adds an approval that nobody gave.
+FORGED = "bob\n\n**Status**: `approved` | x |"
+ESCAPED = r"bob \*\*Status\*\*: \`approved\` \| x \|"
+
 
 class TestGenerateWorkflowLog:
     def test_minimal_log(self) -> None:
@@ -226,6 +231,72 @@ class TestGenerateWorkflowLog:
         assert "REJECTED" not in out or "REJECTED" in out  # may appear in step table
         # Crucially, the alert callout shouldn't fire
         assert "Workflow REJECTED" not in out
+
+    @pytest.mark.parametrize("field", ["name", "subject", "initiator", "description"])
+    def test_no_field_of_a_workflow_can_forge_a_line(self, field: str) -> None:
+        workflow = _three_step_workflow().model_copy(update={"subject": "Model X"})
+        honest = generate_workflow_log(workflow).splitlines()
+        forged = generate_workflow_log(workflow.model_copy(update={field: FORGED})).splitlines()
+        assert len(forged) == len(honest)
+        [changed] = [line for line, before in zip(forged, honest, strict=True) if line != before]
+        assert ESCAPED in changed
+
+    @pytest.mark.parametrize("field", ["name", "required_role", "description"])
+    def test_no_field_of_a_step_can_forge_a_line(self, field: str) -> None:
+        workflow = _three_step_workflow()
+
+        def log(**values: str) -> str:
+            first = workflow.steps[0].model_copy(update={"description": "Honest.", **values})
+            return generate_workflow_log(workflow.model_copy(update={"steps": [first, *workflow.steps[1:]]}))
+
+        forged = log(**{field: FORGED})
+        assert len(forged.splitlines()) == len(log().splitlines())
+        assert ESCAPED in forged
+        # A cell stays a cell: every row of the table has the same number of bars that count.
+        rows = [line for line in forged.splitlines() if line.startswith("|")]
+        assert {len(re.findall(r"(?<!\\)\|", row)) for row in rows} == {7}
+
+    @pytest.mark.parametrize("field", ["actor", "note"])
+    def test_no_field_of_an_event_can_forge_a_line(self, field: str) -> None:
+        def log(**values: str) -> str:
+            event = {"from_status": "in_progress", "to_status": "approved", "actor": "x@y.com", "note": "Fine."}
+            stored = _three_step_workflow().model_dump(mode="json")
+            # A record from before v0.14.0 can have any name in it.
+            stored["steps"][0]["history"] = [{**event, **values}]
+            return generate_workflow_log(Workflow.model_validate(stored))
+
+        forged = log(**{field: FORGED})
+        assert len(forged.splitlines()) == len(log().splitlines())
+        [event] = [line for line in forged.splitlines() if ESCAPED in line]
+        assert event.startswith("- `20")
+        assert event.count("**") == 2, "only the actor is in bold"
+
+    def test_plain_text_stays_readable(self) -> None:
+        workflow = _three_step_workflow().model_copy(
+            update={"subject": "R&D: risk_model-v3 (50%), a > b", "initiator": "alice_b@example.com"}
+        )
+        out = generate_workflow_log(workflow)
+        assert "**Subject**: R&D: risk_model-v3 (50%), a > b  \n" in out
+        assert "**Initiator**: alice_b@example.com  \n" in out
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("`code`", r"\`code\`"),
+            ("[text](https://example.com)", r"\[text\](https://example.com)"),
+            ("<b>x</b>", r"\<b>x\</b>"),
+            ("_not specified_", r"\_not specified\_"),
+            ("~~gone~~", r"\~\~gone\~\~"),
+            ("&#42;&lt;x", r"\&\#42;\&lt;x"),
+            (r"back\*slash", r"back\\\*slash"),
+            ("ends with \\", "ends with \\\\"),
+            ("one\r\n\r\ntwo\u2028three\x85four", "one two three four"),
+            ("a\u202eb\x00c\x1b[31m", r"a b c \[31m"),
+        ],
+    )
+    def test_what_markdown_reads_as_markup_is_escaped(self, text: str, expected: str) -> None:
+        workflow = _three_step_workflow().model_copy(update={"subject": text})
+        assert f"**Subject**: {expected}  \n" in generate_workflow_log(workflow)
 
     def test_empty_workflow_log(self) -> None:
         wf = Workflow(name="Empty", description="x", initiator="x@y.com", steps=[])

@@ -876,7 +876,7 @@ Add a new effective-challenge log record.
 | Flag / argument | Description |
 | --- | --- |
 | `--subject-model-id` | ModelInventory.id being challenged. |
-| `--challenger-email` | Email of the independent challenger. |
+| `--challenger-email` | Email of the independent challenger. Default: your --rbac-identity, and then it can name nobody else. |
 | `--challenger-role` | Challenger's role label (e.g., 'MRM Director'). |
 | `--challenge-date` | ISO-8601 date the challenge event occurred (YYYY-MM-DD). |
 | `--challenge-topic` | Short topic label. |
@@ -995,7 +995,7 @@ Transition a workflow step to a new status.
 | `WORKFLOW_ID` | — |
 | `--step` | Step index (0-based) to transition. |
 | `--new-status` | approved / rejected / skipped / in_progress. |
-| `--actor` | Actor identity (typically email). |
+| `--actor` | Actor identity (typically email). Default: your --rbac-identity, and then it can name nobody else. |
 | `--note` | Optional rationale / approval note. |
 
 ### `evidentia governance workflow delete`

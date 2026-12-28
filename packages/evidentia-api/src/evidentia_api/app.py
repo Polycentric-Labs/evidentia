@@ -335,6 +335,10 @@ def create_app(
 
     check_settings()
 
+    from evidentia_api.server_log import resolve_log_settings
+
+    log_settings = resolve_log_settings()
+
     # The policy is read once, here. Without one the caller's kind decides what it may do (see
     # evidentia_api.rbac_dependency); the permissive DEFAULT_POLICY of the CLI is never used.
     #
@@ -469,6 +473,11 @@ def create_app(
     if proxies:
         app.add_middleware(TrustedProxyMiddleware, networks=proxies)
 
+    # Last, so it is the outermost: a refusal by any of the others is an outcome too.
+    from evidentia_api.audit_middleware import AuditMiddleware
+
+    app.add_middleware(AuditMiddleware, log_settings=log_settings)
+
     # Attach flags to app state so every router dep can consult them.
     # NOTE: app.state.auth_provider was set above (pre-FastAPI-init
     # path) so the dispatch path is consistent during cold start.
@@ -581,7 +590,7 @@ def create_app(
     app.include_router(ai_gov_router.router, prefix="/api", tags=["ai-gov"])
     # v0.10.12 Wave 1 - local-store CRUD areas (governance / retention /
     # evidence). Evidence is the first router to adopt per-route RBAC
-    # (require_role), mirroring its CLI @require_role_cli gates; governance +
+    # (require_role), with the roles of its CLI commands; governance +
     # retention gate mutations write/admin per the v0.10.12 threat-model.
     app.include_router(governance_router.router, prefix="/api", tags=["governance"])
     app.include_router(retention_router.router, prefix="/api", tags=["retention"])
@@ -682,6 +691,9 @@ def _mount_spa(app: FastAPI) -> None:
 #     import. See ``_auth_lifespan`` above.
 # EVIDENTIA_API_LOOPBACK_ROLE -> role of a local caller. create_app
 #     reads it (see evidentia_api.roles).
+# EVIDENTIA_API_JSON_LOGS=1   -> the log as JSON
+# EVIDENTIA_API_LOG_LEVEL     -> its level. create_app reads both
+#     (see evidentia_api.server_log).
 _env_offline = os.environ.get("EVIDENTIA_API_OFFLINE", "").strip().lower() in {
     "1",
     "true",

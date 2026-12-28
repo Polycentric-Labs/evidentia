@@ -46,14 +46,17 @@ from evidentia_ai.client import (
     get_instructor_client,
     get_operator_identity,
     get_temperature,
+    provider_errors,
 )
 from evidentia_ai.exceptions import (
     LLM_TRANSIENT_EXCEPTIONS as _LLM_TRANSIENT_EXCEPTIONS,
 )
 from evidentia_ai.exceptions import (
+    NETWORK_ATTEMPTS,
     ExplainGenerationFailed,
     LLMUnavailableError,
     LLMValidationError,
+    attempts_before,
 )
 from evidentia_ai.explain.cache import load_cached, store
 from evidentia_ai.explain.models import PlainEnglishExplanation
@@ -160,9 +163,10 @@ class ExplanationGenerator:
     ) -> tuple[PlainEnglishExplanation, int]:
         retrying = build_retrying(
             function_name="explanation_generate",
-            max_attempts=3,
+            max_attempts=NETWORK_ATTEMPTS,
             retry_on=_LLM_TRANSIENT_EXCEPTIONS,
             event_action=EventAction.AI_EXPLAIN_RETRY,
+            log_error_text=False,
         )
         last_attempt = 0
         result: PlainEnglishExplanation | None = None
@@ -170,7 +174,7 @@ class ExplanationGenerator:
         # in retry.py inherit trace.id (visible to SIEM correlation).
         with _log.scope(trace_id=run_id) if run_id else _no_scope():
             for attempt in retrying:
-                with attempt:
+                with attempt, provider_errors():
                     last_attempt = attempt.retry_state.attempt_number
                     result = self.client.chat.completions.create(
                         model=self.model,
@@ -329,20 +333,18 @@ class ExplanationGenerator:
         failure_kind: str,
         run_id: str | None = None,
     ) -> None:
+        # Only the class of the error. Its text can quote what the provider or the model answered: the one from
+        # instructor has every answer in full.
         _log.error(
             action=EventAction.AI_EXPLAIN_FAILED,
             outcome=EventOutcome.FAILURE,
-            message=(
-                f"Explanation generation failed for {control_label} ({failure_kind}): {type(exc).__name__}: {exc}"
-            ),
-            error={
-                "type": type(exc).__name__,
-                "message": str(exc),
-            },
+            message=f"Explanation generation failed for {control_label} ({failure_kind}): {type(exc).__name__}",
+            error={"type": type(exc).__name__},
             evidentia={
                 "model": self.model,
                 "control_label": control_label,
                 "failure_kind": failure_kind,
+                "attempts": attempts_before(exc),
                 # H1: thread the run_id into failure events so SIEM
                 # queries on evidentia.run_id surface successes AND failures.
                 "run_id": run_id,

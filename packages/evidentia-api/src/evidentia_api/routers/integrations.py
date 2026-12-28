@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from evidentia_core import network_guard
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.gap_store import (
     InvalidReportKeyError,
     get_gap_store_dir,
@@ -258,6 +258,13 @@ def jira_push(
             severity_filter=severity_filter,
             max_issues=max_issues,
         )
+    note(
+        result=Result.FAILED if result.errored else None,
+        created=result.created,
+        updated=result.updated,
+        skipped=result.skipped,
+        errored=result.errored,
+    )
 
     # Persist the updated report — push_open_gaps stamps jira_issue_key
     # onto gaps it created issues for.
@@ -311,6 +318,12 @@ def jira_sync(report_key: str) -> dict[str, Any]:
     _check_lock()
     with JiraClient(cfg) as client:
         result = sync_report(report, client)
+    note(
+        result=Result.FAILED if result.errored else None,
+        updated=result.updated,
+        skipped=result.skipped,
+        errored=result.errored,
+    )
 
     _save_report(report_key, report)
 
@@ -531,6 +544,7 @@ def tableau_publish(
             request_id=request_id,
         ) from exc
 
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
     return result.model_dump()
 
 
@@ -689,6 +703,7 @@ def powerbi_publish(
             request_id=request_id,
         ) from exc
 
+    note(datasets=[dataset.name for dataset in result.datasets], skipped=len(result.skipped))
     return result.model_dump()
 
 

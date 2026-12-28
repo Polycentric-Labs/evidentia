@@ -22,7 +22,7 @@ from platformdirs import user_data_dir
 
 from evidentia_core.governance.effective_challenge import EffectiveChallenge
 from evidentia_core.models.common import utc_now
-from evidentia_core.record_files import RecordFiles, StoreListing
+from evidentia_core.record_files import RecordExistsError, RecordFiles, StoreListing
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,10 @@ CHALLENGE_STORE_ENV_VAR = "EVIDENTIA_CHALLENGE_STORE_DIR"
 
 class InvalidChallengeIdError(ValueError):
     """Raised when a candidate challenge ID isn't a valid UUID string."""
+
+
+class ChallengeExistsError(ValueError):
+    """Raised when a new challenge has the ID of a stored one."""
 
 
 def _validate_id_shape(challenge_id: str) -> str:
@@ -69,14 +73,20 @@ def _files(override: Path | None) -> RecordFiles[EffectiveChallenge]:
     )
 
 
-def save_challenge(challenge: EffectiveChallenge, *, override: Path | None = None) -> Path:
+def save_challenge(challenge: EffectiveChallenge, *, override: Path | None = None, new: bool = False) -> Path:
     """Save a challenge record in one step, under the lock of the store.
 
     A new record gets the canonical form of its ID, in ``challenge`` as well. The
     file has the time of the save in ``updated_at``, and ``challenge`` does not.
+    With ``new``, a stored challenge with the same ID is not replaced:
+    that raises :class:`ChallengeExistsError`.
     """
     refreshed = challenge.model_copy(update={"updated_at": utc_now()})
-    path = _files(override).write(_validate_id_shape(challenge.id), refreshed)
+    record_id = _validate_id_shape(challenge.id)
+    try:
+        path = _files(override).write(record_id, refreshed, new=new)
+    except RecordExistsError as error:
+        raise ChallengeExistsError(f"There is already a challenge with the ID {challenge.id!r}.") from error
     challenge.id = refreshed.id
     logger.debug("saved challenge %s to %s", challenge.id, path)
     return path

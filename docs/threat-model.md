@@ -3455,13 +3455,27 @@ does.
 - **Spoofing**: the token is one shared secret, compared in constant
   time. Whoever holds it is `local-operator`, and the server cannot
   tell two holders apart.
+- **Repudiation**: a workflow, a step event and a challenge name a
+  person, and `attribution` says how the server knows the name. Only
+  somebody who signed in under a name of their own is recorded without
+  `claimed: true`, and they cannot act under another name. The name
+  that comes with the shared token, from a local caller or from a
+  command without an identity stays a claim. The configured identity
+  of a command is not marked as a claim either, but its `caller` is
+  `command_line`, and nobody checked it. The server sets the status,
+  the history and the times of a new workflow, so a request cannot
+  bring in approvals that did not happen.
 - **Elevation of privilege**: by default only the holder of the token
   is an admin. A local caller can read and write, but deleting records
   and writing the configuration file need `admin`. A policy file that
   omits `default_role` denies whoever it does not list. The API then
   refuses that caller on every path that is not open to everybody,
-  reads included. The CLI asks the policy only in
-  [some commands](wiki/3-concepts/rbac-and-multi-tenancy.md#what-a-policy-covers).
+  reads included, and the CLI in every command except
+  [a few that show no data](wiki/3-concepts/rbac-and-multi-tenancy.md#what-a-policy-covers).
+  The name of a CLI caller is not authenticated: it comes from
+  `--rbac-identity` or `EVIDENTIA_RBAC_IDENTITY`. Whoever may write
+  the stores can also change them without Evidentia, so file
+  permissions decide who that is.
 - **Information disclosure**: a stranger learns the version, the API
   description and whether a token is configured. The 401 names the fix.
   While no token is configured, it does not say which check failed; the
@@ -3729,9 +3743,23 @@ Greenbone store writes, gap analysis, risk generation and explanations require
 `write`; compute-only operations and every other collect route require `read`.
 The default policy maps every identity to admin, so the gates are inert until
 an operator installs a policy file, and an unloadable policy file now stops
-the server instead of falling back to that default. The CLI mutators outside
-`evidence`, `catalog`, `collect` and `conmon release-series` still rely on the
-operator shell (v0.13.1).
+the server instead of falling back to that default.
+
+The CLI asks the same policy before every command since v0.14.0, with the role
+of the REST operation that does the same. `evidentia_core.operations` holds the
+role of each command and each operation, and tests compare it with both. A
+command that is missing from that table needs `admin`.
+
+The same table names the audit events of every command and operation that
+changes, sends, signs or checks something. Since v0.14.0 one of them says how
+the run ended, also after a failure or a refusal. A run that breaks after it
+wrote its event leaves a second one
+([log schema](log-schema.md#one-record-for-the-outcome-of-each-operation)).
+The records go to the log of the process, that of the server included
+([log of the server](log-schema.md#the-log-of-the-server)). Whoever controls
+that machine can drop or change them, so a deployment that has to prove what
+happened sends the log to another system as it is written. `--quiet` leaves
+them out, and so does a server log level of `error`.
 
 Since v0.14.0 the REST gates hold without a policy file too. A caller on the
 server's own machine then has the loopback role. That is `editor` by default,

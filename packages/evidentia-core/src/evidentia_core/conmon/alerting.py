@@ -37,7 +37,7 @@ from evidentia_core.conmon.daemon import CycleHandler, CycleObservation
 from evidentia_core.schema_version import NewerFormatError, refuse_newer_format
 from evidentia_core.security.atomic_write import atomic_write_text
 
-_log = get_logger("evidentia_core.conmon.alerting")
+_log = get_logger("evidentia.conmon.alerting")
 
 DEFAULT_SUPPRESSION_HOURS = 24
 """Suppression window per slug, state and channel. Within this window,

@@ -37,6 +37,7 @@ from evidentia_core.ai_governance import (
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.effective_challenge_store import load_challenge_by_id, save_challenge
 from evidentia_core.evidence_store import save_evidence
+from evidentia_core.governance._markdown import plain_text
 from evidentia_core.governance.effective_challenge import EffectiveChallenge
 from evidentia_core.governance.metrics import Metric
 from evidentia_core.governance.workflows import Workflow, WorkflowStep
@@ -575,7 +576,7 @@ def test_standard_output_has_the_text_of_the_file(records: Records, command: str
     elif command.endswith("json"):
         assert json.loads(_settled(printed.decode("ascii"))) == json.loads(written)
     else:
-        assert NAME in written
+        assert (plain_text(NAME) if command == "governance workflow log" else NAME) in written
         assert _settled(printed.decode("utf-8")).removesuffix("\n") == written.removesuffix("\n")
 
 

@@ -40,9 +40,15 @@ Naming guard: this router deliberately mounts metrics under
 serves the Prometheus ``GET /api/metrics`` surface, so the namespace
 prefix avoids a collision.
 
-RBAC posture (v0.10.12 threat-model): the governance CLI has no RBAC
-today, but the REST mutations gate on ``write`` (create / observe /
-run / advance) and ``admin`` (delete) via
+Who did it: the server decides which name a workflow, a step event or a
+challenge gets, and records how it knows the name
+(:mod:`evidentia_api.actor`). Somebody who signed in under a name of
+their own cannot act under another one. Any other name is a claim. No
+rule here forbids that the same person starts a workflow and approves
+its steps: ``required_role`` is a text for people.
+
+RBAC posture: like the governance commands, the REST mutations gate on
+``write`` (create / observe / run / advance) and ``admin`` (delete) via
 :func:`evidentia_api.rbac_dependency.require_role`. Reads + report
 renders need ``read``, which AuthProviderMiddleware asks for in front of
 every route. Without a policy file (``EVIDENTIA_RBAC_POLICY_FILE``)
@@ -61,10 +67,11 @@ value), so it round-trips natively.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Annotated, Any
 
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
 from evidentia_core.effective_challenge_store import (
+    ChallengeExistsError,
     InvalidChallengeIdError,
     load_challenge_by_id,
     read_challenges,
@@ -80,13 +87,15 @@ from evidentia_core.governance import (
     Workflow,
     WorkflowAdvanceError,
     WorkflowStepStatus,
+    actor_fields,
     advance_workflow_step,
     evaluate_metric,
-    evaluate_workflow,
     generate_lines_report,
     generate_metrics_report,
     generate_workflow_log,
+    start_workflow,
 )
+from evidentia_core.governance.attribution import ACTOR_NAME_SCHEMA
 from evidentia_core.metric_store import (
     InvalidMetricIdError,
     delete_metric,
@@ -95,23 +104,25 @@ from evidentia_core.metric_store import (
     read_metrics,
     save_metric,
 )
-from evidentia_core.models.common import NonBlankStr
+from evidentia_core.models.common import NonBlankStr, current_version, utc_now
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
+    WorkflowExistsError,
     delete_workflow,
     get_workflow_store_dir,
     load_workflow_by_id,
     read_workflows,
     save_workflow,
 )
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from evidentia_api._listing import UNREADABLE_200, UNREADABLE_HEADER
+from evidentia_api.actor import attribute_to_caller
 from evidentia_api.errors import (
     RBAC_DENIED_403,
     STORE_LOCKED_503,
@@ -122,6 +133,20 @@ from evidentia_api.rbac_dependency import require_role
 
 router = APIRouter()
 _log = get_logger("evidentia.api.governance")
+
+_ACTOR_403 = (
+    f"{RBAC_DENIED_403} Or the request names somebody else than the person who signed in "
+    "(``error: actor_mismatch``; context: ``field``, ``identity``)."
+)
+
+
+_ACTOR_400 = (
+    "The name has a line break or another control character in it, or more than 320 characters "
+    "(``error: invalid_field``), or it is missing and the server does not know the caller "
+    "(``error: missing_field``)."
+)
+
+_ActorName = Annotated[NonBlankStr, Field(json_schema_extra=ACTOR_NAME_SCHEMA)]
 
 
 def _metric_with_status(metric: Metric) -> dict[str, Any]:
@@ -149,24 +174,39 @@ def _metric_with_status(metric: Metric) -> dict[str, Any]:
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: RBAC_DENIED_403,
+            400: _ACTOR_400,
+            403: _ACTOR_403,
+            409: ("There is already a challenge with this ``id`` (``error: already_exists``)."),
             422: ("Client-supplied empty/malformed ``id`` (``error: invalid_body``)."),
             503: STORE_LOCKED_503,
         }
     ),
 )
-def create_challenge(payload: EffectiveChallenge) -> EffectiveChallenge:
+def create_challenge(payload: EffectiveChallenge, request: Request) -> EffectiveChallenge:
     """Log a new effective-challenge record.
 
-    Body shape is the full :class:`EffectiveChallenge` model. Server
-    fills ``id`` / ``created_at`` / ``updated_at`` / ``evidentia_version``
-    via Pydantic ``default_factory`` when the client omits them.
+    Body shape is the full :class:`EffectiveChallenge` model. The server
+    sets ``created_at``, ``updated_at``, ``evidentia_version`` and
+    ``attribution``, whatever the client sends, and an ``id`` if there
+    is none.
     """
-    challenge = payload.model_copy()
+    challenger, attribution = attribute_to_caller(request, payload.challenger_email, field="challenger_email")
+    now = utc_now()
+    challenge = payload.model_copy(
+        update={
+            "challenger_email": challenger,
+            "attribution": attribution,
+            "created_at": now,
+            "updated_at": now,
+            "evidentia_version": current_version(),
+        }
+    )
     try:
-        save_challenge(challenge)
+        save_challenge(challenge, new=True)
     except NewerFormatError:
         raise
+    except ChallengeExistsError as exc:
+        raise api_error(409, "already_exists", str(exc), resource="challenge", resource_id=challenge.id) from exc
     except (InvalidChallengeIdError, ValueError) as exc:
         # A client-supplied empty/malformed ``id`` (Pydantic accepts ``""`` as a
         # valid str, so the UUID default_factory only fires on an OMITTED id)
@@ -182,6 +222,7 @@ def create_challenge(payload: EffectiveChallenge) -> EffectiveChallenge:
             "challenge_id": challenge.id,
             "subject_model_id": challenge.subject_model_id,
             "outcome": _enum_value(challenge.outcome),
+            **actor_fields(challenger, attribution),
         },
     )
     return challenge
@@ -531,7 +572,13 @@ class WorkflowAdvancePayload(BaseModel):
 
     step_index: int = Field(ge=0, description="Step index (0-based) to transition.")
     new_status: WorkflowStepStatus = Field(description="approved / rejected / skipped / in_progress.")
-    actor: NonBlankStr = Field(description="Actor identity (typically email).")
+    actor: _ActorName | None = Field(
+        default=None,
+        description=(
+            "Actor identity (typically email). Somebody who signed in under a name of their own can leave it "
+            "out, and can name nobody else. Every other caller has to give it, and it is recorded as a claim."
+        ),
+    )
     note: str | None = Field(default=None, description="Optional rationale / approval note.")
 
 
@@ -542,40 +589,31 @@ class WorkflowAdvancePayload(BaseModel):
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            403: RBAC_DENIED_403,
+            400: _ACTOR_400,
+            403: _ACTOR_403,
+            409: ("There is already a workflow with this ``id`` (``error: already_exists``)."),
             422: ("Client-supplied empty/malformed ``id`` (``error: invalid_body``)."),
             503: STORE_LOCKED_503,
         }
     ),
 )
-def run_workflow(payload: Workflow) -> Workflow:
+def run_workflow(payload: Workflow, request: Request) -> Workflow:
     """Instantiate + persist a workflow run.
 
     Unlike the CLI (which takes a YAML *file path*), this endpoint takes
-    the already-parsed :class:`Workflow` model as the JSON body. The
-    post-parse lifecycle steps replicate the CLI's
-    ``_load_workflow_template`` (cli/governance.py): auto-promote step 0
-    from PENDING → IN_PROGRESS, then set ``status =
-    evaluate_workflow(wf)``.
-
-    NOTE: this auto-promote + evaluate block is duplicated inline from
-    the CLI. Lifting it into a shared core helper
-    (e.g. ``evidentia_core.governance.workflows.instantiate_workflow``)
-    is a future CLI/API-parity refactor.
+    the already-parsed :class:`Workflow` model as the JSON body. It is
+    only a definition: the server sets the status, the history and the
+    times, whatever the client sends. The first step is in progress and
+    every other one pending.
     """
-    wf = payload.model_copy()
-    # Auto-promote the first step from PENDING → IN_PROGRESS so the
-    # workflow is "active" immediately after run.
-    if wf.steps and wf.steps[0].status == WorkflowStepStatus.PENDING.value:
-        first = wf.steps[0].model_copy(update={"status": WorkflowStepStatus.IN_PROGRESS.value})
-        new_steps = [first, *wf.steps[1:]]
-        wf = wf.model_copy(update={"steps": new_steps})
-    # Re-evaluate workflow status from the (now in-progress) step list.
-    wf = wf.model_copy(update={"status": evaluate_workflow(wf)})
+    initiator, attribution = attribute_to_caller(request, payload.initiator, field="initiator")
+    wf = start_workflow(payload, initiator=initiator, attribution=attribution)
     try:
-        save_workflow(wf)
+        save_workflow(wf, new=True)
     except NewerFormatError:
         raise
+    except WorkflowExistsError as exc:
+        raise api_error(409, "already_exists", str(exc), resource="workflow", resource_id=wf.id) from exc
     except (InvalidWorkflowIdError, ValueError) as exc:
         # See create_challenge — a client-supplied empty/malformed id must be a
         # 422, not an unhandled 500 (F-V1012-S4-1).
@@ -588,6 +626,7 @@ def run_workflow(payload: Workflow) -> Workflow:
             "workflow_id": wf.id,
             "status": _enum_value(wf.status),
             "step_count": len(wf.steps),
+            **actor_fields(initiator, attribution),
         },
     )
     return wf
@@ -599,14 +638,16 @@ def run_workflow(payload: Workflow) -> Workflow:
     dependencies=[require_role("write")],
     responses=error_responses(
         {
-            400: ("Workflow-rule violation on the step transition (``error: invalid_body``)."),
-            403: RBAC_DENIED_403,
+            400: (
+                f"Workflow-rule violation on the step transition (``error: invalid_body``). Or ``actor``: {_ACTOR_400}"
+            ),
+            403: _ACTOR_403,
             404: ("Unknown or malformed ``workflow_id`` (``error: not_found``)."),
             503: STORE_LOCKED_503,
         }
     ),
 )
-def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workflow:
+def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload, request: Request) -> Workflow:
     """Transition a workflow step to a new status.
 
     Loads (404 on unknown / malformed ID), calls
@@ -614,6 +655,7 @@ def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workf
     :class:`WorkflowAdvanceError` → 400 (rule violation), persists the
     new workflow, and returns it with the re-evaluated ``status``.
     """
+    actor, attribution = attribute_to_caller(request, payload.actor, field="actor")
     with locked_store(get_workflow_store_dir()):
         try:
             wf = load_workflow_by_id(workflow_id)
@@ -638,8 +680,9 @@ def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workf
                 wf,
                 step_index=payload.step_index,
                 new_status=payload.new_status,
-                actor=payload.actor,
+                actor=actor,
                 note=payload.note,
+                attribution=attribution,
             )
         except WorkflowAdvanceError as exc:
             raise api_error(400, "invalid_body", str(exc)) from exc
@@ -657,6 +700,7 @@ def advance_workflow(workflow_id: str, payload: WorkflowAdvancePayload) -> Workf
             "step_index": payload.step_index,
             "new_status": _enum_value(payload.new_status),
             "workflow_status": _enum_value(new_wf.status),
+            **actor_fields(actor, attribution),
         },
     )
     return new_wf

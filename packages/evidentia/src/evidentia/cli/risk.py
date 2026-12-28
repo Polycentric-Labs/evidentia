@@ -8,6 +8,7 @@ from typing import Any
 
 import typer
 import yaml
+from evidentia_core.audit import Result, note
 from evidentia_core.config import llm_settings
 from evidentia_core.risk_quant import (
     OpenFAIRScenario,
@@ -140,6 +141,7 @@ def generate(
     )
 
     generator = RiskStatementGenerator(model=resolved_model, temperature=resolved_temperature)
+    note(total=len(target_gaps))
 
     risks = []
     with Progress(
@@ -155,6 +157,11 @@ def generate(
             except Exception as e:
                 console.print(f"[red]Failed for {printable(gap.control_id)}: {printable(e)}[/red]")
             progress.advance(task)
+
+    # The exit code is 0 even if no statement worked, so the audit record has to say it.
+    failed = len(target_gaps) - len(risks)
+    result = Result.DONE if not failed else Result.INCOMPLETE if risks else Result.FAILED
+    note(result=result, succeeded=len(risks), failed=failed)
 
     # Write output
     output.write_text(

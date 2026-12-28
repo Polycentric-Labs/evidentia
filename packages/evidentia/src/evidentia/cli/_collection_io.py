@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import typer
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.schema_version import newer_format_refusal
@@ -27,6 +28,8 @@ from evidentia.cli._console_text import plain
 
 if TYPE_CHECKING:
     from evidentia_core.models.finding import SecurityFinding
+
+_log = get_logger("evidentia.cli.collection_io")
 
 ALLOW_INCOMPLETE_OPTION = typer.Option(
     False,
@@ -162,7 +165,24 @@ def write_findings(
     if _was_replaced(target, findings):
         _withdraw(record)
         raise OutputError(f"another run wrote to {output} at the same time, so the findings of this run are not there")
+    if manifest is not None:
+        _record_manifest(record, manifest)
     return record
+
+
+def _record_manifest(record: Path, manifest: CollectionManifest) -> None:
+    complete = manifest.is_complete
+    (_log.info if complete else _log.warning)(
+        action=EventAction.MANIFEST_GENERATED if complete else EventAction.MANIFEST_INCOMPLETE,
+        outcome=EventOutcome.SUCCESS if complete else EventOutcome.UNKNOWN,
+        message=f"Run record {record.name}: {'complete' if complete else 'incomplete'}",
+        evidentia={
+            "run_id": manifest.run_id,
+            "collector": {"id": manifest.collector_id, "version": manifest.collector_version},
+            "total_findings": manifest.total_findings,
+            "document": record.name,
+        },
+    )
 
 
 @contextlib.contextmanager
@@ -269,6 +289,7 @@ def exit_incomplete(allowed: bool) -> NoReturn:
 
     That is exit code 4, or 0 when the operator passed ``--allow-incomplete``.
     """
+    note(result=Result.INCOMPLETE)  # the option changes the exit code, not what is missing
     if allowed:
         raise typer.Exit(ExitCode.OK)
     typer.echo("Exiting 4 because evidence is missing. Use --allow-incomplete to exit 0 instead.", err=True)

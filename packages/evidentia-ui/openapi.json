@@ -833,6 +833,39 @@
         "title": "AssessmentUnit",
         "type": "object"
       },
+      "Attribution": {
+        "additionalProperties": false,
+        "description": "How Evidentia knows the name in a record.",
+        "properties": {
+          "caller": {
+            "$ref": "#/components/schemas/CallerType",
+            "description": "What kind of caller wrote the record."
+          },
+          "claimed": {
+            "description": "True if the name in the record is only what the caller wrote, and no identity stands behind it.",
+            "title": "Claimed",
+            "type": "boolean"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The identity of the caller: who signed in, the principal of the shared token, or the identity that is configured on the command line. None if there is none.",
+            "title": "Identity"
+          }
+        },
+        "required": [
+          "caller",
+          "claimed"
+        ],
+        "title": "Attribution",
+        "type": "object"
+      },
       "AuthMode": {
         "enum": [
           "application",
@@ -1172,6 +1205,17 @@
         ],
         "title": "CadenceSeries",
         "type": "object"
+      },
+      "CallerType": {
+        "description": "What Evidentia knows about whoever sent the request or ran the command.",
+        "enum": [
+          "authenticated",
+          "shared_token",
+          "local",
+          "command_line"
+        ],
+        "title": "CallerType",
+        "type": "string"
       },
       "CapabilityState": {
         "enum": [
@@ -5000,6 +5044,17 @@
         "additionalProperties": false,
         "description": "One documented effective-challenge event.\n\nEach record captures:\n\n  - Subject model — cross-link via ``subject_model_id`` to a\n    :class:`ModelInventory.id`\n  - Challenger identity + role\n  - Challenge date + topic + substance\n  - Model-owner response\n  - Outcome + rationale\n  - Optional resolved_at timestamp\n\nRecords are persisted via\n:mod:`evidentia_core.effective_challenge_store` (JSON-file\nmirroring the vendor + model-risk store patterns).",
         "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the challenger. None in a record from before v0.14.0."
+          },
           "challenge_date": {
             "description": "Date the challenge event occurred.",
             "format": "date",
@@ -5018,6 +5073,8 @@
           },
           "challenger_email": {
             "description": "Email identity of the challenger (independent of model dev).",
+            "maxLength": 320,
+            "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
             "title": "Challenger Email",
             "type": "string"
           },
@@ -19263,8 +19320,19 @@
       },
       "Workflow": {
         "additionalProperties": false,
-        "description": "A governance workflow definition + execution state.\n\nStepwise execution: callers transition steps in order via\n:func:`advance_workflow_step`. The first step is auto-promoted\nfrom PENDING → IN_PROGRESS when the workflow is created (if\noperators want a strictly draft-then-start flow, they can\nexplicitly mark the workflow DRAFT until the first transition).",
+        "description": "A governance workflow definition + execution state.\n\n:func:`start_workflow` turns a definition into a running workflow.\nFrom then on callers transition the steps in order via\n:func:`advance_workflow_step`.",
         "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the initiator. None in a record from before v0.14.0."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -19285,6 +19353,8 @@
           },
           "initiator": {
             "description": "Identity (typically email) that initiated the workflow.",
+            "maxLength": 320,
+            "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
             "title": "Initiator",
             "type": "string"
           },
@@ -19348,11 +19418,19 @@
         "description": "Body shape for POST /governance/workflows/{id}/advance.",
         "properties": {
           "actor": {
-            "description": "Actor identity (typically email).",
-            "minLength": 1,
-            "pattern": "[^\\s\\x1c-\\x1f\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]",
-            "title": "Actor",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 1,
+                "pattern": "^[ \\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]*[^\\s\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\xa0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000][^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Actor identity (typically email). Somebody who signed in under a name of their own can leave it out, and can name nobody else. Every other caller has to give it, and it is recorded as a claim.",
+            "title": "Actor"
           },
           "new_status": {
             "$ref": "#/components/schemas/WorkflowStepStatus",
@@ -19379,8 +19457,7 @@
         },
         "required": [
           "step_index",
-          "new_status",
-          "actor"
+          "new_status"
         ],
         "title": "WorkflowAdvancePayload",
         "type": "object"
@@ -19465,6 +19542,17 @@
             "description": "Identity who performed the transition (typically email).",
             "title": "Actor",
             "type": "string"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attribution"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Evidentia knows the actor. None in a record from before v0.14.0."
           },
           "from_status": {
             "$ref": "#/components/schemas/WorkflowStepStatus"
@@ -31025,7 +31113,7 @@
         ]
       },
       "post": {
-        "description": "Log a new effective-challenge record.\n\nBody shape is the full :class:`EffectiveChallenge` model. Server\nfills ``id`` / ``created_at`` / ``updated_at`` / ``evidentia_version``\nvia Pydantic ``default_factory`` when the client omits them.",
+        "description": "Log a new effective-challenge record.\n\nBody shape is the full :class:`EffectiveChallenge` model. The server\nsets ``created_at``, ``updated_at``, ``evidentia_version`` and\n``attribution``, whatever the client sends, and an ``id`` if there\nis none.",
         "operationId": "create_challenge_api_governance_challenges_post",
         "requestBody": {
           "content": {
@@ -31048,6 +31136,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -31066,7 +31164,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "409": {
             "content": {
@@ -31076,7 +31174,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "There is already a challenge with this ``id`` (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -31908,7 +32006,7 @@
         ]
       },
       "post": {
-        "description": "Instantiate + persist a workflow run.\n\nUnlike the CLI (which takes a YAML *file path*), this endpoint takes\nthe already-parsed :class:`Workflow` model as the JSON body. The\npost-parse lifecycle steps replicate the CLI's\n``_load_workflow_template`` (cli/governance.py): auto-promote step 0\nfrom PENDING → IN_PROGRESS, then set ``status =\nevaluate_workflow(wf)``.\n\nNOTE: this auto-promote + evaluate block is duplicated inline from\nthe CLI. Lifting it into a shared core helper\n(e.g. ``evidentia_core.governance.workflows.instantiate_workflow``)\nis a future CLI/API-parity refactor.",
+        "description": "Instantiate + persist a workflow run.\n\nUnlike the CLI (which takes a YAML *file path*), this endpoint takes\nthe already-parsed :class:`Workflow` model as the JSON body. It is\nonly a definition: the server sets the status, the history and the\ntimes, whatever the client sends. The first step is in progress and\nevery other one pending.",
         "operationId": "run_workflow_api_governance_workflows_post",
         "requestBody": {
           "content": {
@@ -31931,6 +32029,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -31949,7 +32057,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "409": {
             "content": {
@@ -31959,7 +32067,7 @@
                 }
               }
             },
-            "description": "A later version of Evidentia wrote the stored data that the request needs (``error: newer_schema_version``). A list leaves such data out instead."
+            "description": "There is already a workflow with this ``id`` (``error: already_exists``)."
           },
           "422": {
             "content": {
@@ -32206,7 +32314,7 @@
                 }
               }
             },
-            "description": "Workflow-rule violation on the step transition (``error: invalid_body``)."
+            "description": "Workflow-rule violation on the step transition (``error: invalid_body``). Or ``actor``: The name has a line break or another control character in it, or more than 320 characters (``error: invalid_field``), or it is missing and the server does not know the caller (``error: missing_field``)."
           },
           "401": {
             "content": {
@@ -32226,7 +32334,7 @@
                 }
               }
             },
-            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``."
+            "description": "The caller's role does not allow the action (``error: rbac_denied``). ``detail`` carries ``action`` + ``identity``. Or the request names somebody else than the person who signed in (``error: actor_mismatch``; context: ``field``, ``identity``)."
           },
           "404": {
             "content": {

@@ -38,7 +38,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any
 
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, nothing_to_record
 from evidentia_core.models.common import NonBlankStr
 from evidentia_core.models.common import enum_value as _enum_value
 from evidentia_core.models.gap import (
@@ -252,6 +252,7 @@ def create_poam_item(payload: ControlGap) -> ControlGap:
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
         raise api_error(422, "invalid_body", str(exc)) from exc
     if not created:
+        nothing_to_record()
         return poam
     _log.info(
         action=EventAction.POAM_CREATED,

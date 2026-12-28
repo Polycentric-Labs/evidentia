@@ -84,7 +84,7 @@ from evidentia_core.ai_governance.registry_store import (
     InvalidAISystemIdError,
     get_ai_registry_dir,
 )
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, Result, get_logger, note
 from evidentia_core.models.common import NON_BLANK_PATTERN
 from evidentia_core.record_files import locked_store
 from evidentia_core.schema_version import refuse_newer_format
@@ -117,7 +117,7 @@ router = APIRouter(route_class=DeprecationAwareRoute)
 # v0.9.3 F-V93-Q2 review fix: REST surface emits audit events at
 # parity with the CLI surface (cli/ai_gov.py). Auditors filtering on
 # event.action:evidentia.ai_governance.* see both surfaces.
-_log = get_logger("evidentia_api.routers.ai_gov")
+_log = get_logger("evidentia.api.ai_gov")
 
 
 # ── request / response models ─────────────────────────────────────
@@ -620,6 +620,9 @@ def ai_gov_delete_system(
             message=f"AI system registry entry {system_id!r} hard-deleted",
             evidentia={"system_id": system_id},
         )
+    else:
+        # The answer is 200, but the audit record must not say that something was deleted.
+        note(result=Result.FAILED, removed=False)
     return {"system_id": system_id, "removed": removed}
 
 

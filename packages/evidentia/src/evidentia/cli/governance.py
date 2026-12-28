@@ -1,14 +1,7 @@
-"""`evidentia governance` — Governance commands (v0.7.10 P1.5).
+"""`evidentia governance`: lines of defense, effective challenge, metrics and workflows.
 
-Foundation for the v0.7.10 P1.5 governance primitives. Currently
-ships:
-
-  - ``evidentia governance lines-report --classifications <yaml>``
-
-Future v0.7.10 sub-slices will extend this group with
-``effective-challenge`` (P1.5 G2), KRI / KPI / KGI dashboards
-(P1.5 G3+), Open FAIR risk quantification (P1.5 G4), and
-process-as-code workflows (P1.5 G5).
+Whoever starts a workflow, advances a step or raises a challenge goes into
+the record. :mod:`evidentia.cli._actor` decides under which name.
 """
 
 from __future__ import annotations
@@ -18,6 +11,7 @@ from pathlib import Path
 
 import typer
 import yaml
+from evidentia_core.audit import EventAction, Result, get_logger, note
 from evidentia_core.effective_challenge_store import (
     InvalidChallengeIdError,
     load_challenge_by_id,
@@ -36,12 +30,13 @@ from evidentia_core.governance import (
     Workflow,
     WorkflowAdvanceError,
     WorkflowStepStatus,
+    actor_fields,
     advance_workflow_step,
     evaluate_metric,
-    evaluate_workflow,
     generate_lines_report,
     generate_metrics_report,
     generate_workflow_log,
+    start_workflow,
 )
 from evidentia_core.metric_store import (
     InvalidMetricIdError,
@@ -55,6 +50,7 @@ from evidentia_core.models.common import enum_value
 from evidentia_core.record_files import locked_store
 from evidentia_core.workflow_store import (
     InvalidWorkflowIdError,
+    WorkflowExistsError,
     delete_workflow,
     get_workflow_store_dir,
     load_workflow_by_id,
@@ -65,6 +61,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from evidentia.cli._actor import attribute_to_operator
 from evidentia.cli._arguments import iso_date, member, one_of, refused, wrong_argument
 from evidentia.cli._console_text import plain, printable, write_data, write_json
 from evidentia.cli._listing import records_of
@@ -78,6 +75,7 @@ app.add_typer(metrics_app, name="metrics")
 app.add_typer(workflow_app, name="workflow")
 
 console = Console(emoji=False)
+_log = get_logger("evidentia.cli.governance")
 
 
 def _load_classifications(path: Path) -> list[Owner]:
@@ -204,10 +202,10 @@ def challenge_add(
         "--subject-model-id",
         help="ModelInventory.id being challenged.",
     ),
-    challenger_email: str = typer.Option(
-        ...,
+    challenger_email: str | None = typer.Option(
+        None,
         "--challenger-email",
-        help="Email of the independent challenger.",
+        help="Email of the independent challenger. Default: your --rbac-identity, and then it can name nobody else.",
     ),
     challenger_role: str = typer.Option(
         ...,
@@ -255,10 +253,12 @@ def challenge_add(
     resolved_at_val = iso_date(resolved_at_str, "--resolved-at")
     outcome_enum = member(ChallengeOutcome, outcome, "--outcome")
 
+    challenger, attribution = attribute_to_operator(challenger_email, source="--challenger-email")
     try:
         challenge = EffectiveChallenge(
             subject_model_id=subject_model_id,
-            challenger_email=challenger_email,
+            challenger_email=challenger,
+            attribution=attribution,
             challenger_role=challenger_role,
             challenge_date=challenge_date_val,
             challenge_topic=challenge_topic,
@@ -272,6 +272,16 @@ def challenge_add(
         raise refused(e) from e
 
     save_challenge(challenge)
+    _log.info(
+        action=EventAction.GOVERNANCE_CHALLENGE_CREATED,
+        message=f"Effective challenge logged: {challenge.challenge_topic}",
+        evidentia={
+            "challenge_id": challenge.id,
+            "subject_model_id": challenge.subject_model_id,
+            "outcome": enum_value(challenge.outcome),
+            **actor_fields(challenger, attribution),
+        },
+    )
     console.print(
         f"[green]Logged[/green] challenge [bold]{printable(challenge.challenge_topic)}[/bold] "
         f"(id: {printable(challenge.id)})"
@@ -354,11 +364,12 @@ def challenge_show(
         write_json(challenge.model_dump_json(indent=2))
         return
 
+    role = challenge.challenger_role
+    if challenge.attribution:
+        role += f", {challenge.attribution.describe()}"
     console.print(f"[bold]{printable(challenge.challenge_topic)}[/bold]  [dim]({printable(challenge.id)})[/dim]")
     console.print(f"  Subject model:      {printable(challenge.subject_model_id)}")
-    console.print(
-        f"  Challenger:         {printable(challenge.challenger_email)} ({printable(challenge.challenger_role)})"
-    )
+    console.print(f"  Challenger:         {printable(challenge.challenger_email)} ({printable(role)})")
     console.print(f"  Challenge date:     {challenge.challenge_date}")
     console.print(f"  Outcome:            [cyan]{challenge.outcome}[/cyan]")
     if challenge.resolved_at:
@@ -450,6 +461,11 @@ def metrics_add(
         raise refused(e) from e
 
     save_metric(metric)
+    _log.info(
+        action=EventAction.GOVERNANCE_METRIC_CREATED,
+        message=f"Metric defined: {metric.name}",
+        evidentia={"metric_id": metric.id, "kind": enum_value(metric.kind)},
+    )
     console.print(f"[green]Added[/green] metric [bold]{printable(metric.name)}[/bold] (id: {printable(metric.id)})")
 
 
@@ -482,6 +498,11 @@ def metrics_observe(
         metric = _load_metric_or_exit(metric_id)
         metric = metric.model_copy(update={"observations": [*metric.observations, new_obs]})
         save_metric(metric)
+    _log.info(
+        action=EventAction.GOVERNANCE_METRIC_OBSERVED,
+        message=f"Observation {value} recorded for {metric.name}; status={evaluate_metric(metric).value}",
+        evidentia={"metric_id": metric.id, "value": value, "status": evaluate_metric(metric).value},
+    )
     console.print(
         f"[green]Recorded[/green] observation {value} {printable(metric.unit)} on "
         f"{printable(observed_at)} for [bold]{printable(metric.name)}[/bold]; "
@@ -576,9 +597,15 @@ def metrics_delete(
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     deleted = delete_metric(metric_id)
     if deleted:
+        _log.info(
+            action=EventAction.GOVERNANCE_METRIC_DELETED,
+            message=f"Metric deleted: {metric.name}",
+            evidentia={"metric_id": metric.id},
+        )
         console.print(f"[green]Deleted[/green] metric [bold]{printable(metric.name)}[/bold].")
 
 
@@ -649,7 +676,9 @@ def _load_workflow_template(path: Path) -> Workflow:
             required_role: CISO
             sla_days: 21
 
-    The first step is auto-promoted to IN_PROGRESS on instantiation.
+    ``initiator`` may be left out if there is a configured identity. The
+    first step is in progress and every other one pending, whatever the
+    template says about status and history.
     """
     try:
         with path.open("r", encoding="utf-8") as fh:
@@ -665,21 +694,17 @@ def _load_workflow_template(path: Path) -> Workflow:
         console.print(f"[red]Error:[/red] {printable(path)} must be a YAML mapping; got {type(raw).__name__}.")
         raise typer.Exit(code=1)
 
+    named = raw.get("initiator")
+    if named is None or isinstance(named, str):
+        initiator, attribution = attribute_to_operator(named, source="the initiator in the template")
+        raw = {**raw, "initiator": initiator}
     try:
-        wf = Workflow.model_validate(raw)
+        definition = Workflow.model_validate(raw)
     except ValidationError as e:
         console.print(f"[red]Invalid workflow data:[/red] {printable(e)}")
         raise typer.Exit(code=1) from e
 
-    # Auto-promote the first step from PENDING → IN_PROGRESS so the
-    # workflow is "active" immediately after run.
-    if wf.steps and wf.steps[0].status == WorkflowStepStatus.PENDING.value:
-        first = wf.steps[0].model_copy(update={"status": WorkflowStepStatus.IN_PROGRESS.value})
-        new_steps = [first, *wf.steps[1:]]
-        wf = wf.model_copy(update={"steps": new_steps})
-    # Re-evaluate workflow status from the (now in-progress) step list
-    wf = wf.model_copy(update={"status": evaluate_workflow(wf)})
-    return wf
+    return start_workflow(definition, initiator=initiator, attribution=attribution)
 
 
 @workflow_app.command("run")
@@ -693,7 +718,21 @@ def workflow_run(
 ) -> None:
     """Instantiate a workflow from a YAML template + persist it."""
     wf = _load_workflow_template(template)
-    save_workflow(wf)
+    try:
+        save_workflow(wf, new=True)
+    except (InvalidWorkflowIdError, WorkflowExistsError) as e:
+        console.print(f"[red]Error:[/red] {printable(e)}")
+        raise typer.Exit(code=1) from e
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_RUN,
+        message=f"Workflow started: {wf.name}; status={enum_value(wf.status)}",
+        evidentia={
+            "workflow_id": wf.id,
+            "status": enum_value(wf.status),
+            "step_count": len(wf.steps),
+            **actor_fields(wf.initiator, wf.attribution),
+        },
+    )
     console.print(
         f"[green]Started[/green] workflow [bold]{printable(wf.name)}[/bold] "
         f"(id: {printable(wf.id)}); status: [cyan]{enum_value(wf.status)}[/cyan]"
@@ -713,10 +752,10 @@ def workflow_advance(
         "--new-status",
         help="approved / rejected / skipped / in_progress.",
     ),
-    actor: str = typer.Option(
-        ...,
+    actor: str | None = typer.Option(
+        None,
         "--actor",
-        help="Actor identity (typically email).",
+        help="Actor identity (typically email). Default: your --rbac-identity, and then it can name nobody else.",
     ),
     note: str | None = typer.Option(
         None,
@@ -726,6 +765,7 @@ def workflow_advance(
 ) -> None:
     """Transition a workflow step to a new status."""
     status_enum = member(WorkflowStepStatus, new_status, "--new-status")
+    name, attribution = attribute_to_operator(actor, source="--actor")
     _load_workflow_or_exit(workflow_id)  # The lock would create a store, even for an unknown ID.
     with locked_store(get_workflow_store_dir()):
         wf = _load_workflow_or_exit(workflow_id)
@@ -734,13 +774,25 @@ def workflow_advance(
                 wf,
                 step_index=step,
                 new_status=status_enum,
-                actor=actor,
+                actor=name,
                 note=note,
+                attribution=attribution,
             )
         except WorkflowAdvanceError as e:
             console.print(f"[red]Error:[/red] {printable(e)}")
             raise typer.Exit(code=1) from e
         save_workflow(new_wf)
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_ADVANCED,
+        message=f"Workflow {new_wf.id[:8]} step {step} advanced to {new_status}; status={enum_value(new_wf.status)}",
+        evidentia={
+            "workflow_id": new_wf.id,
+            "step_index": step,
+            "new_status": new_status,
+            "workflow_status": enum_value(new_wf.status),
+            **actor_fields(name, attribution),
+        },
+    )
     console.print(
         f"[green]Advanced[/green] step {step} of [bold]{printable(wf.name)}[/bold] "
         f"to [cyan]{printable(new_status)}[/cyan]; workflow status: "
@@ -764,9 +816,10 @@ def workflow_status(
         write_json(wf.model_dump_json(indent=2))
         return
 
+    known = f" ({wf.attribution.describe()})" if wf.attribution else ""
     console.print(f"[bold]{printable(wf.name)}[/bold]  [dim]({printable(wf.id)})[/dim]")
     console.print(f"  Subject:     {printable(wf.subject or '_(none)_')}")
-    console.print(f"  Initiator:   {printable(wf.initiator)}")
+    console.print(f"  Initiator:   {printable(wf.initiator)}{printable(known)}")
     console.print(f"  Status:      [cyan]{printable(wf.status)}[/cyan]")
     console.print(f"  Description: {printable(wf.description)}")
     console.print(f"  Steps ({len(wf.steps)}):")
@@ -861,6 +914,12 @@ def workflow_delete(
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     delete_workflow(workflow_id)
+    _log.info(
+        action=EventAction.GOVERNANCE_WORKFLOW_DELETED,
+        message=f"Workflow deleted: {wf.name}",
+        evidentia={"workflow_id": wf.id},
+    )
     console.print(f"[green]Deleted[/green] workflow [bold]{printable(wf.name)}[/bold].")

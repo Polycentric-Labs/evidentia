@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 import yaml
+from evidentia_core.audit import Result, note
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.gap_analyzer import GapAnalyzer, UnusableFrameworkError, export_report, load_inventory
 from evidentia_core.models.control import ControlInventory
@@ -460,6 +461,12 @@ def analyze(
     except OCSFMappingError as exc:
         console.print(f"[red]Error:[/red] {printable(exc)}")
         raise typer.Exit(code=ExitCode.ERROR) from exc
+    note(
+        organization=report.organization,
+        frameworks=report.frameworks_analyzed,
+        total_gaps=report.total_gaps,
+        format=format,
+    )
     console.print(f"[green]Report exported:[/green] [bold]{printable(out_path)}[/bold] ({printable(format)})")
     if sign_with_gpg:
         sig_path = out_path.with_suffix(out_path.suffix + ".asc")
@@ -483,16 +490,20 @@ def analyze(
         from evidentia_core.gap_store import save_report
 
         store_path = save_report(report)
+        note(stored=True)
         console.print(f"[dim]Gap store snapshot: {printable(store_path)} (used by `risk generate --gap-id`)[/dim]")
     except Exception as exc:
+        note(result=Result.INCOMPLETE, error=type(exc).__name__, stored=False)
         console.print(f"[yellow]Note: could not write gap store snapshot: {printable(exc)}[/yellow]")
 
-    if any(run.shortfall for run in runs) and not allow_incomplete:
-        console.print(
-            "[yellow]The report is written, but some of its evidence is missing.[/yellow] "
-            "Exiting 4. Use --allow-incomplete to exit 0 instead."
-        )
-        raise typer.Exit(code=ExitCode.INCOMPLETE)
+    if any(run.shortfall for run in runs):
+        note(result=Result.INCOMPLETE)  # the option changes the exit code, not what is missing
+        if not allow_incomplete:
+            console.print(
+                "[yellow]The report is written, but some of its evidence is missing.[/yellow] "
+                "Exiting 4. Use --allow-incomplete to exit 0 instead."
+            )
+            raise typer.Exit(code=ExitCode.INCOMPLETE)
 
 
 # ---------------------------------------------------------------------------

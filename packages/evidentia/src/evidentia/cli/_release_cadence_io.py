@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Never, cast
 
 import typer
+from evidentia_core.audit import note, nothing_to_record
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import RBACPolicy, Role, TenantRBACPolicy, check_permission, check_permission_multi_tenant
 from evidentia_core.release_cadence._contracts import (
@@ -198,6 +199,7 @@ def _accepted(wire: object, captured: bytes, clock: _Invocation, *, series: bool
         raise ReleaseFailure("operation_failed")
     clock.check()
     if series:
+        note(verdict=checked["state"])
         return _SERIES_EXIT_CODES.get(cast(str, checked["state"]), ExitCode.ERROR)
     persistence = cast(dict[str, object], checked["persistence"])
     if checked["collection_state"] != "complete":
@@ -259,6 +261,9 @@ def run_release_cadence(
             _clock,
             series=False,
         )
+        note(repository=f"{owner}/{repository}", channel=channel)
+        if not persist:
+            nothing_to_record()
         require("write" if persist else "read")
         prepare = _load_poll()
         _clock.check()
@@ -317,6 +322,7 @@ def run_release_series(
             _clock,
             series=True,
         )
+        note(repository=f"{owner}/{repository}", channel=channel)
         from evidentia_core.release_cadence._series import _evaluate_wire
         from evidentia_core.release_cadence._store import lexical_store_root
 

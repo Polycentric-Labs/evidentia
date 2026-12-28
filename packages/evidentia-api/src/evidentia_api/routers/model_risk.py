@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from evidentia_core.audit import note
 from evidentia_core.model_risk import (
     generate_model_documentation,
     generate_validation_report,
@@ -223,6 +224,7 @@ def create_model(payload: ModelInventory) -> ModelInventory:
         # A client-supplied empty/malformed id must be a 422, not an unhandled
         # 500 (F-V1012-S4-1; mirrors the GET/PUT paths in this router).
         raise api_error(422, "invalid_body", str(exc)) from exc
+    note(model_id=model.id, model_name=model.name)
     return model
 
 
@@ -315,6 +317,7 @@ def replace_model(model_id: str, payload: ModelInventory) -> ModelInventory:
             update["next_validation_due"] = payload.compute_next_validation_due()
         model = payload.model_copy(update=update)
         save_model(model)
+    note(model_name=model.name)
     return model
 
 

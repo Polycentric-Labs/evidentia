@@ -51,7 +51,7 @@ from typing import Any
 
 import typer
 from evidentia_core import network_guard
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, note
 from evidentia_core.conmon import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     DEFAULT_SUPPRESSION_HOURS,
@@ -92,7 +92,6 @@ from rich.console import Console
 from rich.table import Table
 
 from evidentia.cli._console_text import plain, printable
-from evidentia.cli._rbac import require_role_cli
 
 app = typer.Typer(help="Continuous Monitoring cycle calendar (v0.9.0 P3).")
 console = Console(emoji=False)
@@ -1262,6 +1261,7 @@ def conmon_ksi(
     requirements = frr_coverage(status)
     n_ksi = len(document["keySecurityIndicators"])
     n_frr = len(document["fedRampRequirements"])
+    note(indicators=n_ksi, requirements=n_frr)
     console.print(
         f"[green]Wrote[/green] SDR with "
         f"{n_ksi} KSI entr{'y' if n_ksi == 1 else 'ies'} and "
@@ -1717,6 +1717,8 @@ def conmon_series(
         window_basis=window.basis,
     )
 
+    note(slug=slug, verdict=series.verdict, unreadable_records=len(series.unreadable_files))
+
     if emit_findings is not None:
         finding = series_to_finding(series)
         payload = [finding.model_dump(mode="json")] if finding is not None else []
@@ -1798,7 +1800,6 @@ def conmon_series(
 
 
 @app.command("release-series")
-@require_role_cli("read")
 def conmon_release_series(
     owner: str = typer.Option(..., "--owner", help="Recorded public GitHub repository owner."),
     repository: str = typer.Option(..., "--repository", help="Repository name, without the owner."),

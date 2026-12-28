@@ -28,6 +28,7 @@ import tempfile
 from pathlib import Path
 
 import typer
+from evidentia_core.audit import Result, note
 from evidentia_core.model_risk import (
     generate_model_documentation,
     generate_validation_report,
@@ -341,6 +342,7 @@ def model_add(
         model.next_validation_due = model.compute_next_validation_due()
 
     save_model(model)
+    note(model_id=model.id, model_name=model.name)
     console.print(
         f"[green]Added[/green] model [bold]{printable(model.name)}[/bold] (id: [dim]{printable(model.id)}[/dim])"
     )
@@ -571,6 +573,7 @@ def model_edit(
             if editor:
                 exit_if_changed(_load_model_or_exit(model_id).updated_at, loaded_at, edited_text, "model", console)
             save_model(model)
+    note(model_id=model.id, model_name=model.name)
     console.print(
         f"[green]Updated[/green] model [bold]{printable(model.name)}[/bold] (id: [dim]{printable(model.id)}[/dim])"
     )
@@ -602,9 +605,11 @@ def model_delete(
         )
         if not confirmed:
             console.print("[yellow]Aborted.[/yellow]")
+            note(result=Result.CANCELLED)
             raise typer.Exit(code=0)
     deleted = delete_model(model_id)
     if deleted:
+        note(model_name=model.name)
         console.print(f"[green]Deleted[/green] model [bold]{printable(model.name)}[/bold].")
     else:
         # Should never happen — _load_model_or_exit confirmed it

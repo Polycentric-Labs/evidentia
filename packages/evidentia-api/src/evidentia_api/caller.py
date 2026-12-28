@@ -50,10 +50,14 @@ class CallerKind(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class Caller:
-    """Who sent the request. Only an authenticated caller has a ``principal``."""
+    """Who sent the request. Only an authenticated caller has a ``principal``.
+
+    ``shared`` means that the credential proves no person, because others may hold it too.
+    """
 
     kind: CallerKind
     principal: str | None = None
+    shared: bool = False
 
 
 # Headers that proxies, load balancers, CDNs and tunnels add on the way. A program on this machine has no
@@ -195,7 +199,8 @@ def classify(request: Request, credential: AuthResult | None, *, auth_configured
     ``credential`` is the AuthProvider's answer, or None when no provider was asked.
     """
     if credential is not None and credential.authenticated:
-        return Caller(CallerKind.AUTHENTICATED, credential.principal)
+        shared = credential.shared or not credential.principal
+        return Caller(CallerKind.AUTHENTICATED, credential.principal, shared=shared)
     if auth_configured:
         return Caller(CallerKind.UNAUTHENTICATED)
     identity = named_identity(request)

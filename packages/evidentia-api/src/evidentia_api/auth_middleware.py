@@ -33,6 +33,7 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from evidentia_core.audit import get_logger
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -40,6 +41,7 @@ from fastapi.responses import JSONResponse
 from starlette._utils import get_route_path
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from evidentia_api.actor import audit_fields
 from evidentia_api.caller import CallerKind, classify, why_cross_origin, why_not_local
 from evidentia_api.errors import authentication_required, cross_origin_refused
 from evidentia_api.rbac_dependency import is_allowed
@@ -52,6 +54,7 @@ if TYPE_CHECKING:
     from starlette.types import Scope
 
 logger = logging.getLogger(__name__)
+_audit = get_logger("evidentia.api.auth")
 
 TOKEN_FILE_ENV = "EVIDENTIA_API_AUTH_TOKEN_FILE"
 
@@ -190,4 +193,6 @@ class AuthProviderMiddleware(BaseHTTPMiddleware):
         route_decides = accepted_by_provider and get_route_path(request.scope) in SELF_AUTHORIZING_PATHS
         if not route_decides and not is_allowed(request, "read"):
             return JSONResponse(status_code=403, content={"detail": rbac_denied(request, "read", caller.principal)})
-        return await call_next(request)
+        # Every audit event of this request says who sent it.
+        with _audit.scope(**audit_fields(request)):
+            return await call_next(request)

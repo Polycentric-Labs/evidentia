@@ -7,6 +7,7 @@ ran. The run record has to tell the two apart.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -95,6 +96,25 @@ def _rule_counts(manifest: CollectionManifest) -> dict[str, tuple[int, int, int]
         for count in manifest.coverage_counts
         if count.resource_type != "aws-config-rule-evaluation"
     }
+
+
+def test_the_principal_of_the_run_is_recorded_before_it_reads_anything(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    arn = "arn:aws:sts::111122223333:assumed-role/reader/session"
+    identity = {"account": "111122223333", "arn": arn, "user_id": "u", "region": "us-east-1"}
+    monkeypatch.setattr(AwsCollector, "test_connection", lambda self: identity)
+
+    _collect(_Config({"a": "COMPLIANT"}))
+
+    records = [record.ecs_record for record in caplog.records if hasattr(record, "ecs_record")]
+    assert [record["event"]["action"] for record in records[:2]] == [
+        "evidentia.auth.credential_resolved",
+        "evidentia.collect.started",
+    ]
+    assert records[0]["user"] == {"id": arn, "domain": "aws"}
+    assert records[0]["trace"] == records[1]["trace"]
 
 
 def test_rules_that_all_passed_are_attested_as_empty() -> None:

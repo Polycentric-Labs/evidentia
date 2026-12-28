@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from evidentia_core.audit import note
 from evidentia_core.config import CONFIG_FILENAME, EvidentiaConfig
 from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.atomic_write import atomic_write_text
@@ -128,4 +129,5 @@ async def put_config(payload: EvidentiaConfig) -> EvidentiaConfig:
 
     refreshed = read_config_file(target)
     logger.info("Wrote %s (%d bytes)", target, size)
+    note(keys=sorted(payload.model_fields_set - {"source_path"}))
     return refreshed

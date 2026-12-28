@@ -22,9 +22,9 @@ Auth posture (v0.10.12 threat model)
 ------------------------------------
 Both CLI and HTTP surfaces apply the existing roles on mutating verbs:
 ``import`` is gated on ``require_role("write")`` and ``remove`` on
-``require_role("admin")``. The three read verbs have no gate: the CLI
-runs them for everybody, and over HTTP AuthProviderMiddleware asks for
-``read`` in front of them. Without a policy file
+``require_role("admin")``. The three read verbs need ``read``. Their
+routes have no gate of their own, because AuthProviderMiddleware asks for
+it in front of them. Without a policy file
 (``EVIDENTIA_RBAC_POLICY_FILE``) the CLI user and an authenticated API
 caller are admins, while a local API caller, an editor by default, may
 import but not remove.
@@ -56,7 +56,7 @@ from tempfile import mkdtemp
 from typing import Any, cast
 
 import yaml
-from evidentia_core.audit import EventAction, EventOutcome, get_logger
+from evidentia_core.audit import EventAction, EventOutcome, get_logger, note
 from evidentia_core.catalogs.loader import load_evidentia_catalog, resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
     FrameworkManifestEntry,
@@ -661,6 +661,7 @@ def _read_native_sources(body: bytes, budget: NativeBudget) -> dict[str, bytes]:
 
     parsed = _load_catalog_data(None, raw_bytes=body, mode="wire_json")
     payload = ExternalImportRequest.model_validate(parsed.data)
+    note(profile=payload.profile)
     filenames = {
         "bsi-catalog": "Grundschutz++-resolved_catalog.json",
         "bsi-license": "LICENSE",

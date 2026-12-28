@@ -40,9 +40,12 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from evidentia_core.audit.events import EventAction, EventOutcome
+from evidentia_core.audit.logger import get_logger
 from evidentia_core.schema_version import without_format_number
 
 logger = logging.getLogger(__name__)
+_audit = get_logger("evidentia.config")
 
 CONFIG_FILENAME = "evidentia.yaml"
 """Filename looked up by ``find_config_file()``."""
@@ -201,7 +204,21 @@ def _parse_config_file(path: Path, *, expand_env: bool) -> EvidentiaConfig:
 @lru_cache(maxsize=4)
 def _load_config_cached(path: Path) -> EvidentiaConfig:
     """Parse a specific config file path (cached for repeated loads)."""
-    return _parse_config_file(path, expand_env=True)
+    fields = {"config_file": str(path)}
+    try:
+        config = _parse_config_file(path, expand_env=True)
+    except Exception as exc:
+        # The text of the error can quote a value, and ${VAR} has been replaced by then.
+        _audit.warning(
+            action=EventAction.CONFIG_INVALID,
+            outcome=EventOutcome.FAILURE,
+            message=f"Cannot use {path.name}: {type(exc).__name__}",
+            error={"type": type(exc).__name__},
+            evidentia=fields,
+        )
+        raise
+    _audit.debug(action=EventAction.CONFIG_LOADED, message=f"Loaded {path.name}", evidentia=fields)
+    return config
 
 
 def load_config_raw(path: Path) -> EvidentiaConfig:
@@ -245,21 +262,30 @@ def get_default(
     ``yaml_path`` is a dotted path like ``"llm.model"`` — traverses nested
     attributes on :class:`EvidentiaConfig`.
     """
-    if cli_value:
-        return cli_value
-    if env_var is not None:
-        env_val = os.environ.get(env_var)
-        if env_val:
-            return env_val
     # Walk dotted path on the config object
     cursor: Any = config
     for segment in yaml_path.split("."):
         cursor = getattr(cursor, segment, None)
         if cursor is None:
             break
-    if cursor:
-        return cursor
-    return builtin_default
+    for source, value in (
+        ("command_line", cli_value),
+        ("environment", os.environ.get(env_var) if env_var is not None else None),
+    ):
+        if value:
+            if cursor and cursor != value:
+                _record_override(yaml_path, source)
+            return value
+    return cursor or builtin_default
+
+
+def _record_override(setting: str, source: str) -> None:
+    """Say that a value of the configuration file is not used, and never which value took its place."""
+    _audit.debug(
+        action=EventAction.CONFIG_OVERRIDE_APPLIED,
+        message=f"{setting} of the configuration file is overridden",
+        evidentia={"setting": setting, "source": source},
+    )
 
 
 def llm_settings(
@@ -269,9 +295,14 @@ def llm_settings(
 
     None means that no source has a value, so the generator uses its default.
     """
+    in_the_file = config.llm.temperature  # not through get_default(), which skips 0.0
+    source = "command_line"
     if temperature is None and (variable := os.environ.get("EVIDENTIA_LLM_TEMPERATURE")) is not None:
+        source = "environment"
         with suppress(ValueError):
             temperature = float(variable)
     if temperature is None:
-        temperature = config.llm.temperature  # not through get_default(), which skips 0.0
+        temperature = in_the_file
+    elif in_the_file is not None and in_the_file != temperature:
+        _record_override("llm.temperature", source)
     return get_default(config, model, "llm.model", env_var="EVIDENTIA_LLM_MODEL"), temperature

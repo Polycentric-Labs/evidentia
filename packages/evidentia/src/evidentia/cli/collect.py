@@ -32,6 +32,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, BinaryIO, Self
 
 import typer
+from evidentia_core.audit import note, nothing_to_record
 from evidentia_core.audit.provenance import CollectionManifest
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.models.finding import SecurityFinding
@@ -56,7 +57,6 @@ from evidentia.cli._collection_io import (
     write_findings,
 )
 from evidentia.cli._console_text import plain, printable, write_json
-from evidentia.cli._rbac import require_role_cli
 
 if TYPE_CHECKING:
     from evidentia_collectors.entra_m365 import EntraM365CollectRequest, EntraM365CollectResult
@@ -1581,6 +1581,7 @@ def collect_nessus(
         from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 
         store_dir = get_evidence_store_dir(evidence_store)
+        note(lineage_id=artifact.effective_lineage_id)
         try:
             save_evidence(artifact, evidence_store_dir=evidence_store)
         except (OSError, ValueError) as exc:
@@ -1593,6 +1594,7 @@ def collect_nessus(
             f"to {printable(store_dir)} ({completeness} scan)"
         )
     else:
+        nothing_to_record()
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
 
     if not manifest.is_complete:
@@ -1690,6 +1692,7 @@ def collect_greenbone(
         from evidentia_core.evidence_store import get_evidence_store_dir, save_evidence
 
         store_dir = get_evidence_store_dir(evidence_store)
+        note(lineage_id=artifact.effective_lineage_id)
         try:
             save_evidence(artifact, evidence_store_dir=evidence_store)
         except (OSError, ValueError) as exc:
@@ -1702,6 +1705,7 @@ def collect_greenbone(
             f"to {printable(store_dir)} ({completeness} scan)"
         )
     else:
+        nothing_to_record()
         console.print(f"[dim]Evidence not saved (--no-save-evidence). Scan: {completeness}.[/dim]")
 
     if not manifest.is_complete:
@@ -2042,7 +2046,6 @@ def _entra_raisable(request: EntraM365CollectRequest, result: EntraM365CollectRe
 
 
 @app.command("entra-m365")
-@require_role_cli("read")
 def entra_m365(
     tenant_label: str = typer.Option(..., "--tenant-label", help="Nonsecret operator alias, not a verified tenant ID."),
     capability: list[str] | None = typer.Option(
@@ -2131,7 +2134,6 @@ def entra_m365(
 
 
 @app.command("retention")
-@require_role_cli("read")
 def collect_retention(
     request_file: str = typer.Option(
         ...,
@@ -2224,7 +2226,6 @@ def collect_retention(
 
 
 @app.command("enterprise-retention")
-@require_role_cli("read")
 def collect_enterprise_retention(
     request_file: str = typer.Option(
         ...,
@@ -2333,7 +2334,6 @@ def collect_enterprise_retention(
 
 
 @app.command("registry")
-@require_role_cli("read")
 def collect_registry(
     registry: str = typer.Option(
         ..., "--registry", metavar="SELECTOR", help="Registry selector; must match the request file."
@@ -2417,7 +2417,6 @@ def collect_registry(
 
 
 @app.command("incident-clock")
-@require_role_cli("read")
 def collect_incident_clock(
     provider: str = typer.Option(
         ..., "--provider", metavar="SELECTOR", help="Provider selector; must match the request file."
@@ -2537,7 +2536,6 @@ def collect_incident_clock(
 
 
 @app.command("scap")
-@require_role_cli("read")
 def collect_scap(
     source: Path = typer.Option(..., "--file", metavar="PATH", help="Local SCAP XML results file."),
     source_profile: str = typer.Option(
@@ -2585,7 +2583,6 @@ def collect_scap(
 
 
 @app.command("release-cadence")
-@require_role_cli("read")
 def collect_release_cadence(
     owner: str = typer.Option(..., "--owner", help="Public GitHub repository owner."),
     repository: str = typer.Option(..., "--repository", help="Repository name, without the owner."),
