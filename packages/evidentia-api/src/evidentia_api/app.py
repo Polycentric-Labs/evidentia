@@ -640,12 +640,16 @@ def _mount_spa(app: FastAPI) -> None:
                     status_code=404,
                     content={"detail": {"error": "not_found", "message": f"No API route at /{full_path}."}},
                 )
-            # full_path is user-controlled (URL path component). Validate
-            # the resolved candidate sits inside STATIC_DIR before
-            # serving - a request for ``../../etc/passwd`` resolves
-            # outside the static root and falls through to index.html.
+            # full_path is user-controlled (URL path component), and every file of the
+            # console lies below STATIC_DIR. An address that leaves it by its text gets
+            # index.html before the system hears of it. That is ``../../etc/passwd``, but also
+            # ``//host/share/x``: Windows signs in to the host of a share as soon as somebody
+            # asks about a path there. validate_within then looks at the links.
+            address = os.path.abspath(os.path.join(STATIC_DIR, full_path))
+            if not address.startswith(os.path.join(os.path.abspath(STATIC_DIR), "")):
+                return FileResponse(STATIC_DIR / "index.html")
             try:
-                target = validate_within(STATIC_DIR / full_path, STATIC_DIR)
+                target = validate_within(Path(address), STATIC_DIR)
             except PathTraversalError:
                 return FileResponse(STATIC_DIR / "index.html")
             if target.is_file():

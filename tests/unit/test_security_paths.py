@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pkgutil
 import sys
 from pathlib import Path
 
@@ -245,8 +246,98 @@ def test_rejects_a_share_with_a_similar_name(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(os.path, "islink", lambda path: False)
 
     assert validate_within(share / "report.json", share) == share / "report.json"
+    monkeypatch.setattr(
+        os.path, "realpath", lambda path: str(path).replace("Z:", r"\\server\evidence-old").rstrip(os.sep)
+    )
     with pytest.raises(PathTraversalError):
-        validate_within(Path(r"\\server\evidence-old\report.json"), share)
+        validate_within(Path(r"Z:\report.json"), share)
+
+
+@pytest.fixture()
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Collect the paths that the system would be asked about, and ask it nothing."""
+    paths: list[str] = []
+
+    def realpath(path: str | Path) -> str:
+        paths.append(str(path))
+        return os.path.normpath(path)
+
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    monkeypatch.setattr(os.path, "islink", lambda path: False)
+    return paths
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has shares")
+def test_accepts_the_share_behind_a_mapped_drive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os.path, "realpath", lambda path: str(path).replace("Z:", r"\\server\evidence"))
+    monkeypatch.setattr(os.path, "islink", lambda path: False)
+    store = Path("Z:/store")
+    report = Path(r"\\server\evidence\store\report.json")
+
+    assert validate_within(store / "report.json", store) == report
+    assert validate_within(Path(r"\\SERVER\evidence\store\report.json"), store) == report
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has shares")
+@pytest.mark.parametrize(
+    "name",
+    [
+        r"\\host.example\share\report.json",
+        "//host.example/share/report.json",
+        r"\/host.example/share\report.json",
+        r"\\host.example@8080\share\report.json",
+        r"\\?\UNC\host.example\share\report.json",
+        "//?/UNC/host.example/share/report.json",
+        r"\\.\UNC\host.example\share\report.json",
+        r"\??\UNC\host.example\share\report.json",
+        r"\\.\pipe\report",
+    ],
+)
+def test_refuses_another_share_without_asking_the_system(name: str, tmp_path: Path, asked: list[str]) -> None:
+    """Windows signs in to the host of a share as soon as a program asks about a path there."""
+    for candidate in (Path(name), tmp_path / name):
+        with pytest.raises(PathTraversalError):
+            validate_within(candidate, tmp_path)
+    assert [path for path in asked if path[1:3] != ":" + os.sep] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has shares")
+def test_refuses_a_name_that_windows_cannot_read(
+    tmp_path: Path, asked: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the current folder on a share, that is one of 32,752 characters. Python 3.12 then returns it as it is."""
+
+    original = pkgutil.resolve_name("ntpath:_getfullpathname")
+
+    def getfullpathname(path: str) -> str:
+        if "host.example" in path:
+            raise OSError(206, "The filename or extension is too long")
+        return str(original(path))
+
+    monkeypatch.setattr("ntpath._getfullpathname", getfullpathname)
+    with pytest.raises(PathTraversalError):
+        validate_within(Path(r"\??\UNC\host.example\share\report.json"), tmp_path)
+    assert [path for path in asked if path[1:3] != ":" + os.sep] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has shares")
+@pytest.mark.parametrize(
+    ("folder", "name"),
+    [
+        (r"\\server\evidence\store", r"\\server\evidence\store-old\report.json"),
+        (r"\\server\evidence\store", r"\\server\evidence\store\..\report.json"),
+        (r"\\.\UNC\server\evidence", r"\\.\UNC\host.example\share\report.json"),
+        (r"\\?\GLOBALROOT\Device\Mup\server\evidence", r"\\?\GLOBALROOT\Device\Mup\host.example\share\report.json"),
+    ],
+)
+def test_a_path_on_a_share_has_to_name_the_permitted_folder(folder: str, name: str, asked: list[str]) -> None:
+    root = Path(folder)
+    assert validate_within(root, root) == root
+    assert validate_within(root / "report.json", root) == root / "report.json"
+    asked.clear()
+    with pytest.raises(PathTraversalError):
+        validate_within(Path(name), root)
+    assert [path for path in asked if not Path(path).is_relative_to(root)] == []
 
 
 def test_the_top_folder_contains_the_whole_drive(tmp_path: Path) -> None:

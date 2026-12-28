@@ -118,10 +118,12 @@ the tooling allows (and saying so honestly where it does not yet):
   one function, `evidentia_core.security.paths.validate_within`. Since v0.14.0
   it has the form that the stock `py/path-injection` query knows as a check
   (`os.path.realpath`, then `str.startswith`). The query clears a path that went
-  through it and reports one that did not. Before, the query knew neither the
-  function nor a project-authored model of it, so alerts of this CWE-22 class
-  were dismissed one by one with written reasons. A ruleset on `main` blocks a
-  pull request that adds an alert of high or critical severity. Evidence:
+  through it and reports one that did not. On Windows the function refuses a path
+  that names a network share outside the permitted folder before the system looks
+  at it, because Windows signs in to the host of a share as soon as it does. Before,
+  the query knew neither the function nor a project-authored model of it, so alerts
+  of this CWE-22 class were dismissed one by one with written reasons. A ruleset on
+  `main` blocks a pull request that adds an alert of high or critical severity. Evidence:
   `.github/workflows/codeql.yml`, `.github/codeql/codeql-config.yml`,
   `docs/enterprise-grade-accepted-findings.md`.
 - **SSRF guard (CWE-918), secure-by-default + anti-DNS-rebinding.** A single
