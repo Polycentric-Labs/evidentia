@@ -1219,15 +1219,15 @@ jsonschema-specifications==2025.9.1 \
     # via
     #   -c constraints.txt
     #   jsonschema
-litellm==1.114.2 \
-    --hash=sha256:0b500f31a8427e2581d95be5d0ca5b0a824ae14f349877dc9b26fb75984bd36e \
-    --hash=sha256:34623f507aeaf47d1f4ed33fd879a3c0eb16e5027da0f3869d9a8dba1116045b \
-    --hash=sha256:636c1c1acb925d34bd43c4ff1f4b08256dadab717c707d2e80269e1e4d35d6a7 \
-    --hash=sha256:7114569c31a9f2095d5b6be8c6dfa7548bc71be58a08b5d743fc3bbaae2bcb78 \
-    --hash=sha256:7404d1d12086024416c90458cfda910bbc4822f6d35de9cf4fd2667cd6ff2d0c \
-    --hash=sha256:764a5fede67e2a75407ca56e3fb4a53d632a60d43724c927274421c59f885a1c \
-    --hash=sha256:b661435b35d4a7709af6f7dc35f3a369f7077058b49f1a8b11e876fb788c1232 \
-    --hash=sha256:f40d04b26ce2258bfd44b9cfe68dba25814b93360c15d549179e3ebd19891daa
+litellm==1.114.3 \
+    --hash=sha256:4347ec4032283eef323593ad8bd04cafbd020d7695da430bda5fc747fa425975 \
+    --hash=sha256:5876af4be7beb418117ab027c53507c261d1b9e18b2aebe11fbc57fe90f87e79 \
+    --hash=sha256:6ec655cace1cd73e789d4615e527f39179d08696a5d0ed688bd732649bc9439f \
+    --hash=sha256:6fb7faace3f02935c6f08502f16526b5aaab596618c69e5b9ce5966968f4afae \
+    --hash=sha256:8c919c3bc0ee319cc7224f37e8761510959e8206a75ee36d17bf92c3ca8e209d \
+    --hash=sha256:ceaeccc08461d9264177667e5a9f3709c477f712118e417b30e723ec7a87783e \
+    --hash=sha256:de5853ec9e7124348be9a72e673074d66a52e4f5275ae4dae3ec0412ba3bd3f0 \
+    --hash=sha256:f275cb668068e494748a6f426f945a6dfd6cae4ccf585f40edc7a1d9d8d6cb5c
     # via
     #   -c constraints.txt
     #   evidentia-ai
