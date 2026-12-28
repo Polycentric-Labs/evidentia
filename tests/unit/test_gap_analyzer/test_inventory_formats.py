@@ -1,4 +1,4 @@
-"""An OSCAL, CISO Assistant or CSV inventory is read, or refused in words that say what is wrong."""
+"""An inventory is read, or refused in words that say what is wrong."""
 
 from __future__ import annotations
 
@@ -54,6 +54,26 @@ CISO_ASSISTANT: dict[str, Any] = {
                 {"urn": "urn:example:ac-3", "status": "compliant"},
                 {"name": "A heading"},
             ]
+        }
+    ],
+}
+EVIDENTIA: dict[str, Any] = {
+    "schema_version": 1,
+    "organization": "Example",
+    "system_name": "Example System",
+    "controls": [
+        {
+            "id": "AC-2",
+            "title": "Account Management",
+            "description": "Manage the accounts.",
+            "status": "planned",
+            "implementation_notes": "Next year.",
+            "notes": "Next year.",
+            "owner": "IAM",
+            "responsible_roles": ["IAM"],
+            "evidence_references": ["accounts.csv"],
+            "frameworks": ["example"],
+            "tags": ["access"],
         }
     ],
 }
@@ -160,7 +180,7 @@ def test_something_empty_is_not_taken_for_an_empty_list(tmp_path: Path, document
                 _load(tmp_path, _with(document, place, empty))
 
 
-@both_formats
+@pytest.mark.parametrize("document", [OSCAL, CISO_ASSISTANT, EVIDENTIA], ids=["OSCAL", "CISO Assistant", "Evidentia"])
 def test_a_wrong_value_never_ends_in_another_error(tmp_path: Path, document: dict[str, Any]) -> None:
     # `gap analyze` prints the reason of a ValueError. Any other error ends in a traceback.
     escaped = []
@@ -182,3 +202,147 @@ def test_a_csv_line_that_ends_before_the_id_is_skipped(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert [control.id for control in load_inventory(file).controls] == ["AC-2"]
+
+
+# --- the words of the publishers -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("word", "status"),
+    [
+        # The values of implementation-status/@state in oscal_implementation-common_metaschema.xml, OSCAL 1.2.3.
+        ("implemented", ControlStatus.IMPLEMENTED),
+        ("partial", ControlStatus.PARTIALLY_IMPLEMENTED),
+        ("planned", ControlStatus.PLANNED),
+        ("alternative", ControlStatus.IMPLEMENTED),
+        ("not-applicable", ControlStatus.NOT_APPLICABLE),
+        # OSCAL allows other words. Evidentia has its own, and nothing else counts as implemented.
+        ("not-implemented", ControlStatus.NOT_IMPLEMENTED),
+        ("Partially_Implemented", ControlStatus.PARTIALLY_IMPLEMENTED),
+        ("inherited", ControlStatus.NOT_IMPLEMENTED),
+        ("", ControlStatus.NOT_IMPLEMENTED),
+    ],
+)
+def test_the_status_words_of_oscal(tmp_path: Path, word: str, status: ControlStatus) -> None:
+    document = _with(OSCAL, (*OSCAL_REQUIREMENT, "props", 1, "value"), word)
+    assert _load(tmp_path, document).controls[0].status == status
+
+
+def test_a_published_component_definition(tmp_path: Path) -> None:
+    """Four requirements of ComplianceAsCode/oscal-content, rhel9-e8-base, OSCAL 1.1.3, shortened."""
+    words = {
+        "patching": "implemented",
+        "mfa": "alternative",
+        "restrict_admin": "partial",
+        "restrict_macros": "not-applicable",
+    }
+    requirements = [
+        {
+            "control-id": control_id,
+            "description": f"No notes for control-id {control_id}.",
+            "props": [
+                {"name": "implementation-status", "value": word},
+                {"name": "Rule_Id", "value": "package_telnet_removed"},
+            ],
+        }
+        for control_id, word in words.items()
+    ]
+    document = _with(OSCAL, OSCAL_REQUIREMENT[:-1], requirements)
+
+    assert {control.id: control.status for control in _load(tmp_path, document).controls} == {
+        "PATCHING": ControlStatus.IMPLEMENTED,
+        "MFA": ControlStatus.IMPLEMENTED,
+        "RESTRICT_ADMIN": ControlStatus.PARTIALLY_IMPLEMENTED,
+        "RESTRICT_MACROS": ControlStatus.NOT_APPLICABLE,
+    }
+
+
+@pytest.mark.parametrize("requirement", [{}, {"control-id": ""}, {"control-id": " "}])
+def test_a_requirement_without_a_control_id_is_refused(tmp_path: Path, requirement: dict[str, Any]) -> None:
+    document = _with(OSCAL, (*OSCAL_REQUIREMENT[:-1], 1), {"description": "Logs.", **requirement})
+    with pytest.raises(ValueError) as caught:
+        _load(tmp_path, document)
+    assert str(caught.value) == "control-implementation.implemented-requirements[1] has no control-id"
+
+
+def test_a_published_ciso_assistant_requirement(tmp_path: Path) -> None:
+    """Results as CISO Assistant v4.5.1 stores them for nodes of its GDPR checklist, which have no ref_id.
+
+    ``result`` holds a value of ``RequirementAssessment.Result``. ``status`` says how far the work on the
+    assessment is (backend/core/models.py).
+    """
+    node = "urn:intuitem:risk:req_node:gdpr-checklist:node"
+    results = {
+        "compliant": ControlStatus.IMPLEMENTED,
+        "partially_compliant": ControlStatus.PARTIALLY_IMPLEMENTED,
+        "non_compliant": ControlStatus.NOT_IMPLEMENTED,
+        "not_applicable": ControlStatus.NOT_APPLICABLE,
+        "not_assessed": ControlStatus.NOT_IMPLEMENTED,
+    }
+    requirements = [
+        {"urn": f"{node}{number}", "ref_id": None, "status": "done", "result": result}
+        for number, result in enumerate(results, 3)
+    ]
+
+    inventory = _load(tmp_path, _with(CISO_ASSISTANT, CISO_REQUIREMENT[:-1], requirements))
+
+    assert [(control.id, control.status) for control in inventory.controls] == [
+        (f"{node}{number}", status) for number, status in enumerate(results.values(), 3)
+    ]
+
+
+@pytest.mark.parametrize("ref_id", [None, "", " "])
+def test_the_urn_stands_in_for_an_empty_ref_id(tmp_path: Path, ref_id: str | None) -> None:
+    requirement = {"ref_id": ref_id, "urn": "urn:example:ac-2", "status": "compliant"}
+    inventory = _load(tmp_path, _with(CISO_ASSISTANT, CISO_REQUIREMENT, requirement))
+    assert (inventory.controls[0].id, inventory.controls[0].status) == ("urn:example:ac-2", ControlStatus.IMPLEMENTED)
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [
+        ({"result": None, "status": "compliant"}, ControlStatus.IMPLEMENTED),
+        ({"result": "", "status": "compliant"}, ControlStatus.IMPLEMENTED),
+        ({"result": " ", "status": "not_applicable"}, ControlStatus.NOT_APPLICABLE),
+        ({"result": None}, ControlStatus.NOT_IMPLEMENTED),
+        ({"result": ""}, ControlStatus.NOT_IMPLEMENTED),
+        ({"result": None, "status": "done"}, ControlStatus.NOT_IMPLEMENTED),
+        ({}, ControlStatus.NOT_IMPLEMENTED),
+        # A result that is there decides, whatever the status says.
+        ({"result": "non_compliant", "status": "compliant"}, ControlStatus.NOT_IMPLEMENTED),
+        ({"result": "partially_compliant", "status": None}, ControlStatus.PARTIALLY_IMPLEMENTED),
+    ],
+)
+def test_the_status_stands_in_for_an_empty_result(
+    tmp_path: Path, answer: dict[str, Any], status: ControlStatus
+) -> None:
+    inventory = _load(tmp_path, _with(CISO_ASSISTANT, CISO_REQUIREMENT, {"ref_id": "AC-2", **answer}))
+    assert (inventory.controls[0].id, inventory.controls[0].status) == ("AC-2", status)
+
+
+@pytest.mark.parametrize("result", [0, False, 1, [], ["compliant"], {}])
+def test_a_result_of_another_type_is_refused(tmp_path: Path, result: object) -> None:
+    requirement = {"ref_id": "AC-2", "result": result, "status": "compliant"}
+    with pytest.raises(ValueError, match=r"CISO Assistant requirement\.result must be a JSON string"):
+        _load(tmp_path, _with(CISO_ASSISTANT, CISO_REQUIREMENT, requirement))
+
+
+# --- the format of Evidentia ---------------------------------------------------
+
+LISTS = ["responsible_roles", "evidence_references", "frameworks", "tags"]
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_a_list_without_a_value_is_empty(tmp_path: Path, name: str) -> None:
+    file = tmp_path / "inventory.yaml"
+    file.write_text(f"organization: Example\ncontrols:\n  - id: AC-2\n    {name}:\n", encoding="utf-8")
+    assert getattr(load_inventory(file).controls[0], name) == []
+
+
+@pytest.mark.parametrize("name", LISTS)
+@pytest.mark.parametrize("value", ["''", "text", "0", "false", "{}", "[null]"])
+def test_a_list_of_another_type_is_refused(tmp_path: Path, name: str, value: str) -> None:
+    file = tmp_path / "inventory.yaml"
+    file.write_text(f"organization: Example\ncontrols:\n  - id: AC-2\n    {name}: {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=name):
+        load_inventory(file)

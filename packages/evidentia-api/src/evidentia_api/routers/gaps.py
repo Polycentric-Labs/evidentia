@@ -239,7 +239,7 @@ def analyze(payload: GapAnalyzeRequest) -> GapAnalysisReport:
             raise newer_request_data(
                 "The inventory", field="inventory_content" if payload.inventory_content else "inventory_path"
             ) from e
-        except (FileNotFoundError, ValueError, yaml.YAMLError, csv.Error, KeyError, TypeError, AttributeError) as e:
+        except (FileNotFoundError, ValueError, yaml.YAMLError, csv.Error) as e:
             # Use 400 (not 422) for runtime body-content validation
             # errors — the F-V08-DAST-3 status normalization. 422 stays
             # reserved for Pydantic auto-validation responses (array-

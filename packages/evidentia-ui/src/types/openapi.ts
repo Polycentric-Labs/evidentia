@@ -9406,11 +9406,10 @@ export interface components {
          * QuestionnaireFormat
          * @description Supported questionnaire framework formats.
          *
-         *     The free-text values map to packaged data files under
-         *     `evidentia_core.tprm.data.questionnaires.<value>.json`. Three
-         *     of the five values are SHIPPED (``evidentia-generic``,
-         *     ``caiq-lite``); two are stubs (``sig``, ``sig-lite``) that
-         *     document the future BYO-template path but error today.
+         *     Three of the five have packaged questions, in the folder
+         *     ``evidentia_core/tprm/data/questionnaires``: ``evidentia-generic``,
+         *     ``caiq-lite`` and ``caiq-full``. For ``sig`` and ``sig-lite`` the
+         *     operator supplies the licensed template.
          * @enum {string}
          */
         QuestionnaireFormat: "evidentia-generic" | "caiq-lite" | "caiq-full" | "sig" | "sig-lite";
@@ -14069,6 +14068,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     where_framework_api_catalog_where_get: {
@@ -14146,6 +14154,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -18157,6 +18174,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     list_frameworks_api_frameworks_get: {
@@ -18287,6 +18313,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     get_control_api_frameworks__framework_id__controls__control_id__get: {
@@ -18353,6 +18388,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

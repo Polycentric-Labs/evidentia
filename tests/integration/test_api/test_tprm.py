@@ -500,6 +500,14 @@ class TestDDQuestionnaireIngestEndpoint:
         )
         assert r.status_code == 404
 
+    def test_ingest_unknown_format_returns_400(self, api_client: TestClient) -> None:
+        r = api_client.post(
+            f"/api/tprm/vendors/{self._add_vendor(api_client)}/dd-questionnaire/ingest",
+            json=self._completed_body() | {"format": "sig-full"},
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_body"
+
     def test_ingest_empty_questions_returns_400(self, api_client: TestClient) -> None:
         # Unparseable / empty questionnaire content: nothing correlates.
         # F-V08-DAST-3 status normalization: the manual 400 carries the

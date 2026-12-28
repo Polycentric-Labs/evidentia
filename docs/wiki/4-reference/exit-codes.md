@@ -173,6 +173,7 @@ several commands exited 0 whatever they found.
 | `gap analyze` | Only blank framework names, such as `--frameworks ,` | 0 | 2 |
 | `gap analyze` | An inventory whose `controls` is empty but not a list, such as `{}` | 0 | 1 |
 | `gap analyze` | An OSCAL component definition or a CISO Assistant export with `{}` or an empty text where a list belongs | 0 | 1 |
+| `gap analyze` | An OSCAL component definition with a requirement that has no `control-id` | 0 | 1 |
 | `gap analyze` | A CSV inventory with a line that ends before the control ID, such as a total | 1 | 0 |
 | `oscal verify` | A failed check | 1 | 3 |
 | `oscal verify` | Nothing to check, or every check skipped | 0 | 5 |
@@ -222,6 +223,7 @@ several commands exited 0 whatever they found.
 | `model-risk model list` | An unknown `--tier` or `--methodology`, which listed no models | 0 | 2 |
 | `conmon next`, `conmon mark-completed` | An unknown cadence or a malformed date | 1 | 2 |
 | `conmon ksi` | A malformed `--last-updated` | 1 | 2 |
+| `conmon ksi` | A `--status-file` that is not UTF-8, that has a date that does not exist, or a list where a name belongs | 1 | 2 |
 | `catalog import` | No source, an unknown `--tier`, or `--native-profile` together with an option that it does not take | 1 | 2 |
 | `explain control` | An unknown `--format`, or no `--framework` where `evidentia.yaml` does not name exactly one | 1 | 2 |
 | `gap analyze` | An unknown `--format`, or no framework from `--frameworks` or `evidentia.yaml` | 1 | 2 |

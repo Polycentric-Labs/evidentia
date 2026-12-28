@@ -18,13 +18,14 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.schema_version import NewerFormatError
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
 from evidentia_api._egress import MODEL_403, model_name
 from evidentia_api.config_file import UNREADABLE_CONFIG_500, server_llm_settings
-from evidentia_api.errors import api_error, error_responses
+from evidentia_api.errors import DAMAGED_MANIFEST_503, api_error, error_responses
 from evidentia_api.rbac_dependency import require_role
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ router = APIRouter()
             403: MODEL_403,
             404: ("Unknown ``framework`` or ``control_id`` (``error: not_found``)."),
             500: f"evidentia-ai import failure (``error: feature_unavailable``). {UNREADABLE_CONFIG_500}",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -69,12 +71,14 @@ def explain(
             f"evidentia-ai unavailable: {e}",
         ) from e
 
+    from evidentia_core.catalogs.loader import resolve_framework_id_alias
     from evidentia_core.catalogs.registry import FrameworkRegistry
 
+    framework = resolve_framework_id_alias(framework)
     registry = FrameworkRegistry.get_instance()
     try:
         catalog = registry.get_catalog(framework)
-    except NewerFormatError:
+    except (NewerFormatError, UnreadableManifestError):
         raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(

@@ -24,7 +24,8 @@ import yaml
 
 from evidentia_core.catalogs.loader import load_any_catalog, resolve_framework_id_alias
 from evidentia_core.catalogs.registry import FrameworkRegistry
-from evidentia_core.gap_analyzer.normalizer import find_best_match
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
+from evidentia_core.gap_analyzer.normalizer import find_best_match, normalize_control_id
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog
 from evidentia_core.models.control import (
     ControlImplementation,
@@ -168,7 +169,7 @@ def _unusable(framework_id: str, error: Exception) -> UnusableFrameworkError:
         problem = f"{error} is missing" if isinstance(error, KeyError) else "a value in it has the wrong type"
         reason = f"its catalog file does not have the shape of a catalog, because {problem}"
     else:
-        reason = str(error)
+        reason = error.public if isinstance(error, UnreadableManifestError) else str(error)
     if not reason.startswith("Unknown framework "):
         reason = f"Framework {framework_id!r} cannot be loaded: {reason}"
     return UnusableFrameworkError(framework_id, reason)
@@ -182,6 +183,44 @@ def _single_line(value: object) -> str:
     query counts that call as a safeguard, but not ``repr``.
     """
     return repr(value).replace("\n", " ")
+
+
+# From the least to the most. The last two are no gap.
+_STATUS_ORDER = (
+    ControlStatus.NOT_IMPLEMENTED,
+    ControlStatus.PLANNED,
+    ControlStatus.PARTIALLY_IMPLEMENTED,
+    ControlStatus.IMPLEMENTED,
+    ControlStatus.NOT_APPLICABLE,
+)
+_ENTRIES_NAMED = 5
+
+
+def _rank(entry: ControlImplementation) -> tuple[int, bool, str, str, str]:
+    """Order the entries for one control by what they say, and never by their place in the file."""
+    notes = entry.implementation_notes or ""
+    status = _STATUS_ORDER.index(ControlStatus(entry.status))
+    return status, not notes, normalize_control_id(entry.id), entry.id, notes
+
+
+def _entry_that_counts(entries: list[ControlImplementation]) -> tuple[ControlImplementation | None, str]:
+    """Choose between the entries for one control: the lowest status, and of equal ones the first with notes.
+
+    The text says that the statuses differ. It is empty if they agree.
+    """
+    if not entries:
+        return None, ""
+    entries = sorted(entries, key=_rank)
+    counts = entries[0]
+    if len({entry.status for entry in entries}) == 1:
+        return counts, ""
+    named = [f"{entry.id!r} ({ControlStatus(entry.status).value})" for entry in entries]
+    if (more := len(named) - _ENTRIES_NAMED) > 0:
+        named = [*named[:_ENTRIES_NAMED], f"{more} more"]
+    listed = f"{', '.join(named[:-1])} and {named[-1]}"
+    return counts, (
+        f" The inventory has entries with different statuses for this control: {listed}. The lowest one counts."
+    )
 
 
 class GapAnalyzer:
@@ -209,7 +248,8 @@ class GapAnalyzer:
         """Run gap analysis against specified frameworks.
 
         Raises :class:`UnusableFrameworkError` for a framework that is unknown,
-        cannot be read, or has no controls to compare.
+        cannot be read, or has no controls to compare. A former id counts as
+        the current one, and naming a framework twice counts once.
         """
         # Both names come from outside: the organization from the inventory
         # file, the frameworks from the command line or the request.
@@ -220,7 +260,9 @@ class GapAnalyzer:
             _single_line(frameworks),
         )
 
-        # Step 1: Load catalogs
+        # Step 1: Load catalogs. The report carries the current id of a framework
+        # that has been renamed, or it would look like one on another framework.
+        frameworks = list(dict.fromkeys(map(resolve_framework_id_alias, frameworks)))
         catalogs = {fw: self._catalog_to_compare(fw) for fw in frameworks}
 
         # v0.2.1: warn on placeholder (Tier-C stub) catalogs. Gap analysis
@@ -353,33 +395,38 @@ class GapAnalyzer:
         self,
         inventory: ControlInventory,
         catalogs: dict[str, ControlCatalog],
-    ) -> dict[str, ControlImplementation]:
+    ) -> dict[str, list[ControlImplementation]]:
         """Normalize inventory control IDs and build a lookup map.
 
-        Returns: {framework:control_id: ControlImplementation}
+        An entry that only resembles a control does not count if another one
+        names the control.
+
+        Returns: {framework:control_id: [ControlImplementation, ...]}
         """
-        inv_map: dict[str, ControlImplementation] = {}
+        named: dict[str, list[ControlImplementation]] = defaultdict(list)
+        similar: dict[str, list[ControlImplementation]] = defaultdict(list)
 
         for impl in inventory.controls:
             for fw_id, catalog in catalogs.items():
                 matched_id = find_best_match(impl.id, catalog)
                 if matched_id:
-                    key = f"{fw_id}:{matched_id}"
-                    inv_map[key] = impl
+                    exact = catalog.get_control(normalize_control_id(impl.id)) is not None
+                    (named if exact else similar)[f"{fw_id}:{matched_id}"].append(impl)
 
-        return inv_map
+        return {**similar, **named}
 
     def _identify_gaps(
         self,
         required: dict[str, list[tuple[str, CatalogControl]]],
-        inventory_map: dict[str, ControlImplementation],
+        inventory_map: dict[str, list[ControlImplementation]],
     ) -> list[ControlGap]:
         """Identify gaps between required controls and inventory."""
         gaps: list[ControlGap] = []
 
         for req_key, fw_controls in required.items():
-            impl = inventory_map.get(req_key)
+            impl, difference = _entry_that_counts(inventory_map.get(req_key, []))
             fw_id, catalog_control = fw_controls[0]
+            found = len(gaps)
 
             if impl is None:
                 # Control is completely missing
@@ -463,6 +510,18 @@ class GapAnalyzer:
                     )
                 )
             # IMPLEMENTED and NOT_APPLICABLE are not gaps
+
+            if difference and len(gaps) > found:
+                description = gaps[-1].gap_description
+                # The notes of the inventory can end without a full stop.
+                stop = "" if description.endswith((".", "!", "?")) else "."
+                gaps[-1].gap_description = f"{description}{stop}{difference}"
+                logger.warning(
+                    "Control %s of %s: %s",
+                    _single_line(catalog_control.id),
+                    _single_line(fw_id),
+                    _single_line(difference.strip()),
+                )
 
         return gaps
 

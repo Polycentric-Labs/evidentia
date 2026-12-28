@@ -202,6 +202,25 @@ class TestConmonCheck:
         assert body["overdue"][0]["slug"] == "nist-800-53-rev5-ca7"
         assert int(body["overdue"][0]["days_until_due"]) < 0
 
+    @pytest.mark.parametrize(
+        ("date", "reason"),
+        [
+            ("2026-02-30", "'pci-dss-11-6-1-weekly' → '2026-02-30': expected ISO-8601 date"),
+            ("2026-02-28 25:00:00", "'pci-dss-11-6-1-weekly' → '2026-02-28 25:00:00': expected ISO-8601 date"),
+            ("last tuesday", "'pci-dss-11-6-1-weekly' → 'last tuesday': expected ISO-8601 date"),
+            ("", "'pci-dss-11-6-1-weekly' → None: expected ISO-8601 date"),
+            ("!!int next week", "could not parse"),
+        ],
+    )
+    def test_a_date_that_cannot_be_read_names_the_file_and_the_reason(
+        self, runner: CliRunner, tmp_path: Path, date: str, reason: str
+    ) -> None:
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text(f"pci-dss-11-6-1-weekly: {date}\n", encoding="utf-8")
+        result = runner.invoke(app, ["conmon", "check", "--state-file", str(state_file), "--today", "2026-05-08"])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert _normalize(reason) in _normalize(result.output) and "cycles.yaml" in _normalize(result.output)
+
     def test_due_soon_cycle_surfaces(self, runner: CliRunner, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
         # Anchor 2026-04-25 + monthly → next-due 2026-05-25; 17 days
@@ -1136,6 +1155,54 @@ class TestConmonKsi:
         )
         assert result.exit_code == 2
         assert "not a valid KSI status file" in _normalize(result.output)
+
+    @pytest.mark.parametrize("encoding", ["utf-16", "latin-1"])
+    def test_a_status_file_in_another_encoding_exits_2(self, runner: CliRunner, tmp_path: Path, encoding: str) -> None:
+        status_file = tmp_path / "windows.yaml"
+        status_file.write_bytes(f"# r\u00e9sum\u00e9\n{VALID_KSI_STATUS}".encode(encoding))
+        result = runner.invoke(
+            app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(tmp_path / "sdr.json")]
+        )
+        assert result.exit_code == 2, result.output
+        assert "could not parse" in _normalize(result.output)
+        assert "windows.yaml" in _normalize(result.output)
+        assert "utf-8" in _normalize(result.output)
+
+    @pytest.mark.parametrize(
+        ("broken", "reason"),
+        [
+            pytest.param(
+                VALID_KSI_STATUS.replace("2026-07-01", "2026-02-30"),
+                "indicators.KSI-CED-RAT.evidence.0.last_updated",
+                id="date-in-the-evidence",
+            ),
+            pytest.param(f"{VALID_KSI_STATUS}reviewed: 2026-02-30\n", "reviewed", id="date-under-an-unknown-name"),
+            pytest.param(f"{VALID_KSI_STATUS}? [a, b]\n: x\n", "found unhashable key", id="list-as-a-name"),
+            pytest.param(f"{VALID_KSI_STATUS}size: !!int many\n", "could not parse", id="impossible-number"),
+        ],
+    )
+    def test_a_value_that_cannot_be_read_exits_2(
+        self, runner: CliRunner, tmp_path: Path, broken: str, reason: str
+    ) -> None:
+        status_file = tmp_path / "broken.yaml"
+        status_file.write_text(broken, encoding="utf-8")
+        out = tmp_path / "sdr.json"
+        result = runner.invoke(app, ["conmon", "ksi", "--status-file", str(status_file), "--out", str(out)])
+        assert result.exit_code == 2 and isinstance(result.exception, SystemExit), result.output
+        assert _normalize(reason) in _normalize(result.output) and "broken.yaml" in _normalize(result.output)
+        assert not out.exists()
+
+    def test_the_date_of_a_cycle_that_does_not_exist_names_the_state_file(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        status_file = tmp_path / "status.yaml"
+        status_file.write_text(VALID_KSI_STATUS, encoding="utf-8")
+        state_file = tmp_path / "cycles.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: 2026-02-30\n", encoding="utf-8")
+        files = ["--status-file", str(status_file), "--state-file", str(state_file), "--out", str(tmp_path / "sdr")]
+        result = runner.invoke(app, ["conmon", "ksi", *files])
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert "cycles.yaml" in _normalize(result.output) and "2026-02-30" in _normalize(result.output)
 
     def test_unknown_indicator_id_exits_2(self, runner: CliRunner, tmp_path: Path) -> None:
         status_file = tmp_path / "unknown.yaml"

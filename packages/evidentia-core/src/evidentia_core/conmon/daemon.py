@@ -339,6 +339,8 @@ def load_state_file(
     """
     import yaml as yaml_mod
 
+    from evidentia_core._yaml_dates import DatesAsWritten
+
     try:
         size = path.stat().st_size
     except OSError as exc:
@@ -353,8 +355,8 @@ def load_state_file(
         )
 
     try:
-        raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
+        raw = yaml_mod.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+    except (yaml_mod.YAMLError, ValueError) as exc:
         raise ValueError(f"could not parse {path}: {exc}") from exc
 
     if not isinstance(raw, dict):

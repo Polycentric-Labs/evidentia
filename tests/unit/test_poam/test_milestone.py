@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from evidentia_core.models.gap import Milestone, POAMState
@@ -209,3 +209,20 @@ class TestDeriveAttentionState:
         result = derive_attention_state([m], today=today)
         assert len(result["due_soon"]) == 1
         assert len(result["overdue"]) == 0
+
+    @pytest.mark.parametrize(("window_days", "days_ahead"), [(0, [0]), (7, [0, 7]), (30, [0, 7, 8, 30])])
+    def test_the_window_decides_what_is_due_soon(self, window_days: int, days_ahead: list[int]) -> None:
+        today = date(2026, 5, 8)
+        milestones = [_ms(today + timedelta(days=days)) for days in (0, 7, 8, 30, 31)]
+        result = derive_attention_state(milestones, today=today, window_days=window_days)
+        assert [m.target_date for m in result["due_soon"]] == [today + timedelta(days=days) for days in days_ahead]
+        assert result["overdue"] == []
+
+    def test_a_window_past_the_last_calendar_day_takes_everything(self) -> None:
+        late = _ms(date.max)
+        result = derive_attention_state([late], today=date(2026, 5, 8), window_days=10**9)
+        assert result["due_soon"] == [late]
+
+    def test_a_negative_window_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="window_days must be >= 0"):
+            derive_attention_state([], today=date(2026, 5, 8), window_days=-1)

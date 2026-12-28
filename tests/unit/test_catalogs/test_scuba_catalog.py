@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from evidentia_core.catalogs.loader import load_catalog
+from evidentia_core.catalogs.packaged_counts import recorded_count
 
 DATA = Path(__file__).resolve().parents[3] / "packages/evidentia-core/src/evidentia_core/catalogs/data"
 DIRECTORY = DATA / "sources/cisa-scuba-m365/7ef9501d7de9804ddb9d6013af6b665cccfb39d9"
@@ -60,6 +61,7 @@ def test_eight_documents_and_all_128_source_policy_identities(scuba_result):
     assert [c["id"] for c in result["controls"]] == identities
     assert [b["control_id"] for b in native["control_bindings"]] == identities
     assert catalog.control_count == 128
+    assert recorded_count(DATA, "cisa/scuba.json") == len(catalog.controls)
     assert Counter(row["kind"] for row in native["occurrences"])["section"] == 51
     assert sum(len(re.findall(rb"(?m)^## \d+\. ", body)) for body in raw[:8]) == 51
     for row in native["occurrences"]:

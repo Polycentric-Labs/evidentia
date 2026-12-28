@@ -15,6 +15,7 @@ from typing import Any
 import typer
 import typer.core
 import yaml
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.config import EvidentiaConfig, find_config_file, load_config
 from evidentia_core.exit_codes import ExitCode
 from evidentia_core.rbac import Role
@@ -43,10 +44,11 @@ from evidentia.cli import risk as risk_cmd
 from evidentia.cli import tprm as tprm_cmd
 from evidentia.cli import traceability as traceability_cmd
 from evidentia.cli._console_text import plain, printable, without_markup
+from evidentia.cli._former_names import announced
 
 
 class _RootGroup(TyperGroup):
-    """The command tree, with a message in place of a traceback for data of a later version."""
+    """The command tree, with a message in place of a traceback for stored data that cannot be read."""
 
     def make_context(self, *args: Any, **extra: Any) -> Any:
         # Typer prints the help through Rich unless TYPER_USE_RICH=0 is set, and the texts of
@@ -63,9 +65,10 @@ class _RootGroup(TyperGroup):
 
     def invoke(self, ctx: Any) -> Any:  # Typer does not export the class of this context.
         try:
-            return super().invoke(ctx)
+            with announced():
+                return super().invoke(ctx)
         except Exception as error:
-            refusal = newer_format_refusal(error)
+            refusal = str(error) if isinstance(error, UnreadableManifestError) else newer_format_refusal(error)
             if refusal is None:
                 raise
             typer.echo(f"Error: {plain(refusal)}", err=True)

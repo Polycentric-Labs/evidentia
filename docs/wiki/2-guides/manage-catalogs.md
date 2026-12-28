@@ -304,5 +304,13 @@ Errors preserve publication observations, including a committed change followed 
 - **`catalog remove` says there is nothing to remove** — only user imports can be
   removed; bundled catalogs are never touched. Check `catalog where <id>` reports
   Source `user` before removing.
+- **"The manifest of imported catalogs … cannot be read"**: the file
+  `frameworks.yaml` in the directory of your imports is damaged. The message
+  names the file and the first problem in it. Correct that place, or move the
+  file away and import your catalogs again. Until then, the bundled catalogs
+  that the file does not mention stay usable, with a warning. A framework that
+  it does mention is refused, so that the bundled copy does not take the place
+  of yours unnoticed. Over REST, that is a 503 with
+  `error: catalog_manifest_invalid`.
 - **A `catalog` command crashes with `UnicodeEncodeError` on Windows** — set
   `$env:PYTHONIOENCODING = "utf-8"` (PowerShell) before re-running.

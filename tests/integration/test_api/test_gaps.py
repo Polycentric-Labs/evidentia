@@ -52,6 +52,15 @@ class TestGapAnalyze:
         assert detail["error"] == "invalid_body"
         assert "inventory_path or inventory_content" in detail["message"]
 
+    @pytest.mark.parametrize("bug", [KeyError, TypeError, AttributeError])
+    def test_a_bug_in_the_loader_is_no_wrong_request(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch, bug: type[Exception]
+    ) -> None:
+        # The loader raises a ValueError for everything that is wrong with a file.
+        monkeypatch.setattr("evidentia_api.routers.gaps.load_inventory", Mock(side_effect=bug("a bug")))
+        with pytest.raises(bug, match="a bug"):
+            api_client.post("/api/gap/analyze", json={"frameworks": ["soc2-tsc"], "inventory_content": "controls: []"})
+
     def test_runs_with_inline_content(self, api_client: TestClient, meridian_inventory: str) -> None:
         r = api_client.post(
             "/api/gap/analyze",

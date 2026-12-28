@@ -673,6 +673,21 @@ class TestPoamCalendar:
         assert result.exit_code == 0
         assert "Due within 7 day" in result.output
 
+    @pytest.mark.parametrize(("window", "due_soon"), [(None, 0), ("3", 0), ("14", 1)])
+    def test_the_window_option_decides_what_is_due_soon(
+        self, runner: CliRunner, window: str | None, due_soon: int
+    ) -> None:
+        gap = _make_gap("AC-2", GapSeverity.HIGH)
+        gap.poam_milestones.append(Milestone(target_date=date(2026, 5, 18), description="in ten days"))
+        save_poam(gap)
+        command = ["poam", "calendar", "--today", "2026-05-08", *(["--window-days", window] if window else [])]
+        machine = json.loads(runner.invoke(app, [*command, "--json"]).output)
+        assert len(machine["due_soon"]) == due_soon
+        assert machine["window_days"] == int(window or 7)
+        text = runner.invoke(app, command)
+        assert text.exit_code == 0
+        assert ("Due within 14 day(s) (1)" in text.output) == bool(due_soon)
+
     def test_calendar_json_output(self, runner: CliRunner) -> None:
         gap = _make_gap("AC-2", GapSeverity.HIGH)
         gap.poam_milestones.append(

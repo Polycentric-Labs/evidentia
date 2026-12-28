@@ -434,8 +434,12 @@ both API endpoints:
 
 - `left_out_slugs` lists every cadence that has no date in the state file and no
   evidence that counts. Each of its records is incomplete, was dated by the
-  importer's own clock, carries a date after the day of the check, or cannot be
-  read. Import a completed scan, or record the date with `conmon mark-completed`.
+  importer's own clock, carries a date after the day of the check, cannot be
+  read, or names no cadence any more in its newest version. Import a completed
+  scan, or record the date with `conmon mark-completed`. A record whose newest
+  version names another cadence counts for that one only. The cadence that it
+  named before is not listed, so check a cadence yourself after you move its only
+  record.
 - `unreadable_files` lists the records that could not be read, as
   `<lineage>/v<N>.json` inside the store, and `unreadable_records` is their
   number. The file is damaged, this account is not allowed to open it, or a later
@@ -446,6 +450,10 @@ both API endpoints:
 
 Evidence is dated in UTC, so without `--today` everything up to the current day
 in UTC counts.
+
+The MCP tool `conmon_check_state` reads a state file and no evidence. It checks the
+other entries when it cannot use one: `unknown_slugs` lists the names that are not
+a cadence, and `left_out_slugs` the cadences whose date cannot be read.
 
 `conmon series`, its API endpoint and its MCP tool have `unreadable_files` and
 `unreadable_records` as well. The verdict stays what the readable records show. A

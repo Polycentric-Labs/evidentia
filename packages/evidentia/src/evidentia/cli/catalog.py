@@ -16,17 +16,23 @@ from tempfile import mkdtemp
 from typing import Annotated, NoReturn
 
 import typer
+from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
+    FrameworkManifest,
     FrameworkManifestEntry,
     load_manifest,
 )
+from evidentia_core.catalogs.packaged_counts import recorded_count
 from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
+    CatalogStorageError,
+    UnreadableManifestError,
     catalog_entry_sha256,
     find_user_entry,
     load_user_manifest,
+    load_user_manifest_for,
     resolve_catalog_path,
 )
 from evidentia_core.models.catalog import ControlCatalog, TextDepth
@@ -98,6 +104,23 @@ def _show_currency(catalog: ControlCatalog) -> None:
             console.print(Panel("\n".join(map(printable, lines)), title=printable(notice.id)))
 
 
+def _entry_count(entry: FrameworkManifestEntry, source: str) -> int:
+    """Count the entries of a catalog. Whatever keeps it from loading is raised."""
+    from evidentia_core.catalogs.loader import DATA_DIR, load_any_catalog
+
+    if source == "bundled" and (count := recorded_count(DATA_DIR, entry.path)) is not None:
+        return count
+    catalog = load_any_catalog(entry.id, DATA_DIR / entry.path if source == "bundled" else None)
+    # Each type of catalog keeps its entries under a different attribute.
+    entries = {
+        "control": "controls",
+        "technique": "techniques",
+        "vulnerability": "vulnerabilities",
+        "obligation": "obligations",
+    }
+    return len(getattr(catalog, entries[entry.category]))
+
+
 @app.command("list")
 def list_frameworks(
     tier: str | None = typer.Option(None, "--tier", help="Filter by redistribution tier: A, B, C, or D."),
@@ -112,7 +135,14 @@ def list_frameworks(
     """List available framework catalogs, with optional filters."""
     registry = FrameworkRegistry.get_instance()
     bundled = registry.manifest
-    user = load_user_manifest()
+    damaged: UnreadableManifestError | None = None
+    try:
+        user = load_user_manifest()
+    except UnreadableManifestError as error:
+        if user_only:
+            raise
+        typer.echo(f"Warning: {plain(error)}. Imported catalogs are missing from this list.", err=True)
+        user, damaged = FrameworkManifest(version=1, frameworks=[]), error
 
     # Build unified row set: user entries shadow bundled entries
     rows: list[tuple[FrameworkManifestEntry, str]] = []
@@ -143,23 +173,11 @@ def list_frameworks(
     table.add_column("Source", style="dim")
     table.add_column("Loaded", justify="center")
 
-    from evidentia_core.catalogs.loader import load_any_catalog
-
     for entry, source in rows:
         try:
-            catalog = load_any_catalog(entry.id)
-            # Count by category - each catalog type stores its items
-            # under a different attribute
-            if entry.category == "control":
-                count = str(len(catalog.controls))  # type: ignore[attr-defined]
-            elif entry.category == "technique":
-                count = str(len(catalog.techniques))  # type: ignore[attr-defined]
-            elif entry.category == "vulnerability":
-                count = str(len(catalog.vulnerabilities))  # type: ignore[attr-defined]
-            elif entry.category == "obligation":
-                count = str(len(catalog.obligations))  # type: ignore[attr-defined]
-            else:
-                count = "?"
+            if damaged is not None and damaged.names(entry.id):
+                raise damaged
+            count = f"{_entry_count(entry, source):d}"
             loaded = "[green]yes[/green]"
         except Exception:
             count = "-"
@@ -274,6 +292,7 @@ def show_crosswalk(
     control: str = typer.Option(..., "--control", "-c", help="Source control ID."),
 ) -> None:
     """Show cross-framework mappings for a control."""
+    source, target = map(resolve_framework_id_alias, (source, target))
     registry = FrameworkRegistry.get_instance()
     crosswalk = registry.crosswalk
     mappings = crosswalk.get_mapped_controls(source, control, target)
@@ -501,15 +520,16 @@ def where_framework(
     catalog_dir: Path | None = typer.Option(None, "--catalog-dir", help="Override user catalog directory."),
 ) -> None:
     """Show where a framework is resolved from (user, bundled, or not found)."""
+    framework_id = resolve_framework_id_alias(framework_id)
     bundled = load_manifest()
-    user = load_user_manifest(catalog_dir)
     try:
         path, entry, source = resolve_catalog_path(
             framework_id,
             bundled_manifest=bundled,
-            user_manifest=user,
             user_dir_override=catalog_dir,
         )
+    except CatalogStorageError:
+        raise
     except ValueError as exc:
         console.print(f"[red]{printable(exc)}[/red]")
         raise typer.Exit(code=1) from exc
@@ -537,8 +557,9 @@ def license_info(
     framework_id: str = typer.Argument(..., help="Framework ID."),
 ) -> None:
     """Show licensing information for a framework (tier, terms, source URL)."""
+    framework_id = resolve_framework_id_alias(framework_id)
     bundled = load_manifest()
-    user = load_user_manifest()
+    user = load_user_manifest_for(framework_id, bundled)
     entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         console.print(f"[red]Unknown framework '{printable(framework_id)}'.[/red]")
@@ -648,6 +669,8 @@ def _catalog_failure(transaction: CatalogManifestTransaction, exc: BaseException
             console.print("Use --force to replace an existing user catalog.", markup=False)
         if (refusal := newer_format_refusal(exc)) is not None:
             console.print(printable(refusal))
+        if isinstance(exc, UnreadableManifestError):
+            console.print(printable(exc))
     except BaseException:
         # Reporting must not replace the primary exception, including interruption.
         pass

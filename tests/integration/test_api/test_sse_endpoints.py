@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -89,6 +90,26 @@ class TestExplainValidation:
         detail = r.json()["detail"]
         assert detail["error"] == "not_found"
         assert detail["resource"] == "control"
+
+    def test_a_former_framework_id_counts_as_the_current_one(
+        self, api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[str] = []
+
+        class Generator:
+            def __init__(self, **_: object) -> None: ...
+
+            def generate(self, *, framework_id: str, **_: object) -> None:
+                asked.append(framework_id)
+                raise RuntimeError("The test ends here.")
+
+        monkeypatch.setattr("evidentia_ai.explain.ExplanationGenerator", Generator)
+        with pytest.warns(DeprecationWarning, match="occ-sr-26-02"):
+            r = api_client.post("/api/explain/occ-sr-26-02/I.1")
+
+        # The cache and the answer go by the ID that the generator gets.
+        assert asked == ["occ-sr-26-2"]
+        assert '"framework": "occ-sr-26-2"' in r.text and "occ-sr-26-02" not in r.text
 
     def test_explain_error_statuses_documented_in_openapi(self, api_client: TestClient) -> None:
         """2026-07-06 error-shape convergence: the deliberate 404s +

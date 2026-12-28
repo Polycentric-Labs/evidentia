@@ -23,11 +23,16 @@ the SHA-256 of its text.
 This lets multiple concurrent projects coexist (different inventories +
 frameworks produce different hashes) while still letting `risk generate`
 pick the newest matching report.
+
+A framework counts by its current ID. A report that an earlier release stored
+under a former one has another file name, so the next report on the same
+inventory removes that file.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -38,6 +43,7 @@ from pathlib import Path
 
 from platformdirs import user_data_dir
 
+from evidentia_core.catalogs.user_dir import _former_ids
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.schema_version import refuse_to_replace_newer
 from evidentia_core.security.atomic_write import atomic_write_text
@@ -177,6 +183,12 @@ def _compute_key(
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
 
 
+def _former_frameworks(frameworks: list[str]) -> list[list[str]]:
+    """The same frameworks with each former ID that an earlier release may have written for one."""
+    names = [(framework, *_former_ids(framework)) for framework in frameworks]
+    return [list(choice) for choice in itertools.product(*names)][1:]
+
+
 def save_report(
     report: GapAnalysisReport,
     gap_store_dir: Path | None = None,
@@ -187,21 +199,34 @@ def save_report(
     ``model_dump_json(indent=2)`` of the report — no special framing, so
     the same file can be used directly with ``evidentia risk generate
     --gaps <path>``.
+
+    It replaces the last report on the same inventory and frameworks, also one
+    that an earlier release stored under a former ID of a framework.
     """
     store = get_gap_store_dir(gap_store_dir)
     store.mkdir(parents=True, exist_ok=True)
 
-    key = _compute_key(
-        report.inventory_source,
-        report.organization,
-        report.frameworks_analyzed,
-        report.system_name,
-        report.inventory_sha256,
-    )
-    out_path = store / f"{key}.json"
+    def path_for(frameworks: list[str]) -> Path:
+        key = _compute_key(
+            report.inventory_source,
+            report.organization,
+            frameworks,
+            report.system_name,
+            report.inventory_sha256,
+        )
+        return store / f"{key}.json"
+
+    out_path = path_for(report.frameworks_analyzed)
+    former_paths = [path_for(frameworks) for frameworks in _former_frameworks(report.frameworks_analyzed)]
     with store_lock:
-        refuse_to_replace_newer(out_path)
+        for path in (out_path, *former_paths):
+            refuse_to_replace_newer(path)
         atomic_write_text(out_path, report.model_dump_json(indent=2))
+        for path in former_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("The former gap report %s could not be removed: %s", path.name, exc.strerror)
     logger.debug("Saved gap report: %s", out_path)
     return out_path
 

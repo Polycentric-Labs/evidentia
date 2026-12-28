@@ -44,6 +44,7 @@ import signal
 import sys
 import threading
 import warnings
+from collections.abc import Hashable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -148,8 +149,9 @@ def _warn_about_unused_evidence(*, left_out: list[str], unreadable: list[str]) -
     if left_out:
         console.print(
             f"[yellow]Warning:[/yellow] {len(left_out)} cadence(s) not checked, because none of their stored "
-            f"evidence counts: {_quoted(left_out)}. Evidence counts when its record can be read, its run is "
-            "complete, and its date comes from the run itself and is not after the day of the check."
+            f"evidence counts: {_quoted(left_out)}. Evidence counts when its record can be read and its newest "
+            "version still names the cadence, its run is complete, and its date comes from the run itself and is "
+            "not after the day of the check."
         )
 
 
@@ -169,10 +171,11 @@ def _load_last_completed_map(
     haven't yet rolled out.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
+    from evidentia_core._yaml_dates import DatesAsWritten
 
     try:
-        raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (yaml_mod.YAMLError, UnicodeDecodeError) as exc:
+        raw = yaml_mod.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+    except (yaml_mod.YAMLError, ValueError) as exc:
         console.print(f"[red]Error:[/red] could not parse {printable(path)}: {printable(exc)}")
         raise typer.Exit(code=1) from exc
 
@@ -191,7 +194,9 @@ def _load_last_completed_map(
     out: dict[str, date] = {}
     for slug, value in raw.items():
         if not isinstance(slug, str):
-            console.print(f"[red]Error:[/red] cadence keys must be strings; got {printable(repr(slug))}")
+            console.print(
+                f"[red]Error:[/red] {printable(path)}: cadence keys must be strings; got {printable(repr(slug))}"
+            )
             raise typer.Exit(code=1)
         if isinstance(value, datetime):
             # A YAML timestamp parses as datetime (a date subclass); the
@@ -205,13 +210,14 @@ def _load_last_completed_map(
                 out[slug] = date.fromisoformat(value)
             except ValueError as exc:
                 console.print(
-                    f"[red]Error:[/red] {printable(repr(slug))} → {printable(repr(value))}: "
+                    f"[red]Error:[/red] {printable(path)}: {printable(repr(slug))} → {printable(repr(value))}: "
                     f"expected ISO-8601 date ({printable(exc)})"
                 )
                 raise typer.Exit(code=1) from exc
         else:
             console.print(
-                f"[red]Error:[/red] {printable(repr(slug))} → {printable(repr(value))}: expected ISO-8601 date string"
+                f"[red]Error:[/red] {printable(path)}: {printable(repr(slug))} → {printable(repr(value))}: "
+                "expected ISO-8601 date string"
             )
             raise typer.Exit(code=1)
     return migrate_deprecated_slugs(out)
@@ -1121,6 +1127,7 @@ def conmon_ksi(
     its force for each class.
     """
     import yaml as yaml_mod  # lazy import — keeps the CLI lean
+    from evidentia_core._yaml_dates import DatesAsWritten
     from evidentia_core.fedramp import (
         build_sdr_document,
         frr_coverage,
@@ -1135,7 +1142,7 @@ def conmon_ksi(
     # listed twice) is last-wins-merged by the stock YAML loader, silently
     # dropping the earlier block from the emitted federal SDR. Reject it —
     # a submission artifact must not lose data to a copy-paste slip.
-    class _NoDupKeyLoader(yaml_mod.SafeLoader):
+    class _NoDupKeyLoader(DatesAsWritten):
         pass
 
     def _construct_no_dup(loader: yaml_mod.SafeLoader, node: yaml_mod.MappingNode) -> dict[Any, Any]:
@@ -1149,6 +1156,8 @@ def conmon_ksi(
             if key_node.tag == "tag:yaml.org,2002:merge":
                 continue
             key = loader.construct_object(key_node, deep=True)
+            if not isinstance(key, Hashable):
+                continue  # The stock loader refuses it below and names the line.
             if key in seen:
                 raise yaml_mod.constructor.ConstructorError(
                     "while constructing a mapping",
@@ -1164,7 +1173,7 @@ def conmon_ksi(
 
     try:
         raw = yaml_mod.load(status_file.read_text(encoding="utf-8"), Loader=_NoDupKeyLoader)
-    except yaml_mod.YAMLError as exc:
+    except (yaml_mod.YAMLError, ValueError) as exc:
         console.print(f"[red]Error:[/red] could not parse {printable(status_file)}: {printable(exc)}")
         raise typer.Exit(code=2) from exc
 

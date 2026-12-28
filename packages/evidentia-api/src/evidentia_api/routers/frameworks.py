@@ -13,6 +13,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 
 from evidentia_core.catalogs.registry import FrameworkRegistry, is_native, native_turn
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog
 from evidentia_core.models.open_corpora import (
     NativeBundle,
@@ -29,7 +30,7 @@ from starlette.responses import Response
 
 from evidentia_api._turns import catalog_turn
 from evidentia_api.deps import get_registry
-from evidentia_api.errors import api_error, error_responses, log_newer_format
+from evidentia_api.errors import DAMAGED_MANIFEST_503, api_error, error_responses, log_manifest_refusal
 
 router = APIRouter()
 _CATALOG = TypeAdapter(ControlCatalog)
@@ -70,7 +71,7 @@ async def list_frameworks(
 @router.get(
     "/frameworks/{framework_id}",
     response_model=ControlCatalog,
-    responses=error_responses({404: "Unknown ``framework_id`` (``error: not_found``)."}),
+    responses=error_responses({404: "Unknown ``framework_id`` (``error: not_found``).", 503: DAMAGED_MANIFEST_503}),
 )
 # Not async: FastAPI then runs it in a thread. A large catalog takes seconds to load, and other requests are
 # answered meanwhile.
@@ -87,7 +88,7 @@ def get_framework(
     """
     try:
         catalog = registry.get_catalog(framework_id)
-    except NewerFormatError:
+    except (NewerFormatError, UnreadableManifestError):
         raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         raise api_error(
@@ -109,6 +110,7 @@ def get_framework(
     responses=error_responses(
         {
             404: ("Unknown ``framework_id`` or ``control_id`` (``error: not_found``)."),
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -126,7 +128,7 @@ def get_control(
     """
     try:
         catalog = registry.get_catalog(framework_id)
-    except NewerFormatError:
+    except (NewerFormatError, UnreadableManifestError):
         raise
     except (FileNotFoundError, KeyError, ValueError) as e:
         # ValueError fires when ``resolve_catalog_path`` cannot find the
@@ -214,7 +216,7 @@ def get_native_source(
     except (FileNotFoundError, KeyError):
         return JSONResponse(status_code=404, content={"code": "native_source_unavailable"})
     except ValueError as exc:
-        log_newer_format(exc)
+        log_manifest_refusal(exc)
         return JSONResponse(status_code=422, content={"code": "native_source_invalid"})
     except OSError:
         return JSONResponse(status_code=503, content={"code": "native_source_unavailable"})

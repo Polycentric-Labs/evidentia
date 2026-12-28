@@ -71,6 +71,24 @@ def test_annotation_version_moves_the_lineage_instead_of_adding_one() -> None:
     assert {o.lineage_id for o in series.observations} == {first.effective_lineage_id, second.effective_lineage_id}
 
 
+def test_the_current_version_decides_which_cadence_a_record_belongs_to() -> None:
+    kept, unlinked, moved = _weekly(3)
+    monthly = "nist-800-53-rev5-ca7"
+    pool = [
+        kept,
+        unlinked,
+        unlinked.new_version(metadata={}),
+        moved,
+        moved.new_version(metadata={CADENCE_SLUG_METADATA_KEY: monthly}),
+    ]
+    end = START + timedelta(days=15)
+    weekly = assert_series(WEEKLY, pool, window_start=START, window_end=end)
+    assert [o.lineage_id for o in weekly.observations] == [kept.effective_lineage_id]
+    other = assert_series(monthly, pool, window_start=START, window_end=end)
+    assert [o.lineage_id for o in other.observations] == [moved.effective_lineage_id]
+    assert latest_observations(pool) == {WEEKLY: START.date(), monthly: (START + timedelta(days=14)).date()}
+
+
 def test_incomplete_run_is_excluded_and_counted() -> None:
     artifacts = _weekly(3)
     artifacts[1].metadata[COLLECTION_COMPLETE_METADATA_KEY] = False

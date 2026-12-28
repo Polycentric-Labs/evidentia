@@ -57,7 +57,7 @@ from typing import Any, cast
 
 import yaml
 from evidentia_core.audit import EventAction, EventOutcome, get_logger
-from evidentia_core.catalogs.loader import load_evidentia_catalog
+from evidentia_core.catalogs.loader import load_evidentia_catalog, resolve_framework_id_alias
 from evidentia_core.catalogs.manifest import (
     FrameworkManifestEntry,
     load_manifest,
@@ -66,9 +66,12 @@ from evidentia_core.catalogs.registry import FrameworkRegistry
 from evidentia_core.catalogs.user_dir import (
     CatalogManifestTransaction,
     CatalogMutationIntent,
+    CatalogStorageError,
+    UnreadableManifestError,
     catalog_entry_sha256,
     find_user_entry,
     load_user_manifest,
+    load_user_manifest_for,
     resolve_catalog_path,
 )
 from evidentia_core.models.catalog import ControlCatalog, TextDepth
@@ -90,10 +93,11 @@ from starlette.responses import Response
 
 from evidentia_api.errors import (
     BODY_PARSE_ERROR_400,
+    DAMAGED_MANIFEST_503,
     RBAC_DENIED_403,
     api_error,
     error_responses,
-    log_newer_format,
+    log_manifest_refusal,
 )
 from evidentia_api.rbac_dependency import require_role
 
@@ -180,6 +184,7 @@ async def get_crosswalk(
         {
             400: "Malformed ``framework_id`` (``error: invalid_id``).",
             404: "Unknown framework (``error: not_found``).",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -191,15 +196,12 @@ async def where_framework(
     Mirrors ``evidentia catalog where``. The user catalog dir is the one
     the ``EVIDENTIA_CATALOG_DIR`` env var (or platform default) points at.
     """
-    framework_id = _validate_framework_id(framework_id)
+    framework_id = resolve_framework_id_alias(_validate_framework_id(framework_id))
     bundled = load_manifest()
-    user = load_user_manifest()
     try:
-        path, entry, source = resolve_catalog_path(
-            framework_id,
-            bundled_manifest=bundled,
-            user_manifest=user,
-        )
+        path, entry, source = resolve_catalog_path(framework_id, bundled_manifest=bundled)
+    except CatalogStorageError:
+        raise
     except ValueError as exc:
         raise api_error(
             404,
@@ -236,6 +238,7 @@ async def where_framework(
         {
             400: "Malformed ``framework_id`` (``error: invalid_id``).",
             404: "Unknown framework (``error: not_found``).",
+            503: DAMAGED_MANIFEST_503,
         }
     ),
 )
@@ -245,9 +248,9 @@ async def license_info(framework_id: str) -> dict[str, object]:
     Mirrors ``evidentia catalog license-info``: user-imported entries
     take precedence over bundled, then 404 if neither knows the ID.
     """
-    framework_id = _validate_framework_id(framework_id)
+    framework_id = resolve_framework_id_alias(_validate_framework_id(framework_id))
     bundled = load_manifest()
-    user = load_user_manifest()
+    user = load_user_manifest_for(framework_id, bundled)
     entry = find_user_entry(user, framework_id) or bundled.get(framework_id)
     if entry is None:
         raise api_error(
@@ -525,19 +528,22 @@ def remove_catalog(framework_id: str) -> Response | None:
     framework_id = _validate_framework_id(framework_id)
     # An import that is under way may replace the entry.
     with _turn:
-        user = load_user_manifest()
-        entry = user.get(framework_id)
-        if entry is None:
-            raise api_error(
-                404,
-                "not_found",
-                (f"No user-imported framework {framework_id!r}. Bundled catalogs cannot be removed."),
-                resource="user_catalog",
-                resource_id=framework_id,
-            )
-        outcome = _commit_catalog(
-            CatalogMutationIntent.remove(framework_id, expected_entry_sha256=catalog_entry_sha256(entry))
-        )
+        try:
+            entry = load_user_manifest().get(framework_id)
+        except UnreadableManifestError:
+            # The transaction reads the same file and reports the failure in the documented envelope.
+            entry_sha256 = "0" * 64
+        else:
+            if entry is None:
+                raise api_error(
+                    404,
+                    "not_found",
+                    (f"No user-imported framework {framework_id!r}. Bundled catalogs cannot be removed."),
+                    resource="user_catalog",
+                    resource_id=framework_id,
+                )
+            entry_sha256 = catalog_entry_sha256(entry)
+        outcome = _commit_catalog(CatalogMutationIntent.remove(framework_id, expected_entry_sha256=entry_sha256))
     if isinstance(outcome, Response):
         return outcome
     _log.info(
@@ -609,7 +615,7 @@ def _catalog_failure(
     observation = transaction.observation
     if observation is None:
         raise exc
-    log_newer_format(exc)
+    log_manifest_refusal(exc)
     envelope = CatalogStorageErrorEnvelope.model_validate(
         {
             "code": observation.error_code,

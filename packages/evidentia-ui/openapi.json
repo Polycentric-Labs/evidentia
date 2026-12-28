@@ -13183,7 +13183,7 @@
         "type": "object"
       },
       "QuestionnaireFormat": {
-        "description": "Supported questionnaire framework formats.\n\nThe free-text values map to packaged data files under\n`evidentia_core.tprm.data.questionnaires.<value>.json`. Three\nof the five values are SHIPPED (``evidentia-generic``,\n``caiq-lite``); two are stubs (``sig``, ``sig-lite``) that\ndocument the future BYO-template path but error today.",
+        "description": "Supported questionnaire framework formats.\n\nThree of the five have packaged questions, in the folder\n``evidentia_core/tprm/data/questionnaires``: ``evidentia-generic``,\n``caiq-lite`` and ``caiq-full``. For ``sig`` and ``sig-lite`` the\noperator supplies the licensed template.",
         "enum": [
           "evidentia-generic",
           "caiq-lite",
@@ -23263,6 +23263,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "License Info",
@@ -23360,6 +23370,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Where Framework",
@@ -29897,6 +29917,16 @@
               }
             },
             "description": "evidentia-ai import failure (``error: feature_unavailable``). The configuration file cannot be read (``error: internal_error``)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Explain",
@@ -30082,6 +30112,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Get Framework",
@@ -30174,6 +30214,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The manifest of imported catalogs is damaged (``error: catalog_manifest_invalid``), and the framework is not packaged or the manifest mentions it."
           }
         },
         "summary": "Get Control",

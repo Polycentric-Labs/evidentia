@@ -303,7 +303,9 @@ Auto-detects file format from the extension. Correlation order:
 1. `--vendor-id` flag if supplied
 2. The questionnaire's embedded `vendor_id` (from the prefill)
 
-Without either, the command exits with a clear error.
+Without either, the command exits with a clear error. It also refuses a file
+whose `format` is not one of the values that `--format` takes. A file may leave
+the format out.
 
 Persistence to `Vendor.evidence_refs[]` is queued for a follow-up
 release once the audit-chain-of-custody Sigstore-signing wiring

@@ -97,8 +97,9 @@ def test_gap_analyze_sarif_returns_sarif_2_1_0(server: EvidentiaMCPServer) -> No
 
 def test_gap_analyze_sarif_missing_inventory_raises(server: EvidentiaMCPServer) -> None:
     fn = _tool_fn(server, "gap_analyze_sarif")
-    with _tool_failure(FileNotFoundError):
+    with pytest.raises(ToolError, match=r"Cannot read the inventory file\.yaml: there is no such file$") as caught:
         fn(inventory_path="/no/such/file.yaml", frameworks=["nist-800-53-mod"])
+    assert not isinstance(caught.value, UnexpectedToolError)
 
 
 # ── collect_ocsf ──────────────────────────────────────────────────────

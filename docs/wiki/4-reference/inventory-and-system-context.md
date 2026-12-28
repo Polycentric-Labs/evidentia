@@ -53,7 +53,7 @@ llm:
 # committing them.
 ```
 
-Honored keys (schema: `evidentia_core.config.EvidentiaConfig`, `packages/evidentia-core/src/evidentia_core/config.py:68`):
+Honored keys (schema: `evidentia_core.config.EvidentiaConfig`):
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ Honored keys (schema: `evidentia_core.config.EvidentiaConfig`, `packages/evident
 | `llm.model` | `str \| None` | no | `None` | Default LLM model name for `risk generate` (e.g. `claude-sonnet-4-6`). Overridden by `--model` or `$EVIDENTIA_LLM_MODEL`. |
 | `llm.temperature` | `float \| None` | no | `None` | Default LLM temperature for `risk generate` (`0.0`–`2.0`). Overridden by `$EVIDENTIA_LLM_TEMPERATURE`. |
 
-The `llm` block is the nested model `LLMConfig` (`config.py:49`). Both `EvidentiaConfig` and `LLMConfig` set `extra="allow"`, so the field defaults above apply when a key is absent. Note the generated file writes `llm.model: "gpt-4o"` and `llm.temperature: 0.1` — these come from the `init` starter template (`generate_evidentia_yaml`'s `llm_model` / `llm_temperature` defaults), not from the model defaults, which are both `None`.
+The `llm` block is the nested model `LLMConfig`. Both `EvidentiaConfig` and `LLMConfig` set `extra="allow"`, so the field defaults above apply when a key is absent. Note the generated file writes `llm.model: "gpt-4o"` and `llm.temperature: 0.1` — these come from the `init` starter template (`generate_evidentia_yaml`'s `llm_model` / `llm_temperature` defaults), not from the model defaults, which are both `None`.
 
 ## `system-context.yaml`
 
@@ -106,7 +106,7 @@ components:
 
 > In the generated file, `system_name` is derived as `"{organization} Platform"` and `regulatory_requirements` is seeded from the `--frameworks` list. `existing_controls:` is written as a comment-only key, so it parses to the empty-list default.
 
-Fields (schema: `evidentia_ai.risk_statements.templates.SystemContext`, `packages/evidentia-ai/src/evidentia_ai/risk_statements/templates.py:40`):
+Fields (schema: `evidentia_ai.risk_statements.templates.SystemContext`):
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ Fields (schema: `evidentia_ai.risk_statements.templates.SystemContext`, `package
 | `customer_count` | `int \| None` | no | `None` | Number of customers / users. (The generated file sets `10000`.) |
 | `notes` | `str \| None` | no | `None` | Free-text notes. Not written by `init`. |
 
-Each entry under `components` is a `SystemComponent` (`templates.py:16`):
+Each entry under `components` is a `SystemComponent`, from the same module:
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -190,7 +190,7 @@ controls:
 
 > The `soc2-starter`, `hipaa-starter`, `cmmc-starter`, and `empty` presets emit the same top-level shape with a different `controls:` block (SOC 2 `CC*` criteria, HIPAA `164.*` citations, CMMC `3.*` practices, or a single placeholder comment).
 
-Top-level fields (schema: `evidentia_core.models.control.ControlInventory`, `packages/evidentia-core/src/evidentia_core/models/control.py:86`):
+Top-level fields (schema: `evidentia_core.models.control.ControlInventory`):
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -203,7 +203,7 @@ Top-level fields (schema: `evidentia_core.models.control.ControlInventory`, `pac
 | `source_file` | `str \| None` | no | `None` | Path the inventory was loaded from. Set automatically by the loader. |
 | `metadata` | `dict[str, Any]` | no | `{}` | Additional metadata carried from the source format. |
 
-Each entry under `controls` is a `ControlImplementation` (`control.py:28`):
+Each entry under `controls` is a `ControlImplementation`, from the same module:
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -219,17 +219,43 @@ Each entry under `controls` is a `ControlImplementation` (`control.py:28`):
 | `frameworks` | `list[str]` | no | `[]` | Frameworks this control is claimed to satisfy. |
 | `tags` | `list[str]` | no | `[]` | Arbitrary tags for filtering and organization. |
 
-`status` is the `ControlStatus` enum (`control.py:18`); any value outside the five listed strings fails validation at load.
+`status` is the `ControlStatus` enum. The loader also reads some other wordings, such as `complete`, `partial`, `in progress`, `scheduled` or `n/a`, and upper and lower case make no difference. Any other word counts as `not_implemented`, and so does an entry without a status. The file is not refused for it.
+
+A list field with nothing after its name is an empty list. A value of another type is refused.
 
 ## How `gap analyze` consumes these
 
-`evidentia gap analyze --inventory my-controls.yaml` loads the inventory through `evidentia_core.gap_analyzer.load_inventory` (`packages/evidentia-core/src/evidentia_core/gap_analyzer/inventory.py:90`), which dispatches on the file extension:
+`evidentia gap analyze --inventory my-controls.yaml` loads the inventory through `evidentia_core.gap_analyzer.load_inventory`, which dispatches on the file extension:
 
 | Extension | Format | Notes |
 | --- | --- | --- |
 | `.yaml` / `.yml` | Evidentia native | The shape documented above. |
-| `.json` | OSCAL or CISO Assistant | Auto-detected: an OSCAL component-definition or a CISO Assistant export is parsed into the same `ControlInventory`. |
+| `.json` | Evidentia native, OSCAL or CISO Assistant | Auto-detected by the keys at the top: `component-definition` for an OSCAL component definition, `ciso_assistant`, or `framework` with `assessments`, for a CISO Assistant export, and `controls` for the shape documented above. |
 | `.csv` | CSV with header mapping | Columns mapped to `ControlImplementation` fields. |
+
+The status words of the two JSON formats become these:
+
+| OSCAL, property `implementation-status` | CISO Assistant, `result` (or `status`, if `result` is missing, null or empty) | Read as |
+| --- | --- | --- |
+| `implemented`, `alternative`, or no such property | `compliant` | `implemented` |
+| `partial` | `partially_compliant` | `partially_implemented` |
+| `planned` | | `planned` |
+| `not-applicable` | `not_applicable` | `not_applicable` |
+| any other word that is not a status of Evidentia | `non_compliant`, `not_assessed`, any other word, and no word at all | `not_implemented` |
+
+A requirement in an OSCAL file needs a `control-id`, and the file is refused without it. A requirement of CISO Assistant without a `ref_id` gets its `urn` as the ID.
+
+### Several entries for one control
+
+An entry counts for the control whose ID it has. If no control has that ID, it counts for the control with the most similar ID or title, if one is similar enough. Two entries can therefore claim the same control:
+
+- An entry with the ID of the control wins over one that is only similar, whatever their order.
+- If several are equally certain and their statuses differ, the lowest status counts, in the order `not_implemented`, `planned`, `partially_implemented`, `implemented`, `not_applicable`. The description of the gap names the entries, and `gap analyze` prints a warning.
+- If their statuses are the same, an entry with notes goes before one without. After that the order of the IDs decides, and for the same ID the order of the notes. The gap shows the notes of one entry only.
+
+The order of the entries in the file makes no difference.
+
+### Frameworks and names
 
 Resolution of the two project-wide inputs follows the documented precedence (`gap.py`, using `get_default`):
 

@@ -34,19 +34,24 @@ traces).
 
 from __future__ import annotations
 
+import csv
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
+import yaml
+from evidentia_core._file_problem import first_problem
+from evidentia_core._yaml_dates import DatesAsWritten
 from evidentia_core.catalogs.registry import FrameworkRegistry
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.gap_analyzer.analyzer import GapAnalyzer, UnusableFrameworkError
 from evidentia_core.gap_analyzer.inventory import load_inventory
 from evidentia_core.gap_diff import compute_gap_diff
 from evidentia_core.models.control import ControlInventory
 from evidentia_core.models.gap import GapAnalysisReport
 from evidentia_core.models.open_corpora import NativeBundle, NativeReadRequest, NativeSourceError, native_operation
-from evidentia_core.schema_version import newer_format_refusal, refuse_newer_format
+from evidentia_core.schema_version import NewerFormatError, newer_format_refusal, without_format_number
 from evidentia_core.security.paths import validate_within
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
@@ -115,6 +120,19 @@ def _native_tool_refusal(error: BaseException) -> str | None:
         return None
 
 
+def _read_inventory(path: Path) -> ControlInventory:
+    """Read the inventory of both gap tools, or give the client the first problem in it."""
+    try:
+        return load_inventory(path)
+    except NewerFormatError:
+        raise
+    except FileNotFoundError as exc:
+        raise ToolError(f"Cannot read the inventory {path.name}: there is no such file") from exc
+    except (OSError, ValueError, yaml.YAMLError, csv.Error) as exc:
+        # The headers of a CSV file can be of any length.
+        raise ToolError(f"Cannot read the inventory {path.name}: {first_problem(exc)[:500]}") from exc
+
+
 def _analyze_gaps(inventory: ControlInventory, frameworks: list[str], *, show_efficiency: bool) -> GapAnalysisReport:
     """Run the analysis behind both gap tools.
 
@@ -151,7 +169,11 @@ class EvidentiaMCPServer(MCPServer[Any]):
         except ToolError as error:
             cause: BaseException | None = error
             while cause is not None:
-                if (refusal := newer_format_refusal(cause, public=True)) is not None:
+                if isinstance(cause, UnreadableManifestError):
+                    refusal: str | None = cause.public
+                else:
+                    refusal = newer_format_refusal(cause, public=True)
+                if refusal is not None:
                     # Only a ToolError that a tool raises itself reaches the client with its text.
                     raise ToolError(f"Error executing tool {name}: {refusal}") from cause
                 cause = cause.__cause__
@@ -464,7 +486,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             cross-framework efficiency analysis if requested.
 
         Raises:
-            FileNotFoundError: inventory_path does not exist.
+            ToolError: the inventory does not exist or cannot be read.
+                The message names the file and the first problem.
             ToolError: a framework cannot be used: it is unknown, or
                 its catalog is damaged or has no controls to compare.
                 The message names the framework and the reason.
@@ -482,9 +505,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = validate_within(candidate, resolved_allow_root)
         else:
             path = candidate.resolve(strict=False)
-        if not path.exists():
-            raise FileNotFoundError(f"Inventory file not found: {path}")
-        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
+        report = _analyze_gaps(_read_inventory(path), frameworks, show_efficiency=show_efficiency)
         return report.model_dump(mode="json")
 
     @server.tool()
@@ -640,6 +661,11 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             A dict with ``overdue``, ``due_soon``, and ``current``
             lists of cadences. Each entry carries the slug,
             framework, activity, next_due date, and days_until_due.
+            Two more lists name what was not checked:
+            ``unknown_slugs`` the names that are not a cadence, and
+            ``left_out_slugs`` the cadences whose date cannot be
+            read. No overdue cadence is an all-clear only when both
+            are empty.
 
         Raises:
             FileNotFoundError: ``state_file_path`` does not exist.
@@ -647,8 +673,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
                 parse as a mapping.
         """
         from datetime import date as _date
+        from datetime import datetime as _datetime
 
-        import yaml as yaml_mod
         from evidentia_core.conmon import (
             derive_status,
             get_cadence,
@@ -664,24 +690,29 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
         if not path.exists():
             raise FileNotFoundError(f"State file not found: {path}")
         try:
-            raw = yaml_mod.safe_load(path.read_text(encoding="utf-8")) or {}
-        except yaml_mod.YAMLError as exc:
+            raw = yaml.load(path.read_text(encoding="utf-8"), Loader=DatesAsWritten) or {}
+        except (yaml.YAMLError, ValueError) as exc:
             raise ValueError(f"Could not parse state file {path}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ValueError(f"State file {path} must contain a mapping at top level")
-        refuse_newer_format(raw, str(path))
+        raw = without_format_number(raw, str(path))
 
         today = _date.today()
         overdue: list[dict[str, str]] = []
         due_soon: list[dict[str, str]] = []
         current: list[dict[str, str]] = []
-        for slug, anchor_str in migrate_deprecated_slugs(raw).items():
+        unknown_slugs: list[str] = []
+        left_out_slugs: list[str] = []
+        for slug, value in migrate_deprecated_slugs(raw).items():
             cadence = get_cadence(slug)
             if cadence is None:
-                continue  # unknown slugs surface in CLI, not here
+                unknown_slugs.append(str(slug))
+                continue
             try:
-                anchor = _date.fromisoformat(str(anchor_str))
+                # YAML reads a date with a time as a datetime, and the time does not matter here.
+                anchor = _date.fromisoformat(str(value.date() if isinstance(value, _datetime) else value))
             except ValueError:
+                left_out_slugs.append(slug)
                 continue
             due = next_due(slug, anchor)
             state = derive_status(due, today, window_days=window_days)
@@ -704,6 +735,8 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             "overdue": overdue,
             "due_soon": due_soon,
             "current": current,
+            "unknown_slugs": unknown_slugs,
+            "left_out_slugs": left_out_slugs,
         }
 
     @server.tool()
@@ -897,9 +930,9 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             :func:`evidentia_core.gap_analyzer.sarif.gap_report_to_sarif`.
 
         Raises:
-            FileNotFoundError: ``inventory_path`` does not exist.
-            ToolError: a framework cannot be used, for the reasons
-                that ``gap_analyze`` lists.
+            ToolError: the inventory cannot be read or a framework
+                cannot be used, for the reasons that ``gap_analyze``
+                lists.
             ValueError: the path resolves outside the bound
                 ``--allow-root``.
         """
@@ -910,9 +943,7 @@ def _register_tools(server: EvidentiaMCPServer, *, allow_root: Path | None = Non
             path = validate_within(candidate, resolved_allow_root)
         else:
             path = candidate.resolve(strict=False)
-        if not path.exists():
-            raise FileNotFoundError(f"Inventory file not found: {path}")
-        report = _analyze_gaps(load_inventory(path), frameworks, show_efficiency=show_efficiency)
+        report = _analyze_gaps(_read_inventory(path), frameworks, show_efficiency=show_efficiency)
         return gap_report_to_sarif(report)
 
     @server.tool()

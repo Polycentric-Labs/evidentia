@@ -423,8 +423,9 @@ def cimd_migrate(
     together unless ``--tools`` overrides them.
 
     This verb adds the default tools to each client's ``scope``
-    field. Idempotent: a tool already in a client's scope is
-    skipped (the diff output flags it as ``no-change``).
+    field and leaves everything else in the file as it is.
+    Idempotent: a tool already in a client's scope is skipped
+    (the diff output flags it as ``no-change``).
 
     Args:
         registry_file: Path to the CIMD registry JSON. Rewritten
@@ -452,6 +453,8 @@ def cimd_migrate(
 
     try:
         registry = CIMDRegistry.from_file(registry_file)
+        # The model leaves out the entries that it does not know, so the change is made in the document itself.
+        document = json.loads(registry_file.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(f"ERROR: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -472,11 +475,9 @@ def cimd_migrate(
         if not added:
             changes.append((cid, [], list(existing)))
             continue
-        updated_scope = " ".join(sorted(existing | set(added)))
-        doc_dict = doc.model_dump()
-        doc_dict["scope"] = updated_scope
-        registry.clients[cid] = type(doc).model_validate(doc_dict)
-        changes.append((cid, added, sorted(existing | set(added))))
+        scope = sorted(existing | set(added))
+        document["clients"][cid]["scope"] = " ".join(scope)
+        changes.append((cid, added, scope))
 
     # Print the diff before any write so operators see exactly
     # what landed.
@@ -495,8 +496,7 @@ def cimd_migrate(
         return
 
     # Atomic write: temp file then os.replace.
-    payload = registry.model_dump(mode="json")
     tmp_path = registry_file.with_suffix(registry_file.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
     os.replace(tmp_path, registry_file)
     typer.echo(f"Migration applied: {registry_file} updated atomically.")

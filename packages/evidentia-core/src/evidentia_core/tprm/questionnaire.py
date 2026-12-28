@@ -85,11 +85,10 @@ _log = logging.getLogger(__name__)
 class QuestionnaireFormat(str, Enum):
     """Supported questionnaire framework formats.
 
-    The free-text values map to packaged data files under
-    `evidentia_core.tprm.data.questionnaires.<value>.json`. Three
-    of the five values are SHIPPED (``evidentia-generic``,
-    ``caiq-lite``); two are stubs (``sig``, ``sig-lite``) that
-    document the future BYO-template path but error today.
+    Three of the five have packaged questions, in the folder
+    ``evidentia_core/tprm/data/questionnaires``: ``evidentia-generic``,
+    ``caiq-lite`` and ``caiq-full``. For ``sig`` and ``sig-lite`` the
+    operator supplies the licensed template.
     """
 
     EVIDENTIA_GENERIC = "evidentia-generic"
@@ -887,6 +886,17 @@ def parse_completed_questionnaire(
     raise ValueError(f"Unsupported questionnaire file extension: {suffix!r}. Supported: .json, .csv, .xlsx.")
 
 
+def _completed_format(value: object) -> QuestionnaireFormat | None:
+    """Read the format that a completed questionnaire names. A file may leave it out."""
+    if value is None or value == "":
+        return None
+    try:
+        return QuestionnaireFormat(value)
+    except ValueError:
+        known = ", ".join(QuestionnaireFormat)
+        raise ValueError(f"Unknown questionnaire format {value!r}. Known formats: {known}.") from None
+
+
 def _parse_completed_json(path: Any) -> CompletedQuestionnaire:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -900,19 +910,12 @@ def _parse_completed_json(path: Any) -> CompletedQuestionnaire:
         resp = q.get("vendor_response", "")
         if isinstance(qid, str) and qid:
             responses[qid] = str(resp) if resp is not None else ""
-    fmt_raw = raw.get("format")
-    fmt: QuestionnaireFormat | None = None
-    if isinstance(fmt_raw, str):
-        try:
-            fmt = QuestionnaireFormat(fmt_raw)
-        except ValueError:
-            fmt = None
     vendor_block = raw.get("vendor") or {}
     vendor_id_raw = vendor_block.get("vendor_id") if isinstance(vendor_block, dict) else None
     return CompletedQuestionnaire(
         questionnaire_id=raw.get("id") if isinstance(raw.get("id"), str) else None,
         vendor_id=vendor_id_raw if isinstance(vendor_id_raw, str) else None,
-        format=fmt,
+        format=_completed_format(raw.get("format")),
         responses=responses,
         source_path=str(path),
     )
@@ -946,10 +949,7 @@ def _parse_completed_csv(path: Any) -> CompletedQuestionnaire:
             elif label == "vendor id":
                 vendor_id = value or None
             elif label == "format":
-                try:
-                    fmt = QuestionnaireFormat(value)
-                except ValueError:
-                    fmt = None
+                fmt = _completed_format(value)
             continue
         if headers is None:
             # First non-comment row is the column header
@@ -1010,10 +1010,7 @@ def _parse_completed_xlsx(path: Any) -> CompletedQuestionnaire:
             elif label == "vendor id":
                 vendor_id = value or None
             elif label == "format":
-                try:
-                    fmt = QuestionnaireFormat(value)
-                except ValueError:
-                    fmt = None
+                fmt = _completed_format(value)
     responses: dict[str, str] = {}
     for sheet_name in wb.sheetnames:
         if sheet_name == metadata_sheet_name:

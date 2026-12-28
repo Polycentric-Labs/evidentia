@@ -414,9 +414,9 @@ def assert_series(
 ) -> CadenceSeries:
     """Build the dated series for ``slug`` inside the window and judge it.
 
-    Only artifacts whose ``metadata["cadence_slug"]`` equals ``slug`` are
-    considered, so a caller may pass the whole store. Each lineage counts
-    once, at its current version (:func:`latest_versions`); the version's
+    Each lineage counts once, at its current version
+    (:func:`latest_versions`). That version's ``metadata["cadence_slug"]`` must
+    equal ``slug``, so a caller may pass the whole store. Its
     ``collected_at`` must fall inside ``[window_start, window_end]``, and an
     artifact an importer marked incomplete or collection-time dated is
     reported in ``excluded_observations`` instead of counted
@@ -440,8 +440,8 @@ def assert_series(
     cadence = get_cadence(slug)
     in_window = [
         artifact
-        for artifact in latest_versions(a for a in artifacts if a.metadata.get(CADENCE_SLUG_METADATA_KEY) == slug)
-        if start <= _utc(artifact.collected_at) <= end
+        for artifact in latest_versions(artifacts)
+        if artifact.metadata.get(CADENCE_SLUG_METADATA_KEY) == slug and start <= _utc(artifact.collected_at) <= end
     ]
     counted = [artifact for artifact in in_window if is_countable_observation(artifact)]
     excluded = len(in_window) - len(counted)

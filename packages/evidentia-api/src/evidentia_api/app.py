@@ -31,6 +31,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from evidentia_core.catalogs.user_dir import UnreadableManifestError
 from evidentia_core.schema_version import NewerFormatError
 from evidentia_core.security.paths import (
     PathTraversalError,
@@ -46,7 +47,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evidentia_api import __version__
 from evidentia_api._collect_response import COMPLETE_HEADER, REASON_HEADER
-from evidentia_api.errors import body_parse_error_handler, newer_format_handler, request_validation_error_handler
+from evidentia_api.errors import (
+    body_parse_error_handler,
+    damaged_manifest_handler,
+    newer_format_handler,
+    request_validation_error_handler,
+)
 
 if TYPE_CHECKING:
     from evidentia_collectors.enterprise_retention._profiles import ProfileRegistry
@@ -383,6 +389,7 @@ def create_app(
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
     app.add_exception_handler(NewerFormatError, newer_format_handler)
     app.add_exception_handler(ValidationError, newer_format_handler)
+    app.add_exception_handler(UnreadableManifestError, damaged_manifest_handler)
 
     # Pre-populate app.state.auth_provider with the explicit-injection
     # value (if any). The token file is only used while this is None.

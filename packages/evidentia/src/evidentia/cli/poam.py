@@ -876,7 +876,7 @@ def poam_calendar(
         for ms in poam.poam_milestones:
             all_milestones.append((poam, ms))
 
-    buckets = derive_attention_state([ms for _, ms in all_milestones], today=today)
+    buckets = derive_attention_state([ms for _, ms in all_milestones], today=today, window_days=window_days)
     poam_by_milestone_id = {ms.id: poam for poam, ms in all_milestones}
     exit_code = most_important(
         [

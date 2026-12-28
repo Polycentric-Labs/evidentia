@@ -27,6 +27,11 @@ def _expected(version: str, store: str) -> Any:
         assert {series["frequency"] for series in recorded["series"].values()} == {"monthly"}
         for series in recorded["series"].values():
             series["two_intervals_days"] = TWO_MONTHLY_INTERVALS
+    if store == "control_inventory_file":
+        # v0.14.0 changed one meaning on purpose: these releases took not-applicable in OSCAL for a gap.
+        control = recorded["oscal-component.json"]["controls"][3]
+        assert (control["id"], control["status"]) == ("EX-4", "not_implemented")
+        control["status"] = "not_applicable"
     return json.loads(json.dumps(recorded).replace(*RENAMED_SLUG)) if store in KEYED_BY_SLUG else recorded
 
 

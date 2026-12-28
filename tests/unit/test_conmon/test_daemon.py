@@ -93,6 +93,19 @@ class TestStateFileRoundTrip:
         with pytest.raises(ValueError, match="ISO-8601 date"):
             load_state_file(state_file)
 
+    @pytest.mark.parametrize("date", ["2026-02-30", "2026-02-28 25:00:00"])
+    def test_load_names_the_entry_with_a_date_that_does_not_exist(self, tmp_path: Path, date: str) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text(f"nist-800-53-rev5-ca7: {date}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"'nist-800-53-rev5-ca7' -> '{date}': expected ISO-8601 date"):
+            load_state_file(state_file)
+
+    def test_load_names_a_file_with_an_impossible_number(self, tmp_path: Path) -> None:
+        state_file = tmp_path / "state.yaml"
+        state_file.write_text("nist-800-53-rev5-ca7: !!int next week\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=r"could not parse .*state\.yaml"):
+            load_state_file(state_file)
+
     def test_load_rejects_invalid_yaml(self, tmp_path: Path) -> None:
         state_file = tmp_path / "state.yaml"
         state_file.write_text("nist:: not valid: yaml:\n", encoding="utf-8")

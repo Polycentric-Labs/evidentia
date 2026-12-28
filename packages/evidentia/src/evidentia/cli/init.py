@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
+from evidentia_core.catalogs.loader import resolve_framework_id_alias
 from evidentia_core.init_wizard import (
     generate_evidentia_yaml,
     generate_my_controls_yaml,
@@ -59,7 +60,9 @@ def init(
     ),
 ) -> None:
     """Initialize a new Evidentia project in the target directory."""
-    framework_list = [f.strip() for f in frameworks.split(",") if f.strip()]
+    # The files of a new project carry the current ID of a framework that has been renamed.
+    given = [f.strip() for f in frameworks.split(",") if f.strip()]
+    framework_list = list(dict.fromkeys(map(resolve_framework_id_alias, given)))
 
     # v0.4.0: delegate to evidentia_core.init_wizard \u2014 same code path
     # the GUI's /api/init/wizard endpoint uses.
@@ -107,7 +110,7 @@ def init(
     console.print("  1. Edit [cyan]my-controls.yaml[/cyan] with your real control inventory.")
     console.print(
         "  2. Run: [cyan]evidentia gap analyze --inventory my-controls.yaml "
-        f"--frameworks {printable(frameworks)} --output report.json[/cyan]"
+        f"--frameworks {printable(','.join(framework_list))} --output report.json[/cyan]"
     )
     console.print(
         "  3. (Optional) Edit [cyan]system-context.yaml[/cyan] and run [cyan]evidentia risk generate ...[/cyan]"

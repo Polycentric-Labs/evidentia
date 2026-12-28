@@ -25,6 +25,7 @@ from evidentia_core.catalogs.manifest import (
 )
 from evidentia_core.catalogs.open_corpora import _CATALOG_IDS
 from evidentia_core.models.catalog import CatalogControl, ControlCatalog, _normalize_control_id
+from evidentia_core.models.open_corpora import NativeSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -215,11 +216,16 @@ class FrameworkRegistry:
 
     def get_catalog(self, framework_id: str) -> ControlCatalog:
         """Check current native registration before using the legacy ID cache."""
-        from evidentia_core.catalogs.user_dir import _BSI_ID, load_registered_native_catalog
+        from evidentia_core.catalogs.user_dir import _BSI_ID, UnreadableManifestError, load_registered_native_catalog
 
         # The only catalog that can be registered is read anew for every request, so each one needs a turn.
         with native_turn if framework_id == _BSI_ID else nullcontext():
-            native = load_registered_native_catalog(framework_id)
+            try:
+                native = load_registered_native_catalog(framework_id)
+            except NativeSourceError as error:
+                if not isinstance(error.__cause__, UnreadableManifestError):
+                    raise
+                native = None  # load_catalog() uses the packaged catalog, or gives the reason.
         if native is not None:
             return native
         if framework_id not in self._catalogs:

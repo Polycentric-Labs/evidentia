@@ -17,6 +17,7 @@ from evidentia_core.gap_store import (
     save_report,
 )
 from evidentia_core.models.gap import GapAnalysisReport
+from evidentia_core.schema_version import NewerFormatError
 
 
 def _empty_report(
@@ -197,6 +198,67 @@ def test_a_report_without_a_file_is_saved_again_under_its_key(tmp_path: Path) ->
         report = load_report_by_key(path.stem, tmp_path)
         assert report is not None
         assert save_report(report, tmp_path) == path
+
+
+OLD_FRAMEWORK, NEW_FRAMEWORK = "occ-sr-26-02", "occ-sr-26-2"
+
+
+@pytest.mark.parametrize("others", [[], ["soc2-tsc"]])
+@pytest.mark.parametrize("source", ["inv.yaml", None])
+def test_a_report_replaces_the_one_under_a_former_framework_id(
+    tmp_path: Path, others: list[str], source: str | None
+) -> None:
+    """An earlier release stored the same analysis under the former ID, and so in another file."""
+    former = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK], source=source), tmp_path)
+    other_inventory = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK], source="b.yaml"), tmp_path)
+    other_scope = save_report(_empty_report(frameworks=[*others, OLD_FRAMEWORK, "cis"], source=source), tmp_path)
+
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK, *others], source=source), tmp_path)
+
+    assert current != former
+    assert set(list_reports(tmp_path)) == {current, other_inventory, other_scope}
+
+
+def test_an_old_report_that_is_saved_again_replaces_only_itself(tmp_path: Path) -> None:
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+    assert save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path) == former
+    assert set(list_reports(tmp_path)) == {current, former}
+
+
+def test_the_report_under_a_former_id_stays_until_the_new_one_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+
+    def disk_is_full(*_: object) -> None:
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("evidentia_core.gap_store.atomic_write_text", disk_is_full)
+        with pytest.raises(OSError, match="No space left"):
+            save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    assert list_reports(tmp_path) == [former]
+
+    # A report of a later release is not touched, under whichever ID it is stored.
+    former.write_text('{"schema_version": 99}', encoding="utf-8")
+    with pytest.raises(NewerFormatError):
+        save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+    assert list_reports(tmp_path) == [former]
+
+
+def test_a_former_report_that_cannot_be_removed_does_not_stop_the_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    former = save_report(_empty_report(frameworks=[OLD_FRAMEWORK]), tmp_path)
+
+    def in_use(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", in_use)
+    current = save_report(_empty_report(frameworks=[NEW_FRAMEWORK]), tmp_path)
+
+    assert current.is_file() and former.name in caplog.text
 
 
 def test_a_save_that_fails_keeps_the_last_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

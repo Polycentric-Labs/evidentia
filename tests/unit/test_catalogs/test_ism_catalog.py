@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from evidentia_core.catalogs.loader import load_catalog
+from evidentia_core.catalogs.packaged_counts import recorded_count
 
 DATA = Path(__file__).resolve().parents[3] / "packages/evidentia-core/src/evidentia_core/catalogs/data"
 ISM_DIRECTORY = DATA / "sources/au-ism/2026.09.4"
@@ -133,6 +134,7 @@ def test_complete_pinned_ism_source_graph_and_assessed_denominator(ism_result):
     principles = {owner["id"] for kind, _, owner in rows if kind == "principle"}
     assert [row["control_id"] for row in native["control_bindings"]] == assessed
     assert catalog.control_count == 1143
+    assert recorded_count(DATA, "international/au-ism.json") == len(catalog.controls)
     assert all(catalog.get_control(identity) is not None for identity in assessed)
     assert all(catalog.get_control(identity) is None for identity in principles)
     props = Counter(p["name"] for _, _, owner in rows for p in owner.get("props", []))

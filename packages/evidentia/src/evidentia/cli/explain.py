@@ -81,6 +81,7 @@ def explain_control(
     # Checked first, because every answer that is not cached costs a call to the model.
     one_of(format, ("panel", "markdown", "json"), "--format")
 
+    from evidentia_core.catalogs.loader import resolve_framework_id_alias
     from evidentia_core.catalogs.registry import FrameworkRegistry
 
     cfg = loaded_config(ctx)
@@ -93,6 +94,8 @@ def explain_control(
                 "Required, unless evidentia.yaml names exactly one framework.", param_hint="--framework"
             )
         resolved_fw = cfg.frameworks[0]
+    # The explanation and its place in the cache go by the current ID.
+    resolved_fw = resolve_framework_id_alias(resolved_fw)
 
     # Resolve the LLM model and temperature
     resolved_model, resolved_temperature = llm_settings(cfg, model)
