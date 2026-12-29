@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No changes yet._
+### Changed
+
+- The installation page lists the collectors that the container image cannot run, because the image
+  does not include their libraries: S3 retention, the SQL databases except SQLite, Databricks,
+  Snowflake, the scan imports, InCommon and OCSF. The collector guide says it for S3 retention, which
+  also needs an exact botocore version.
+- Dependencies: fastapi 0.168.5 in the lock file, and patch updates of the Radix and TanStack
+  packages of the console. The committed package list of the container preview installs Evidentia
+  0.14.0.
 
 ## [0.14.0] - 2026-12-29
 

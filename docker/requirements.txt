@@ -566,27 +566,27 @@ docstring-parser==0.17.0 \
     # via
     #   -c constraints.txt
     #   instructor
-evidentia[gui]==0.13.3 \
-    --hash=sha256:7a10a02ac79371333b30d8eb2ebb6cfcba8e5053e42bf71b3f668b2e1d7e2cb5 \
-    --hash=sha256:dd2d01189eb26ba3968dbbcb311cea16fb270273831a3f59a5d83103a2fa7285
+evidentia[gui]==0.14.0 \
+    --hash=sha256:2d282c7c45d32877ee0a23634df4e7082ea86d042470f2fd37a71b0b05be45e2 \
+    --hash=sha256:ab79b0c73a75372cf553ac1ca78dcb31441b1b4741d7344920f45a646799e813
     # via -r requirements.in
-evidentia-ai==0.13.3 \
-    --hash=sha256:4971d7f1299610a1636bc180239cac09ea6ede05fae5e6da711647ae4fc6ee93 \
-    --hash=sha256:e064b4d4e636afa7c0d6abadba0df4f8abc82cd935a63467d8fbb0c2750230de
+evidentia-ai==0.14.0 \
+    --hash=sha256:330634dab2b04690723c132941078ba2a45da70f040f278b41bafa1396668483 \
+    --hash=sha256:4cb8c7ea10a33725ca27de7db8622f1a8331286ad18f1365f465dee0d78db068
     # via
     #   evidentia
     #   evidentia-api
-evidentia-api==0.13.3 \
-    --hash=sha256:79e812feeb0e8b5177322fd0025dc0a01d39cb51fb70a266979514772e3bed42 \
-    --hash=sha256:9833dd90e1f46d45a984d408571fb12e1f0589134903e99a6dcf5f745b892b6e
+evidentia-api==0.14.0 \
+    --hash=sha256:5429c845a2384f9f30f9cedd3b59a27bcbce0b957ce97b1d6cb631378370829a \
+    --hash=sha256:93cd34fb17770b69a8b6638f8f00d92835f244fe68f1a125707739d87a749cf3
     # via evidentia
-evidentia-collectors==0.13.3 \
-    --hash=sha256:1851e42d609f6b58ab7c97a1b5eb519f8c33ad8e04228eeb38242d30401714d5 \
-    --hash=sha256:a5881127e3480a2480af328afb220747033048c7b095d1b8427b4285f61f577d
+evidentia-collectors==0.14.0 \
+    --hash=sha256:97fcc1a8e9f56deb2d27837733ccfdcc24169e388e9442207710bed1c0a50cd4 \
+    --hash=sha256:da025d650711e5161eb3a4e1d76a446dc5de8b986222ec4ef464367609cbd805
     # via evidentia
-evidentia-core==0.13.3 \
-    --hash=sha256:90863f087ab6994fd5f57ad09ea64a8896da91e1219f5296599bf093d9c083a6 \
-    --hash=sha256:a932c363e918d761d038771f5a66f772e2e20bfaaa9186a004fb776ceb7cc5d2
+evidentia-core==0.14.0 \
+    --hash=sha256:7961f4e7455f5af89d380af568af4438d8ae3c447c308c40c2d42af52131ba51 \
+    --hash=sha256:a8538dba83009e00ab5684999c0a1f58eaab321710dfe810a77d002d2a35a491
     # via
     #   evidentia
     #   evidentia-ai
@@ -594,17 +594,17 @@ evidentia-core==0.13.3 \
     #   evidentia-collectors
     #   evidentia-eval
     #   evidentia-integrations
-evidentia-eval==0.13.3 \
-    --hash=sha256:2f9be18eb9e4748ca4aadc2800828c563d72dd82cea9b1aab24f0dd90b1d47ce \
-    --hash=sha256:d3e7d197ed5b9c35dd1e9794797f9d1ce6c9f06c33bfd47fd72a9ec7ed5acc6d
+evidentia-eval==0.14.0 \
+    --hash=sha256:12525c2a88d833c79cce012113ab96c08129b3592e3965883b8293ab2f8f5126 \
+    --hash=sha256:3cfb73d07e81486b9368eb4ca43d267aa51a8a8c5c6d7e7125cd1dd4e941bae5
     # via evidentia
-evidentia-integrations==0.13.3 \
-    --hash=sha256:696e7ce8c4f2265955404b4aa2ef13b47f25e06c4829829809f224e0a2c0bd22 \
-    --hash=sha256:c24db1a568f67fe35931f4ed5ec3daeb175b84df1822240ade0b4ea104c3c45a
+evidentia-integrations==0.14.0 \
+    --hash=sha256:1f910d64cecbd1bcc1e5921379bf2b9c48a0c23322c8077b36a1fdd63b4ce01b \
+    --hash=sha256:c6a6993dd7d2c6264824ae3d05072c77b284841dd3483a1565972423d32b7cfc
     # via evidentia
-fastapi==0.168.3 \
-    --hash=sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb \
-    --hash=sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02
+fastapi==0.168.5 \
+    --hash=sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64 \
+    --hash=sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706
     # via
     #   -c constraints.txt
     #   evidentia-api
