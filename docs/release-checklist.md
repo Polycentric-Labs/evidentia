@@ -237,10 +237,10 @@ To cut the final release from the last candidate:
 - [ ] Run the version command with `--to X.Y.Z`. It needs no new notes. The block of the candidate
       becomes the block of the release, and the lines for readers move now.
 - [ ] Go on with Step 4 and the steps after it.
-- [ ] Before the tag, compare `evidentia-container-requirements.txt` from the Release of that
-      candidate with the same file of a preflight. The image gets its third-party packages from PyPI
-      anew for each release, so a dependency can move while the tree stays the same. The commands are
-      at the end of [Step 9.7](#step-97---release-candidates-in-the-workflows).
+- [ ] Before the tag, run a preflight (Step 5.6). `release.yml` gives the image the third-party
+      packages of that candidate, from `evidentia-container-requirements.txt` in its Release, so a
+      package that moved on PyPI in the meantime changes nothing. The end of
+      [Step 9.7](#step-97---release-candidates-in-the-workflows) says what to look for.
 
 `tests/unit/test_scripts/test_release_transitions.py` takes a copy of the repository through these
 steps each time the unit tests run.
@@ -1008,22 +1008,17 @@ What is left for a person:
 
 Before the tag of the final release:
 
-- [ ] Its image gets the third-party packages that the last candidate was tested with. Since v0.14
-      every Release has the resolved requirements of its image as
-      `evidentia-container-requirements.txt`, and a preflight (Step 5.6) keeps the same file for
-      seven days:
+- [ ] Its image gets the third-party packages that the last candidate was tested with. `release.yml`
+      takes their versions and hashes from `evidentia-container-requirements.txt` in the Release of
+      that candidate, and a preflight (Step 5.6) does the same while the final release is not out
+      yet. The summary of the run names the candidate. Check that it is the last one: a candidate
+      whose run failed before its Release existed has no list.
+- [ ] That preflight is green. It stops when the image would need other packages than the candidate
+      had, and when osv-scanner knows a new advisory for one of them. In both cases publish another
+      candidate, which resolves its packages anew.
 
-      ```bash
-      gh release download vX.Y.ZrcN --repo Polycentric-Labs/evidentia \
-        --pattern evidentia-container-requirements.txt --dir candidate
-      gh run download <run id> --repo Polycentric-Labs/evidentia \
-        --name 'release-dist-preflight-<run id>' --dir preflight
-      diff <(grep '==' candidate/evidentia-container-requirements.txt | grep -v '^evidentia') \
-           <(grep '==' preflight/evidentia-container-requirements.txt | grep -v '^evidentia')
-      ```
-
-      No output means the same set. A line in the output is a dependency that changed on PyPI in the
-      meantime. Decide whether that needs another candidate before you tag.
+A final release without a candidate has no list to take over. Its packages are resolved anew, and
+the summary of the run has a warning that says so.
 
 ---
 

@@ -340,6 +340,32 @@ jobs:
         with:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
+      # A final release gets the third-party packages that its last candidate was tested
+      # with. The list comes from the Release of that candidate, whose files GitHub locks.
+      # Without a candidate this step leaves no file, and the next one resolves anew. A
+      # publishing run stops here when its version is out: it would replace a public image.
+      - name: Get the image packages of the last candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.semver }}
+        run: |
+          rm -f candidate-requirements.txt docker/constraints.txt
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | [.tag_name, .immutable, .author.login] | @tsv' > releases.tsv
+          candidate=$(python3 scripts/candidate_requirements.py newest "$VERSION" --event "$GITHUB_EVENT_NAME" < releases.tsv)
+          if [ -z "$candidate" ]; then
+            case "$VERSION" in
+              *rc*) level=notice ;;
+              *) level=warning ;;
+            esac
+            echo "::${level}::${VERSION} takes over no package list. The packages of its image are resolved anew."
+            exit 0
+          fi
+          gh release download "$candidate" --repo "$GITHUB_REPOSITORY" \
+            --pattern evidentia-container-requirements.txt --output candidate-requirements.txt
+          python3 scripts/candidate_requirements.py constraints candidate-requirements.txt > docker/constraints.txt
+          echo "::notice::${VERSION} takes over the $(wc -l < docker/constraints.txt) third-party packages of ${candidate}."
+
       # Regenerate docker/requirements.txt against the JUST-BUILT LOCAL WHEELS.
       # pip-compile resolves evidentia[gui]==<version> from docker/wheels (the
       # local dist/*.whl) + transitive third-party deps from PyPI, with hashes
@@ -383,13 +409,16 @@ jobs:
               echo "evidentia-${package}==${VERSION}" >> docker/requirements.in
             done
           fi
+          # The versions of the last candidate, when the step above found one.
+          constraint=""
+          if [ -f candidate-requirements.txt ]; then constraint="--constraint docker/constraints.txt"; fi
           attempts=0
           max_attempts=3
           until docker run --rm -v "$PWD:/work" -w /work python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
                   bash -c "pip install -q pip-tools==7.6.1 && \
                            pip-compile --generate-hashes \
                                        --find-links docker/wheels \
-                                       --no-emit-find-links \
+                                       --no-emit-find-links ${constraint} \
                                        --output-file=docker/requirements.txt \
                                        docker/requirements.in"
           do
@@ -410,8 +439,11 @@ jobs:
             echo "::error::docker/requirements.txt carries no evidentia==${VERSION} pin after regeneration"
             exit 1
           fi
-          # A Release asset, so that the dependency set of a final release can be compared
-          # with the set that its last candidate was tested with.
+          if [ -f candidate-requirements.txt ]; then
+            python3 scripts/candidate_requirements.py lock candidate-requirements.txt docker/requirements.txt
+          fi
+          # A Release asset: a final release takes its packages from the asset of its last
+          # candidate, and anyone can compare the two.
           cp docker/requirements.txt evidentia-container-requirements.txt
 
       - name: Install osv-scanner (v2.4.0, checksum-verified)

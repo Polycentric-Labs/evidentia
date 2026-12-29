@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dependencies: fastapi 0.168.5 in the lock file, and patch updates of the Radix and TanStack
   packages of the console. The committed package list of the container preview installs Evidentia
   0.14.0.
+- The container image of a final release gets the third-party packages that its last release
+  candidate was tested with, with the same versions and hashes. The release stops when it would need
+  others. Until now it took the newest ones from PyPI: for 0.14.0, four of 89 differed from the
+  candidate.
 
 ## [0.14.0] - 2026-12-29
 

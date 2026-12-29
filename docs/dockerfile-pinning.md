@@ -129,7 +129,10 @@ The `build` job of `release.yml` makes the image before anything is published:
    package whose older releases have a known advisory.
 3. It runs `pip-compile --generate-hashes` in the builder image that the
    `Dockerfile` pins. The hashes of the Evidentia packages are those of the local
-   wheels. Every other package is resolved on PyPI.
+   wheels. A final release takes every other package, with its version and
+   hashes, from the list of its last candidate, and stops when it would need
+   others. A candidate, a release without one and a preflight of a version that
+   is out resolve them on PyPI.
 4. It scans the resulting list with osv-scanner.
 5. It builds the image with `INSTALL_SOURCE=local` and runs the smoke tests.
 
