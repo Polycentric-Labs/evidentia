@@ -26,7 +26,7 @@
 | ConMon state key `occ-2026-13a-model-risk` (cadence slug in operator `--state-file` YAML) | `occ-2026-13-model-risk` | v0.12.1 (2026-09-05) | **v2.0.0** (earliest major) | Same designator correction, applied to the bundled cadence slug. Both state-file readers (the daemon's `load_state_file` and the CLI loader) migrate the old key to the new one on read with a `DeprecationWarning`; when both keys are present the new key's value wins so a half-migrated file cannot regress a newer completion date. Writes (`conmon mark-completed`) accept the new slug only. The target was v1.0.0 until 2026-12-25. |
 | Nested list `frameworks.default` in `evidentia.yaml` (a key `default:` below `frameworks:`) | The list directly under `frameworks:` | v0.2.1 (2026-04-16) | **v2.0.0** (earliest major) | `evidentia init` wrote the nested form in every release before v0.2.1. It still works, and reading it emits a `DeprecationWarning`. To migrate, delete the `default:` line and indent the list one level less. Before v0.14.0 the warning announced the removal, first for v0.3.0 and later for v0.5.0, but neither release removed it. This row was added on 2026-12-25. |
 
-No other surfaces are currently deprecated as of the v0.14 cycle (current release v0.13.3).
+No other surfaces are currently deprecated as of the v0.14 cycle (current release v0.14.0).
 
 One notice is older than this calendar and has no row yet. The notes of the
 sample catalog `nist-800-53-mod` call it deprecated and announce its removal for

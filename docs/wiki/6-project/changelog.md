@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _No changes yet._
 
-## [0.14.0rc1] - 2026-12-29
+## [0.14.0] - 2026-12-29
 
 **Theme**: *Secure defaults, honest results and release candidates.*
 
@@ -45,6 +45,9 @@ The entries below have the details and the steps.
   release writes. [Persisted data](https://github.com/Polycentric-Labs/evidentia/blob/main/docs/api-stability.md#persisted-data) names the folders.
 - **You use the gap analysis action.** The versions in its old documentation could not run. Take
   `@v0.14.0`, and merge the pull request that adds the inventory first.
+
+The software bill of materials (SBOM) of this release, in CycloneDX format, is the file
+`evidentia-sbom.cdx.json` on its GitHub Release page.
 
 ### Added
 
