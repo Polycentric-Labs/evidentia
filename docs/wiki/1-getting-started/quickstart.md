@@ -17,7 +17,7 @@ Verify:
 
 ```bash
 evidentia version
-# → Evidentia v0.13.3 / Python 3.12.x
+# → Evidentia v0.14.0 / Python 3.12.x
 ```
 
 ## Step 2 — Pick a framework (10 seconds)
@@ -130,8 +130,8 @@ The wheel you installed has a PEP 740 attestation:
 pip install pypi-attestations
 pypi-attestations verify pypi \
   --repository https://github.com/Polycentric-Labs/evidentia \
-  "pypi:evidentia-0.13.3-py3-none-any.whl"
-# → OK: evidentia-0.13.3-py3-none-any.whl
+  "pypi:evidentia-0.14.0-py3-none-any.whl"
+# → OK: evidentia-0.14.0-py3-none-any.whl
 ```
 
 **PowerShell (Windows)**
@@ -140,8 +140,8 @@ pypi-attestations verify pypi \
 pip install pypi-attestations
 pypi-attestations verify pypi `
   --repository https://github.com/Polycentric-Labs/evidentia `
-  "pypi:evidentia-0.13.3-py3-none-any.whl"
-# → OK: evidentia-0.13.3-py3-none-any.whl
+  "pypi:evidentia-0.14.0-py3-none-any.whl"
+# → OK: evidentia-0.14.0-py3-none-any.whl
 ```
 
 The container image is cosign-signed (if you used the Docker install path).
@@ -150,9 +150,9 @@ Verify it with cosign 3.1.6 or newer:
 **Bash / Linux / macOS**
 
 ```bash
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 \
   --new-bundle-format=false \
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # → JSON with "type":"cosign container image signature"
 ```
@@ -160,9 +160,9 @@ cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
 **PowerShell (Windows)**
 
 ```powershell
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 `
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 `
   --new-bundle-format=false `
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # → JSON with "type":"cosign container image signature"
 ```

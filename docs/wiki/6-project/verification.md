@@ -28,10 +28,10 @@ pip install pypi-attestations
 # Verify a single wheel
 pypi-attestations verify pypi \
   --repository https://github.com/Polycentric-Labs/evidentia \
-  pypi:evidentia_core-0.13.3-py3-none-any.whl
+  pypi:evidentia_core-0.14.0-py3-none-any.whl
 
 # Expected output:
-#   OK: evidentia_core-0.13.3-py3-none-any.whl
+#   OK: evidentia_core-0.14.0-py3-none-any.whl
 ```
 
 **PowerShell (Windows)**
@@ -43,10 +43,10 @@ pip install pypi-attestations
 # Verify a single wheel
 pypi-attestations verify pypi `
   --repository https://github.com/Polycentric-Labs/evidentia `
-  pypi:evidentia_core-0.13.3-py3-none-any.whl
+  pypi:evidentia_core-0.14.0-py3-none-any.whl
 
 # Expected output:
-#   OK: evidentia_core-0.13.3-py3-none-any.whl
+#   OK: evidentia_core-0.14.0-py3-none-any.whl
 ```
 
 Per-release sweep across all 8 packages:
@@ -58,7 +58,7 @@ for pkg in evidentia evidentia_ai evidentia_api evidentia_collectors \
            evidentia_core evidentia_eval evidentia_integrations evidentia_mcp; do
   pypi-attestations verify pypi \
     --repository https://github.com/Polycentric-Labs/evidentia \
-    "pypi:${pkg}-0.13.3-py3-none-any.whl"
+    "pypi:${pkg}-0.14.0-py3-none-any.whl"
 done
 ```
 
@@ -69,7 +69,7 @@ foreach ($pkg in 'evidentia','evidentia_ai','evidentia_api','evidentia_collector
                  'evidentia_core','evidentia_eval','evidentia_integrations','evidentia_mcp') {
   pypi-attestations verify pypi `
     --repository https://github.com/Polycentric-Labs/evidentia `
-    "pypi:${pkg}-0.13.3-py3-none-any.whl"
+    "pypi:${pkg}-0.14.0-py3-none-any.whl"
 }
 ```
 
@@ -93,9 +93,9 @@ Images from v0.7.5 to v0.9.0 are at
 # https://docs.sigstore.dev/system_config/installation/
 
 # Verify the container's keyless OIDC signature
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 \
   --new-bundle-format=false \
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Expected output: "The cosign claims were validated", and JSON with
@@ -109,9 +109,9 @@ cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
 # https://docs.sigstore.dev/system_config/installation/
 
 # Verify the container's keyless OIDC signature
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 `
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 `
   --new-bundle-format=false `
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Expected output: "The cosign claims were validated", and JSON with
@@ -138,7 +138,7 @@ flag but ignore it, so they always return the provenance.
 
 ```bash
 # Download the SBOM
-gh release download v0.13.3 --pattern 'evidentia-sbom.cdx.json' \
+gh release download v0.14.0 --pattern 'evidentia-sbom.cdx.json' \
   --repo Polycentric-Labs/evidentia
 
 # Scan for vulnerabilities
@@ -151,7 +151,7 @@ osv-scanner scan source -L evidentia-sbom.cdx.json
 
 ```powershell
 # Download the SBOM
-gh release download v0.13.3 --pattern 'evidentia-sbom.cdx.json' `
+gh release download v0.14.0 --pattern 'evidentia-sbom.cdx.json' `
   --repo Polycentric-Labs/evidentia
 
 # Scan for vulnerabilities
@@ -169,7 +169,7 @@ digest was built from. The signature check above does not cover it.
 The GitHub CLI verifies it with one command, the same in Bash and PowerShell:
 
 ```bash
-gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:v0.13.3 -R Polycentric-Labs/evidentia
+gh attestation verify oci://ghcr.io/polycentric-labs/evidentia:v0.14.0 -R Polycentric-Labs/evidentia
 
 # Expected output: "Verification succeeded!", and the signer workflow
 #   .github/workflows/release.yml at this release's tag.
@@ -182,8 +182,8 @@ here, because the provenance is stored as a Sigstore bundle:
 **Bash / Linux / macOS**
 
 ```bash
-cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 \
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
+cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.14.0 \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --type slsaprovenance1
 
@@ -194,8 +194,8 @@ cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 \
 **PowerShell (Windows)**
 
 ```powershell
-cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.13.3 `
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
+cosign verify-attestation ghcr.io/polycentric-labs/evidentia:v0.14.0 `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   --type slsaprovenance1
 

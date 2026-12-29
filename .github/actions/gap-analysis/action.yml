@@ -140,7 +140,7 @@ runs:
       shell: bash
       env:
         # The release that these files belong to. The version bump rewrites this line.
-        EVIDENTIA_RELEASE: '0.14.0rc1'
+        EVIDENTIA_RELEASE: '0.14.0'
         PYTHON: ${{ steps.python.outputs.python-path }}
         LD_LIBRARY_PATH: ${{ steps.library.outputs.path }}
         INPUT_INVENTORY: ${{ inputs.inventory }}

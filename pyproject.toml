@@ -1,6 +1,6 @@
 [project]
 name = "evidentia-workspace"
-version = "0.14.0rc1"
+version = "0.14.0"
 # Upper bound: the newest Python that the tightest transitive cap allows. That cap is
 # litellm's, a hard dependency of evidentia-ai. It declares requires_python
 # "<3.16,>=3.10" since 1.109.0; before that it was <3.15 (from 1.98.x) and <3.14.

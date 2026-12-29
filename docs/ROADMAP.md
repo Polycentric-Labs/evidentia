@@ -1,6 +1,6 @@
 # Evidentia roadmap
 
-**Last updated: 2026-12-28; the v0.14 cycle is open and in its release candidate (current release v0.13.3).**
+**Last updated: 2026-12-29; the v0.14 cycle has ended and v0.15 is next (current release v0.14.0).**
 
 > **Engineering practices**, how Evidentia is built, tested, and shipped (the
 > PR-flow + merge-queue gate, atomic releases, supply-chain integrity, and the
@@ -119,7 +119,7 @@ maintainer watches live and interrupts; nothing is published from the recording
 without a separate decision. This walkthrough is the maintainer's own and does
 not count as the run by an independent operator.
 
-## v0.15 - Freeze groundwork - RESERVED
+## v0.15 - Freeze groundwork - PLANNED
 
 v1.0 locks the public surface. v0.15 decides everything that the lock would
 hold, and adds checks that prove it. Full plan:
@@ -140,10 +140,11 @@ hold, and adds checks that prove it. Full plan:
   what 1.x supports and for how long, and regulatory notes that say how certain
   each date is.
 
-## v0.14 - Secure defaults, honest results and release machinery - PLANNED
+## v0.14 - Secure defaults, honest results and release machinery - SHIPPED
 
-**The open cycle, opened 2026-12-25.** Whoever runs Evidentia, or audits what it
-produced, can trust its defaults and its answers. Full plan:
+**v0.14.0 is dated 2026-12-29 and follows one release candidate, `v0.14.0rc1`.** The
+cycle opened 2026-12-25. Whoever runs Evidentia, or audits what it produced, can
+trust its defaults and its answers. Full plan:
 [`v0.14-plan.md`](releases/plans/v0.14-plan.md).
 
 - **Defaults and answers**: a server that other machines can reach refuses
@@ -162,7 +163,7 @@ produced, can trust its defaults and its answers. Full plan:
   instructions for verifying the container, and no open dependency or code
   quality alerts.
 
-The cycle adds no catalogs, collectors or emitters. The v0.13 plan had sketched
+The cycle added no catalogs, collectors or emitters. The v0.13 plan had sketched
 more of them for v0.14 to v0.16; they moved to the 1.x minor releases on
 2026-12-25.
 

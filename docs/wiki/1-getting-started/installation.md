@@ -29,7 +29,7 @@ Verify the install:
 
 ```bash
 evidentia version
-# → Evidentia v0.13.3
+# → Evidentia v0.14.0
 # → Python 3.12.x
 ```
 
@@ -104,9 +104,9 @@ The release workflow publishes a cosign-signed image for `linux/amd64` to
 GitHub Container Registry:
 
 ```bash
-docker pull ghcr.io/polycentric-labs/evidentia:v0.13.3
-docker run --rm ghcr.io/polycentric-labs/evidentia:v0.13.3 version
-# → Evidentia v0.13.3
+docker pull ghcr.io/polycentric-labs/evidentia:v0.14.0
+docker run --rm ghcr.io/polycentric-labs/evidentia:v0.14.0 version
+# → Evidentia v0.14.0
 # → Python 3.13.x
 ```
 
@@ -114,7 +114,7 @@ To run a gap analysis against a local inventory, mount your working directory:
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work \
-  ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+  ghcr.io/polycentric-labs/evidentia:v0.14.0 \
   gap analyze --inventory my-controls.yaml \
   --frameworks nist-800-53-rev5-moderate --output gap-report.json
 ```
@@ -123,7 +123,7 @@ On **Windows PowerShell**, use PowerShell's backtick line-continuation instead o
 
 ```powershell
 docker run --rm -v "${PWD}:/work" -w /work `
-  ghcr.io/polycentric-labs/evidentia:v0.13.3 `
+  ghcr.io/polycentric-labs/evidentia:v0.14.0 `
   gap analyze --inventory my-controls.yaml `
   --frameworks nist-800-53-rev5-moderate --output gap-report.json
 ```
@@ -134,9 +134,9 @@ with cosign 3.1.6 or newer:
 **Bash / Linux / macOS**
 
 ```bash
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 \
   --new-bundle-format=false \
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' \
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # → JSON with "type":"cosign container image signature"
 ```
@@ -144,9 +144,9 @@ cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 \
 **PowerShell (Windows)**
 
 ```powershell
-cosign verify ghcr.io/polycentric-labs/evidentia:v0.13.3 `
+cosign verify ghcr.io/polycentric-labs/evidentia:v0.14.0 `
   --new-bundle-format=false `
-  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.13.3' `
+  --certificate-identity 'https://github.com/Polycentric-Labs/evidentia/.github/workflows/release.yml@refs/tags/v0.14.0' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # → JSON with "type":"cosign container image signature"
 ```
@@ -168,7 +168,7 @@ with it:
 
 docker run --rm -p 127.0.0.1:8000:8000 \
   -v "$PWD/evidentia-token:/run/evidentia/token:ro" \
-  ghcr.io/polycentric-labs/evidentia:v0.13.3 \
+  ghcr.io/polycentric-labs/evidentia:v0.14.0 \
   serve --host 0.0.0.0 --auth-token-file /run/evidentia/token
 ```
 
@@ -219,7 +219,7 @@ spec:
         fsGroup: 65532           # gives the token file to this group
       containers:
         - name: evidentia
-          image: ghcr.io/polycentric-labs/evidentia:v0.13.3
+          image: ghcr.io/polycentric-labs/evidentia:v0.14.0
           env:
             - name: EVIDENTIA_API_AUTH_TOKEN_FILE
               value: /run/evidentia/token

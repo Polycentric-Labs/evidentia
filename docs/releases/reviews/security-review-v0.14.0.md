@@ -1,7 +1,8 @@
 # Security review: v0.14.0
 
-**Release**: v0.14.0, prepared 2026-12-28. Its first candidate is v0.14.0rc1, and the
-review below covers that commit. Tags wait for the owner's approval.
+**Release**: v0.14.0, dated 2026-12-29. Its only candidate was v0.14.0rc1, and the
+review below covers that commit. v0.14.0 differs from it in version text and in documents,
+and in no line of code. Tags wait for the owner's approval.
 **Review shape**: every work item of the [v0.14 plan](../plans/v0.14-plan.md) was built
 on a branch of its own and then read by a second reader who had not written it. Findings
 went back to the builder, and a third reading checked the repairs. After the branches
@@ -26,7 +27,10 @@ are locked, and how a release is published.
 3. An image built from the release wheels has no advisory with a fix.
 4. The owner approves the tag and both environments.
 
-v0.14.0 itself follows when the candidate has passed the same checks from outside.
+All four were met, and v0.14.0rc1 was published on 2026-12-29.
+
+v0.14.0 itself follows when the candidate has passed the same checks from outside. It has:
+Step 7 below has the results.
 
 ## Summary
 
@@ -83,11 +87,20 @@ SOC 2 CC7.1 and CC8.1.
 
 ## Step 7: after the tag
 
-Pending. The steps are in [`verification.md`](../../verification.md): the wheels and
-their attestations, the provenance, the signature of the image, the SBOM, a fresh
-installation, and the files on the release page. For a candidate, the
-[acceptance kit](../../acceptance-kit.md) runs on Linux and on
-Windows as well.
+The steps are in [`verification.md`](../../verification.md). Results for v0.14.0rc1, checked on
+2026-12-29 against what PyPI, ghcr.io and GitHub serve:
+
+| Step | Result |
+|---|---|
+| Packages | 16 files on PyPI with the digests of the build, each with an attestation of `release.yml` |
+| Provenance | Valid for the packages, the SBOM and the image |
+| Image | Signature valid, no advisory with a fix, 93 without one |
+| SBOM | 176 packages, no known advisory |
+| Fresh installation | Passed with pip and uv, on Python 3.12 and 3.14 |
+| [Acceptance kit](../../acceptance-kit.md) | Passed for the packages on Linux and Windows, and for the image |
+| Current release | A plain install and `:latest` still gave v0.13.3 |
+
+The same steps are repeated for v0.14.0 after its tag.
 
 ## Cross-references
 
