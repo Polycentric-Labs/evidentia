@@ -410,7 +410,14 @@ buckets, Azure Blob containers and their account/service context, or GCS buckets
 resources, inspect objects, test deletion, change locks or establish compliance.
 
 Install `evidentia-collectors[retention]` for S3 signing and XML support. Azure and GCS use the base
-collector dependencies. Configure only the selected provider's fixed credential references through
+collector dependencies.
+
+The container image cannot read S3 retention. It does not include this extra, and its botocore is
+newer than the one version that the S3 signing accepts. Use a pip or uv install for S3. Azure and GCS
+do not need the extra. The installation page lists
+[every collector that the image cannot run](../1-getting-started/installation.md#collectors-that-the-image-cannot-run).
+
+Configure only the selected provider's fixed credential references through
 your normal secret-management process:
 
 | Provider | Fixed environment references |

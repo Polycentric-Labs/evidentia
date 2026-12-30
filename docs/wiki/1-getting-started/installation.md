@@ -156,6 +156,28 @@ provenance and not the signature. The reason, and the full artifact-verification
 recipes (wheel PEP 740 attestations, SBOM, SLSA provenance), live in
 [Project → Verification](../6-project/verification.md).
 
+### Collectors that the image cannot run
+
+The image holds what `evidentia[gui]` installs. These collectors need a library
+that is not in it:
+
+| Collector | Extra that brings the library |
+| --- | --- |
+| `collect retention` for S3 | `evidentia-collectors[retention]` |
+| `collect sql` for PostgreSQL, MySQL, SQL Server and Oracle | `evidentia-collectors[sql]` |
+| `collect databricks` | `evidentia-collectors[databricks]` |
+| `collect snowflake` | `evidentia-collectors[snowflake]` |
+| `collect nessus`, `collect greenbone`, `collect scap` | `evidentia-collectors[scan]` |
+| `collect registry` for InCommon | `evidentia-collectors[registries]` |
+| `collect ocsf`, `collect convert` | `evidentia-core[ocsf]` |
+
+In the container, such a command ends with an error or reports the evidence as
+missing. Run these collectors from a pip or uv install:
+
+```bash
+pip install evidentia "evidentia-collectors[retention]"
+```
+
 ### The web console in the container
 
 Without a command, the image starts the API and the web console on port 8000.
